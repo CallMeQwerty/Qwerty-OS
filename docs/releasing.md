@@ -14,7 +14,9 @@ decide the next version, and merging a release pull request publishes it.
    It reads the commits since the last release and opens, or updates, a single release pull request
    titled `chore(main): release X.Y.Z`. That PR bumps `version.txt` and `.release-manifest.json`
    and adds the new section to `CHANGELOG.md`.
-3. The release PR stays open and collects changes until you merge it. Merge it when you want to ship.
+3. The release PR stays open and collects changes until you merge it. The project releases once
+   per [milestone](../ROADMAP.md): merge it after the milestone's last pull request has landed, so
+   each minor version is one milestone.
 4. The merge runs the workflow again. This time the release tool tags the merge commit `vX.Y.Z` and
    creates the GitHub Release, with the changelog section as its notes.
 5. In the same run, the `publish` job checks out the tag, runs `make`, `make test` and `make iso`,

@@ -149,12 +149,12 @@ Each milestone is a minor release, and each feature is a GitHub issue. Next up:
 
 | Milestone | Theme |
 | --- | --- |
-| v0.2.0 | Memory management: page frame allocator, paging, kernel heap |
-| v0.3.0 | Desktop toolkit: themes, widgets, window management, app launcher, UI Settings |
+| v0.2.0 | Memory management and themes: page frame allocator, paging, kernel heap, light and dark themes |
+| v0.3.0 | Desktop toolkit: widgets, window management, app launcher, UI Settings, GUI tests |
 | v0.4.0 | Storage: virtual file system, RAM disk, ATA, FAT32, File Manager, Text Editor |
 
-Later milestones add processes and user space, audio, images and video, networking and a web
-browser, on the way to v1.0.0. See [ROADMAP.md](ROADMAP.md) and the
+Later milestones add processes and user space, audio, images and video, networking and an
+HTTPS web browser, on the way to v1.0.0. See [ROADMAP.md](ROADMAP.md) and the
 [milestones](https://github.com/CallMeQwerty/Qwerty-OS/milestones).
 
 ## Limits
