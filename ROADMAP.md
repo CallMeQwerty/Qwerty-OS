@@ -1,0 +1,237 @@
+# Roadmap
+
+Qwerty OS grows one milestone at a time. Each milestone is a minor release, from v0.1.0 to
+v1.0.0, and each feature in it is a GitHub issue with the `roadmap` label. The
+[milestones page][milestones] shows the live progress; this file explains the plan and the
+order.
+
+| Milestone | Theme | Status |
+| --- | --- | --- |
+| [v0.1.0](#v010-foundation) | Foundation | In progress |
+| [v0.2.0](#v020-memory-management) | Memory management | Next |
+| [v0.3.0](#v030-desktop-toolkit) | Desktop toolkit | Planned |
+| [v0.4.0](#v040-storage-and-file-system) | Storage and file system | Planned |
+| [v0.5.0](#v050-processes-and-user-space) | Processes and user space | Planned |
+| [v0.6.0](#v060-audio) | Audio | Planned |
+| [v0.7.0](#v070-images-and-video) | Images and video | Planned |
+| [v0.8.0](#v080-networking) | Networking | Planned |
+| [v0.9.0](#v090-web-browser) | Web browser | Planned |
+| [v1.0.0](#v100-stable-release) | Stable release | Planned |
+
+## Why this order
+
+Memory comes first, because everything after it allocates memory: windows created at run
+time, file buffers, threads, network packets. Paging also turns stray pointers into readable
+page faults instead of silent corruption.
+
+The desktop toolkit comes next, so that every app after it is built from the same widgets
+and theme instead of drawing by hand. Storage follows, because the File Manager, the editor
+and the media apps all open files, and settings can only be saved once there is a file
+system.
+
+Processes and user space come before most of the apps. The scheduler keeps the desktop
+responsive while something runs, and ring 3 lets the larger apps run as separate programs
+that cannot take the kernel down; the earlier apps then move to user space one by one.
+
+Audio comes before video, because the Video Player plays the sound track and keeps the
+picture in sync with it. Networking comes before the browser, because a browser needs TCP
+and HTTP underneath it. v1.0.0 then moves from the emulator to real hardware and adds GUI
+tests.
+
+## v0.1.0: Foundation
+
+**Goal:** put the kernel baseline under the tooling every later change relies on: CI,
+documentation and automated releases.
+
+This milestone has no feature issues; its work is the pull requests that set the project up.
+
+- Kernel baseline: Multiboot boot, interrupts, drivers, the desktop and the shell ([#1])
+- Commit message hook for Conventional Commits ([#2])
+- Editor config, issue forms and the pull request template ([#43])
+- Build and smoke-test workflow ([#44])
+- Automated releases with release-please ([#45])
+- Pull request title lint ([#46])
+- Contributing guide and security policy ([#47])
+- Source tree organized by subsystem ([#48])
+- README ([#51]), architecture and build guides ([#52]), and this roadmap
+
+**Status:** in progress. The remaining pull requests are in review; v0.1.0 ships after
+they are merged.
+
+## v0.2.0: Memory management
+
+**Goal:** track physical memory, turn on paging and give the kernel a heap.
+
+- [#3] Physical page frame allocator
+- [#4] Paging with identity-mapped kernel and framebuffer
+- [#5] Kernel heap: `kmalloc` and `kfree`
+- [#6] Memory statistics in the shell and System window
+
+Two clean-ups from the review of [#48] are in this milestone too:
+
+- [#49] Interrupt helpers in `arch/x86/cpu.h`
+- [#50] Power module for reboot and power-off
+
+**Status:** next.
+
+## v0.3.0: Desktop toolkit
+
+**Goal:** turn the fixed desktop into a toolkit that apps can build on.
+
+- [#7] Theme engine with design tokens, following the [design guidelines](docs/design/)
+- [#8] Widget toolkit
+- [#9] Window management: minimize, maximize, resize
+- [#10] Start menu and app launcher
+- [#11] UI Settings app
+- [#12] Desktop wallpapers
+
+**Status:** planned.
+
+## v0.4.0: Storage and file system
+
+**Goal:** read and write files in memory and on disk, and work with them from the shell and
+the desktop.
+
+- [#13] Virtual file system layer
+- [#14] RAM file system and initrd
+- [#15] ATA PIO disk driver
+- [#16] FAT32 file system driver
+- [#17] Shell file commands
+- [#18] File Manager app
+- [#19] Text Editor app
+
+**Status:** planned.
+
+## v0.5.0: Processes and user space
+
+**Goal:** run programs in ring 3, isolated from the kernel and scheduled preemptively.
+
+- [#20] Kernel threads and preemptive scheduler
+- [#21] User mode, TSS and system calls
+- [#22] ELF program loader
+- [#23] User-space C library and SDK
+- [#24] Window server API for programs
+
+**Status:** planned.
+
+## v0.6.0: Audio
+
+**Goal:** play sound files and control the volume.
+
+- [#25] AC'97 sound driver
+- [#26] WAV decoder and audio mixer
+- [#27] Audio Player app
+- [#28] System volume control
+
+**Status:** planned.
+
+## v0.7.0: Images and video
+
+**Goal:** show pictures and play short videos with sound.
+
+- [#29] Image decoding: BMP and baseline JPEG
+- [#30] Image Viewer app
+- [#31] Video Player app (MJPEG)
+
+The Video Player uses Motion JPEG, so it shares the JPEG decoder with the Image Viewer.
+Modern codecs such as H.264 are out of scope for now.
+
+**Status:** planned.
+
+## v0.8.0: Networking
+
+**Goal:** connect to a network and talk TCP/IP, starting with QEMU's user networking.
+
+- [#32] Intel e1000 network driver
+- [#33] Ethernet, ARP, IPv4 and ICMP
+- [#34] UDP, DHCP client and DNS resolver
+- [#35] TCP
+- [#36] Network shell commands
+
+**Status:** planned.
+
+## v0.9.0: Web browser
+
+**Goal:** browse plain-HTTP websites from the desktop.
+
+- [#37] HTTP/1.1 client
+- [#38] HTML parser and DOM
+- [#39] Layout and rendering engine
+- [#40] Web Browser app
+
+HTTPS is a stretch goal. It needs TLS, which is a large project of its own, so the browser
+starts with plain HTTP.
+
+**Status:** planned.
+
+## v1.0.0: Stable release
+
+**Goal:** run outside the emulator, and back the release with tests worth trusting.
+
+- [#41] Boot on real hardware
+- [#42] Automated GUI tests
+
+Version 1.0.0 is set on purpose rather than reached by a version bump; see
+[Releasing](docs/releasing.md).
+
+**Status:** planned.
+
+## Changing the roadmap
+
+Propose a feature with the feature request form. Once it is accepted, it gets the
+`roadmap` label and a milestone. A pull request that adds, moves or removes roadmap issues
+updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
+
+[milestones]: https://github.com/CallMeQwerty/Qwerty-OS/milestones
+[#1]: https://github.com/CallMeQwerty/Qwerty-OS/pull/1
+[#2]: https://github.com/CallMeQwerty/Qwerty-OS/pull/2
+[#43]: https://github.com/CallMeQwerty/Qwerty-OS/pull/43
+[#44]: https://github.com/CallMeQwerty/Qwerty-OS/pull/44
+[#45]: https://github.com/CallMeQwerty/Qwerty-OS/pull/45
+[#46]: https://github.com/CallMeQwerty/Qwerty-OS/pull/46
+[#47]: https://github.com/CallMeQwerty/Qwerty-OS/pull/47
+[#48]: https://github.com/CallMeQwerty/Qwerty-OS/pull/48
+[#51]: https://github.com/CallMeQwerty/Qwerty-OS/pull/51
+[#52]: https://github.com/CallMeQwerty/Qwerty-OS/pull/52
+[#3]: https://github.com/CallMeQwerty/Qwerty-OS/issues/3
+[#4]: https://github.com/CallMeQwerty/Qwerty-OS/issues/4
+[#5]: https://github.com/CallMeQwerty/Qwerty-OS/issues/5
+[#6]: https://github.com/CallMeQwerty/Qwerty-OS/issues/6
+[#7]: https://github.com/CallMeQwerty/Qwerty-OS/issues/7
+[#8]: https://github.com/CallMeQwerty/Qwerty-OS/issues/8
+[#9]: https://github.com/CallMeQwerty/Qwerty-OS/issues/9
+[#10]: https://github.com/CallMeQwerty/Qwerty-OS/issues/10
+[#11]: https://github.com/CallMeQwerty/Qwerty-OS/issues/11
+[#12]: https://github.com/CallMeQwerty/Qwerty-OS/issues/12
+[#13]: https://github.com/CallMeQwerty/Qwerty-OS/issues/13
+[#14]: https://github.com/CallMeQwerty/Qwerty-OS/issues/14
+[#15]: https://github.com/CallMeQwerty/Qwerty-OS/issues/15
+[#16]: https://github.com/CallMeQwerty/Qwerty-OS/issues/16
+[#17]: https://github.com/CallMeQwerty/Qwerty-OS/issues/17
+[#18]: https://github.com/CallMeQwerty/Qwerty-OS/issues/18
+[#19]: https://github.com/CallMeQwerty/Qwerty-OS/issues/19
+[#20]: https://github.com/CallMeQwerty/Qwerty-OS/issues/20
+[#21]: https://github.com/CallMeQwerty/Qwerty-OS/issues/21
+[#22]: https://github.com/CallMeQwerty/Qwerty-OS/issues/22
+[#23]: https://github.com/CallMeQwerty/Qwerty-OS/issues/23
+[#24]: https://github.com/CallMeQwerty/Qwerty-OS/issues/24
+[#25]: https://github.com/CallMeQwerty/Qwerty-OS/issues/25
+[#26]: https://github.com/CallMeQwerty/Qwerty-OS/issues/26
+[#27]: https://github.com/CallMeQwerty/Qwerty-OS/issues/27
+[#28]: https://github.com/CallMeQwerty/Qwerty-OS/issues/28
+[#29]: https://github.com/CallMeQwerty/Qwerty-OS/issues/29
+[#30]: https://github.com/CallMeQwerty/Qwerty-OS/issues/30
+[#31]: https://github.com/CallMeQwerty/Qwerty-OS/issues/31
+[#32]: https://github.com/CallMeQwerty/Qwerty-OS/issues/32
+[#33]: https://github.com/CallMeQwerty/Qwerty-OS/issues/33
+[#34]: https://github.com/CallMeQwerty/Qwerty-OS/issues/34
+[#35]: https://github.com/CallMeQwerty/Qwerty-OS/issues/35
+[#36]: https://github.com/CallMeQwerty/Qwerty-OS/issues/36
+[#37]: https://github.com/CallMeQwerty/Qwerty-OS/issues/37
+[#38]: https://github.com/CallMeQwerty/Qwerty-OS/issues/38
+[#39]: https://github.com/CallMeQwerty/Qwerty-OS/issues/39
+[#40]: https://github.com/CallMeQwerty/Qwerty-OS/issues/40
+[#41]: https://github.com/CallMeQwerty/Qwerty-OS/issues/41
+[#42]: https://github.com/CallMeQwerty/Qwerty-OS/issues/42
+[#49]: https://github.com/CallMeQwerty/Qwerty-OS/issues/49
+[#50]: https://github.com/CallMeQwerty/Qwerty-OS/issues/50
