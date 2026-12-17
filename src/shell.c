@@ -1,0 +1,243 @@
+#include "shell.h"
+#include "console.h"
+#include "drivers.h"
+#include "io.h"
+#include "kstring.h"
+
+#define LINE_MAX 128
+
+static const struct multiboot_info *boot_info;
+
+/* ---------- commands ---------- */
+
+static void cmd_help(const char *args);
+
+static void cmd_about(const char *args)
+{
+    (void)args;
+    kprintf("Qwerty OS %s - a small 32-bit x86 operating system\n", QWERTY_VERSION);
+    kprintf("Multiboot, flat GDT, IDT + remapped PIC, %u Hz PIT, PS/2 keyboard and mouse,\n", TIMER_HZ);
+    kprintf("CMOS clock, 1024x768 desktop with windows, console mirrored to COM1.\n");
+    if (boot_info->flags & MB_INFO_LOADER_NAME)
+        kprintf("Booted by: %s\n", (const char *)(uintptr_t)boot_info->boot_loader_name);
+    if ((boot_info->flags & MB_INFO_CMDLINE) && boot_info->cmdline)
+        kprintf("Command line: %s\n", (const char *)(uintptr_t)boot_info->cmdline);
+}
+
+static void cmd_clear(const char *args)
+{
+    (void)args;
+    console_clear();
+}
+
+static void cmd_echo(const char *args)
+{
+    kprintf("%s\n", args);
+}
+
+static void cmd_uptime(const char *args)
+{
+    (void)args;
+    uint32_t secs = timer_ticks() / TIMER_HZ;
+    kprintf("up %u h %u min %u s (%u ticks)\n",
+            secs / 3600, (secs / 60) % 60, secs % 60, timer_ticks());
+}
+
+static void cmd_mem(const char *args)
+{
+    (void)args;
+    if (!(boot_info->flags & MB_INFO_MEMORY)) {
+        kprintf("The boot loader did not report memory.\n");
+        return;
+    }
+    kprintf("Lower memory: %u KiB\n", boot_info->mem_lower);
+    kprintf("Upper memory: %u KiB (%u MiB)\n", boot_info->mem_upper, boot_info->mem_upper / 1024);
+    kprintf("Usable RAM:   %u MiB\n", memory_usable_mib(boot_info));
+
+    if (!(boot_info->flags & MB_INFO_MEM_MAP))
+        return;
+
+    kprintf("Memory map:\n");
+    uintptr_t p   = boot_info->mmap_addr;
+    uintptr_t end = boot_info->mmap_addr + boot_info->mmap_length;
+    while (p < end) {
+        const struct multiboot_mmap_entry *e = (const struct multiboot_mmap_entry *)p;
+        p += e->size + sizeof(e->size);
+        if (e->len == 0)
+            continue;
+        uint64_t last = e->addr + e->len - 1;
+        kprintf("  %08x%08x - %08x%08x  %s\n",
+                (uint32_t)(e->addr >> 32), (uint32_t)e->addr,
+                (uint32_t)(last >> 32), (uint32_t)last,
+                e->type == 1 ? "usable" : "reserved");
+    }
+}
+
+static void cmd_color(const char *args)
+{
+    unsigned fg, bg = VGA_BLACK;
+    char first[4];
+    const char *rest = args;
+    int n = 0;
+
+    while (*rest && *rest != ' ' && n < (int)sizeof(first) - 1)
+        first[n++] = *rest++;
+    first[n] = '\0';
+    while (*rest == ' ')
+        rest++;
+
+    if (parse_uint(first, &fg) || fg > 15 || (*rest && (parse_uint(rest, &bg) || bg > 15))) {
+        kprintf("usage: color <fg 0-15> [bg 0-15]\n");
+        return;
+    }
+    console_set_color((uint8_t)fg, (uint8_t)bg);
+}
+
+static void cmd_sleep(const char *args)
+{
+    unsigned ms;
+    if (parse_uint(args, &ms)) {
+        kprintf("usage: sleep <milliseconds>\n");
+        return;
+    }
+    timer_sleep_ms(ms);
+}
+
+static void cmd_crash(const char *args)
+{
+    (void)args;
+    /* A real div instruction: in C, gcc rewrites 1/x without dividing. Raises #DE. */
+    __asm__ volatile ("mov $1, %%eax; xor %%edx, %%edx; xor %%ecx, %%ecx; div %%ecx"
+                      : : : "eax", "ecx", "edx");
+}
+
+static void cmd_reboot(const char *args)
+{
+    (void)args;
+    kprintf("Rebooting...\n");
+    __asm__ volatile ("cli");
+    for (int i = 0; i < 100000 && (inb(0x64) & 0x02); i++)   /* controller input buffer empty */
+        ;
+    outb(0x64, 0xFE);                           /* pulse the CPU reset line */
+
+    /* Fallback: triple fault with an empty IDT. */
+    static const struct { uint16_t limit; uint32_t base; } __attribute__((packed)) no_idt = { 0, 0 };
+    __asm__ volatile ("lidt %0; int3" : : "m"(no_idt));
+    halt_forever();
+}
+
+static void cmd_halt(const char *args)
+{
+    (void)args;
+    kprintf("Powering off.\n");
+    outw(0x604, 0x2000);                        /* QEMU (PIIX4 ACPI) */
+    outw(0xB004, 0x2000);                       /* Bochs, older QEMU */
+    kprintf("It is now safe to turn off your computer.\n");
+    halt_forever();
+}
+
+struct command {
+    const char *name;
+    const char *help;
+    void (*fn)(const char *args);
+};
+
+static const struct command commands[] = {
+    { "help",   "list commands",                     cmd_help   },
+    { "about",  "what this is and who booted it",    cmd_about  },
+    { "clear",  "clear the screen (also Ctrl+L)",    cmd_clear  },
+    { "echo",   "print the text after it",           cmd_echo   },
+    { "uptime", "time since boot",                   cmd_uptime },
+    { "mem",    "memory reported by the boot loader", cmd_mem   },
+    { "color",  "color <fg> [bg] - set text colors", cmd_color  },
+    { "sleep",  "sleep <ms> - wait",                 cmd_sleep  },
+    { "crash",  "divide by zero to show the panic screen", cmd_crash },
+    { "reboot", "restart the machine",               cmd_reboot },
+    { "halt",   "power off (QEMU/Bochs) or stop",    cmd_halt   },
+};
+
+#define NUM_COMMANDS (sizeof(commands) / sizeof(commands[0]))
+
+static void cmd_help(const char *args)
+{
+    (void)args;
+    for (unsigned i = 0; i < NUM_COMMANDS; i++)
+        kprintf("  %s%s- %s\n", commands[i].name,
+                "        " + strlen(commands[i].name), commands[i].help);
+}
+
+/* ---------- line editing ---------- */
+
+static void execute(char *line)
+{
+    while (*line == ' ')
+        line++;
+    if (!*line)
+        return;
+
+    char *args = line;
+    while (*args && *args != ' ')
+        args++;
+    if (*args) {
+        *args++ = '\0';
+        while (*args == ' ')
+            args++;
+    }
+    /* trim trailing spaces from the arguments */
+    for (size_t n = strlen(args); n > 0 && args[n - 1] == ' '; n--)
+        args[n - 1] = '\0';
+
+    for (unsigned i = 0; i < NUM_COMMANDS; i++) {
+        if (strcmp(line, commands[i].name) == 0) {
+            commands[i].fn(args);
+            return;
+        }
+    }
+    kprintf("%s: command not found (try 'help')\n", line);
+}
+
+static char line[LINE_MAX];
+static int line_len;
+
+void shell_init(const struct multiboot_info *mbi)
+{
+    boot_info = mbi;
+    line_len = 0;
+    kprintf("Type 'help' for a list of commands.\n\n> ");
+}
+
+void shell_input(char c)
+{
+    if (c == '\n') {
+        console_putchar('\n');
+        line[line_len] = '\0';
+        execute(line);
+        line_len = 0;
+        kprintf("> ");
+        return;
+    }
+    if (c == '\b') {
+        if (line_len > 0) {
+            line_len--;
+            console_putchar('\b');
+        }
+        return;
+    }
+    if (c == 3) {                               /* Ctrl+C: abandon the line */
+        kprintf("^C\n> ");
+        line_len = 0;
+        return;
+    }
+    if (c == 12) {                              /* Ctrl+L: clear, keep what was typed */
+        console_clear();
+        line[line_len] = '\0';
+        kprintf("> %s", line);
+        return;
+    }
+    if ((unsigned char)c < 32 || (unsigned char)c > 126)
+        return;                                 /* other control chars, Esc, tab */
+    if (line_len < LINE_MAX - 1) {
+        line[line_len++] = c;
+        console_putchar(c);
+    }
+}
