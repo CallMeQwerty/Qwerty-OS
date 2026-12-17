@@ -1,7 +1,6 @@
 #ifndef QWERTY_KERNEL_CONSOLE_H
 #define QWERTY_KERNEL_CONSOLE_H
 
-#include <stddef.h>
 #include <stdint.h>
 
 #define CONSOLE_COLS 80
@@ -25,10 +24,8 @@ void console_write(const char *s);
  * PS/2 keyboard or the serial port. */
 char console_getchar(void);
 
-/* Supports %c %s %d %i %u %x %p %% with an optional 0 flag and width (e.g. %08x). */
+/* Formatted output to the console; lib/printf.h lists the formats. */
 void kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-/* Same formats into buf; always NUL-terminates. Returns the untruncated length. */
-int ksnprintf(char *buf, size_t size, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 
 /* ---- used by the GUI ---- */
 void console_use_buffer(uint16_t *buf);     /* copies the text screen into buf */

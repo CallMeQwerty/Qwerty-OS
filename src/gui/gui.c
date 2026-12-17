@@ -9,6 +9,7 @@
 #include "kernel/console.h"
 #include "kernel/memory.h"
 #include "kernel/multiboot.h"
+#include "lib/printf.h"
 #include "shell/shell.h"
 
 #include <stdint.h>
