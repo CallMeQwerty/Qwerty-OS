@@ -1,0 +1,90 @@
+# Automated releases, see docs/releasing.md.
+#
+# On every push to main, release-please opens or updates a release PR that bumps
+# version.txt and CHANGELOG.md from the Conventional Commits since the last release.
+# Merging that PR makes the next run tag the release and create the GitHub Release,
+# and the publish job then builds, tests and attaches the boot images to it.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  # Re-runs release-please by hand, e.g. after a failed run.
+  workflow_dispatch:
+
+# Two merges in quick succession must not edit the release PR or tag at the same time.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Nothing by default; each job asks only for what it needs.
+permissions: {}
+
+jobs:
+  release-please:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write       # push the release branch, create the tag and the release
+      pull-requests: write  # open and update the release PR
+      issues: write         # create and set the "autorelease: ..." labels on it
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      # v5 is the current major: the same inputs and outputs as v4, on the Node 24 runtime.
+      - id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  # The upload lives in this workflow on purpose: tags and releases created with
+  # GITHUB_TOKEN do not trigger other workflows, so a separate workflow listening
+  # for "on: release" or "on: push: tags" would never run.
+  publish:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write  # upload assets to the release
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+      VERSION: ${{ needs.release-please.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential nasm qemu-system-x86 \
+            grub-pc-bin grub-common xorriso mtools
+
+      - name: Build kernel
+        run: make
+
+      # Never ship a release that does not boot.
+      - name: Run smoke test
+        run: make test
+
+      - name: Build ISO
+        run: make iso
+
+      # Versioned names, so downloads of different releases do not overwrite each other.
+      - name: Collect release assets
+        run: |
+          mkdir dist
+          cp build/qwerty-os.iso "dist/qwerty-os-$VERSION.iso"
+          cp build/kernel.elf "dist/qwerty-os-$VERSION-kernel.elf"
+          cd dist
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      # --clobber makes "Re-run failed jobs" safe when an earlier attempt uploaded some files.
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
