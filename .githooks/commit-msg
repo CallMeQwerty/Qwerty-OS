@@ -1,0 +1,28 @@
+#!/bin/sh
+# Checks every commit message before it is recorded:
+#   - the first line must follow Conventional Commits (https://www.conventionalcommits.org)
+#   - no Co-authored-by trailers: this repository has a single author
+#
+# Enable once per clone:  git config core.hooksPath .githooks
+
+msg_file="$1"
+header=$(sed -n '1p' "$msg_file")
+
+case "$header" in
+    "Merge "* | "Revert "* | "fixup! "* | "squash! "* | "amend! "*)
+        ;;
+    *)
+        if ! printf '%s\n' "$header" |
+            grep -Eq '^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([a-z0-9][a-z0-9._/-]*\))?!?: [^ ].{0,71}$'; then
+            echo "commit-msg: the first line must be a Conventional Commit of at most ~80 characters," >&2
+            echo "            e.g. 'feat(gui): add window resizing'" >&2
+            echo "            got: $header" >&2
+            exit 1
+        fi
+        ;;
+esac
+
+if grep -Eiq '^co-authored-by:' "$msg_file"; then
+    echo "commit-msg: Co-authored-by trailers are not used in this repository" >&2
+    exit 1
+fi
