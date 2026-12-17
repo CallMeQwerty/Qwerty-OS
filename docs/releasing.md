@@ -84,8 +84,7 @@ v0.1.0).
 | --- | --- |
 | Repository access | Only `CallMeQwerty/Qwerty-OS` |
 | Contents | Read and write: release branch, commits, tag and GitHub Release |
-| Pull requests | Read and write: the release PR |
-| Issues | Read and write: the `autorelease: ...` labels on the release PR |
+| Pull requests | Read and write: the release PR and its `autorelease: ...` labels |
 | Everything else | No access (Metadata read-only is added automatically) |
 | Expiration | One year; GitHub emails the owner before it expires |
 

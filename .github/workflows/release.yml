@@ -27,16 +27,15 @@ permissions: {}
 jobs:
   release-please:
     runs-on: ubuntu-24.04
-    # Every write goes through RELEASE_TOKEN; the job's own GITHUB_TOKEN only reads.
-    permissions:
-      contents: read
+    # Every call goes through RELEASE_TOKEN; the job's own GITHUB_TOKEN is not used.
+    permissions: {}
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
       version: ${{ steps.release.outputs.version }}
     steps:
-      # Fail loudly instead of falling back to GITHUB_TOKEN, which would make
-      # github-actions[bot] the author of the release PR and its commits again.
+      # Without this, a missing secret only shows up as the action's generic
+      # "Input required and not supplied: token"; point to the fix instead.
       - name: Check that the release token is set
         env:
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
@@ -46,9 +45,10 @@ jobs:
             exit 1
           fi
 
-      # v5 is the current major: the same inputs and outputs as v4, on the Node 24 runtime.
+      # Pinned to a commit because the action receives a long-lived token: a tag
+      # like v5 can be moved. Same inputs and outputs as v4, on the Node 24 runtime.
       - id: release
-        uses: googleapis/release-please-action@v5
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
         with:
           token: ${{ secrets.RELEASE_TOKEN }}
           config-file: release-please-config.json

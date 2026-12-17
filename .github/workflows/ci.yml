@@ -12,8 +12,9 @@ permissions:
   contents: read
 
 # All runs of one pull request share a group, and a run that starts cancels the
-# one in progress, so the newest run wins. Every other run (main, manual) gets a group of its own: a shared group
-# would drop a pending run when a newer one arrives, leaving a commit unbuilt.
+# one in progress, so the newest run wins. Every other run (main, manual) gets a
+# group of its own: a shared group would drop a pending run when a newer one
+# arrives, leaving a commit unbuilt.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
