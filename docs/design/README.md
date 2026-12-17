@@ -183,7 +183,7 @@ so 4.5:1 applies to all text. Ratios use the WCAG relative luminance formula.
 | Terminal: light grey on black (default) | 9.04:1 | 9.04:1 |
 | Terminal: light cyan on black (boot banner) | 17.13:1 | 17.13:1 |
 | Terminal: white on red (panic screen) | 7.75:1 | 7.75:1 |
-| Terminal: any text color on black | 4.57:1 or more | 4.57:1 or more |
+| Terminal: any text color but black, on black | 4.57:1 or more | 4.57:1 or more |
 | Planned: `taskbar-text` on `taskbar-button-hover` (any hovered taskbar button, closed ones and the start button included) | 8.18:1 | 11.21:1 |
 | Planned: `accent-text` on `accent` | 6.34:1 | 6.34:1 |
 | Planned: `accent-text` on `accent-hover` | 5.15:1 | 5.15:1 |
@@ -245,8 +245,13 @@ themes.
    4.5:1 or more. Backgrounds, which the `color` command lets anyone set, keep the
    classic values: as backgrounds the tuned values would make common pairs worse
    (light grey on blue would drop from 5.72:1 to 1.98:1, and yellow on red from
-   7.27:1 to 4.31:1). The panic screen (white on classic red) stays at 7.75:1. Offer
-   "Classic VGA colors" as an option in UI Settings (#11).
+   7.27:1 to 4.31:1). Tuning the text has a cost too: 18 pairs that passed before now
+   fall below 4.5:1, each a tuned color as text on a lighter background (blue on light
+   grey drops from 5.72:1 to 1.98:1, blue on yellow from 12.46:1 to 4.31:1). Tuning
+   the backgrounds as well loses the same 18 pairs, while text on the default black
+   background, by far the most common case, now always passes. The panic screen (white
+   on classic red) stays at 7.75:1. Offer "Classic VGA colors" as an option in UI
+   Settings (#11).
 
 ## Typography
 

@@ -33,7 +33,8 @@ _Static_assert(sizeof(theme_accents) / sizeof(theme_accents[0]) == THEME_NUM_ACC
  * VGA colors are under 4.5:1 as text on the black default background: blue, red,
  * magenta, brown, dark grey and light blue. Text uses tuned values for them. The
  * backgrounds keep the classic values, because the tuned ones would make common
- * pairs worse (light grey on blue would drop from 5.72:1 to 1.98:1). */
+ * pairs worse (light grey on blue would drop from 5.72:1 to 1.98:1). Tuned text on a
+ * light background loses some pairs too; docs/design lists the trade-off. */
 #define THEME_SHARED                                                                    \
     .terminal_text = {                                                                  \
         0x000000, 0x5F5FFF, 0x00AA00, 0x00AAAA, 0xEC0000, 0xD000D0, 0xB85C00, 0xAAAAAA, \
