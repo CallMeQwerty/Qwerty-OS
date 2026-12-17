@@ -358,10 +358,12 @@ boot messages appear in the Terminal window. `console_use_vga` switches back.
   hands each character to an emit function. `ksnprintf` uses the same engine to write into a
   string. Both support `%c %s %d %i %u %x %p %%` with the `0` flag and a width.
 - **Input.** `console_getchar` (text mode only) returns the next key from the keyboard queue
-  or the serial port. While there is none, it runs `cli`, checks the keyboard queue again
-  and then `sti; hlt`. `sti` takes effect after the next instruction, so an IRQ cannot slip
-  in between the check and `hlt`. The serial port has no IRQ; the 100 Hz timer wakes the CPU
-  to poll it.
+  or the serial port. While there is none, it runs `cli` (`irq_disable`), checks the keyboard
+  queue again and then `sti; hlt` (`irq_enable_and_halt`). `sti` takes effect after the next
+  instruction, so an IRQ cannot slip in between the check and `hlt`. The serial port has no
+  IRQ; the 100 Hz timer wakes the CPU to poll it. These helpers and `irq_enable` are in
+  `arch/x86/cpu.h`, so the console, the GUI and the timer have no inline `cli`, `sti` or
+  `hlt`.
 - **Flush hook.** `console_flush` calls a hook that the GUI sets to repaint the screen. The
   panic screen and `halt` call it, so their last words reach the screen before the CPU stops.
 

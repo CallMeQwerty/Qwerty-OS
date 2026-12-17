@@ -1,4 +1,5 @@
 #include "gui/gui.h"
+#include "arch/x86/cpu.h"
 #include "drivers/keyboard.h"
 #include "drivers/mouse.h"
 #include "drivers/rtc.h"
@@ -502,10 +503,10 @@ int gui_run(const struct multiboot_info *mbi)
 
         /* Sleep until the next interrupt unless input is already waiting.
          * sti only takes effect after hlt starts, so no wakeup can be missed. */
-        __asm__ volatile ("cli");
+        irq_disable();
         if (!keyboard_pending() && !mouse_pending())
-            __asm__ volatile ("sti; hlt");
+            irq_enable_and_halt();
         else
-            __asm__ volatile ("sti");
+            irq_enable();
     }
 }
