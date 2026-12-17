@@ -1,22 +1,30 @@
 #!/bin/sh
 # Checks every commit message before it is recorded:
 #   - the first line must follow Conventional Commits (https://www.conventionalcommits.org)
+#     and be at most 72 characters long
 #   - no Co-authored-by trailers: this repository has a single author
 #
 # Enable once per clone:  git config core.hooksPath .githooks
 
 msg_file="$1"
-header=$(sed -n '1p' "$msg_file")
+max_length=72
+
+# Git runs this hook before it strips comments, so skip '#' lines and blank lines.
+header=$(sed -n '/^#/d; /^[[:space:]]*$/d; p; q' "$msg_file")
 
 case "$header" in
     "Merge "* | "Revert "* | "fixup! "* | "squash! "* | "amend! "*)
         ;;
     *)
         if ! printf '%s\n' "$header" |
-            grep -Eq '^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([a-z0-9][a-z0-9._/-]*\))?!?: [^ ].{0,71}$'; then
-            echo "commit-msg: the first line must be a Conventional Commit of at most ~80 characters," >&2
+            grep -Eq '^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([a-z0-9][a-z0-9._/-]*\))?!?: [^ ]'; then
+            echo "commit-msg: the first line must be a Conventional Commit," >&2
             echo "            e.g. 'feat(gui): add window resizing'" >&2
-            echo "            got: $header" >&2
+            printf '            got: %s\n' "$header" >&2
+            exit 1
+        fi
+        if [ "${#header}" -gt "$max_length" ]; then
+            echo "commit-msg: the first line is ${#header} characters; keep it to $max_length" >&2
             exit 1
         fi
         ;;
