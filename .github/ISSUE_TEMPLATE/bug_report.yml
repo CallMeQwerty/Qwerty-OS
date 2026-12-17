@@ -1,0 +1,86 @@
+name: Bug report
+description: Something in Qwerty OS does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please check the [open issues](https://github.com/CallMeQwerty/Qwerty-OS/issues) first.
+        Security problems do not belong here: see the [security policy](https://github.com/CallMeQwerty/Qwerty-OS/security/policy).
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Describe the problem. A screenshot helps for anything on the desktop.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The shortest sequence of steps that shows the problem.
+      placeholder: |
+        1. Boot with `make run`
+        2. Open the terminal window
+        3. Type `mem` and press Enter
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen instead.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Qwerty OS version or commit
+      description: The release tag, or the commit you built from (`git rev-parse --short HEAD`). The `about` shell command prints the version.
+      placeholder: v0.1.0 or 1a2b3c4
+    validations:
+      required: true
+
+  - type: dropdown
+    id: run-method
+    attributes:
+      label: How did you run it?
+      options:
+        - make run (QEMU window)
+        - make run-term (serial console)
+        - make test (headless smoke test)
+        - run-windows.ps1 (QEMU for Windows)
+        - ISO in a virtual machine (VirtualBox, VMware, ...)
+        - ISO on real hardware
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: QEMU and host details
+      description: QEMU version (`qemu-system-i386 --version`), host OS, compiler and NASM versions, and any extra QEMU flags.
+      placeholder: |
+        QEMU 8.2.2, Ubuntu 24.04 on WSL 2, Windows 11
+        gcc 13.3.0, NASM 2.16.01
+        QEMUFLAGS="-m 3G -rtc base=localtime"
+    validations:
+      required: true
+
+  - type: textarea
+    id: serial-log
+    attributes:
+      label: Serial log
+      description: The kernel mirrors all console output to COM1. Run `make run-term`, or add `-serial stdio` to the QEMU command, and paste the output. For a kernel panic, include the register dump.
+      render: text
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Anything else that helps, such as whether it worked in an earlier version.
