@@ -69,32 +69,35 @@ last release, its type must not be `chore`, `ci`, `test` or `style`, or no relea
 
 ## Merging the release PR
 
-The release PR is opened by `github-actions[bot]`, which makes two extra steps necessary before
-it can be merged. Both were needed for v0.1.0.
+The release PR is opened by `github-actions[bot]`. GitHub starts the `pull_request` workflows
+(CI and the PR title check) for it, but parks each run as `action_required` until someone
+approves it. On v0.1.0 (#53) the merge stayed blocked, with no checks listed on the PR, even
+after a manual `gh workflow run ci.yml` had passed on the PR's head commit. It became mergeable
+once the parked CI run for the head commit was approved and had passed.
 
-1. **Approve its workflow runs.** GitHub starts the `pull_request` workflows (CI and the PR title
-   check) for the release PR but parks them as `action_required` until someone approves them. A
-   parked run blocks the merge even when a manual run of the same workflow passed. List them and
-   approve only the newest run of each workflow; approving older ones as well makes them cancel
-   the newest one, because a later push to the same PR supersedes the run in progress:
+1. **Approve the newest CI run.** All CI runs of one PR share a concurrency group that cancels
+   the run in progress, so whichever run starts last wins, whatever commit it is for. Approve
+   only the run for the PR's current head commit; approving older runs afterwards makes them
+   cancel it. The PR title check has no concurrency group, so its runs can be approved in any
+   order.
 
    ```sh
    B=release-please--branches--main--components--qwerty-os
-   gh run list --branch "$B" --status action_required --json databaseId,workflowName,createdAt
+   gh pr view <number> --json headRefOid                      # the head commit
+   gh run list --branch "$B" --status action_required \
+     --json databaseId,workflowName,headSha,createdAt
    gh api -X POST repos/CallMeQwerty/Qwerty-OS/actions/runs/<run-id>/approve
    ```
 
-   The Actions tab offers the same as "Approve and run". If a run was cancelled anyway, rerun it
-   with `gh run rerun <run-id>`.
+   The Actions tab offers the same as "Approve and run". If the head commit's run was
+   cancelled anyway, rerun it with `gh run rerun <run-id>`.
 
-2. **Approve the PR.** Its commits are not attributed to a person, and the `main` ruleset asks
-   for an approving review on such changes. The owner can approve it because the bot, not the
-   owner, opened it: check the changelog and version first, then
-   `gh pr review <number> --approve`.
+2. **Merge.** When `build-and-test` has passed for the head commit and
+   `gh pr view <number> --json mergeStateStatus` says `CLEAN`, check the changelog and version,
+   then run `gh pr merge <number> --squash`.
 
-When `build-and-test` and `pr-title` pass and `gh pr view <number> --json mergeStateStatus` says
-`CLEAN`, merge it with `gh pr merge <number> --squash`. release-please rewrites the branch when
-new changes reach `main`, so after a late merge the runs need approving again.
+Each time another PR lands on `main`, release-please force-pushes the release branch, and the
+CI run for the new head commit needs approving again.
 
 ## When something goes wrong
 

@@ -10,9 +10,8 @@ name: PR title
 # needs no write access or secrets, so the read-only pull_request token is
 # enough, also for pull requests from forks.
 #
-# pr-title is not a required check: build-and-test is enough to gate merges,
-# and runs on the bot-opened release PR already need approving by hand (see
-# docs/releasing.md).
+# pr-title is informational, not a required check: build-and-test gates merges,
+# and the commit-msg hook already checks the same format locally.
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
