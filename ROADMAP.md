@@ -22,7 +22,8 @@ order.
 
 Memory comes first, because everything after it allocates memory: windows created at run
 time, file buffers, threads, network packets. Paging also turns stray pointers into readable
-page faults instead of silent corruption.
+page faults instead of silent corruption. The theme engine runs alongside it, because it
+does not need memory management.
 
 The desktop toolkit comes next, so that every app after it is built from the same widgets
 and theme instead of drawing by hand. Storage follows, because the File Manager, the editor
@@ -32,8 +33,8 @@ system.
 Processes and user space come before most of the apps. The scheduler keeps the desktop
 responsive while something runs, and ring 3 lets the larger apps run as separate programs
 that cannot take the kernel down; the earlier apps can then move to user space one by one.
-Until then the kernel is identity-mapped; it moves to the top of the address space in the
-same milestone, leaving the lower part to programs.
+Paging in v0.2.0 identity-maps the kernel; with user space in v0.5.0 it moves to the higher
+half ([#64]), leaving the lower part of the address space to programs.
 
 Audio comes before video, because the Video Player plays the sound track and keeps the
 picture in sync with it. Networking comes before the browser, because the browser needs TCP
@@ -62,7 +63,7 @@ This milestone has no feature issues; its work is the pull requests that set the
 
 ## v0.2.0: Memory management and themes
 
-**Goal:** track physical memory, turn on paging and give the kernel a heap, and drive the
+**Goal:** track physical memory, turn on paging, give the kernel a heap, and drive the
 desktop from light and dark themes.
 
 The milestone runs two tracks in parallel. Memory management is a chain, each issue
@@ -73,7 +74,7 @@ building on the one before:
 - [#5] Kernel heap: `kmalloc` and `kfree`
 - [#6] Memory statistics in the shell and System window
 
-The theme does not need memory management, so it moved here from v0.3.0:
+The theme work does not need memory management, so it moved here from v0.3.0:
 
 - [#7] Theme engine with design tokens: the light and dark themes and the accent colors
   from the [design guidelines](docs/design/), with blue as the default accent
@@ -90,12 +91,12 @@ Two clean-ups from the review of [#48] are in this milestone too:
 
 **Goal:** turn the fixed desktop into a toolkit that apps can build on.
 
+- [#42] Automated GUI tests
 - [#8] Widget toolkit
 - [#9] Window management: minimize, maximize, resize
 - [#10] Start menu and app launcher
 - [#11] UI Settings app
 - [#12] Desktop wallpapers
-- [#42] Automated GUI tests
 
 The GUI tests come first in this milestone, so the rest of the desktop work is checked
 against reference screenshots.
@@ -178,15 +179,16 @@ Modern codecs such as H.264 are out of scope for now.
 - [#39] Layout and rendering engine
 - [#40] Web Browser app
 
-HTTPS is required, because most of the web is only served over HTTPS. TLS needs its own
-cryptography, certificate checks and a TLS client, which makes this the largest milestone.
+HTTPS is required, because most of the web is only served over HTTPS. It needs its own
+cryptography, certificate checks and a TLS client, which makes this the largest milestone
+by effort.
 Plain HTTP stays supported for servers without TLS.
 
 **Status:** planned.
 
 ## v1.0.0: Stable release
 
-**Goal:** run outside the emulator, and back the release with tests worth trusting.
+**Goal:** run outside the emulator, on real hardware, as a stable release.
 
 - [#41] Boot on real hardware
 
