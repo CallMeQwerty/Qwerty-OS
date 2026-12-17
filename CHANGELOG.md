@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/CallMeQwerty/Qwerty-OS/compare/v0.1.0...v0.1.1) (2026-12-17)
+
+
+### Documentation
+
+* explain how to merge the release PR ([#59](https://github.com/CallMeQwerty/Qwerty-OS/issues/59)) ([579e38a](https://github.com/CallMeQwerty/Qwerty-OS/commit/579e38ac3b5dfaba6eec2861f3647e133fb6d9d3d60cc4bbfbfea69bec4db028))
+
 ## 0.1.0 (2026-12-17)
 
 
