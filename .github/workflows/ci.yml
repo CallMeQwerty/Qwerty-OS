@@ -53,7 +53,9 @@ jobs:
       - name: Upload the kernel and ISO
         uses: actions/upload-artifact@v7
         with:
-          name: qwerty-os-${{ github.sha }}
+          # On pull requests github.sha is the temporary merge commit; name the
+          # artifact after the commit that was pushed instead.
+          name: qwerty-os-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             build/kernel.elf
             build/qwerty-os.iso
