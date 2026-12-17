@@ -2,9 +2,9 @@
 
 This is the design system for the Qwerty OS desktop. It records the current look as
 named tokens and sets the rules for the theme engine
-([#7](https://github.com/CallMeQwerty/Qwerty-OS/issues/7)), the widget toolkit
-([#8](https://github.com/CallMeQwerty/Qwerty-OS/issues/8)) and the other v0.3.0 desktop
-work. The current values come from `src/gui/`.
+([#7](https://github.com/CallMeQwerty/Qwerty-OS/issues/7)) in v0.2.0, and for the widget
+toolkit ([#8](https://github.com/CallMeQwerty/Qwerty-OS/issues/8)) and the other v0.3.0
+desktop work. The current values come from `src/gui/`.
 
 The visual direction is modern and flat.
 
@@ -36,7 +36,10 @@ The visual direction is modern and flat.
 Tokens use kebab-case here and snake_case in code: `surface-text` is
 `surface_text`. A token named `<x>-text` is the text color drawn on `<x>`.
 
-"Light" is the current look. "Dark" is the proposed dark theme for #7.
+"Light" is the default theme and "Dark" the dark theme; `src/gui/theme.c` builds both
+from these columns. Until UI Settings (#11) exists, the shell switches them:
+`theme light|dark`, and `accent <name>` with a name from the [accent options](#accent) in
+lower case.
 
 ### Desktop and windows
 
@@ -105,7 +108,11 @@ background (high nibble) separately, so backgrounds keep the classic values.
 | 14 | yellow | `#FFFF55` | 19.69:1 | same |
 | 15 | white | `#FFFFFF` | 21.00:1 | same |
 
-### Planned tokens for widgets (#8)
+### Tokens for widgets (#8)
+
+`accent`, `accent-hover` and `accent-pressed` are theme fields since the theme engine
+(#7), set from the accent (see [Accent](#accent)); the widgets use them in #8. The other
+tokens here are planned and come with #8.
 
 | Token | Light | Dark | Used for |
 |---|---|---|---|
@@ -133,6 +140,9 @@ The accent is one base color. The tokens that carry it are set from it:
 | `accent-hover`, `taskbar-button-active` | 8 % toward white; blue keeps its original value | `#3C6EB4` |
 | `accent-pressed` | 20 % toward black | `#244C86` |
 | `surface-accent` | Light: the accent. Dark: 50 % toward white | `#2D5FA8`, dark `#96AFD4` |
+
+Each channel moves that share of the way and is rounded to the nearest whole value, ties
+to even. That gives the values in the table of accent options below.
 
 The logo uses tokens only: a `title-active` keycap with an `accent-hover` top face, a
 white Q, and the wordmark in `accent-hover`.
@@ -219,7 +229,7 @@ the light surface carries the window's shape. The dark surface does not (1.14:1 
 
 ### Failing pairs and fixes
 
-These change pixels, so they land with the theme engine (#7), not before.
+These change pixels, so they land in #58, after the theme engine (#7).
 
 1. **Close glyph on `close-inactive`, 3.33:1.** Draw the close button of inactive
    windows flat: no fill, so the glyph sits on `title-inactive` at 5.43:1. On hover
@@ -316,8 +326,8 @@ straight onto the screen, above everything else.
 
 ### Off-grid values
 
-Some current values are not on the 4 px grid. Fixing them moves pixels, so it waits
-for #7. The v0.3.0 mockup below uses the targets.
+Some current values are not on the 4 px grid. Fixing them moves pixels, so the theme
+engine (#7) leaves them as they are. The v0.3.0 mockup below uses the targets.
 
 | Value | Now | Target |
 |---|---|---|

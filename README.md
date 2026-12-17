@@ -55,6 +55,7 @@ milestone at a time. See [Limits](#limits) before you try it outside QEMU.
 
 - 1024x768 graphics with a back buffer; only the areas that change are repainted
 - Gradient background and a mouse cursor
+- Light and dark themes with six accent colors
 - Three windows: Terminal (the shell), System (memory, screen, uptime, clock, boot loader)
   and Welcome
 - Drag windows by the title bar, click to bring one to the front, close it with the x button
@@ -71,6 +72,8 @@ milestone at a time. See [Limits](#limits) before you try it outside QEMU.
 | `uptime` | Time since boot |
 | `mem` | Memory reported by the boot loader, with the memory map |
 | `color <fg> [bg]` | Set the text colors, 0-15 |
+| `theme light\|dark` | Switch the desktop to the light or dark theme |
+| `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |
 | `sleep <ms>` | Wait, at most 60 seconds |
 | `crash` | Divide by zero to show the panic screen |
 | `reboot` | Restart the machine |

@@ -6,8 +6,8 @@
 /* Colors (0xRRGGBB) and sizes of the desktop. The fields are the tokens of the
  * design guidelines in docs/design/README.md, in snake_case: the token
  * surface-text is the field surface_text. Drawing code reads them from
- * theme_current() instead of using literal values, so that a second theme can
- * replace the first one without touching the drawing code (#7). */
+ * theme_current() instead of using literal values, so that switching the theme
+ * or the accent changes the whole desktop without touching the drawing code. */
 struct theme {
     /* desktop */
     uint32_t wallpaper_top;
@@ -16,14 +16,19 @@ struct theme {
 
     /* windows */
     uint32_t frame;
-    uint32_t title_active;
+    uint32_t title_active;              /* the accent */
     uint32_t title_inactive;
     uint32_t title_text;
     uint32_t danger;                    /* close button of the focused window */
     uint32_t close_inactive;
     uint32_t surface;
     uint32_t surface_text;
-    uint32_t surface_accent;
+    uint32_t surface_accent;            /* light: the accent; dark: 50 % toward white */
+
+    /* accent, for the widgets (#8); set from one base color by theme_set_accent() */
+    uint32_t accent;
+    uint32_t accent_hover;              /* 8 % toward white */
+    uint32_t accent_pressed;            /* 20 % toward black */
 
     /* taskbar */
     uint32_t taskbar;
@@ -32,7 +37,7 @@ struct theme {
     uint32_t taskbar_text_dim;
     uint32_t taskbar_accent;
     uint32_t taskbar_button;            /* open window */
-    uint32_t taskbar_button_active;     /* focused window */
+    uint32_t taskbar_button_active;     /* focused window; accent_hover */
     uint32_t taskbar_button_closed;
 
     /* mouse cursor */
@@ -65,7 +70,37 @@ struct theme {
     int desktop_label_bottom;           /* version label top, measured up from the taskbar */
 };
 
-/* The active theme. Never NULL. */
+enum theme_mode { THEME_LIGHT, THEME_DARK };
+
+/* An accent color that UI Settings (#11) offers. */
+struct theme_accent {
+    const char *name;                   /* lower case, as the shell's accent command takes it */
+    uint32_t color;                     /* the accent token; the other accent tokens follow it */
+};
+
+#define THEME_NUM_ACCENTS 6
+
+/* The THEME_NUM_ACCENTS accent options of the design guidelines. The first one,
+ * blue, is the default. */
+extern const struct theme_accent theme_accents[];
+
+/* The active theme: the light or dark theme with the accent applied. Never NULL;
+ * the desktop starts with the light theme and the blue accent. */
 const struct theme *theme_current(void);
+
+enum theme_mode theme_get_mode(void);
+const struct theme_accent *theme_get_accent(void);
+
+/* Switch to the light or dark theme, or to another accent. Each call runs the
+ * change hook afterwards. */
+void theme_set_mode(enum theme_mode mode);
+void theme_set_accent(const struct theme_accent *accent);
+
+/* Called after every switch; the GUI repaints the whole desktop from it. */
+void theme_set_change_hook(void (*hook)(void));
+
+/* Does a desktop show the theme? Only the GUI sets the change hook, so this is 0 in
+ * text mode, where a switch changes nothing on screen. */
+int theme_is_shown(void);
 
 #endif
