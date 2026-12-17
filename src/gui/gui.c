@@ -179,6 +179,14 @@ static void move_window(int i, int x, int y)
     invalidate(frame_rect(i));
 }
 
+/* A theme switch can change every color and size, so repaint the whole screen. */
+static void apply_theme(void)
+{
+    const struct theme *t = theme_current();
+    gfx_set_cursor_colors(t->cursor_outline, t->cursor_fill);
+    invalidate(screen_rect());
+}
+
 /* ---------- painting ---------- */
 
 /* Blends two colors channel by channel, num/den of the way from a to b. */
@@ -460,7 +468,8 @@ int gui_run(const struct multiboot_info *mbi)
         return 0;
     }
     gfx_set_font(font);
-    gfx_set_cursor_colors(theme_current()->cursor_outline, theme_current()->cursor_fill);
+    apply_theme();
+    theme_set_change_hook(apply_theme);         /* the shell's theme and accent commands */
     boot_info = mbi;
     usable_mib = memory_usable_mib(mbi);
     console_set_flush_hook(panic_repaint);

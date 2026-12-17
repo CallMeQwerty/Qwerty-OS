@@ -2,6 +2,7 @@
 #include "arch/x86/cpu.h"
 #include "arch/x86/io.h"
 #include "drivers/timer.h"
+#include "gui/theme.h"
 #include "kernel/console.h"
 #include "kernel/memory.h"
 #include "kernel/multiboot.h"
@@ -105,6 +106,41 @@ static void cmd_color(const char *args)
     console_set_color((uint8_t)fg, (uint8_t)bg);
 }
 
+/* Until UI Settings (#11) exists, these two commands switch the desktop theme. */
+static void print_theme(void)
+{
+    kprintf("Theme: %s, accent %s\n", theme_get_mode() == THEME_DARK ? "dark" : "light",
+            theme_get_accent()->name);
+}
+
+static void cmd_theme(const char *args)
+{
+    if (strcmp(args, "light") == 0) {
+        theme_set_mode(THEME_LIGHT);
+    } else if (strcmp(args, "dark") == 0) {
+        theme_set_mode(THEME_DARK);
+    } else {
+        kprintf("usage: theme light|dark\n");
+        return;
+    }
+    print_theme();
+}
+
+static void cmd_accent(const char *args)
+{
+    for (int i = 0; i < THEME_NUM_ACCENTS; i++) {
+        if (strcmp(args, theme_accents[i].name) == 0) {
+            theme_set_accent(&theme_accents[i]);
+            print_theme();
+            return;
+        }
+    }
+    kprintf("usage: accent ");
+    for (int i = 0; i < THEME_NUM_ACCENTS; i++)
+        kprintf("%s%s", i > 0 ? "|" : "", theme_accents[i].name);
+    kprintf("\n");
+}
+
 /* Blocks the shell and, in GUI mode, the whole desktop until the scheduler arrives
  * (roadmap v0.5.0), so the wait is capped at one minute. */
 #define SLEEP_MAX_MS 60000u
@@ -167,6 +203,8 @@ static const struct command commands[] = {
     { "uptime", "time since boot",                   cmd_uptime },
     { "mem",    "memory reported by the boot loader", cmd_mem   },
     { "color",  "color <fg> [bg] - set text colors", cmd_color  },
+    { "theme",  "theme light|dark - set the desktop theme", cmd_theme },
+    { "accent", "accent <name> - set the accent color", cmd_accent },
     { "sleep",  "sleep <ms> - wait",                 cmd_sleep  },
     { "crash",  "divide by zero to show the panic screen", cmd_crash },
     { "reboot", "restart the machine",               cmd_reboot },

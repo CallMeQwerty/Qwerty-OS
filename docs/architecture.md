@@ -32,11 +32,12 @@ those; this document will change with them.
 | `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine | nothing |
 | `kernel/` | `kernel_main`, the console, the boot memory map | `drivers/`, `lib/`; `kernel.c` starts every subsystem |
 | `gui/` | `gfx` (drawing), `theme` (colors and sizes) and `gui` (window manager, taskbar, event loop) | `drivers/`, `kernel/`, `lib/`, `shell/` |
-| `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `kernel/`, `lib/` |
+| `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `gui/theme`, `kernel/`, `lib/` |
 
 Dependencies point one way: `lib/` at the bottom, then `arch/x86/` and `drivers/`, then the
 console, then `gui/` and `shell/` on top, with `kernel_main` starting everything. The one
 back edge is the exception panic in `arch/x86/idt.c`, which prints through the console.
+The shell's `theme` and `accent` commands use `gui/theme`, which depends on nothing.
 Headers are included by their path from `src/`, for example `#include "drivers/pci.h"`.
 
 ## Boot flow
@@ -89,8 +90,9 @@ flowchart TD
    the console into a RAM buffer (keeping the boot messages), copies the 8x16 font out of VGA
    memory while the card is still in text mode, and switches to 1024x768x32. If the mode
    switch fails, it moves the console back to the VGA text screen and returns. Otherwise it
-   takes the cursor colors from the theme, installs the panic repaint hook, prints the
-   `Graphics:` line, starts the shell, paints the whole screen and enters the event loop.
+   applies the theme (cursor colors), installs the repaint hooks for theme switches and for
+   panics, prints the `Graphics:` line, starts the shell, paints the whole screen and enters
+   the event loop.
 
 ## Memory layout
 
@@ -334,19 +336,35 @@ manager uses for text layout.
 
 ## Theme
 
-The desktop's colors and its window and taskbar sizes come from a theme, so that a second
-theme can replace the first without touching the drawing code.
+The desktop's colors and its window and taskbar sizes come from a theme, so that switching
+the theme or the accent changes the whole desktop without touching the drawing code.
 
 - **`struct theme`** (`gui/theme.h`) holds the color tokens of the
   [design guidelines](design/README.md), with the token names in snake case (the token
   `surface-text` is the field `surface_text`): the wallpaper gradient and desktop label,
   frames, active and inactive title bars, the close buttons, the panel surface and its text,
-  the taskbar and its buttons, the cursor, and the 16 terminal colors. It also holds the
-  metrics: border, title bar height, paddings, close button size, line height, and the
-  taskbar's sizes. Colors are `0xRRGGBB`, sizes are pixels.
-- **`theme_current()`** (`gui/theme.c`) returns the active theme. There is one so far, the
-  light theme, a `static const` struct with the values the desktop had before themes
-  existed. A dark theme and switching between them come with the theme engine in v0.3.0.
+  the accent and its hover and pressed shades, the taskbar and its buttons, the cursor, and
+  the 16 terminal colors. It also holds the metrics: border, title bar height, paddings,
+  close button size, line height, and the taskbar's sizes. Colors are `0xRRGGBB`, sizes are
+  pixels.
+- **Light and dark.** `gui/theme.c` holds both themes as `static const` structs, written
+  from the light and dark columns of the guidelines; the light theme is the look the desktop
+  had before themes existed. The sizes and the terminal palette are the same in both and
+  written once (`THEME_SHARED`), because GCC does not warn about a field left out of a
+  designated initializer.
+- **Accent.** The accent is one base color from `theme_accents`, the six options of the
+  guidelines (blue, teal, green, purple, orange, pink). The other accent tokens are derived
+  from it by the guidelines' rules: `title_active` is the accent; `accent_hover` and
+  `taskbar_button_active` are 8 % toward white (blue keeps its original `#3C6EB4`);
+  `accent_pressed` is 20 % toward black; `surface_accent` is the accent in the light theme
+  and 50 % toward white in the dark one.
+- **`theme_current()`** returns the active theme: a copy of the light or dark theme with the
+  accent tokens filled in, rebuilt on first use and after every switch. The desktop starts
+  with the light theme and the blue accent.
+- **Switching.** `theme_set_mode()` and `theme_set_accent()` change the theme and call a
+  change hook. The GUI's hook sets the cursor colors and invalidates the whole screen, so the
+  next `compose` repaints everything in the new colors. Until UI Settings (#11) exists, the
+  shell's `theme` and `accent` commands call them.
 - **Drawing and layout code** in `gui/gui.c` reads its colors and its window and taskbar
   metrics from `theme_current()`; there are no color literals left in it. The screen size
   and the glyph size are not part of the theme.
@@ -365,7 +383,7 @@ computed from the same metrics, so a theme with other sizes lays the windows out
 | System | 300x112 | Usable memory, screen mode, uptime, clock, boot loader name |
 | Welcome | 324x130 | Short usage notes |
 
-In the light theme a frame is a 2-pixel border, a 24-pixel title bar (top border included)
+In both themes a frame is a 2-pixel border, a 24-pixel title bar (top border included)
 with a 16x16 close button, and the content area. The taskbar is the bottom 32 pixels of the
 screen.
 
@@ -431,8 +449,8 @@ Terminal and repaints the whole screen.
   returns. That is why `sleep` is capped at 60 seconds until the scheduler arrives in
   v0.5.0.
 
-Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `color`, `sleep`, `crash`,
-`reboot`, `halt`. The [README](../README.md#shell) describes each one.
+Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `color`, `theme`, `accent`,
+`sleep`, `crash`, `reboot`, `halt`. The [README](../README.md#shell) describes each one.
 
 ## Test harness
 
@@ -445,8 +463,9 @@ system can be tested without a display:
 2. Type commands into the serial port through a FIFO, and wait for the `> ` prompt before
    each one. The kernel clears the UART FIFO when it sets up COM1, so nothing is typed before
    the first prompt.
-3. Run `help`, `echo`, `mem`, `uptime`, a bad `color`, an unknown command and `halt`, and
-   wait for QEMU to power off.
+3. Run `help`, `echo`, `mem`, `uptime`, a bad `color`, switches of the theme and the
+   accent, a bad `theme` and `accent`, an unknown command and `halt`, and wait for QEMU to
+   power off.
 4. Check the serial log for the version, the init and graphics messages, each command's
    output, about 3 GiB of usable RAM (the test expects `-m 3G`) and the memory map entry at
    1 MiB, and that there was no kernel panic.

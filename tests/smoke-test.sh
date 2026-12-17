@@ -144,6 +144,11 @@ wait_for_shell &&
     run 'mem' &&
     run 'uptime' &&
     run 'color 0015' &&
+    run 'theme dark' &&
+    run 'accent teal' &&
+    run 'theme light' &&
+    run 'theme sepia' &&
+    run 'accent red' &&
     run 'nosuchcommand' &&
     type_line 'halt' &&
     wait_until "QEMU to power off after 'halt'" qemu_stopped
@@ -159,6 +164,11 @@ check "Upper memory:"
 check "Usable RAM:   30[67][0-9] MiB"
 check "0000000000100000 - [0-9a-f]\{16\}  usable"
 check "^usage: color"
+check "^Theme: dark, accent blue"
+check "^Theme: dark, accent teal"
+check "^Theme: light, accent teal"
+check "^usage: theme light|dark"
+check "^usage: accent blue|teal|green|purple|orange|pink"
 check "ticks)"
 check "nosuchcommand: command not found"
 check "Powering off."
