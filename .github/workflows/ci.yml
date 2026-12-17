@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  # Manual runs: pull requests opened by GITHUB_TOKEN (release-please) do not
+  # trigger workflows on their own.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request supersedes the run in progress. Every other run
+# (main, manual) gets a group of its own: a shared group would drop a pending
+# run when a newer one arrives, so a commit on main could go unbuilt.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-and-test:
+    # This name is the required status check on main: keep it stable.
+    name: build-and-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Install the toolchain, QEMU and GRUB
+        # Everything comes from the Ubuntu archive. The runner image also lists
+        # Microsoft's package repository, which sometimes answers 403 and fails
+        # `apt-get update`; drop it since nothing here needs it.
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential nasm qemu-system-x86 \
+            grub-pc-bin grub-common xorriso mtools
+
+      - name: Build the kernel with warnings as errors
+        # The Makefile assigns CFLAGS with :=, so `make CFLAGS+=-Werror` on the
+        # command line would replace every flag instead of adding one. Putting
+        # -Werror into CC keeps all of them; -Werror is for CI only, so a newer
+        # compiler with new warnings does not break local builds.
+        run: make CC="gcc -Werror"
+
+      - name: Run the smoke test
+        # Runners have no KVM, so QEMU emulates the CPU (TCG); the test waits for
+        # output instead of sleeping, which keeps it reliable at that speed.
+        run: make test
+
+      - name: Build the bootable ISO
+        run: make iso
+
+      - name: Upload the kernel and ISO
+        uses: actions/upload-artifact@v7
+        with:
+          # On pull requests github.sha is the temporary merge commit; name the
+          # artifact after the commit that was pushed instead.
+          name: qwerty-os-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            build/kernel.elf
+            build/qwerty-os.iso
+          if-no-files-found: error
+          retention-days: 14

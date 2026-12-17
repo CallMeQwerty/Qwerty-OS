@@ -1,45 +1,155 @@
 #!/bin/sh
 # Boots the kernel in QEMU without a display, types shell commands over the
-# serial port, and checks the output. Exits non-zero on any failure.
+# serial port, and checks the output. Exits non-zero on any failure and then
+# prints the serial log.
+#
+# Every step waits for the output it depends on instead of sleeping for a fixed
+# time, so the test passes both with KVM and under slow TCG emulation (CI runners
+# have no KVM).
+#
+# Usage: sh tests/smoke-test.sh [kernel.elf]
+# Environment: QEMU, QEMUFLAGS, and SMOKE_TIMEOUT (seconds to wait for each step).
 set -u
 
 KERNEL=${1:-build/kernel.elf}
 QEMU=${QEMU:-qemu-system-i386}
 QEMUFLAGS=${QEMUFLAGS:--m 3G}
-OUT=$(mktemp)
-trap 'rm -f "$OUT"' EXIT
+TIMEOUT=${SMOKE_TIMEOUT:-60}
+VERSION=$(cat "$(dirname "$0")/../version.txt")
 
-# Wait for the kernel to set up COM1 before typing; it clears the UART FIFO on init.
-# 'halt' powers QEMU off, so the run ends on its own; timeout is a safety net.
-( sleep 3
-  printf 'help\r'
-  sleep 0.5
-  printf 'echo hello from Qwerty OS\r'
-  sleep 0.5
-  printf 'mem\r'
-  sleep 0.5
-  printf 'uptime\r'
-  sleep 0.5
-  printf 'color 0015\r'
-  sleep 0.5
-  printf 'nosuchcommand\r'
-  sleep 0.5
-  printf 'halt\r'
-  sleep 3
-) | timeout 20 "$QEMU" -kernel "$KERNEL" $QEMUFLAGS -display none -serial stdio -no-reboot > "$OUT" 2>&1
-status=$?
+WORK=$(mktemp -d)
+QEMU_PID=
+LOG=
+failed=0      # any check failed
+boot_failed=0 # a check of the current boot failed: print its serial log
 
-fail=0
+# A write to the serial FIFO after QEMU died must fail the test with a message,
+# not kill the script silently with SIGPIPE.
+trap '' PIPE
+
+stop_qemu() {
+    exec 3>&-
+    if [ -n "$QEMU_PID" ]; then
+        kill "$QEMU_PID" 2>/dev/null
+        wait "$QEMU_PID" 2>/dev/null
+        QEMU_PID=
+    fi
+}
+trap 'stop_qemu; rm -rf "$WORK"' EXIT
+trap 'exit 1' HUP INT TERM
+
+error() {
+    echo "FAIL  $*"
+    failed=1
+    boot_failed=1
+}
+
+# boot NAME: starts QEMU in the background with the serial port on stdin/stdout.
+# Input goes through a FIFO held open on fd 3, output collects in $WORK/NAME.log.
+boot() {
+    LOG=$WORK/$1.log
+    boot_failed=0
+    : > "$LOG"
+    mkfifo "$WORK/$1.in" || exit 1
+    # timeout is a backstop that ends QEMU even if this script is killed before
+    # its EXIT trap runs; the waits below give up long before it fires.
+    # QEMUFLAGS is split into words on purpose.
+    # shellcheck disable=SC2086
+    timeout 600 "$QEMU" -kernel "$KERNEL" $QEMUFLAGS -display none -serial stdio -no-reboot \
+        < "$WORK/$1.in" > "$LOG" 2>&1 &
+    QEMU_PID=$!
+    # Blocks until QEMU's side of the FIFO is open for reading.
+    exec 3> "$WORK/$1.in"
+}
+
+qemu_running() {
+    kill -0 "$QEMU_PID" 2>/dev/null
+}
+
+qemu_stopped() {
+    ! qemu_running
+}
+
+seen() {
+    grep -q -- "$1" "$LOG"
+}
+
+# The shell prints "> " at the start of a line when it is ready for input.
+prompts_at_least() {
+    [ "$(grep -c '^> ' "$LOG")" -ge "$1" ]
+}
+
+# wait_until WHAT COMMAND...: polls COMMAND until it succeeds. Fails when QEMU
+# exits first or when nothing happens within $TIMEOUT seconds.
+wait_until() {
+    what=$1
+    shift
+    deadline=$(($(date +%s) + TIMEOUT))
+    until "$@"; do
+        if ! qemu_running; then
+            # The output may have arrived just before QEMU exited.
+            "$@" && return 0
+            error "QEMU exited while waiting for $what"
+            return 1
+        fi
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+            error "timed out after ${TIMEOUT}s waiting for $what"
+            return 1
+        fi
+        sleep 0.2
+    done
+}
+
+# The kernel clears the UART FIFO when it sets up COM1, so anything typed before
+# the first prompt would be lost.
+wait_for_shell() {
+    prompts=1
+    wait_until "the shell prompt" prompts_at_least "$prompts"
+}
+
+type_line() {
+    printf '%s\r' "$1" >&3 || {
+        error "could not type '$1' (QEMU gone?)"
+        return 1
+    }
+}
+
+# run LINE: types LINE and waits for the next prompt, which the shell prints
+# once the command has finished.
+run() {
+    type_line "$1" || return 1
+    prompts=$((prompts + 1))
+    wait_until "the prompt after '$1'" prompts_at_least "$prompts"
+}
+
+dump_log() {
+    echo "--- serial output ($1) ---"
+    tr -d '\r' < "$LOG"
+    echo "--- end of serial output ---"
+}
+
 check() {
-    if grep -q -- "$1" "$OUT"; then
+    if grep -q -- "$1" "$LOG"; then
         echo "ok    $1"
     else
-        echo "FAIL  $1"
-        fail=1
+        error "$1"
     fi
 }
 
-check "Qwerty OS $(cat "$(dirname "$0")/../version.txt")"
+# First boot: run a few commands, then power off with 'halt'.
+boot shell
+wait_for_shell &&
+    run 'help' &&
+    run 'echo hello from Qwerty OS' &&
+    run 'mem' &&
+    run 'uptime' &&
+    run 'color 0015' &&
+    run 'nosuchcommand' &&
+    type_line 'halt' &&
+    wait_until "QEMU to power off after 'halt'" qemu_stopped
+stop_qemu
+
+check "Qwerty OS $VERSION"
 check "GDT, IDT, PIC, timer, keyboard and mouse ready."
 check "Graphics: 1024x768, 32-bit"
 check "Type 'help' for a list of commands."
@@ -52,32 +162,25 @@ check "^usage: color"
 check "ticks)"
 check "nosuchcommand: command not found"
 check "Powering off."
-
-if grep -q "KERNEL PANIC" "$OUT"; then
-    echo "FAIL  kernel panicked"
-    fail=1
+if seen "KERNEL PANIC"; then
+    error "kernel panicked"
 fi
-if [ "$status" -eq 124 ]; then
-    echo "FAIL  QEMU did not power off (timed out)"
-    fail=1
-fi
+[ "$boot_failed" -eq 0 ] || dump_log "first boot"
 
-# Second boot: the exception handler must catch a divide by zero.
-PANIC_OUT=$(mktemp)
-( sleep 3; printf 'crash\r'; sleep 2 ) \
-    | timeout 8 "$QEMU" -kernel "$KERNEL" $QEMUFLAGS -display none -serial stdio -no-reboot > "$PANIC_OUT" 2>&1
-if grep -q "KERNEL PANIC: Divide by zero (exception 0)" "$PANIC_OUT"; then
+# Second boot: the exception handler must catch a divide by zero. The kernel
+# halts after the panic screen, so QEMU is stopped here instead of powering off.
+boot crash
+wait_for_shell &&
+    type_line 'crash' &&
+    wait_until "the panic screen" seen "System halted."
+stop_qemu
+
+if seen "KERNEL PANIC: Divide by zero (exception 0)"; then
     echo "ok    crash -> divide-by-zero panic screen"
 else
-    echo "FAIL  crash did not show the panic screen"
-    cat "$PANIC_OUT"
-    fail=1
+    error "crash did not show the divide-by-zero panic screen"
 fi
-rm -f "$PANIC_OUT"
+[ "$boot_failed" -eq 0 ] || dump_log "second boot"
 
-if [ "$fail" -ne 0 ]; then
-    echo "--- serial output ---"
-    cat "$OUT"
-    exit 1
-fi
+[ "$failed" -eq 0 ] || exit 1
 echo "All checks passed."
