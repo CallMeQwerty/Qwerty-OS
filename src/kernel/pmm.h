@@ -34,13 +34,17 @@ int pmm_free_frame(uint32_t addr);
 uint32_t pmm_total_frames(void);
 /* Frames of usable RAM that are reserved or allocated. */
 uint32_t pmm_used_frames(void);
+/* Of the used frames, those reserved at boot: low memory, the kernel image and the
+ * Multiboot data. The rest of pmm_used_frames() is allocated. */
+uint32_t pmm_reserved_frames(void);
 /* pmm_total_frames() - pmm_used_frames(). */
 uint32_t pmm_free_frames(void);
 
 /* Allocates every free frame, frees them all again and checks the counts and the
- * checks in pmm_free_frame(). Leaves the allocator as it found it. Call it right
- * after pmm_init(), while nothing else holds a frame. Returns NULL if every check
- * passed, else a description of the first one that failed. */
+ * checks in pmm_free_frame(). Call it right after pmm_init(), while nothing else
+ * holds a frame. Returns NULL if every check passed, and then the allocator is as
+ * it found it. Otherwise returns a description of the first check that failed, and
+ * the allocator may be left in any state: do not carry on. */
 const char *pmm_self_test(void);
 
 #endif

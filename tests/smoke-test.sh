@@ -44,22 +44,25 @@ error() {
     boot_failed=1
 }
 
-# boot NAME: starts QEMU in the background with the serial port on stdin/stdout.
-# Input goes through a FIFO held open on fd 3, output collects in $WORK/NAME.log.
+# boot NAME [QEMU ARGS...]: starts QEMU in the background with the serial port on
+# stdin/stdout, adding the QEMU ARGS to QEMUFLAGS. Input goes through a FIFO held
+# open on fd 3, output collects in $WORK/NAME.log.
 boot() {
-    LOG=$WORK/$1.log
+    name=$1
+    shift
+    LOG=$WORK/$name.log
     boot_failed=0
     : > "$LOG"
-    mkfifo "$WORK/$1.in" || exit 1
+    mkfifo "$WORK/$name.in" || exit 1
     # timeout is a backstop that ends QEMU even if this script is killed before
     # its EXIT trap runs; the waits below give up long before it fires.
     # QEMUFLAGS is split into words on purpose.
     # shellcheck disable=SC2086
-    timeout 600 "$QEMU" -kernel "$KERNEL" $QEMUFLAGS -display none -serial stdio -no-reboot \
-        < "$WORK/$1.in" > "$LOG" 2>&1 &
+    timeout 600 "$QEMU" -kernel "$KERNEL" $QEMUFLAGS "$@" -display none -serial stdio \
+        -no-reboot < "$WORK/$name.in" > "$LOG" 2>&1 &
     QEMU_PID=$!
     # Blocks until QEMU's side of the FIFO is open for reading.
-    exec 3> "$WORK/$1.in"
+    exec 3> "$WORK/$name.in"
 }
 
 qemu_running() {
@@ -163,6 +166,12 @@ check_page_frames() {
     fi
 }
 
+# Prints the free count from the 'Page frames:' line, or nothing if it is missing.
+free_page_frames() {
+    tr -d '\r' < "$LOG" |
+        sed -n 's/^Page frames: \([0-9][0-9]*\) of [0-9][0-9]* free.*/\1/p' | head -n 1
+}
+
 # First boot: run a few commands, then power off with 'halt'.
 boot shell
 wait_for_shell &&
@@ -194,16 +203,34 @@ check "Powering off."
 if seen "KERNEL PANIC"; then
     error "kernel panicked"
 fi
+first_free=$(free_page_frames)
 [ "$boot_failed" -eq 0 ] || dump_log "first boot"
 
-# Second boot: the exception handler must catch a divide by zero. The kernel
-# halts after the panic screen, so QEMU is stopped here instead of powering off.
-boot crash
+# Second boot: with a 64 KiB Multiboot module, which the page frame allocator must
+# reserve; its self-test checks that. Then the exception handler must catch a
+# divide by zero. The kernel halts after the panic screen, so QEMU is stopped here
+# instead of powering off.
+dd if=/dev/zero of="$WORK/module.bin" bs=4096 count=16 2>/dev/null
+boot crash -initrd "$WORK/module.bin"
 wait_for_shell &&
     type_line 'crash' &&
     wait_until "the panic screen" seen "System halted."
 stop_qemu
 
+# The kernel prints the 'Page frames:' line only after the self-test passed. The
+# boot loader page-aligns modules, so the module takes 16 more frames; its list entry
+# and command line may need up to 2 more, if they do not fit in a frame that is
+# reserved already.
+module_free=$(free_page_frames)
+if [ -z "$module_free" ]; then
+    error "no 'Page frames:' line with the module: the self-test failed or did not run"
+elif [ -z "$first_free" ]; then
+    error "no 'Page frames:' line from the first boot to compare the module boot with"
+elif [ $((first_free - module_free)) -lt 16 ] || [ $((first_free - module_free)) -gt 18 ]; then
+    error "the 64 KiB module took $((first_free - module_free)) page frames, expected 16 to 18"
+else
+    echo "ok    the 64 KiB module took $((first_free - module_free)) page frames"
+fi
 if seen "KERNEL PANIC: Divide by zero (exception 0)"; then
     echo "ok    crash -> divide-by-zero panic screen"
 else

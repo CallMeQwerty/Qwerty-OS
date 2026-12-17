@@ -23,6 +23,7 @@ static uint32_t reserved[BITMAP_WORDS];
 
 static uint32_t total_frames;                   /* frames of usable RAM */
 static uint32_t used_frames;                    /* of those: reserved or allocated */
+static uint32_t reserved_frames;                /* of those: reserved at boot */
 static uint32_t search_word;                    /* no free frame in the words below it */
 
 static const struct multiboot_info *boot_info;
@@ -100,8 +101,11 @@ static uint32_t claim(uint32_t first, uint32_t end)
 /* Reserves every frame that overlaps [addr, addr + len). */
 static void reserve_bytes(uint64_t addr, uint64_t len)
 {
-    if (len > 0)
-        used_frames += claim(frame_down(addr), frame_up(range_end(addr, len)));
+    if (len == 0)
+        return;
+    uint32_t n = claim(frame_down(addr), frame_up(range_end(addr, len)));
+    reserved_frames += n;
+    used_frames += n;
 }
 
 static void reserve_string(uint32_t addr)
@@ -122,6 +126,8 @@ static void load_memory_map(const struct multiboot_info *mbi)
         while (p < map_end) {
             const struct multiboot_mmap_entry *e = (const struct multiboot_mmap_entry *)p;
             p += e->size + sizeof(e->size);
+            if (e->len == 0)
+                continue;                       /* else rounding outward would claim a frame */
             uint64_t end = range_end(e->addr, e->len);
             if (pass == 0 && e->type == 1)
                 total_frames += add_ram(frame_up(e->addr), frame_down(end));
@@ -140,6 +146,7 @@ void pmm_init(const struct multiboot_info *mbi)
     memset(reserved, 0xFF, sizeof(reserved));
     total_frames = 0;
     used_frames = 0;
+    reserved_frames = 0;
     search_word = 0;
 
     if (mbi->flags & MB_INFO_MEM_MAP) {
@@ -231,6 +238,11 @@ uint32_t pmm_used_frames(void)
     return used_frames;
 }
 
+uint32_t pmm_reserved_frames(void)
+{
+    return reserved_frames;
+}
+
 uint32_t pmm_free_frames(void)
 {
     return total_frames - used_frames;
@@ -256,6 +268,22 @@ static int string_reserved(uint32_t addr)
     return !addr || bytes_reserved(addr, strlen((const char *)(uintptr_t)addr) + 1);
 }
 
+/* Are the module list, every module and every module's command line reserved? */
+static int modules_reserved(const struct multiboot_info *mbi)
+{
+    const struct multiboot_module *mods =
+        (const struct multiboot_module *)(uintptr_t)mbi->mods_addr;
+    if (!bytes_reserved(mbi->mods_addr, (uint64_t)mbi->mods_count * sizeof(*mods)))
+        return 0;
+    for (uint32_t i = 0; i < mbi->mods_count; i++) {
+        uint32_t start = mods[i].mod_start, end = mods[i].mod_end;
+        if (!bytes_reserved(start, end > start ? end - start : 0) ||
+            !string_reserved(mods[i].string))
+            return 0;
+    }
+    return 1;
+}
+
 /* Is everything the kernel still reads reserved: low memory, its own image and the
  * Multiboot data? Worked out from the boot data again, not from pmm_init()'s code. */
 static int boot_data_reserved(void)
@@ -267,14 +295,15 @@ static int boot_data_reserved(void)
            bytes_reserved((uintptr_t)mbi, sizeof(*mbi)) &&
            (!(mbi->flags & MB_INFO_MEM_MAP) || bytes_reserved(mbi->mmap_addr, mbi->mmap_length)) &&
            (!(mbi->flags & MB_INFO_CMDLINE) || string_reserved(mbi->cmdline)) &&
-           (!(mbi->flags & MB_INFO_LOADER_NAME) || string_reserved(mbi->boot_loader_name));
+           (!(mbi->flags & MB_INFO_LOADER_NAME) || string_reserved(mbi->boot_loader_name)) &&
+           (!(mbi->flags & MB_INFO_MODS) || modules_reserved(mbi));
 }
 
 const char *pmm_self_test(void)
 {
     const uint32_t free_before = pmm_free_frames();
 
-    if (memcmp(used, reserved, sizeof(used)) != 0)
+    if (memcmp(used, reserved, sizeof(used)) != 0 || used_frames != reserved_frames)
         return "a frame was allocated before the self-test";
     if (!boot_data_reserved())
         return "low memory, the kernel or the Multiboot data is not reserved";
@@ -311,16 +340,18 @@ const char *pmm_self_test(void)
         return "frames leaked after freeing every frame";
 
     /* The lowest frame is handed out again, and frees that would corrupt the bitmap
-     * are refused. free_error() is what pmm_free_frame() checks, without the message. */
+     * are refused. free_error() is what pmm_free_frame() checks, without the message.
+     * The unaligned address points into an allocated frame, so that only the alignment
+     * check can refuse it. */
     addr = pmm_alloc_frame();
     if (addr != first)
         return "the lowest free frame was not handed out again";
+    if (!free_error(addr + 1))
+        return "a free of an unaligned address was not caught";
     if (pmm_free_frame(addr) != 0)
         return "an allocated frame could not be freed";
     if (!free_error(addr))
         return "a double free was not caught";
-    if (!free_error(addr + 1))
-        return "a free of an unaligned address was not caught";
     if (!free_error(0))
         return "a free of frame 0 was not caught";
     if (!free_error((uint32_t)(uintptr_t)kernel_start))

@@ -51,10 +51,11 @@ flowchart TD
     magic -->|no| stop["Print an error and halt"]
     magic -->|yes| cpu["gdt_init, pic_init, idt_init"]
     cpu --> pmm["pmm_init: frame bitmaps from the memory map"]
-    pmm --> drivers["timer_init, keyboard_init, mouse_init"]
+    pmm --> selftest{"pmm_self_test passed?"}
+    selftest -->|no| pmmstop["Print why and halt"]
+    selftest -->|yes| drivers["timer_init, keyboard_init, mouse_init"]
     drivers --> sti["sti, print the boot messages"]
-    sti --> selftest["pmm_self_test, print the page frames"]
-    selftest --> gui["gui_run"]
+    sti --> gui["gui_run"]
     gui --> bga{"Bochs display adapter?"}
     bga -->|yes| desktop["1024x768 desktop and event loop, never returns"]
     bga -->|no| text["Text mode: shell_init, then read keys forever"]
@@ -81,12 +82,12 @@ flowchart TD
    | 4 | `pic_init()` | Moves IRQ 0-15 to vectors 32-47 and masks them all |
    | 5 | `idt_init()` | Points vectors 0-47 at the assembly stubs and loads the IDT |
    | 6 | `pmm_init(mbi)` | Builds the page frame bitmaps from the memory map and reserves low memory, the kernel and the Multiboot data; see [Physical memory](#physical-memory) |
-   | 7 | `timer_init()` | PIT at 100 Hz, unmasks IRQ 0 |
-   | 8 | `keyboard_init()` | Drains the PS/2 output buffer, unmasks IRQ 1 |
-   | 9 | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |
-   | 10 | `sti` | Interrupts on |
-   | 11 | `kprintf` | Prints the version, `GDT, IDT, PIC, timer, keyboard and mouse ready.` and the usable memory |
-   | 12 | `pmm_self_test()` | Allocates and frees every free frame, then prints `Page frames: <free> of <total> free, self-test passed.` (or `failed`, and why) |
+   | 7 | `pmm_self_test()` | Allocates and frees every free frame. It needs every frame free, so it runs before anything else can allocate. If it fails, prints why in white on red and halts |
+   | 8 | `timer_init()` | PIT at 100 Hz, unmasks IRQ 0 |
+   | 9 | `keyboard_init()` | Drains the PS/2 output buffer, unmasks IRQ 1 |
+   | 10 | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |
+   | 11 | `sti` | Interrupts on |
+   | 12 | `kprintf` | Prints the version, `GDT, IDT, PIC, timer, keyboard and mouse ready.`, the usable memory and `Page frames: <free> of <total> free, self-test passed.` |
    | 13 | `gui_run(mbi)` | Starts the desktop; returns only if there is no usable display adapter |
    | 14 | fallback | Prints that it stays in text mode, starts the shell and feeds it `console_getchar()` forever |
 
@@ -163,17 +164,20 @@ the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` 
   one that is not RAM, and a frame that is already free: it prints
   `pmm_free_frame: <address> is <reason>`, returns -1 and leaves the bitmaps as they were.
 - **Counts.** `pmm_total_frames()` counts the frames of usable RAM, `pmm_used_frames()` the
-  ones among them that are reserved or allocated, and `pmm_free_frames()` the rest. Holes,
-  ROM and device memory are in none of them. With `-m 3G` there are 786,303 frames, and
-  about 1,000 are in use at boot: 159 of low memory, the kernel image, and the frame with
-  QEMU's command line and boot loader name.
-- **Self-test.** `pmm_self_test()` runs at every boot before anything else allocates. It
-  checks that the ranges above are reserved, allocates every free frame (each must be
-  aligned, not reserved and above the one before), checks that memory has run out, frees
-  them all, and checks that the bitmaps and counts are back where they started. Then it
-  checks that a double free, an unaligned address, frame 0, a kernel frame and a frame of
-  the BIOS ROM are refused. It reads and writes only the bitmaps, never the frames, and takes
-  about 0.1 s under QEMU without KVM.
+  ones among them that are reserved or allocated, and `pmm_free_frames()` the rest.
+  `pmm_reserved_frames()` is the part of the used frames that `pmm_init` reserved; the rest
+  of them are allocated. Holes, ROM and device memory are in none of the counts. With
+  `-m 3G` there are 786,303 frames, and about 1,000 are reserved at boot: 159 of low
+  memory, the kernel image, and the frame with QEMU's command line and boot loader name.
+- **Self-test.** `pmm_self_test()` needs every frame free, so `kernel_main` runs it right
+  after `pmm_init`. It checks that every range in the table above is reserved, modules
+  included, allocates every free frame (each must be aligned, not reserved and above the
+  one before), checks that memory has run out, frees them all, and checks that the bitmaps
+  and counts are back where they started. Then it checks that an unaligned address inside
+  an allocated frame, a double free, frame 0, a kernel frame and a frame of the BIOS ROM are
+  refused. It reads and writes only the bitmaps, never the frames, and takes about 0.1 s
+  under QEMU without KVM. A failed self-test can leave the bitmaps in any state, so the
+  kernel prints why and halts.
 
 Interrupt handlers do not allocate and there is one CPU, so the allocator has no lock. Paging
 in v0.2.0 identity-maps the kernel, so `kernel_start` and `kernel_end` stay physical
@@ -506,7 +510,10 @@ system can be tested without a display:
    1 MiB, and that there was no kernel panic. The `Page frames:` line must report a passed
    allocator self-test and a frame total within 1 MiB of the usable RAM that `mem` reports,
    with between 1 MiB and 64 MiB of it in use at boot.
-5. Boot a second time, run `crash`, and check for the divide-by-zero panic screen.
+5. Boot a second time with a 64 KiB Multiboot module (`-initrd`). The allocator's self-test
+   must pass with it, and the free frames must drop by the module's 16 frames (up to 2 more
+   for its list entry and command line). Then run `crash` and check for the divide-by-zero
+   panic screen.
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs the same test on
