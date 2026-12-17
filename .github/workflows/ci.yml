@@ -5,16 +5,14 @@ on:
     branches: [main]
   push:
     branches: [main]
-  # Manual runs, e.g. to rebuild a branch. CI runs on the bot-opened release PR
-  # are parked until someone approves them: see docs/releasing.md.
+  # Manual runs, e.g. to rebuild a branch.
   workflow_dispatch:
 
 permissions:
   contents: read
 
 # All runs of one pull request share a group, and a run that starts cancels the
-# one in progress, so the newest push wins (and so does an older run approved
-# later). Every other run (main, manual) gets a group of its own: a shared group
+# one in progress, so the newest run wins. Every other run (main, manual) gets a group of its own: a shared group
 # would drop a pending run when a newer one arrives, leaving a commit unbuilt.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
