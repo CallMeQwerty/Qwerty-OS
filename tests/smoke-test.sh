@@ -136,6 +136,33 @@ check() {
     fi
 }
 
+# The page frame allocator must count the same usable RAM as 'mem', in frames of
+# 4 KiB (256 per MiB). It may come out up to 1 MiB lower, because a frame that a
+# memory map entry covers only in part is not RAM to the allocator. The frames in
+# use at boot are low memory, the kernel image and the Multiboot data: more than
+# 1 MiB, far less than 64 MiB.
+check_page_frames() {
+    usable_mib=$(tr -d '\r' < "$LOG" |
+        sed -n 's/^Usable RAM: *\([0-9][0-9]*\) MiB$/\1/p' | head -n 1)
+    counts=$(tr -d '\r' < "$LOG" |
+        sed -n 's/^Page frames: \([0-9][0-9]*\) of \([0-9][0-9]*\) free.*/\1 \2/p' | head -n 1)
+    if [ -z "$usable_mib" ] || [ -z "$counts" ]; then
+        error "page frame counts or usable RAM missing from the log"
+        return
+    fi
+    free_frames=${counts% *}
+    total_frames=${counts#* }
+    used_frames=$((total_frames - free_frames))
+    if [ $((total_frames / 256)) -gt "$usable_mib" ] ||
+        [ $((total_frames / 256 + 1)) -lt "$usable_mib" ]; then
+        error "$total_frames page frames do not match $usable_mib MiB of usable RAM"
+    elif [ "$used_frames" -lt 256 ] || [ "$used_frames" -gt 16384 ]; then
+        error "$used_frames page frames in use at boot, expected 1 MiB to 64 MiB"
+    else
+        echo "ok    $free_frames of $total_frames page frames free, $usable_mib MiB of usable RAM"
+    fi
+}
+
 # First boot: run a few commands, then power off with 'halt'.
 boot shell
 wait_for_shell &&
@@ -151,6 +178,7 @@ stop_qemu
 
 check "Qwerty OS $VERSION"
 check "GDT, IDT, PIC, timer, keyboard and mouse ready."
+check "^Page frames: [0-9]* of [0-9]* free, self-test passed\."
 check "Graphics: 1024x768, 32-bit"
 check "Type 'help' for a list of commands."
 check "uptime  - time since boot"
@@ -158,6 +186,7 @@ check "^hello from Qwerty OS"
 check "Upper memory:"
 check "Usable RAM:   30[67][0-9] MiB"
 check "0000000000100000 - [0-9a-f]\{16\}  usable"
+check_page_frames
 check "^usage: color"
 check "ticks)"
 check "nosuchcommand: command not found"

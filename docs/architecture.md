@@ -5,14 +5,15 @@ how interrupts reach the drivers, and how the console, the graphics code, the wi
 and the shell fit together. File paths are relative to `src/` unless they say otherwise.
 
 Qwerty OS is a single 32-bit kernel image. Everything runs in ring 0 on one CPU, without
-paging, without a memory allocator and without processes. The [roadmap](../ROADMAP.md) adds
-those; this document will change with them.
+paging, without a kernel heap and without processes; physical memory is tracked in 4 KiB
+frames. The [roadmap](../ROADMAP.md) adds the rest; this document will change with it.
 
 ## Contents
 
 - [Source tree](#source-tree)
 - [Boot flow](#boot-flow)
 - [Memory layout](#memory-layout)
+- [Physical memory](#physical-memory)
 - [CPU setup](#cpu-setup)
 - [Interrupt path](#interrupt-path)
 - [Drivers](#drivers)
@@ -30,7 +31,7 @@ those; this document will change with them.
 | `arch/x86/` | Multiboot entry, GDT, IDT and interrupt stubs, 8259 PIC, port I/O | `kernel/` (panic output only) |
 | `drivers/` | One `.c`/`.h` pair per device | `arch/x86/` |
 | `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine | nothing |
-| `kernel/` | `kernel_main`, the console, the boot memory map | `drivers/`, `lib/`; `kernel.c` starts every subsystem |
+| `kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator | `drivers/`, `lib/`; `kernel.c` starts every subsystem |
 | `gui/` | `gfx` (drawing), `theme` (colors and sizes) and `gui` (window manager, taskbar, event loop) | `drivers/`, `kernel/`, `lib/`, `shell/` |
 | `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `kernel/`, `lib/` |
 
@@ -49,9 +50,11 @@ flowchart TD
     console --> magic{"Multiboot magic correct?"}
     magic -->|no| stop["Print an error and halt"]
     magic -->|yes| cpu["gdt_init, pic_init, idt_init"]
-    cpu --> drivers["timer_init, keyboard_init, mouse_init"]
+    cpu --> pmm["pmm_init: frame bitmaps from the memory map"]
+    pmm --> drivers["timer_init, keyboard_init, mouse_init"]
     drivers --> sti["sti, print the boot messages"]
-    sti --> gui["gui_run"]
+    sti --> selftest["pmm_self_test, print the page frames"]
+    selftest --> gui["gui_run"]
     gui --> bga{"Bochs display adapter?"}
     bga -->|yes| desktop["1024x768 desktop and event loop, never returns"]
     bga -->|no| text["Text mode: shell_init, then read keys forever"]
@@ -77,13 +80,15 @@ flowchart TD
    | 3 | `gdt_init()` | Loads the flat GDT and reloads every segment register |
    | 4 | `pic_init()` | Moves IRQ 0-15 to vectors 32-47 and masks them all |
    | 5 | `idt_init()` | Points vectors 0-47 at the assembly stubs and loads the IDT |
-   | 6 | `timer_init()` | PIT at 100 Hz, unmasks IRQ 0 |
-   | 7 | `keyboard_init()` | Drains the PS/2 output buffer, unmasks IRQ 1 |
-   | 8 | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |
-   | 9 | `sti` | Interrupts on |
-   | 10 | `kprintf` | Prints the version, `GDT, IDT, PIC, timer, keyboard and mouse ready.` and the usable memory |
-   | 11 | `gui_run(mbi)` | Starts the desktop; returns only if there is no usable display adapter |
-   | 12 | fallback | Prints that it stays in text mode, starts the shell and feeds it `console_getchar()` forever |
+   | 6 | `pmm_init(mbi)` | Builds the page frame bitmaps from the memory map and reserves low memory, the kernel and the Multiboot data; see [Physical memory](#physical-memory) |
+   | 7 | `timer_init()` | PIT at 100 Hz, unmasks IRQ 0 |
+   | 8 | `keyboard_init()` | Drains the PS/2 output buffer, unmasks IRQ 1 |
+   | 9 | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |
+   | 10 | `sti` | Interrupts on |
+   | 11 | `kprintf` | Prints the version, `GDT, IDT, PIC, timer, keyboard and mouse ready.` and the usable memory |
+   | 12 | `pmm_self_test()` | Allocates and frees every free frame, then prints `Page frames: <free> of <total> free, self-test passed.` (or `failed`, and why) |
+   | 13 | `gui_run(mbi)` | Starts the desktop; returns only if there is no usable display adapter |
+   | 14 | fallback | Prints that it stays in text mode, starts the shell and feeds it `console_getchar()` forever |
 
 5. **`gui_run`** (`gui/gui.c`) checks for the Bochs display adapter. If there is one, it moves
    the console into a RAM buffer (keeping the boot messages), copies the 8x16 font out of VGA
@@ -105,26 +110,75 @@ data through plain pointers.
 | `0x00100000` (1 MiB) | Kernel `.text`, with the Multiboot header first |
 | next 4 KiB boundary | `.rodata` |
 | next 4 KiB boundary | `.data` |
-| next 4 KiB boundary | `.bss`: the 16 KiB boot stack, the IDT, the 3 MiB back buffer, the terminal cells, the font, driver queues |
+| next 4 KiB boundary | `.bss`: the 16 KiB boot stack, the IDT, the 3 MiB back buffer, the two 128 KiB page frame bitmaps, the terminal cells, the font, driver queues |
+| `kernel_end` | End of the image, `.bss` included; `linker.ld` defines it and `kernel_start` (1 MiB) |
 | PCI BAR 0 of the display adapter | Linear framebuffer, `0xFD000000` in QEMU |
-| wherever the boot loader put it | Multiboot information and memory map, read in place |
+| wherever the boot loader put it | Multiboot information, memory map, command line and boot loader name, read in place. QEMU puts the first two below 1 MiB and the strings in the frame after `kernel_end` |
 
 `linker.ld` aligns every section to 4 KiB and discards `.comment`, `.note` and `.eh_frame`.
-In a current build `.text` is about 15 KiB, `.rodata` about 3.5 KiB and `.data` under
-1 KiB; `.bss` is about 3 MiB, almost all of it the back buffer, so the image ends a little
-above 4 MiB (`size -A build/kernel.elf` shows the exact numbers).
+In a current build `.text` is about 20 KiB, `.rodata` about 4.5 KiB and `.data` under
+1 KiB; `.bss` is about 3.3 MiB, almost all of it the back buffer and the frame bitmaps, so
+the image ends at about 4.3 MiB (`size -A build/kernel.elf` shows the exact numbers).
 
 Things to keep in mind:
 
-- **No allocator.** Every buffer is a static array sized at compile time. Nothing claims
-  memory at run time, so nothing can overwrite the Multiboot data or the kernel yet. The page
-  frame allocator in v0.2.0 must reserve the kernel image, the Multiboot structures and low
-  memory before it hands out frames.
+- **No heap.** Every buffer is a static array sized at compile time. The page frame
+  allocator hands out whole frames and keeps the kernel image, the Multiboot data and low
+  memory out of them, but nothing allocates yet; the kernel heap comes in v0.2.0.
 - **No guard page.** The boot stack sits at the start of `.bss`, so a stack overflow
   silently overwrites `.data` and `.rodata` below it.
 - **Usable RAM** comes from the Multiboot memory map (`memory_usable_mib` in
   `kernel/memory.c`): the sum of all type 1 (usable) entries, or `mem_lower + mem_upper` if
   there is no map. With QEMU's `-m 3G` it reports about 3071 MiB.
+
+## Physical memory
+
+`kernel/pmm.c` is the page frame allocator. It hands out physical memory in frames of
+4 KiB, the unit that paging maps. Addresses are `uint32_t` physical addresses: without PAE
+the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` QEMU puts
+1 GiB there, which `mem` counts and the allocator does not).
+
+- **Bitmaps.** Two bitmaps in `.bss` hold one bit for each of the 1,048,576 frames below
+  4 GiB. A bit set in `used` means the frame cannot be handed out now: it is allocated,
+  reserved or not RAM. A bit set in `reserved` means it can never be handed out. `reserved`
+  is a subset of `used`; keeping it apart lets `pmm_free_frame` tell a double free from the
+  free of a frame that was never handed out.
+- **`pmm_init(mbi)`** starts with every frame marked not RAM. Each available (type 1) entry
+  of the memory map frees the frames it covers completely, then every other entry takes back
+  each frame it touches, so overlapping entries cannot turn reserved memory into RAM.
+  Without a memory map, `mem_lower` and `mem_upper` stand in for it. Then it reserves every
+  frame that overlaps:
+
+  | Range | Why |
+  | --- | --- |
+  | 0 to 1 MiB | Real-mode IVT, BIOS data, EBDA, VGA memory and ROMs |
+  | `kernel_start` to `kernel_end` | The kernel image with its `.bss`, which holds the bitmaps themselves |
+  | Multiboot information, memory map, command line, boot loader name | The kernel reads them in place long after boot: `mem`, `about`, the System window |
+  | Modules, their list and their command lines | Nothing uses modules yet, but a boot loader may pass them |
+
+- **`pmm_alloc_frame()`** marks the lowest free frame used and returns its address. It scans
+  `used` 32 frames at a time, starting at a word below which no frame is free. It returns 0
+  when memory runs out (frame 0 is always reserved) and does not clear the frame.
+- **`pmm_free_frame(addr)`** refuses an address that is not 4 KiB aligned, a reserved frame or
+  one that is not RAM, and a frame that is already free: it prints
+  `pmm_free_frame: <address> is <reason>`, returns -1 and leaves the bitmaps as they were.
+- **Counts.** `pmm_total_frames()` counts the frames of usable RAM, `pmm_used_frames()` the
+  ones among them that are reserved or allocated, and `pmm_free_frames()` the rest. Holes,
+  ROM and device memory are in none of them. With `-m 3G` there are 786,303 frames, and
+  about 1,000 are in use at boot: 159 of low memory, the kernel image, and the frame with
+  QEMU's command line and boot loader name.
+- **Self-test.** `pmm_self_test()` runs at every boot before anything else allocates. It
+  checks that the ranges above are reserved, allocates every free frame (each must be
+  aligned, not reserved and above the one before), checks that memory has run out, frees
+  them all, and checks that the bitmaps and counts are back where they started. Then it
+  checks that a double free, an unaligned address, frame 0, a kernel frame and a frame of
+  the BIOS ROM are refused. It reads and writes only the bitmaps, never the frames, and takes
+  about 0.1 s under QEMU without KVM.
+
+Interrupt handlers do not allocate and there is one CPU, so the allocator has no lock. Paging
+in v0.2.0 identity-maps the kernel, so `kernel_start` and `kernel_end` stay physical
+addresses; when the kernel moves to `0xC0000000` in v0.5.0, the allocator has to subtract
+that offset from them.
 
 ## CPU setup
 
@@ -449,7 +503,9 @@ system can be tested without a display:
    wait for QEMU to power off.
 4. Check the serial log for the version, the init and graphics messages, each command's
    output, about 3 GiB of usable RAM (the test expects `-m 3G`) and the memory map entry at
-   1 MiB, and that there was no kernel panic.
+   1 MiB, and that there was no kernel panic. The `Page frames:` line must report a passed
+   allocator self-test and a frame total within 1 MiB of the usable RAM that `mem` reports,
+   with between 1 MiB and 64 MiB of it in use at boot.
 5. Boot a second time, run `crash`, and check for the divide-by-zero panic screen.
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a

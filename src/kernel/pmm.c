@@ -1,0 +1,333 @@
+#include "kernel/pmm.h"
+#include "kernel/console.h"
+#include "kernel/multiboot.h"
+#include "lib/kstring.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define FRAME_SHIFT  12
+#define MAX_FRAMES   (1u << 20)                 /* 4 GiB / 4 KiB: all a 32-bit address reaches */
+#define BITMAP_WORDS (MAX_FRAMES / 32)
+#define LOW_MEMORY   0x100000u                  /* IVT, BIOS data, EBDA, VGA memory, ROMs */
+
+/* Two bits per frame, in two bitmaps of 128 KiB each. They are in .bss, inside the
+ * kernel image, so reserving the image reserves them too.
+ *   used      set: the frame cannot be handed out now (allocated, reserved or not RAM)
+ *   reserved  set: the frame can never be handed out (not RAM, or holds low memory,
+ *             the kernel or Multiboot data); a subset of used
+ * The second bitmap lets pmm_free_frame() tell a double free (used clear) from a free
+ * of a frame that was never handed out (reserved set). */
+static uint32_t used[BITMAP_WORDS];
+static uint32_t reserved[BITMAP_WORDS];
+
+static uint32_t total_frames;                   /* frames of usable RAM */
+static uint32_t used_frames;                    /* of those: reserved or allocated */
+static uint32_t search_word;                    /* no free frame in the words below it */
+
+static const struct multiboot_info *boot_info;
+
+/* Set by linker.ld around the whole kernel image. */
+extern const char kernel_start[], kernel_end[];
+
+static int test_bit(const uint32_t *map, uint32_t frame)
+{
+    return (map[frame / 32] >> (frame % 32)) & 1;
+}
+
+static void set_bit(uint32_t *map, uint32_t frame)
+{
+    map[frame / 32] |= 1u << (frame % 32);
+}
+
+static void clear_bit(uint32_t *map, uint32_t frame)
+{
+    map[frame / 32] &= ~(1u << (frame % 32));
+}
+
+/* The frame that addr falls in, or MAX_FRAMES at and above 4 GiB. */
+static uint32_t frame_down(uint64_t addr)
+{
+    uint64_t frame = addr >> FRAME_SHIFT;
+    return frame < MAX_FRAMES ? (uint32_t)frame : MAX_FRAMES;
+}
+
+/* The first frame that starts at or above addr, or MAX_FRAMES at and above 4 GiB. */
+static uint32_t frame_up(uint64_t addr)
+{
+    if (addr >= (uint64_t)MAX_FRAMES << FRAME_SHIFT)
+        return MAX_FRAMES;                      /* and addr + 4095 cannot wrap around */
+    return frame_down(addr + PMM_FRAME_SIZE - 1);
+}
+
+/* The end of [addr, addr + len), saturated instead of wrapping around. */
+static uint64_t range_end(uint64_t addr, uint64_t len)
+{
+    uint64_t end = addr + len;
+    return end < addr ? UINT64_MAX : end;
+}
+
+/* Frames [first, end) are RAM: makes those not yet known as RAM free. Returns how
+ * many it changed. */
+static uint32_t add_ram(uint32_t first, uint32_t end)
+{
+    uint32_t n = 0;
+    for (uint32_t frame = first; frame < end; frame++) {
+        if (test_bit(reserved, frame)) {
+            clear_bit(reserved, frame);
+            clear_bit(used, frame);
+            n++;
+        }
+    }
+    return n;
+}
+
+/* Frames [first, end) must never be handed out: reserves those that are free RAM.
+ * Returns how many it changed. */
+static uint32_t claim(uint32_t first, uint32_t end)
+{
+    uint32_t n = 0;
+    for (uint32_t frame = first; frame < end; frame++) {
+        if (!test_bit(reserved, frame)) {
+            set_bit(reserved, frame);
+            set_bit(used, frame);
+            n++;
+        }
+    }
+    return n;
+}
+
+/* Reserves every frame that overlaps [addr, addr + len). */
+static void reserve_bytes(uint64_t addr, uint64_t len)
+{
+    if (len > 0)
+        used_frames += claim(frame_down(addr), frame_up(range_end(addr, len)));
+}
+
+static void reserve_string(uint32_t addr)
+{
+    if (addr)
+        reserve_bytes(addr, strlen((const char *)(uintptr_t)addr) + 1);
+}
+
+/* Available entries make whole frames free; every other type then takes back each
+ * frame it touches. Entries that overlap (buggy firmware does that) cannot turn
+ * reserved memory into RAM, and RAM counted twice is still counted once. */
+static void load_memory_map(const struct multiboot_info *mbi)
+{
+    uintptr_t map_end = mbi->mmap_addr + mbi->mmap_length;
+
+    for (int pass = 0; pass < 2; pass++) {
+        uintptr_t p = mbi->mmap_addr;
+        while (p < map_end) {
+            const struct multiboot_mmap_entry *e = (const struct multiboot_mmap_entry *)p;
+            p += e->size + sizeof(e->size);
+            uint64_t end = range_end(e->addr, e->len);
+            if (pass == 0 && e->type == 1)
+                total_frames += add_ram(frame_up(e->addr), frame_down(end));
+            else if (pass == 1 && e->type != 1)
+                total_frames -= claim(frame_down(e->addr), frame_up(end));
+        }
+    }
+}
+
+void pmm_init(const struct multiboot_info *mbi)
+{
+    boot_info = mbi;
+
+    /* Every frame starts out as not RAM, until the boot loader says otherwise. */
+    memset(used, 0xFF, sizeof(used));
+    memset(reserved, 0xFF, sizeof(reserved));
+    total_frames = 0;
+    used_frames = 0;
+    search_word = 0;
+
+    if (mbi->flags & MB_INFO_MEM_MAP) {
+        load_memory_map(mbi);
+    } else if (mbi->flags & MB_INFO_MEMORY) {
+        /* No map: mem_lower KiB from 0 and mem_upper KiB from 1 MiB. */
+        total_frames += add_ram(0, frame_down((uint64_t)mbi->mem_lower << 10));
+        total_frames += add_ram(frame_up(LOW_MEMORY),
+                                frame_down(LOW_MEMORY + ((uint64_t)mbi->mem_upper << 10)));
+    }
+
+    /* Low memory holds the BIOS's data, and the boot loader may have put its own data
+     * there; nothing in it is ours to hand out. */
+    reserve_bytes(0, LOW_MEMORY);
+    reserve_bytes((uintptr_t)kernel_start, (uintptr_t)kernel_end - (uintptr_t)kernel_start);
+
+    /* The kernel keeps reading the Multiboot data in place, wherever the boot loader
+     * put it: the memory map (mem), the command line and the boot loader's name
+     * (about, the System window). */
+    reserve_bytes((uintptr_t)mbi, sizeof(*mbi));
+    if (mbi->flags & MB_INFO_MEM_MAP)
+        reserve_bytes(mbi->mmap_addr, mbi->mmap_length);
+    if (mbi->flags & MB_INFO_CMDLINE)
+        reserve_string(mbi->cmdline);
+    if (mbi->flags & MB_INFO_LOADER_NAME)
+        reserve_string(mbi->boot_loader_name);
+    if (mbi->flags & MB_INFO_MODS) {
+        const struct multiboot_module *mods =
+            (const struct multiboot_module *)(uintptr_t)mbi->mods_addr;
+        reserve_bytes(mbi->mods_addr, (uint64_t)mbi->mods_count * sizeof(*mods));
+        for (uint32_t i = 0; i < mbi->mods_count; i++) {
+            if (mods[i].mod_end > mods[i].mod_start)
+                reserve_bytes(mods[i].mod_start, mods[i].mod_end - mods[i].mod_start);
+            reserve_string(mods[i].string);
+        }
+    }
+}
+
+uint32_t pmm_alloc_frame(void)
+{
+    for (uint32_t w = search_word; w < BITMAP_WORDS; w++) {
+        if (used[w] == 0xFFFFFFFFu)
+            continue;
+        uint32_t frame = w * 32 + (uint32_t)__builtin_ctz(~used[w]);
+        set_bit(used, frame);
+        used_frames++;
+        search_word = w;
+        return frame << FRAME_SHIFT;
+    }
+    search_word = BITMAP_WORDS;
+    return 0;
+}
+
+/* Why addr cannot be freed, or NULL if it can. Changes nothing. */
+static const char *free_error(uint32_t addr)
+{
+    if (addr % PMM_FRAME_SIZE)
+        return "not 4 KiB aligned";
+    if (test_bit(reserved, addr >> FRAME_SHIFT))
+        return "reserved or not RAM";
+    if (!test_bit(used, addr >> FRAME_SHIFT))
+        return "already free";
+    return NULL;
+}
+
+int pmm_free_frame(uint32_t addr)
+{
+    const char *error = free_error(addr);
+    if (error) {
+        kprintf("pmm_free_frame: %p is %s\n", (void *)(uintptr_t)addr, error);
+        return -1;
+    }
+
+    uint32_t frame = addr >> FRAME_SHIFT;
+    clear_bit(used, frame);
+    used_frames--;
+    if (frame / 32 < search_word)
+        search_word = frame / 32;
+    return 0;
+}
+
+uint32_t pmm_total_frames(void)
+{
+    return total_frames;
+}
+
+uint32_t pmm_used_frames(void)
+{
+    return used_frames;
+}
+
+uint32_t pmm_free_frames(void)
+{
+    return total_frames - used_frames;
+}
+
+/* ---------- self-test ---------- */
+
+/* Is every frame that holds a byte of [start, start + len) reserved? Steps from byte
+ * to frame directly, not through the rounding helpers that pmm_init() used. */
+static int bytes_reserved(uint64_t start, uint64_t len)
+{
+    uint64_t end = range_end(start, len);
+    for (uint64_t addr = start; addr < end && (addr >> FRAME_SHIFT) < MAX_FRAMES;
+         addr = (addr | (PMM_FRAME_SIZE - 1)) + 1) {
+        if (!test_bit(reserved, (uint32_t)(addr >> FRAME_SHIFT)))
+            return 0;
+    }
+    return 1;
+}
+
+static int string_reserved(uint32_t addr)
+{
+    return !addr || bytes_reserved(addr, strlen((const char *)(uintptr_t)addr) + 1);
+}
+
+/* Is everything the kernel still reads reserved: low memory, its own image and the
+ * Multiboot data? Worked out from the boot data again, not from pmm_init()'s code. */
+static int boot_data_reserved(void)
+{
+    const struct multiboot_info *mbi = boot_info;
+    return bytes_reserved(0, LOW_MEMORY) &&
+           bytes_reserved((uintptr_t)kernel_start,
+                          (uintptr_t)kernel_end - (uintptr_t)kernel_start) &&
+           bytes_reserved((uintptr_t)mbi, sizeof(*mbi)) &&
+           (!(mbi->flags & MB_INFO_MEM_MAP) || bytes_reserved(mbi->mmap_addr, mbi->mmap_length)) &&
+           (!(mbi->flags & MB_INFO_CMDLINE) || string_reserved(mbi->cmdline)) &&
+           (!(mbi->flags & MB_INFO_LOADER_NAME) || string_reserved(mbi->boot_loader_name));
+}
+
+const char *pmm_self_test(void)
+{
+    const uint32_t free_before = pmm_free_frames();
+
+    if (memcmp(used, reserved, sizeof(used)) != 0)
+        return "a frame was allocated before the self-test";
+    if (!boot_data_reserved())
+        return "low memory, the kernel or the Multiboot data is not reserved";
+    if (free_before == 0)
+        return "there is no free frame";
+
+    /* Allocate every free frame. They come lowest first, so each address must be
+     * above the one before; that also shows that no frame is handed out twice. */
+    uint32_t count = 0, first = 0, prev = 0, addr;
+    while ((addr = pmm_alloc_frame()) != 0) {
+        if (addr % PMM_FRAME_SIZE)
+            return "a frame is not 4 KiB aligned";
+        if (count > 0 && addr <= prev)
+            return "frames were not handed out lowest first";
+        if (test_bit(reserved, addr >> FRAME_SHIFT))
+            return "a reserved frame was handed out";
+        if (count == 0)
+            first = addr;
+        prev = addr;
+        if (++count > free_before)
+            return "more frames were handed out than were free";
+    }
+    if (count != free_before)
+        return "not every free frame could be allocated";
+    if (pmm_free_frames() != 0 || pmm_used_frames() != pmm_total_frames())
+        return "the counts are wrong with every frame allocated";
+
+    /* Nothing else allocates yet, so the frames to free are all that are not reserved. */
+    for (uint32_t frame = 0; frame < MAX_FRAMES; frame++) {
+        if (!test_bit(reserved, frame) && pmm_free_frame(frame << FRAME_SHIFT) != 0)
+            return "an allocated frame could not be freed";
+    }
+    if (pmm_free_frames() != free_before || memcmp(used, reserved, sizeof(used)) != 0)
+        return "frames leaked after freeing every frame";
+
+    /* The lowest frame is handed out again, and frees that would corrupt the bitmap
+     * are refused. free_error() is what pmm_free_frame() checks, without the message. */
+    addr = pmm_alloc_frame();
+    if (addr != first)
+        return "the lowest free frame was not handed out again";
+    if (pmm_free_frame(addr) != 0)
+        return "an allocated frame could not be freed";
+    if (!free_error(addr))
+        return "a double free was not caught";
+    if (!free_error(addr + 1))
+        return "a free of an unaligned address was not caught";
+    if (!free_error(0))
+        return "a free of frame 0 was not caught";
+    if (!free_error((uint32_t)(uintptr_t)kernel_start))
+        return "a free of a kernel frame was not caught";
+    if (!free_error(0xFFFFF000u))                /* the BIOS ROM below 4 GiB */
+        return "a free of a frame that is not RAM was not caught";
+    if (pmm_free_frames() != free_before)
+        return "a refused free changed the counts";
+    return NULL;
+}

@@ -21,7 +21,7 @@ brings up a 1024x768 desktop with a mouse, draggable windows, a taskbar and a te
 runs its own shell.
 
 It is small and emulator-first. Everything runs in kernel mode, and there is no paging,
-memory allocator, file system or process yet. The [roadmap](ROADMAP.md) adds them one
+kernel heap, file system or process yet. The [roadmap](ROADMAP.md) adds them one
 milestone at a time. See [Limits](#limits) before you try it outside QEMU.
 
 ![The Qwerty OS desktop in QEMU: the Terminal window after the help command, the System and Welcome windows, and the taskbar with a clock](docs/assets/desktop.png)
@@ -35,6 +35,7 @@ milestone at a time. See [Limits](#limits) before you try it outside QEMU.
   remapped to vectors 32-47
 - Panic screen with the exception name and the CPU registers
 - Usable RAM and the memory map from the boot loader
+- Physical page frame allocator: a bitmap of 4 KiB frames, checked by a self-test at boot
 - Text console with `kprintf`, mirrored to the serial port
 
 ### Drivers
@@ -118,7 +119,7 @@ troubleshooting.
 | --- | --- |
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA |
-| `src/kernel/` | `kernel_main`, the console and the boot memory map |
+| `src/kernel/` | `kernel_main`, the console, the boot memory map and the page frame allocator |
 | `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), and the window manager, taskbar and event loop (`gui`) |
 | `src/shell/` | Line editor and the built-in commands |
 | `src/lib/` | Freestanding helpers: string functions and the `printf` engine |
