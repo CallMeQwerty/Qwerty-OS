@@ -10,9 +10,9 @@
     project, repo, part, name, date   Header facts. repo is the GitHub URL.
     title, summary                    Headline sentence and one short paragraph under it.
     figures                           [["18", "pull requests merged"], ...], 3 to 6 of them.
-    screenshot                        {"src": "data:image/png;base64,...", "caption": "..."}. Embed the PNG
-                                      as a data URI, so the report stays one self-contained file.
-                                      Optional.
+    screenshot                        {"src": "data:image/png;base64,<the PNG>", "caption": "..."}. Embed
+                                      the PNG as a data URI, so the report stays one self-contained
+                                      file. Optional; the example below leaves it out.
     added                             {heading, lead?, groups: [{name, prs: [[number, "title as merged",
                                       additions, deletions], ...]}]}. Every PR merged in the part.
     explain                           Optional diagram: {nav, heading, lead, flow, caption}.
@@ -30,8 +30,9 @@
   arrows labelled with join. kind: accent (the step that matters most), ok (an outcome such as a
   release), dashed (only happens if the owner agrees).
 
-  Prose fields accept **bold**, `code`, #123 (links to that issue or pull request) and
-  [text](https://...). Text is escaped, so plain < and & are safe. Write <\/ instead of </ inside
+  Prose fields accept **bold**, `code`, #123 (links to that issue or pull request, up to four
+  digits) and [text](https://...). Write colors in `code`, so #555 is not read as an issue.
+  Every field is escaped, so plain < and & are safe. Write <\/ instead of </ inside
   strings, so the JSON cannot close the script element early.
 -->
 <html lang="en">
@@ -39,8 +40,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Part report</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <script type="application/json" id="report">
 {
  "project": "Qwerty OS",
@@ -51,7 +50,6 @@
  "title": "Headline: what this part achieved, in one sentence",
  "summary": "One short paragraph: how the work was done and how it was checked, for example that every change went through a pull request, CI and a reviewer before it was merged.",
  "figures": [["12", "pull requests merged"], ["9", "agents worked on it"], ["3", "blocking bugs caught"], ["40", "roadmap issues open"]],
- "screenshot": {"src": "data:image/png;base64,...", "caption": "What the screen looks like at the end of the part"},
  "added": {
   "heading": "12 pull requests: the claim this part makes, as a sentence",
   "groups": [
@@ -152,7 +150,7 @@ code{font:14px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
 /* nav */
 .nav{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg)}
 .nav a{flex:none;padding:10px 14px;text-decoration:none;color:var(--ink);font-weight:500;background:var(--panel)}
-.nav a:hover,.nav a:focus-visible{background:var(--accent);color:#fff;outline:none}
+.nav a:hover,.nav a:focus-visible{background:var(--accent2);color:#fff;outline:none}
 
 /* added */
 .groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:24px;margin-top:20px}
@@ -231,7 +229,7 @@ button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 22px;border:0;ba
 .road{display:grid;gap:4px;margin-top:18px}
 .ms{display:grid;grid-template-columns:5em minmax(0,1fr) 3em;gap:12px;align-items:center;font-size:15px}
 .ms .track{height:22px;background:var(--line);position:relative}
-.ms .track i{position:absolute;inset:0 auto 0 0;background:var(--accent2)}
+.ms .track i{position:absolute;inset:0 auto 0 0;background:light-dark(#7fa6dc,#2d5fa8)}
 .ms .track span{position:absolute;left:8px;top:1px;font-size:13px;white-space:nowrap;color:var(--ink)}
 .ms.done .track i{background:#1d7a46}
 .ms.done .track span{color:#fff}
@@ -255,15 +253,17 @@ try {
  throw e;
 }
 
-const R = String(D.repo || '').replace(/\/+$/, '');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const R = esc(String(D.repo || '').replace(/\/+$/, ''));
+const num = v => Number(v) || 0;
 // Inline markup for prose: `code`, **bold**, [text](https://...), #123.
 const md = s => esc(s).split(/(`[^`]*`)/).map((part, i) => i % 2 ? `<code>${part.slice(1, -1)}</code>` : part
  .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
- .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>')
- .replace(/(^|[^\w&\/">])#(\d+)(?![\w])/g, (m, pre, n) => `${pre}<a href="${R}/issues/${n}">#${n}</a>`)).join('');
+ .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(^|[^\w&\/])#([1-9]\d{0,3})(?!\w)/g, (m, text, url, pre, n) =>
+  url ? `<a href="${url}">${text}</a>` : `${pre}<a href="${R}/issues/${n}">#${n}</a>`)).join('');
 const list = a => Array.isArray(a) ? a : [];
 
+try {
 document.title = `${D.project} part ${D.part} report`;
 
 const flow = rows => `<div class="flow">` + list(rows).map(row => `<div class="frow">` +
@@ -278,11 +278,11 @@ const section = (id, nav, heading, lead, body) => sections.push({id, nav, html:
 
 if (D.added) {
  const prs = list(D.added.groups).flatMap(g => list(g.prs));
- const max = Math.sqrt(Math.max(1, ...prs.map(p => p[2] || 0)));
+ const max = Math.sqrt(Math.max(1, ...prs.map(p => num(p[2]))));
  section('added', 'What was added', D.added.heading,
   D.added.lead ?? 'Grouped by area. The bar shows lines added, on a square-root scale so the small fixes stay visible.',
   '<div class="groups">' + list(D.added.groups).map(g => `<div class="grp"><h3>${md(g.name)}</h3>` + list(g.prs).map(([n, t, a, d]) =>
-   `<div class="pr"><a class="n" href="${R}/pull/${n}">#${n}</a><div><div class="t">${esc(t)}</div><div class="bar"><i style="width:${(Math.sqrt(a || 0) / max * 100).toFixed(1)}%"></i></div></div><div class="d">+${(a || 0).toLocaleString('en')} / −${(d || 0).toLocaleString('en')}</div></div>`).join('') + '</div>').join('') + '</div>');
+   `<div class="pr"><a class="n" href="${R}/pull/${num(n)}">#${num(n)}</a><div><div class="t">${esc(t)}</div><div class="bar"><i style="width:${(Math.sqrt(num(a)) / max * 100).toFixed(1)}%"></i></div></div><div class="d">+${num(a).toLocaleString('en')} / −${num(d).toLocaleString('en')}</div></div>`).join('') + '</div>').join('') + '</div>');
 }
 if (D.explain) {
  section('explain', D.explain.nav || 'How it works', D.explain.heading, D.explain.lead,
@@ -319,7 +319,7 @@ if (D.next) {
 if (D.roadmap) {
  section('roadmap', 'Roadmap', D.roadmap.heading, D.roadmap.lead,
   '<div class="road">' + list(D.roadmap.milestones).map(([v, t, total, done, state]) =>
-   `<div class="ms ${esc(state || '')}"><b>${esc(v)}</b><div class="track"><i style="width:${total ? done / total * 100 : 0}%"></i><span>${md(t)}</span></div><em>${done}/${total}</em></div>`).join('') + '</div>');
+   `<div class="ms ${esc(state || '')}"><b>${esc(v)}</b><div class="track"><i style="width:${num(total) ? num(done) / num(total) * 100 : 0}%"></i><span>${md(t)}</span></div><em>${num(done)}/${num(total)}</em></div>`).join('') + '</div>');
 }
 
 const nextLink = D.next ? `The next part, <a href="#next">${md(D.next.name)}</a>, starts after that.` : '';
@@ -339,7 +339,12 @@ page.innerHTML =
   </div></header>` +
  `<nav class="nav" aria-label="Sections">${sections.map(s => `<a href="#${s.id}">${esc(s.nav)}</a>`).join('')}</nav>` +
  sections.map((s, i) => `<section class="band${i % 2 ? ' alt' : ''}" id="${s.id}">${s.html}</section>`).join('') +
- `<footer class="band"><div class="wrap">Local report for part ${esc(D.part)}, not committed to the repository. Figures are as of ${esc(D.date)}; links go to ${esc(R.replace(/^https?:\/\//, ''))}.</div></footer>`;
+ `<footer class="band"><div class="wrap">Local report for part ${esc(D.part)}, not committed to the repository. Figures are as of ${esc(D.date)}; links go to ${R.replace(/^https?:\/\//, '')}.</div></footer>`;
+
+} catch (e) {
+ page.innerHTML = `<p class="err">The report data has the wrong shape: ${esc(e.message)}</p>`;
+ throw e;
+}
 
 const copy = document.getElementById('copy');
 if (copy) copy.addEventListener('click', async () => {

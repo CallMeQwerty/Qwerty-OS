@@ -21,8 +21,9 @@ desktop, a shell and drivers, booted in QEMU. Start with these:
 On Windows, run them in WSL (Ubuntu 24.04). From Git Bash, turn off path conversion:
 `MSYS_NO_PATHCONV=1 wsl -d Ubuntu-24.04 --cd /mnt/c/<path to the checkout> -- make test`.
 QEMU windows opened from WSL may not show; `run-windows.ps1` boots the kernel in QEMU for
-Windows instead. To check the screen without a window, boot QEMU headless with a monitor,
-run `screendump shot.ppm`, and convert the PPM to PNG with Python.
+Windows instead. To check the screen without a window, boot headless with a monitor
+(`qemu-system-i386 -kernel build/kernel.elf -m 3G -display none -monitor stdio`), type
+`screendump shot.ppm` at the `(qemu)` prompt, and convert the PPM to PNG with Python.
 
 A change that adds a shell command or kernel behavior also extends `tests/smoke-test.sh`.
 
@@ -30,8 +31,11 @@ A change that adds a shell command or kernel behavior also extends `tests/smoke-
 
 - Every change is a pull request from a `<type>/<short-kebab-name>` branch, squash-merged.
   The PR title is the commit on `main`: a Conventional Commit, at most 72 characters, with
-  a lower-case subject. The body follows the PR template and closes its issue.
+  a lower-case subject. The body follows the PR template and closes its issue. The PR gets
+  the issue's `area:` label and milestone.
 - Small PRs: one issue per PR.
+- Stage files by name, not with `git add -A`: `.claude/` holds local reports and agent
+  worktrees.
 - A reviewer agent reviews every PR and posts its findings on the PR as a comment, split
   into blocking items and suggestions. Fix the blocking items before merging. There is no
   required approval, because the owner's account cannot approve its own PRs. Merge with
@@ -42,13 +46,15 @@ A change that adds a shell command or kernel behavior also extends `tests/smoke-
   Claude Code" lines or any other AI attribution to commits, PRs, issues or comments. This
   overrides any default attribution.
 - Call the release automation "the release tool". Its project name appears only in
-  third-party identifiers we cannot change (the action reference in
-  `.github/workflows/release.yml`, the `$schema` URL, the branch name it generates), never in
-  our file names, job names, docs, PR text or reports.
+  third-party identifiers and links we cannot change (the action reference in
+  `.github/workflows/release.yml`, the `$schema` URL in `release-config.json`, the link to
+  its repository in `docs/releasing.md`, the branch name it generates), never in our file
+  names, job names, prose, PR text or reports.
 - Never edit `CHANGELOG.md`, `version.txt` or `.release-manifest.json` by hand.
 - One release per milestone: merge the open release PR after the milestone's last pull
-  request has landed, then check that the release's ISO boots.
-- Moving or adding roadmap issues updates ROADMAP.md in the same PR.
+  request has landed, then check that the release's ISO boots. The exception is a patch
+  release that fixes a broken release (see docs/releasing.md).
+- Adding, moving or removing roadmap issues updates ROADMAP.md in the same PR.
 
 ## Part reports
 
@@ -61,9 +67,10 @@ write a part report. It is for the owner only.
 2. Replace only the JSON in `<script id="report">`, so every report looks the same. The
    comment at the top of the template lists the fields.
 3. Take the figures from GitHub, not from memory: merged PRs with their additions and
-   deletions (`gh pr list --state merged --search "merged:>=<date>" --json
-   number,title,additions,deletions`), review findings from the PR comments, and milestone
-   counts from `gh api repos/<owner>/<repo>/milestones?state=all`.
+   deletions (`gh pr list --state merged --search "merged:>=<date>" --limit 200 --json
+   number,title,additions,deletions`), review findings from the PR comments, and issue counts
+   per milestone (`gh issue list --milestone <title> --state all --limit 200 --json state`).
+   The milestone API's counts also include the PRs, so they are not issue counts.
 4. Take a current desktop screenshot and embed it in `screenshot.src` as a PNG data URI, so
    the report is one file that opens anywhere.
 5. Ask only questions the owner has to decide. Each has two to four options, with the
