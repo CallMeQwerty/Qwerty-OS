@@ -20,7 +20,6 @@ struct theme {
     uint32_t title_inactive;
     uint32_t title_text;
     uint32_t danger;                    /* close button of the focused window */
-    uint32_t close_inactive;
     uint32_t surface;
     uint32_t surface_text;
     uint32_t surface_accent;            /* light: the accent; dark: 50 % toward white */
@@ -44,8 +43,10 @@ struct theme {
     uint32_t cursor_outline;
     uint32_t cursor_fill;
 
-    /* The 16 VGA text colors, indexed by the console's attribute nibbles. */
-    uint32_t terminal[16];
+    /* The terminal's 16 colors, indexed by the console's attribute nibbles: the low
+     * nibble picks the text color, the high nibble the background. */
+    uint32_t terminal_text[16];
+    uint32_t terminal_bg[16];
 
     /* window metrics, in pixels */
     int border;

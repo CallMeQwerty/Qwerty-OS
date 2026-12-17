@@ -228,8 +228,11 @@ static void draw_window(int i, int active)
     gfx_text(f.x + t->border + t->title_pad, f.y + (t->title_h - GFX_GLYPH_H) / 2, w->title,
              t->title_text, 0, 0);
 
+    /* Only the focused window fills its close button. On the others the glyph sits on
+     * the title bar, which keeps it readable. */
     struct rect cb = close_rect(i);
-    gfx_fill(cb.x, cb.y, cb.w, cb.h, active ? t->danger : t->close_inactive);
+    if (active)
+        gfx_fill(cb.x, cb.y, cb.w, cb.h, t->danger);
     gfx_char(cb.x + (cb.w - GFX_GLYPH_W) / 2, cb.y + (cb.h - GFX_GLYPH_H) / 2, 'x', t->title_text,
              0, 0);
 
@@ -295,7 +298,7 @@ static void compose(void)
 
 static void draw_terminal(int ox, int oy)
 {
-    const uint32_t *palette = theme_current()->terminal;
+    const struct theme *t = theme_current();
     struct rect clip = gfx_get_clip();
     int c0 = (clip.x - ox) / GFX_GLYPH_W, c1 = (clip.x + clip.w - 1 - ox) / GFX_GLYPH_W;
     int r0 = (clip.y - oy) / GFX_GLYPH_H, r1 = (clip.y + clip.h - 1 - oy) / GFX_GLYPH_H;
@@ -310,7 +313,7 @@ static void draw_terminal(int ox, int oy)
             uint16_t v = cells[r * CONSOLE_COLS + c];
             uint8_t attr = (uint8_t)(v >> 8);
             gfx_char(ox + c * GFX_GLYPH_W, oy + r * GFX_GLYPH_H, (unsigned char)(v & 0xFF),
-                     palette[attr & 0x0F], palette[attr >> 4], 1);
+                     t->terminal_text[attr & 0x0F], t->terminal_bg[attr >> 4], 1);
         }
     }
 
@@ -319,7 +322,7 @@ static void draw_terminal(int ox, int oy)
     if (cr >= r0 && cr <= r1 && cc < CONSOLE_COLS) {
         uint8_t attr = (uint8_t)(cells[cr * CONSOLE_COLS + cc] >> 8);
         gfx_fill(ox + cc * GFX_GLYPH_W, oy + cr * GFX_GLYPH_H + TERM_CURSOR_Y, GFX_GLYPH_W,
-                 TERM_CURSOR_H, palette[attr & 0x0F]);
+                 TERM_CURSOR_H, t->terminal_text[attr & 0x0F]);
     }
 }
 
