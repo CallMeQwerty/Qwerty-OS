@@ -30,7 +30,11 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install the toolchain, QEMU and GRUB
+        # Everything comes from the Ubuntu archive. The runner image also lists
+        # Microsoft's package repository, which sometimes answers 403 and fails
+        # `apt-get update`; drop it since nothing here needs it.
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential nasm qemu-system-x86 \
