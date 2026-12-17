@@ -77,27 +77,37 @@ static void cmd_color(const char *args)
 {
     unsigned fg, bg = VGA_BLACK;
     char first[4];
-    const char *rest = args;
-    int n = 0;
+    const char *end = args;
 
-    while (*rest && *rest != ' ' && n < (int)sizeof(first) - 1)
-        first[n++] = *rest++;
-    first[n] = '\0';
+    while (*end && *end != ' ')
+        end++;
+    size_t len = (size_t)(end - args);
+    const char *rest = end;
     while (*rest == ' ')
         rest++;
 
-    if (parse_uint(first, &fg) || fg > 15 || (*rest && (parse_uint(rest, &bg) || bg > 15))) {
+    int bad = len == 0 || len >= sizeof(first);
+    if (!bad) {
+        memcpy(first, args, len);
+        first[len] = '\0';
+        bad = parse_uint(first, &fg) || fg > 15 || (*rest && (parse_uint(rest, &bg) || bg > 15));
+    }
+    if (bad) {
         kprintf("usage: color <fg 0-15> [bg 0-15]\n");
         return;
     }
     console_set_color((uint8_t)fg, (uint8_t)bg);
 }
 
+/* Blocks the shell and, in GUI mode, the whole desktop until the scheduler arrives
+ * (roadmap v0.5.0), so the wait is capped at one minute. */
+#define SLEEP_MAX_MS 60000u
+
 static void cmd_sleep(const char *args)
 {
     unsigned ms;
-    if (parse_uint(args, &ms)) {
-        kprintf("usage: sleep <milliseconds>\n");
+    if (parse_uint(args, &ms) || ms > SLEEP_MAX_MS) {
+        kprintf("usage: sleep <milliseconds, at most %u>\n", SLEEP_MAX_MS);
         return;
     }
     timer_sleep_ms(ms);
@@ -133,6 +143,7 @@ static void cmd_halt(const char *args)
     outw(0x604, 0x2000);                        /* QEMU (PIIX4 ACPI) */
     outw(0xB004, 0x2000);                       /* Bochs, older QEMU */
     kprintf("It is now safe to turn off your computer.\n");
+    console_flush();                            /* in GUI mode, show it before halting */
     halt_forever();
 }
 

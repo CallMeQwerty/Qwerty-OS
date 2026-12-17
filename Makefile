@@ -16,7 +16,7 @@ CFLAGS := -m32 -std=gnu11 -O2 -g -Wall -Wextra \
           -fno-asynchronous-unwind-tables -fno-omit-frame-pointer \
           -mno-sse -mno-sse2 -mno-mmx -mno-80387 \
           -DQWERTY_VERSION='"$(VERSION)"'
-LDFLAGS := -m elf_i386 -T linker.ld -nostdlib -z noexecstack --no-warn-rwx-segments
+LDFLAGS := -m elf_i386 -T linker.ld -nostdlib -z noexecstack
 ASFLAGS := -f elf32 -g
 
 SRC_C  := $(wildcard src/*.c)

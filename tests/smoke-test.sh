@@ -20,6 +20,8 @@ trap 'rm -f "$OUT"' EXIT
   sleep 0.5
   printf 'uptime\r'
   sleep 0.5
+  printf 'color 0015\r'
+  sleep 0.5
   printf 'nosuchcommand\r'
   sleep 0.5
   printf 'halt\r'
@@ -42,10 +44,11 @@ check "GDT, IDT, PIC, timer, keyboard and mouse ready."
 check "Graphics: 1024x768, 32-bit"
 check "Type 'help' for a list of commands."
 check "uptime  - time since boot"
-check "hello from Qwerty OS"
+check "^hello from Qwerty OS"
 check "Upper memory:"
 check "Usable RAM:   30[67][0-9] MiB"
-check "usable"
+check "0000000000100000 - [0-9a-f]\{16\}  usable"
+check "^usage: color"
 check "ticks)"
 check "nosuchcommand: command not found"
 check "Powering off."

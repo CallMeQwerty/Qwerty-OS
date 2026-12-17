@@ -30,7 +30,8 @@ uint32_t timer_ticks(void)
 void timer_sleep_ms(uint32_t ms)
 {
     uint32_t start = ticks;
-    uint32_t wait = (ms + (1000 / TIMER_HZ) - 1) / (1000 / TIMER_HZ);
+    const uint32_t ms_per_tick = 1000 / TIMER_HZ;
+    uint32_t wait = ms / ms_per_tick + (ms % ms_per_tick != 0);    /* round up, no overflow */
     while (ticks - start < wait)                /* unsigned math survives wraparound */
         __asm__ volatile ("sti; hlt");
 }

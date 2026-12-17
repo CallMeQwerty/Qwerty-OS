@@ -96,8 +96,10 @@ static void keyboard_irq(struct regs *r)
 
 void keyboard_init(void)
 {
-    while (inb(0x64) & 0x01)                    /* drain anything left by the firmware */
-        inb(0x60);
+    if (inb(0x64) == 0xFF)                      /* no PS/2 controller: nothing to set up */
+        return;
+    for (int i = 0; i < 64 && (inb(0x64) & 0x01); i++)
+        inb(0x60);                              /* drain anything left by the firmware */
     irq_install(1, keyboard_irq);
 }
 

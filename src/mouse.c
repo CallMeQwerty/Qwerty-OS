@@ -71,6 +71,9 @@ static void mouse_irq(struct regs *r)
 
 void mouse_init(void)
 {
+    if (inb(PS2_STATUS) == 0xFF)                /* no PS/2 controller */
+        return;
+
     wait_write();
     outb(PS2_CMD, 0xA8);                        /* enable the aux port */
 
