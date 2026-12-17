@@ -31,7 +31,7 @@ system.
 
 Processes and user space come before most of the apps. The scheduler keeps the desktop
 responsive while something runs, and ring 3 lets the larger apps run as separate programs
-that cannot take the kernel down; the earlier apps then move to user space one by one.
+that cannot take the kernel down; the earlier apps can then move to user space one by one.
 
 Audio comes before video, because the Video Player plays the sound track and keeps the
 picture in sync with it. Networking comes before the browser, because a browser needs TCP
@@ -50,9 +50,11 @@ This milestone has no feature issues; its work is the pull requests that set the
 - Editor config, issue forms and the pull request template ([#43])
 - Build and smoke-test workflow ([#44])
 - Automated releases with release-please ([#45])
-- Pull request title lint ([#46])
+- Pull request title lint ([#46]), and running it on `pull_request` ([#56])
 - Contributing guide and security policy ([#47])
 - Source tree organized by subsystem ([#48])
+- UI design guidelines ([#55])
+- Colors and sizes of the desktop moved into a theme ([#57])
 - README ([#51]), architecture and build guides ([#52]), and this roadmap
 
 **Status:** in progress. The remaining pull requests are in review; v0.1.0 ships after
@@ -84,6 +86,7 @@ Two clean-ups from the review of [#48] are in this milestone too:
 - [#10] Start menu and app launcher
 - [#11] UI Settings app
 - [#12] Desktop wallpapers
+- [#58] Fix text contrast below WCAG AA
 
 **Status:** planned.
 
@@ -193,6 +196,9 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [#48]: https://github.com/CallMeQwerty/Qwerty-OS/pull/48
 [#51]: https://github.com/CallMeQwerty/Qwerty-OS/pull/51
 [#52]: https://github.com/CallMeQwerty/Qwerty-OS/pull/52
+[#55]: https://github.com/CallMeQwerty/Qwerty-OS/pull/55
+[#56]: https://github.com/CallMeQwerty/Qwerty-OS/pull/56
+[#57]: https://github.com/CallMeQwerty/Qwerty-OS/pull/57
 [#3]: https://github.com/CallMeQwerty/Qwerty-OS/issues/3
 [#4]: https://github.com/CallMeQwerty/Qwerty-OS/issues/4
 [#5]: https://github.com/CallMeQwerty/Qwerty-OS/issues/5
@@ -235,3 +241,4 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [#42]: https://github.com/CallMeQwerty/Qwerty-OS/issues/42
 [#49]: https://github.com/CallMeQwerty/Qwerty-OS/issues/49
 [#50]: https://github.com/CallMeQwerty/Qwerty-OS/issues/50
+[#58]: https://github.com/CallMeQwerty/Qwerty-OS/issues/58
