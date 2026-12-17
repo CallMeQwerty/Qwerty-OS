@@ -99,7 +99,10 @@ then X.
    WSL as above, from `/mnt/c/src/Qwerty-OS`.
 2. Install [QEMU for Windows](https://www.qemu.org/download/#windows):
    `winget install SoftwareFreedomConservancy.QEMU`.
-3. In PowerShell, in the repository folder, run `.\run-windows.ps1`.
+3. In PowerShell, in the repository folder, run `.\run-windows.ps1`. A fresh Windows
+   install blocks PowerShell scripts; if it says that running scripts is disabled, run
+   `powershell -ExecutionPolicy Bypass -File .\run-windows.ps1` instead, which changes no
+   settings.
 
 Use this route when `make run` in WSL opens no window.
 
@@ -116,13 +119,14 @@ troubleshooting.
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA |
 | `src/kernel/` | `kernel_main`, the console and the boot memory map |
-| `src/gui/` | Drawing (`gfx`) and the window manager, taskbar and event loop (`gui`) |
+| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), and the window manager, taskbar and event loop (`gui`) |
 | `src/shell/` | Line editor and the built-in commands |
 | `src/lib/` | Freestanding helpers: string functions and the `printf` engine |
 | `tests/` | The smoke test behind `make test` |
 | `docs/` | Documentation and images |
 | `.github/` | CI and release workflows, issue and pull request templates |
 | `.githooks/` | Commit message check for Conventional Commits |
+| `Makefile` | Build, run, test and ISO targets |
 | `linker.ld` | Kernel memory layout: loaded at 1 MiB |
 | `run-windows.ps1` | Starts the kernel in QEMU for Windows |
 | `version.txt` | Current version, compiled into the kernel |
