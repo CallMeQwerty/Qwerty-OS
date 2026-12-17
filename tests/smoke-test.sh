@@ -268,7 +268,7 @@ if wait_for_shell &&
     type_line 'halt' &&
     wait_until "the message after 'halt'" seen "It is now safe to turn off your computer."; then
     if qemu_running; then
-        echo "ok    halt without ACPI -> message, CPU stopped"
+        echo "ok    halt without ACPI -> message, QEMU still running"
     else
         error "QEMU exited after 'halt' without ACPI"
     fi

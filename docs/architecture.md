@@ -299,7 +299,7 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
 | Bochs display adapter | `bga.c` | `0x1CE` index, `0x1CF` data; framebuffer at PCI BAR 0 | none |
 | VGA | `vga.c` | `0x3D4`/`0x3D5` CRT controller, `0x3C4` sequencer, `0x3CE` graphics controller; memory at `0xA0000` and `0xB8000` | none |
 | 8259 PIC | `arch/x86/pic.c` | `0x20`/`0x21` master, `0xA0`/`0xA1` slave | |
-| Reboot and power-off | `arch/x86/power.c` | `0x64` 8042 command; `0x604` and `0xB004` ACPI PM1a control | |
+| Reboot and power-off | `arch/x86/power.c` | `0x64` 8042 status and command; `0x604` and `0xB004` ACPI PM1a control | |
 
 - **PIT.** Channel 0 in mode 3 with divisor `1193182 / 100`, so IRQ 0 fires 100 times a
   second and increments `ticks`. `timer_sleep_ms` rounds up to whole 10 ms ticks and halts
@@ -375,8 +375,8 @@ boot messages appear in the Terminal window. `console_use_vga` switches back.
   queue again and then `sti; hlt` (`irq_enable_and_halt`). `sti` takes effect after the next
   instruction, so an IRQ cannot slip in between the check and `hlt`. The serial port has no
   IRQ; the 100 Hz timer wakes the CPU to poll it. These helpers and `irq_enable` are in
-  `arch/x86/cpu.h`, so the console, the GUI and the timer have no inline `cli`, `sti` or
-  `hlt`.
+  `arch/x86/cpu.h`, so the console, the GUI, the timer and `kernel_main` have no inline
+  `cli`, `sti` or `hlt`.
 - **Flush hook.** `console_flush` calls a hook that the GUI sets to repaint the screen. The
   panic screen and `halt` call it, so their last words reach the screen before the CPU stops.
 
@@ -554,7 +554,7 @@ system can be tested without a display:
    `reboot`. The kernel must start again and reach the shell prompt; a power-off or a crash
    would end QEMU instead.
 7. Boot a fourth time on a PC without ACPI (`-machine pc,acpi=off`) and run `halt`. It must
-   print that it is safe to turn off the computer and leave QEMU running with the CPU stopped.
+   print that it is safe to turn off the computer, and QEMU must still be running afterwards.
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs the same test on
