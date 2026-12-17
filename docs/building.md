@@ -1,0 +1,244 @@
+# Building and running
+
+Qwerty OS builds on Linux or in WSL with the host's GCC, GNU ld and NASM, and runs in QEMU.
+This guide covers the toolchain, the make targets and variables, running on Linux, WSL and
+Windows, the bootable ISO, and common problems.
+
+## Contents
+
+- [Toolchain](#toolchain)
+- [Make targets](#make-targets)
+- [Make variables](#make-variables)
+- [Running on Linux](#running-on-linux)
+- [Running in WSL](#running-in-wsl)
+- [Running on Windows](#running-on-windows)
+- [Bootable ISO](#bootable-iso)
+- [Troubleshooting](#troubleshooting)
+
+## Toolchain
+
+On Ubuntu or Debian, including Ubuntu in WSL:
+
+```sh
+sudo apt install build-essential nasm qemu-system-x86
+```
+
+| Package | Provides | Needed for |
+| --- | --- | --- |
+| `build-essential` | `gcc`, `ld` (binutils), `make` | Every build |
+| `nasm` | The assembler for `src/arch/x86/*.asm` | Every build |
+| `qemu-system-x86` | `qemu-system-i386` | `make run`, `make run-term`, `make test` |
+| `grub-pc-bin`, `grub-common`, `xorriso` | `grub-mkrescue` and the BIOS GRUB modules | `make iso` only |
+
+CI builds on Ubuntu 24.04 (GCC 13, NASM 2.16, QEMU 8.2) and also installs `mtools` for
+`make iso`.
+
+The host GCC builds the 32-bit kernel with `-m32 -ffreestanding`. No `gcc-multilib` or
+32-bit C library is needed: the kernel uses only the compiler's own freestanding headers
+(`<stdint.h>`, `<stddef.h>`, `<stdarg.h>`) and links with `-nostdlib`.
+
+### Cross compiler
+
+An `i686-elf` cross compiler works too and keeps the host's defaults out of the build:
+
+```sh
+make CROSS=i686-elf-
+```
+
+This uses `i686-elf-gcc` and `i686-elf-ld`; NASM stays the same. The
+[OSDev wiki](https://wiki.osdev.org/GCC_Cross-Compiler) describes how to build one.
+
+## Make targets
+
+| Command | What it does |
+| --- | --- |
+| `make` | Builds `build/kernel.elf` (the default target, `all`) |
+| `make run` | Boots the kernel in a QEMU window: the desktop |
+| `make run-term` | Boots without a window, with the shell on the serial port in your terminal. Quit with Ctrl+A, then X |
+| `make test` | Boots without a display, types shell commands over the serial port and checks the output |
+| `make iso` | Builds a bootable GRUB CD image, `build/qwerty-os.iso` |
+| `make clean` | Removes `build/` |
+
+The build tree mirrors `src/`: `src/drivers/pci.c` becomes `build/drivers/pci.o`, with its
+header dependencies in `build/drivers/pci.d`. Editing a header rebuilds only the objects
+that include it, and `make -j` is safe. Every C object depends on `version.txt`, because the
+version is compiled in as `QWERTY_VERSION`.
+
+## Make variables
+
+Set variables on the command line, for example `make run QEMUFLAGS="-m 512M"`.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CROSS` | empty | Prefix for `gcc` and `ld`, such as `i686-elf-` |
+| `CC` | `$(CROSS)gcc` | C compiler |
+| `LD` | `$(CROSS)ld` | Linker |
+| `QEMU` | `qemu-system-i386` | QEMU binary for `run`, `run-term` and `test` |
+| `QEMUFLAGS` | `-m 3G -rtc base=localtime` | QEMU options for `run`, `run-term` and `test`: 3 GiB of RAM and the clock in local time |
+
+Two things to know:
+
+- **Adding a compiler flag.** `CFLAGS` is assigned with `:=`, so `make CFLAGS=...` on the
+  command line replaces every flag the kernel needs. Put an extra flag into `CC` instead.
+  CI builds with warnings as errors this way:
+
+  ```sh
+  make CC="gcc -Werror"
+  ```
+
+- **`make test` expects 3 GiB.** One check looks for about 3 GiB of usable RAM. If you
+  change `QEMUFLAGS` for `make test`, keep `-m 3G`.
+
+The smoke test also reads `SMOKE_TIMEOUT` from the environment: how many seconds each step
+may take before the test fails (default 60).
+
+## Running on Linux
+
+```sh
+make run
+```
+
+QEMU opens a window with the desktop. Click into it to hand the mouse to Qwerty OS, and
+press Ctrl+Alt+G to get it back. Keys reach the shell while the Terminal window is in front.
+
+```sh
+make run-term
+```
+
+`run-term` passes `-nographic`: there is no window, and the serial port is your terminal.
+The desktop still runs on the virtual display, but you only see and use the shell. Quit
+with Ctrl+A, then X.
+
+## Running in WSL
+
+Build and test in WSL exactly as on Linux. `make run-term` and `make test` need no display
+and work in any WSL terminal.
+
+`make run` opens the QEMU window through WSLg. When that works, nothing else is needed. If
+no window appears, run QEMU for Windows instead, as described in the next section.
+
+## Running on Windows
+
+The build itself needs WSL. QEMU for Windows then boots the kernel that WSL built.
+
+1. Install WSL with Ubuntu and the [toolchain](#toolchain):
+
+   ```powershell
+   wsl --install -d Ubuntu-24.04
+   ```
+
+2. Install [QEMU for Windows](https://www.qemu.org/download/#windows). It goes to
+   `C:\Program Files\qemu`, where `run-windows.ps1` looks for it:
+
+   ```powershell
+   winget install SoftwareFreedomConservancy.QEMU
+   ```
+
+3. Clone the repository on a Windows drive, for example `C:\src\Qwerty-OS`, and build it
+   in WSL, where that folder is `/mnt/c/src/Qwerty-OS`. From PowerShell, in one line:
+
+   ```powershell
+   wsl -d Ubuntu-24.04 --cd C:\src\Qwerty-OS make
+   ```
+
+4. Boot it from PowerShell in the repository folder:
+
+   ```powershell
+   .\run-windows.ps1
+   ```
+
+The script runs `qemu-system-i386.exe -kernel build\kernel.elf -m 3G -rtc base=localtime`
+with the window title "Qwerty OS". If QEMU is installed somewhere else, change `$qemu` at the
+top of the script.
+
+## Bootable ISO
+
+```sh
+sudo apt install grub-pc-bin grub-common xorriso
+make iso
+```
+
+`make iso` copies the kernel to `build/iso/boot/kernel.elf`, writes a `grub.cfg` that boots
+it immediately with GRUB's `multiboot` command, and packs both with `grub-mkrescue` into
+`build/qwerty-os.iso`. GRUB boots it the same way as QEMU's `-kernel` option, so the System
+window then shows GRUB as the boot loader. To try the image in QEMU:
+
+```sh
+qemu-system-i386 -cdrom build/qwerty-os.iso -m 3G -rtc base=localtime
+```
+
+Every release also has the ISO attached; see [Releasing](releasing.md).
+
+Boot the ISO in BIOS (legacy) mode, not UEFI: the kernel starts on the VGA text screen that
+the BIOS sets up. Outside QEMU, mind the
+[limits](../README.md#limits): the desktop needs a Bochs-compatible display adapter, which
+real PCs do not have, so on real hardware Qwerty OS stays in text mode with the shell. The
+kernel also looks for VirtualBox's display adapter, but only QEMU is tested. Booting real
+hardware is planned for v1.0.0.
+
+## Troubleshooting
+
+### `make run` in WSL opens no window
+
+WSLg did not show QEMU's window. Use [QEMU for Windows](#running-on-windows) with
+`run-windows.ps1`, or `make run-term` for the shell alone.
+
+### The mouse does not move, or the pointer is in the wrong place
+
+Qwerty OS reads a PS/2 mouse, which reports movement, not positions. The pointer on the
+desktop only follows your mouse after QEMU has captured it: click into the window. Press
+Ctrl+Alt+G to release the mouse again. Absolute pointing devices such as
+`-device usb-tablet` do not work: there is no USB driver.
+
+### Typing does nothing
+
+Keys go to the shell only while the Terminal window is in front. Click it, or its taskbar
+button. Also make sure QEMU's window has the keyboard focus on your host.
+
+### `make: warning: Clock skew detected` in WSL
+
+The WSL clock has fallen behind the Windows clock, which stamps the files on the Windows
+drive, so make sees files from the future. This happens after the PC sleeps or hibernates.
+Fix the clock in one of two ways:
+
+```powershell
+wsl --shutdown     # in PowerShell: WSL starts again with the right time
+```
+
+```sh
+sudo hwclock -s    # in WSL: set the clock from the hardware clock
+```
+
+Then rebuild from scratch, so no stale object is left: `make clean && make`.
+
+### The desktop does not appear, only text
+
+The serial log or the screen says `No Bochs/QEMU display adapter found, staying in text
+mode.` QEMU's default display adapter (`-vga std`) is the Bochs-compatible one. Remove any
+other `-vga` or `-device` display option from `QEMUFLAGS`.
+
+### The clock shows the wrong time
+
+QEMU keeps the virtual clock in UTC unless it gets `-rtc base=localtime`. The default
+`QEMUFLAGS` and `run-windows.ps1` pass it; keep it when you override `QEMUFLAGS`.
+
+### `run-windows.ps1` does not start
+
+- `No ...\build\kernel.elf yet`: build in WSL first (`make`).
+- `running scripts is disabled on this system`: PowerShell's execution policy blocks
+  scripts. Run it once without changing the policy:
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\run-windows.ps1
+  ```
+
+- The QEMU path is wrong: see [Running on Windows](#running-on-windows).
+
+### `make iso` fails with `grub-mkrescue: not found` or a missing `xorriso`
+
+Install the ISO packages: `sudo apt install grub-pc-bin grub-common xorriso`.
+
+### The desktop freezes for a while
+
+A shell command is running. There is no scheduler yet, so the desktop waits until the
+command returns; `sleep` is capped at 60 seconds for this reason.
