@@ -1,9 +1,16 @@
-#include "gui.h"
-#include "console.h"
-#include "drivers.h"
-#include "gfx.h"
-#include "kstring.h"
-#include "shell.h"
+#include "gui/gui.h"
+#include "drivers/keyboard.h"
+#include "drivers/mouse.h"
+#include "drivers/rtc.h"
+#include "drivers/timer.h"
+#include "drivers/vga.h"
+#include "gui/gfx.h"
+#include "kernel/console.h"
+#include "kernel/memory.h"
+#include "kernel/multiboot.h"
+#include "shell/shell.h"
+
+#include <stdint.h>
 
 #define SCREEN_W   1024
 #define SCREEN_H   768

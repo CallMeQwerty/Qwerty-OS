@@ -1,5 +1,7 @@
-#include "drivers.h"
-#include "io.h"
+#include "drivers/rtc.h"
+#include "arch/x86/io.h"
+
+#include <stdint.h>
 
 /* CMOS real-time clock. QEMU keeps it in UTC unless started with -rtc base=localtime. */
 

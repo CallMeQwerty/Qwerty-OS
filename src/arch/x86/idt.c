@@ -1,6 +1,9 @@
-#include "cpu.h"
-#include "console.h"
-#include "io.h"
+#include "arch/x86/idt.h"
+#include "arch/x86/cpu.h"
+#include "arch/x86/io.h"
+#include "kernel/console.h"
+
+#include <stdint.h>
 
 struct idt_entry {
     uint16_t base_low;

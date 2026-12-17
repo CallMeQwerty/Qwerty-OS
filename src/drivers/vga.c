@@ -1,5 +1,7 @@
-#include "gfx.h"
-#include "io.h"
+#include "drivers/vga.h"
+#include "arch/x86/io.h"
+
+#include <stdint.h>
 
 /* In text mode the VGA card keeps the character set in plane 2 of its memory,
  * 32 bytes per glyph (only the first 16 rows are used by the 8x16 font).

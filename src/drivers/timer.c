@@ -1,6 +1,8 @@
-#include "drivers.h"
-#include "cpu.h"
-#include "io.h"
+#include "drivers/timer.h"
+#include "arch/x86/idt.h"
+#include "arch/x86/io.h"
+
+#include <stdint.h>
 
 #define PIT_BASE_HZ 1193182u
 

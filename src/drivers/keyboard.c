@@ -1,7 +1,9 @@
-#include "drivers.h"
-#include "console.h"
-#include "cpu.h"
-#include "io.h"
+#include "drivers/keyboard.h"
+#include "arch/x86/idt.h"
+#include "arch/x86/io.h"
+#include "kernel/console.h"
+
+#include <stdint.h>
 
 /* PS/2 keyboard, scan code set 1 (what the controller hands us by default), US layout. */
 

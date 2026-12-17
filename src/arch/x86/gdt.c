@@ -1,4 +1,6 @@
-#include "cpu.h"
+#include "arch/x86/gdt.h"
+
+#include <stdint.h>
 
 /* Flat memory model: code and data both cover 0-4 GiB, ring 0. */
 

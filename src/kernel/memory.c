@@ -1,4 +1,7 @@
-#include "multiboot.h"
+#include "kernel/memory.h"
+#include "kernel/multiboot.h"
+
+#include <stdint.h>
 
 uint32_t memory_usable_mib(const struct multiboot_info *mbi)
 {

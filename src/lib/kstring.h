@@ -1,5 +1,5 @@
-#ifndef KSTRING_H
-#define KSTRING_H
+#ifndef QWERTY_LIB_KSTRING_H
+#define QWERTY_LIB_KSTRING_H
 
 #include <stddef.h>
 

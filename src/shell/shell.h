@@ -1,7 +1,7 @@
-#ifndef SHELL_H
-#define SHELL_H
+#ifndef QWERTY_SHELL_SHELL_H
+#define QWERTY_SHELL_SHELL_H
 
-#include "multiboot.h"
+#include "kernel/multiboot.h"
 
 /* Prints the greeting and the first prompt. */
 void shell_init(const struct multiboot_info *mbi);

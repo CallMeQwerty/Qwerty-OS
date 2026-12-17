@@ -1,8 +1,14 @@
-#include "shell.h"
-#include "console.h"
-#include "drivers.h"
-#include "io.h"
-#include "kstring.h"
+#include "shell/shell.h"
+#include "arch/x86/cpu.h"
+#include "arch/x86/io.h"
+#include "drivers/timer.h"
+#include "kernel/console.h"
+#include "kernel/memory.h"
+#include "kernel/multiboot.h"
+#include "lib/kstring.h"
+
+#include <stddef.h>
+#include <stdint.h>
 
 #define LINE_MAX 128
 

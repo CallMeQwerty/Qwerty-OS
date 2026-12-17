@@ -1,10 +1,16 @@
-#include "console.h"
-#include "cpu.h"
-#include "drivers.h"
-#include "gui.h"
-#include "io.h"
-#include "multiboot.h"
-#include "shell.h"
+#include "arch/x86/cpu.h"
+#include "arch/x86/gdt.h"
+#include "arch/x86/idt.h"
+#include "drivers/keyboard.h"
+#include "drivers/mouse.h"
+#include "drivers/timer.h"
+#include "gui/gui.h"
+#include "kernel/console.h"
+#include "kernel/memory.h"
+#include "kernel/multiboot.h"
+#include "shell/shell.h"
+
+#include <stdint.h>
 
 void kernel_main(uint32_t magic, const struct multiboot_info *mbi);
 

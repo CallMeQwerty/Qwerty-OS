@@ -1,5 +1,5 @@
-#ifndef CPU_H
-#define CPU_H
+#ifndef QWERTY_ARCH_X86_CPU_H
+#define QWERTY_ARCH_X86_CPU_H
 
 #include <stdint.h>
 
@@ -11,10 +11,11 @@ struct regs {
     uint32_t eip, cs, eflags;                           /* pushed by the CPU */
 };
 
-typedef void (*irq_handler_t)(struct regs *r);
-
-void gdt_init(void);
-void idt_init(void);                    /* also remaps the PIC, all IRQs masked */
-void irq_install(int irq, irq_handler_t handler);   /* registers and unmasks */
+static inline __attribute__((noreturn)) void halt_forever(void)
+{
+    for (;;)
+        __asm__ volatile ("cli; hlt");
+    __builtin_unreachable();
+}
 
 #endif

@@ -1,6 +1,8 @@
-#include "drivers.h"
-#include "cpu.h"
-#include "io.h"
+#include "drivers/mouse.h"
+#include "arch/x86/idt.h"
+#include "arch/x86/io.h"
+
+#include <stdint.h>
 
 /* PS/2 mouse on the controller's second (aux) port, standard 3-byte packets, IRQ 12. */
 

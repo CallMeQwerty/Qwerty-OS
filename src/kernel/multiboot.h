@@ -1,5 +1,5 @@
-#ifndef MULTIBOOT_H
-#define MULTIBOOT_H
+#ifndef QWERTY_KERNEL_MULTIBOOT_H
+#define QWERTY_KERNEL_MULTIBOOT_H
 
 #include <stdint.h>
 
@@ -34,9 +34,6 @@ struct multiboot_mmap_entry {
     uint64_t len;
     uint32_t type;                      /* 1 = usable RAM */
 } __attribute__((packed));
-
-/* Total usable RAM from the boot loader's memory map, in MiB. */
-uint32_t memory_usable_mib(const struct multiboot_info *mbi);
 
 _Static_assert(__builtin_offsetof(struct multiboot_info, boot_loader_name) == 64,
                "multiboot_info layout");

@@ -1,5 +1,5 @@
-#include "console.h"
-#include "io.h"
+#include "kernel/console.h"
+#include "arch/x86/io.h"
 
 #include <stdarg.h>
 #include <stdint.h>

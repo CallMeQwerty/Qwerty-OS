@@ -1,5 +1,5 @@
-#ifndef CONSOLE_H
-#define CONSOLE_H
+#ifndef QWERTY_KERNEL_CONSOLE_H
+#define QWERTY_KERNEL_CONSOLE_H
 
 #include <stddef.h>
 #include <stdint.h>

@@ -1,5 +1,5 @@
-#ifndef GFX_H
-#define GFX_H
+#ifndef QWERTY_GUI_GFX_H
+#define QWERTY_GUI_GFX_H
 
 #include <stdint.h>
 
@@ -71,8 +71,5 @@ void gfx_text(int x, int y, const char *s, uint32_t fg, uint32_t bg, int opaque)
 
 void gfx_present(struct rect r);
 void gfx_cursor_move(int x, int y);
-
-/* Copies the 8x16 font out of VGA memory. Call while still in text mode. */
-void vga_font_load(uint8_t *dst);
 
 #endif

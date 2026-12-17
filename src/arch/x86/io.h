@@ -1,5 +1,5 @@
-#ifndef IO_H
-#define IO_H
+#ifndef QWERTY_ARCH_X86_IO_H
+#define QWERTY_ARCH_X86_IO_H
 
 #include <stdint.h>
 
@@ -43,13 +43,6 @@ static inline uint32_t inl(uint16_t port)
 static inline void io_wait(void)
 {
     outb(0x80, 0);
-}
-
-static inline __attribute__((noreturn)) void halt_forever(void)
-{
-    for (;;)
-        __asm__ volatile ("cli; hlt");
-    __builtin_unreachable();
 }
 
 #endif

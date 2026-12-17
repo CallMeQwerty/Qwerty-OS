@@ -1,5 +1,7 @@
-#include "gfx.h"
-#include "io.h"
+#include "gui/gfx.h"
+#include "arch/x86/io.h"
+
+#include <stdint.h>
 
 /* ---------- Bochs Graphics Adapter (QEMU -vga std, Bochs, VirtualBox) ---------- */
 
