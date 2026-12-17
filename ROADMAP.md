@@ -7,8 +7,8 @@ order.
 
 | Milestone | Theme | Status |
 | --- | --- | --- |
-| [v0.1.0](#v010-foundation) | Foundation | In progress |
-| [v0.2.0](#v020-memory-management) | Memory management | Next |
+| [v0.1.0](#v010-foundation) | Foundation | Released |
+| [v0.2.0](#v020-memory-management-and-themes) | Memory management and themes | In progress |
 | [v0.3.0](#v030-desktop-toolkit) | Desktop toolkit | Planned |
 | [v0.4.0](#v040-storage-and-file-system) | Storage and file system | Planned |
 | [v0.5.0](#v050-processes-and-user-space) | Processes and user space | Planned |
@@ -22,7 +22,8 @@ order.
 
 Memory comes first, because everything after it allocates memory: windows created at run
 time, file buffers, threads, network packets. Paging also turns stray pointers into readable
-page faults instead of silent corruption.
+page faults instead of silent corruption. The theme engine runs alongside it, because it
+does not need memory management.
 
 The desktop toolkit comes next, so that every app after it is built from the same widgets
 and theme instead of drawing by hand. Storage follows, because the File Manager, the editor
@@ -32,11 +33,12 @@ system.
 Processes and user space come before most of the apps. The scheduler keeps the desktop
 responsive while something runs, and ring 3 lets the larger apps run as separate programs
 that cannot take the kernel down; the earlier apps can then move to user space one by one.
+Paging in v0.2.0 identity-maps the kernel; with user space in v0.5.0 it moves to the higher
+half ([#64]), leaving the lower part of the address space to programs.
 
 Audio comes before video, because the Video Player plays the sound track and keeps the
-picture in sync with it. Networking comes before the browser, because a browser needs TCP
-and HTTP underneath it. v1.0.0 then moves from the emulator to real hardware and adds GUI
-tests.
+picture in sync with it. Networking comes before the browser, because the browser needs TCP
+under its TLS and HTTP. v1.0.0 then moves from the emulator to real hardware.
 
 ## v0.1.0: Foundation
 
@@ -57,36 +59,47 @@ This milestone has no feature issues; its work is the pull requests that set the
 - Colors and sizes of the desktop moved into a theme ([#57])
 - README ([#51]), architecture and build guides ([#52]), and this roadmap
 
-**Status:** in progress. The remaining pull requests are in review; v0.1.0 ships after
-they are merged.
+**Status:** released as [v0.1.0][v0.1.0].
 
-## v0.2.0: Memory management
+## v0.2.0: Memory management and themes
 
-**Goal:** track physical memory, turn on paging and give the kernel a heap.
+**Goal:** track physical memory, turn on paging, give the kernel a heap, and drive the
+desktop from light and dark themes.
+
+The milestone runs two tracks in parallel. Memory management is a chain, each issue
+building on the one before:
 
 - [#3] Physical page frame allocator
 - [#4] Paging with identity-mapped kernel and framebuffer
 - [#5] Kernel heap: `kmalloc` and `kfree`
 - [#6] Memory statistics in the shell and System window
 
+The theme work does not need memory management, so it moved here from v0.3.0:
+
+- [#7] Theme engine with design tokens: the light and dark themes and the accent colors
+  from the [design guidelines](docs/design/), with blue as the default accent
+- [#58] Fix text contrast below WCAG AA
+
 Two clean-ups from the review of [#48] are in this milestone too:
 
 - [#49] Interrupt helpers in `arch/x86/cpu.h`
 - [#50] Power module for reboot and power-off
 
-**Status:** next.
+**Status:** in progress.
 
 ## v0.3.0: Desktop toolkit
 
 **Goal:** turn the fixed desktop into a toolkit that apps can build on.
 
-- [#7] Theme engine with design tokens, following the [design guidelines](docs/design/)
+- [#42] Automated GUI tests
 - [#8] Widget toolkit
 - [#9] Window management: minimize, maximize, resize
 - [#10] Start menu and app launcher
 - [#11] UI Settings app
 - [#12] Desktop wallpapers
-- [#58] Fix text contrast below WCAG AA
+
+The GUI tests come first in this milestone, so the rest of the desktop work is checked
+against reference screenshots.
 
 **Status:** planned.
 
@@ -114,6 +127,7 @@ the desktop.
 - [#22] ELF program loader
 - [#23] User-space C library and SDK
 - [#24] Window server API for programs
+- [#64] Move the kernel to the higher half
 
 **Status:** planned.
 
@@ -155,24 +169,28 @@ Modern codecs such as H.264 are out of scope for now.
 
 ## v0.9.0: Web browser
 
-**Goal:** browse plain-HTTP websites from the desktop.
+**Goal:** browse websites over HTTPS from the desktop.
 
+- [#65] Cryptography and random numbers for TLS
+- [#66] Certificate validation
+- [#67] TLS client
 - [#37] HTTP/1.1 client
 - [#38] HTML parser and DOM
 - [#39] Layout and rendering engine
 - [#40] Web Browser app
 
-HTTPS is a stretch goal. It needs TLS, which is a large project of its own, so the browser
-starts with plain HTTP.
+HTTPS is required, because most of the web is only served over HTTPS. It needs its own
+cryptography, certificate checks and a TLS client, which makes this the largest milestone
+by effort.
+Plain HTTP stays supported for servers without TLS.
 
 **Status:** planned.
 
 ## v1.0.0: Stable release
 
-**Goal:** run outside the emulator, and back the release with tests worth trusting.
+**Goal:** run outside the emulator, on real hardware, as a stable release.
 
 - [#41] Boot on real hardware
-- [#42] Automated GUI tests
 
 Version 1.0.0 is set on purpose rather than reached by a version bump; see
 [Releasing](docs/releasing.md).
@@ -186,6 +204,7 @@ Propose a feature with the feature request form. Once it is accepted, it gets th
 updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 
 [milestones]: https://github.com/CallMeQwerty/Qwerty-OS/milestones
+[v0.1.0]: https://github.com/CallMeQwerty/Qwerty-OS/releases/tag/v0.1.0
 [#1]: https://github.com/CallMeQwerty/Qwerty-OS/pull/1
 [#2]: https://github.com/CallMeQwerty/Qwerty-OS/pull/2
 [#43]: https://github.com/CallMeQwerty/Qwerty-OS/pull/43
@@ -242,3 +261,7 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [#49]: https://github.com/CallMeQwerty/Qwerty-OS/issues/49
 [#50]: https://github.com/CallMeQwerty/Qwerty-OS/issues/50
 [#58]: https://github.com/CallMeQwerty/Qwerty-OS/issues/58
+[#64]: https://github.com/CallMeQwerty/Qwerty-OS/issues/64
+[#65]: https://github.com/CallMeQwerty/Qwerty-OS/issues/65
+[#66]: https://github.com/CallMeQwerty/Qwerty-OS/issues/66
+[#67]: https://github.com/CallMeQwerty/Qwerty-OS/issues/67
