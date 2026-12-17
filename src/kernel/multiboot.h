@@ -7,6 +7,7 @@
 
 #define MB_INFO_MEMORY      (1u << 0)
 #define MB_INFO_CMDLINE     (1u << 2)
+#define MB_INFO_MODS        (1u << 3)
 #define MB_INFO_MEM_MAP     (1u << 6)
 #define MB_INFO_LOADER_NAME (1u << 9)
 
@@ -33,6 +34,14 @@ struct multiboot_mmap_entry {
     uint64_t addr;
     uint64_t len;
     uint32_t type;                      /* 1 = usable RAM */
+} __attribute__((packed));
+
+/* One entry of the module list at mods_addr. */
+struct multiboot_module {
+    uint32_t mod_start;
+    uint32_t mod_end;                   /* first byte after the module */
+    uint32_t string;                    /* the module's command line */
+    uint32_t reserved;
 } __attribute__((packed));
 
 _Static_assert(__builtin_offsetof(struct multiboot_info, boot_loader_name) == 64,

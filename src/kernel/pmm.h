@@ -1,0 +1,50 @@
+#ifndef QWERTY_KERNEL_PMM_H
+#define QWERTY_KERNEL_PMM_H
+
+#include "kernel/multiboot.h"
+
+#include <stdint.h>
+
+/* Physical page frame allocator: hands out 4 KiB frames of RAM.
+ *
+ * Addresses are physical and 32-bit: without PAE the CPU cannot reach RAM above
+ * 4 GiB, so the allocator ignores it. Frame 0 is always reserved, so 0 never names
+ * a frame and pmm_alloc_frame() returns it when memory runs out.
+ *
+ * The counts cover usable RAM only: frames the memory map marks available. Holes,
+ * ROM and memory-mapped devices are not counted at all. */
+
+#define PMM_FRAME_SIZE 4096u
+
+/* Builds the frame bitmap from the Multiboot memory map and reserves low memory,
+ * the kernel image and the Multiboot data. Call once at boot, before anything
+ * allocates. */
+void pmm_init(const struct multiboot_info *mbi);
+
+/* Marks the lowest free frame used and returns its address, or 0 if no frame is
+ * free. The frame's contents are whatever was there before. */
+uint32_t pmm_alloc_frame(void);
+
+/* Gives back a frame from pmm_alloc_frame(). Returns 0, or -1 if addr is not an
+ * allocated frame (not 4 KiB aligned, reserved, not RAM, or already free); then
+ * the bitmap stays as it was and the error is printed. */
+int pmm_free_frame(uint32_t addr);
+
+/* Frames of usable RAM below 4 GiB. */
+uint32_t pmm_total_frames(void);
+/* Frames of usable RAM that are reserved or allocated. */
+uint32_t pmm_used_frames(void);
+/* Of the used frames, those reserved at boot: low memory, the kernel image and the
+ * Multiboot data. The rest of pmm_used_frames() is allocated. */
+uint32_t pmm_reserved_frames(void);
+/* pmm_total_frames() - pmm_used_frames(). */
+uint32_t pmm_free_frames(void);
+
+/* Allocates every free frame, frees them all again and checks the counts and the
+ * checks in pmm_free_frame(). Call it right after pmm_init(), while nothing else
+ * holds a frame. Returns NULL if every check passed, and then the allocator is as
+ * it found it. Otherwise returns a description of the first check that failed, and
+ * the allocator may be left in any state: do not carry on. */
+const char *pmm_self_test(void);
+
+#endif

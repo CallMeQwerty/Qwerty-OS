@@ -6,6 +6,10 @@ SECTIONS
 {
     . = 1M;
 
+    /* kernel_start and kernel_end bound the whole image, .bss included; the page
+     * frame allocator keeps every frame between them reserved. */
+    kernel_start = .;
+
     .text BLOCK(4K) : ALIGN(4K)
     {
         KEEP(*(.multiboot))
@@ -27,6 +31,8 @@ SECTIONS
         *(COMMON)
         *(.bss .bss.*)
     }
+
+    kernel_end = .;
 
     /DISCARD/ :
     {
