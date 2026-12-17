@@ -13,6 +13,7 @@ static struct rect clip;
 static const uint8_t *font;
 
 static int cursor_x, cursor_y, cursor_shown;
+static uint32_t cursor_outline, cursor_fill;
 
 static inline void copy32(uint32_t *dst, const uint32_t *src, uint32_t n)
 {
@@ -80,17 +81,17 @@ void gfx_char(int x, int y, unsigned char c, uint32_t fg, uint32_t bg, int opaqu
         return;
     int x0 = clip.x, x1 = clip.x + clip.w;
     int y0 = clip.y, y1 = clip.y + clip.h;
-    if (x + 8 <= x0 || x >= x1 || y + 16 <= y0 || y >= y1)
+    if (x + GFX_GLYPH_W <= x0 || x >= x1 || y + GFX_GLYPH_H <= y0 || y >= y1)
         return;
 
-    const uint8_t *glyph = &font[c * 16];
-    for (int gy = 0; gy < 16; gy++) {
+    const uint8_t *glyph = &font[c * GFX_GLYPH_H];
+    for (int gy = 0; gy < GFX_GLYPH_H; gy++) {
         int py = y + gy;
         if (py < y0 || py >= y1)
             continue;
         uint32_t *line = &backbuf[py * width];
         uint8_t bits = glyph[gy];
-        for (int gx = 0; gx < 8; gx++) {
+        for (int gx = 0; gx < GFX_GLYPH_W; gx++) {
             int px = x + gx;
             if (px < x0 || px >= x1)
                 continue;
@@ -104,7 +105,7 @@ void gfx_char(int x, int y, unsigned char c, uint32_t fg, uint32_t bg, int opaqu
 
 void gfx_text(int x, int y, const char *s, uint32_t fg, uint32_t bg, int opaque)
 {
-    for (; *s; s++, x += 8)
+    for (; *s; s++, x += GFX_GLYPH_W)
         gfx_char(x, y, (unsigned char)*s, fg, bg, opaque);
 }
 
@@ -155,9 +156,9 @@ static void draw_cursor(void)
                 continue;
             char p = cursor_shape[cy][cx];
             if (p == 'X')
-                line[px] = 0x000000;
+                line[px] = cursor_outline;
             else if (p == '.')
-                line[px] = 0xFFFFFF;
+                line[px] = cursor_fill;
         }
     }
 }
@@ -174,6 +175,12 @@ void gfx_present(struct rect r)
                &backbuf[row * width + r.x], (uint32_t)r.w);
     if (cursor_shown && !rect_empty(rect_intersect(r, cursor_rect())))
         draw_cursor();
+}
+
+void gfx_set_cursor_colors(uint32_t outline, uint32_t fill)
+{
+    cursor_outline = outline;
+    cursor_fill = fill;
 }
 
 void gfx_cursor_move(int x, int y)
