@@ -179,7 +179,9 @@ static void move_window(int i, int x, int y)
     invalidate(frame_rect(i));
 }
 
-/* A theme switch can change every color and size, so repaint the whole screen. */
+/* A theme switch changes colors only, because both themes share their sizes, so a full
+ * repaint is enough. A theme with other sizes would also have to clamp the windows again
+ * (move_window) and adjust a drag in progress. */
 static void apply_theme(void)
 {
     const struct theme *t = theme_current();

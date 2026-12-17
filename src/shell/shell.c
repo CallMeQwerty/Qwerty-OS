@@ -111,6 +111,8 @@ static void print_theme(void)
 {
     kprintf("Theme: %s, accent %s\n", theme_get_mode() == THEME_DARK ? "dark" : "light",
             theme_get_accent()->name);
+    if (!theme_is_shown())
+        kprintf("The theme applies to the desktop only, which is not running.\n");
 }
 
 static void cmd_theme(const char *args)

@@ -99,4 +99,8 @@ void theme_set_accent(const struct theme_accent *accent);
 /* Called after every switch; the GUI repaints the whole desktop from it. */
 void theme_set_change_hook(void (*hook)(void));
 
+/* Does a desktop show the theme? Only the GUI sets the change hook, so this is 0 in
+ * text mode, where a switch changes nothing on screen. */
+int theme_is_shown(void);
+
 #endif

@@ -1,5 +1,6 @@
 #include "gui/theme.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define WHITE 0xFFFFFF
@@ -200,4 +201,9 @@ void theme_set_accent(const struct theme_accent *a)
 void theme_set_change_hook(void (*hook)(void))
 {
     change_hook = hook;
+}
+
+int theme_is_shown(void)
+{
+    return change_hook != NULL;
 }

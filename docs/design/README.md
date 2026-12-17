@@ -108,7 +108,11 @@ background (high nibble) separately, so backgrounds keep the classic values.
 | 14 | yellow | `#FFFF55` | 19.69:1 | same |
 | 15 | white | `#FFFFFF` | 21.00:1 | same |
 
-### Planned tokens for widgets (#8)
+### Tokens for widgets (#8)
+
+`accent`, `accent-hover` and `accent-pressed` are theme fields since the theme engine
+(#7), set from the accent (see [Accent](#accent)); the widgets use them in #8. The other
+tokens here are planned and come with #8.
 
 | Token | Light | Dark | Used for |
 |---|---|---|---|

@@ -364,7 +364,9 @@ the theme or the accent changes the whole desktop without touching the drawing c
 - **Switching.** `theme_set_mode()` and `theme_set_accent()` change the theme and call a
   change hook. The GUI's hook sets the cursor colors and invalidates the whole screen, so the
   next `compose` repaints everything in the new colors. Until UI Settings (#11) exists, the
-  shell's `theme` and `accent` commands call them.
+  shell's `theme` and `accent` commands call them. In text mode no hook is set
+  (`theme_is_shown()` is 0), and the commands say that the theme applies to the desktop
+  only.
 - **Drawing and layout code** in `gui/gui.c` reads its colors and its window and taskbar
   metrics from `theme_current()`; there are no color literals left in it. The screen size
   and the glyph size are not part of the theme.

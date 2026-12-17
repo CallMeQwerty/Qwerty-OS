@@ -72,7 +72,7 @@ milestone at a time. See [Limits](#limits) before you try it outside QEMU.
 | `mem` | Memory reported by the boot loader, with the memory map |
 | `color <fg> [bg]` | Set the text colors, 0-15 |
 | `theme light\|dark` | Switch the desktop to the light or dark theme |
-| `accent <name>` | Set the accent color: blue, teal, green, purple, orange or pink |
+| `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |
 | `sleep <ms>` | Wait, at most 60 seconds |
 | `crash` | Divide by zero to show the panic screen |
 | `reboot` | Restart the machine |
