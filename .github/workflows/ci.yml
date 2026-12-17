@@ -5,8 +5,8 @@ on:
     branches: [main]
   push:
     branches: [main]
-  # Manual runs: pull requests opened by GITHUB_TOKEN (release-please) do not
-  # trigger workflows on their own.
+  # Manual runs, e.g. to rebuild a branch. Runs on the release PR, which a bot
+  # opens, wait for approval instead: see docs/releasing.md.
   workflow_dispatch:
 
 permissions:

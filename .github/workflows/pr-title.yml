@@ -10,8 +10,9 @@ name: PR title
 # needs no write access or secrets, so the read-only pull_request token is
 # enough, also for pull requests from forks.
 #
-# Do not make pr-title a required check: release-please opens its release PR
-# with GITHUB_TOKEN, and events from that token never start this workflow.
+# pr-title is not a required check: build-and-test is enough to gate merges,
+# and runs on the bot-opened release PR already need approving by hand (see
+# docs/releasing.md).
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]

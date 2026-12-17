@@ -67,22 +67,34 @@ box when you squash-merge.
 Pick a version higher than the last release. If that pull request is the only change since the
 last release, its type must not be `chore`, `ci`, `test` or `style`, or no release PR opens.
 
-## Gotcha: CI does not run on the release PR
+## Merging the release PR
 
-release-please opens and updates the release PR with `GITHUB_TOKEN`, and GitHub does not start
-`pull_request` workflows for events caused by that token. The `build-and-test` check that `main`
-requires therefore never appears on the release PR by itself, and the PR cannot be merged.
+The release PR is opened by `github-actions[bot]`, which makes two extra steps necessary before
+it can be merged. Both were needed for v0.1.0.
 
-Right before merging, start CI on the release branch by hand:
+1. **Approve its workflow runs.** GitHub starts the `pull_request` workflows (CI and the PR title
+   check) for the release PR but parks them as `action_required` until someone approves them. A
+   parked run blocks the merge even when a manual run of the same workflow passed. List them and
+   approve only the newest run of each workflow; approving older ones as well makes them cancel
+   the newest one, because a later push to the same PR supersedes the run in progress:
 
-```sh
-gh pr list --label "autorelease: pending"   # the release PR
-gh workflow run ci.yml --ref release-please--branches--main--components--qwerty-os
-```
+   ```sh
+   B=release-please--branches--main--components--qwerty-os
+   gh run list --branch "$B" --status action_required --json databaseId,workflowName,createdAt
+   gh api -X POST repos/CallMeQwerty/Qwerty-OS/actions/runs/<run-id>/approve
+   ```
 
-The run reports `build-and-test` on the head commit of the branch, which is the head commit of the
-PR. release-please rewrites the branch when new changes reach `main`, so if the check disappears
-from the PR again, start the run again.
+   The Actions tab offers the same as "Approve and run". If a run was cancelled anyway, rerun it
+   with `gh run rerun <run-id>`.
+
+2. **Approve the PR.** Its commits are not attributed to a person, and the `main` ruleset asks
+   for an approving review on such changes. The owner can approve it because the bot, not the
+   owner, opened it: check the changelog and version first, then
+   `gh pr review <number> --approve`.
+
+When `build-and-test` and `pr-title` pass and `gh pr view <number> --json mergeStateStatus` says
+`CLEAN`, merge it with `gh pr merge <number> --squash`. release-please rewrites the branch when
+new changes reach `main`, so after a late merge the runs need approving again.
 
 ## When something goes wrong
 
