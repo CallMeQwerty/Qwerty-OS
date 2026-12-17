@@ -25,7 +25,7 @@
 
 void power_reboot(void)
 {
-    __asm__ volatile ("cli");
+    irq_disable();
     for (int i = 0; i < 100000 && (inb(KBC_STATUS) & KBC_INPUT_FULL); i++)
         ;
     outb(KBC_CMD, KBC_PULSE_RESET);
