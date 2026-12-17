@@ -1,4 +1,5 @@
 #include "drivers/timer.h"
+#include "arch/x86/cpu.h"
 #include "arch/x86/idt.h"
 #include "arch/x86/io.h"
 
@@ -35,5 +36,5 @@ void timer_sleep_ms(uint32_t ms)
     const uint32_t ms_per_tick = 1000 / TIMER_HZ;
     uint32_t wait = ms / ms_per_tick + (ms % ms_per_tick != 0);    /* round up, no overflow */
     while (ticks - start < wait)                /* unsigned math survives wraparound */
-        __asm__ volatile ("sti; hlt");
+        irq_enable_and_halt();
 }

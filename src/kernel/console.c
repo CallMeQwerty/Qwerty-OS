@@ -1,4 +1,5 @@
 #include "kernel/console.h"
+#include "arch/x86/cpu.h"
 #include "drivers/keyboard.h"
 #include "drivers/serial.h"
 #include "drivers/vga.h"
@@ -138,11 +139,11 @@ char console_getchar(void)
 
         /* sti takes effect after the next instruction, so no IRQ can slip in
          * between the check and hlt. The 100 Hz timer wakes us to poll serial. */
-        __asm__ volatile ("cli");
+        irq_disable();
         if (!keyboard_pending())
-            __asm__ volatile ("sti; hlt");
+            irq_enable_and_halt();
         else
-            __asm__ volatile ("sti");
+            irq_enable();
     }
 }
 

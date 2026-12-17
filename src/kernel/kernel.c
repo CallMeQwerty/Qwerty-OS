@@ -31,7 +31,7 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
     timer_init();
     keyboard_init();
     mouse_init();                               /* polls the PS/2 controller: before sti */
-    __asm__ volatile ("sti");
+    irq_enable();
 
     console_set_color(VGA_LIGHT_CYAN, VGA_BLACK);
     kprintf("Qwerty OS %s\n", QWERTY_VERSION);
