@@ -120,7 +120,7 @@ troubleshooting.
 
 | Path | Contents |
 | --- | --- |
-| `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O |
+| `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O, reboot and power-off |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA |
 | `src/kernel/` | `kernel_main`, the console, the boot memory map and the page frame allocator |
 | `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), and the window manager, taskbar and event loop (`gui`) |

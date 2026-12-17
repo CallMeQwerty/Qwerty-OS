@@ -1,6 +1,6 @@
 #include "shell/shell.h"
 #include "arch/x86/cpu.h"
-#include "arch/x86/io.h"
+#include "arch/x86/power.h"
 #include "drivers/timer.h"
 #include "gui/theme.h"
 #include "kernel/console.h"
@@ -169,23 +169,14 @@ static void cmd_reboot(const char *args)
 {
     (void)args;
     kprintf("Rebooting...\n");
-    __asm__ volatile ("cli");
-    for (int i = 0; i < 100000 && (inb(0x64) & 0x02); i++)   /* controller input buffer empty */
-        ;
-    outb(0x64, 0xFE);                           /* pulse the CPU reset line */
-
-    /* Fallback: triple fault with an empty IDT. */
-    static const struct { uint16_t limit; uint32_t base; } __attribute__((packed)) no_idt = { 0, 0 };
-    __asm__ volatile ("lidt %0; int3" : : "m"(no_idt));
-    halt_forever();
+    power_reboot();
 }
 
 static void cmd_halt(const char *args)
 {
     (void)args;
     kprintf("Powering off.\n");
-    outw(0x604, 0x2000);                        /* QEMU (PIIX4 ACPI) */
-    outw(0xB004, 0x2000);                       /* Bochs, older QEMU */
+    power_off();                                /* returns only if it did not work */
     kprintf("It is now safe to turn off your computer.\n");
     console_flush();                            /* in GUI mode, show it before halting */
     halt_forever();

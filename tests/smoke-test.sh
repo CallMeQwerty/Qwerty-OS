@@ -45,8 +45,9 @@ error() {
 }
 
 # boot NAME [QEMU ARGS...]: starts QEMU in the background with the serial port on
-# stdin/stdout, adding the QEMU ARGS to QEMUFLAGS. Input goes through a FIFO held
-# open on fd 3, output collects in $WORK/NAME.log.
+# stdin/stdout, adding the QEMU ARGS last, so they can override the options before
+# them (-action reboot=reset only overrides -no-reboot when it comes after it).
+# Input goes through a FIFO held open on fd 3, output collects in $WORK/NAME.log.
 boot() {
     name=$1
     shift
@@ -58,8 +59,8 @@ boot() {
     # its EXIT trap runs; the waits below give up long before it fires.
     # QEMUFLAGS is split into words on purpose.
     # shellcheck disable=SC2086
-    timeout 600 "$QEMU" -kernel "$KERNEL" $QEMUFLAGS "$@" -display none -serial stdio \
-        -no-reboot < "$WORK/$name.in" > "$LOG" 2>&1 &
+    timeout 600 "$QEMU" -kernel "$KERNEL" $QEMUFLAGS -display none -serial stdio \
+        -no-reboot "$@" < "$WORK/$name.in" > "$LOG" 2>&1 &
     QEMU_PID=$!
     # Blocks until QEMU's side of the FIFO is open for reading.
     exec 3> "$WORK/$name.in"
@@ -247,6 +248,33 @@ else
     error "crash did not show the divide-by-zero panic screen"
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "second boot"
+
+# Third boot: 'reboot' must reset the machine. -action reboot=reset overrides
+# -no-reboot for this boot, so the kernel must start again and reach the shell; a
+# power-off or a crash would end QEMU instead.
+boot reboot -action reboot=reset
+wait_for_shell &&
+    type_line 'reboot' &&
+    wait_until "the shell to start again after 'reboot'" prompts_at_least 2
+stop_qemu
+
+check "Rebooting..."
+[ "$boot_failed" -eq 0 ] || dump_log "third boot"
+
+# Fourth boot: on a PC without ACPI, 'halt' cannot power off. It must say so and
+# stop the CPU, which leaves QEMU running.
+boot halt-no-acpi -machine pc,acpi=off
+if wait_for_shell &&
+    type_line 'halt' &&
+    wait_until "the message after 'halt'" seen "It is now safe to turn off your computer."; then
+    if qemu_running; then
+        echo "ok    halt without ACPI -> message, QEMU still running"
+    else
+        error "QEMU exited after 'halt' without ACPI"
+    fi
+fi
+stop_qemu
+[ "$boot_failed" -eq 0 ] || dump_log "fourth boot"
 
 [ "$failed" -eq 0 ] || exit 1
 echo "All checks passed."

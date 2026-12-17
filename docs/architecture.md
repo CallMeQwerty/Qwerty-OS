@@ -28,7 +28,7 @@ frames. The [roadmap](../ROADMAP.md) adds the rest; this document will change wi
 
 | Directory | Contents | Depends on |
 | --- | --- | --- |
-| `arch/x86/` | Multiboot entry, GDT, IDT and interrupt stubs, 8259 PIC, port I/O | `kernel/` (panic output only) |
+| `arch/x86/` | Multiboot entry, GDT, IDT and interrupt stubs, 8259 PIC, port I/O, reboot and power-off | `kernel/` (panic output only) |
 | `drivers/` | One `.c`/`.h` pair per device | `arch/x86/` |
 | `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine | nothing |
 | `kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator | `drivers/`, `lib/`; `kernel.c` starts every subsystem |
@@ -285,8 +285,8 @@ Step by step:
 
 ## Drivers
 
-Each driver is a `.c`/`.h` pair in `drivers/` (the PIC is in `arch/x86/`). The timer, the
-keyboard and the mouse are interrupt driven. The rest are polled.
+Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
+`arch/x86/`). The timer, the keyboard and the mouse are interrupt driven. The rest are polled.
 
 | Driver | File | I/O ports and memory | IRQ |
 | --- | --- | --- | --- |
@@ -299,6 +299,7 @@ keyboard and the mouse are interrupt driven. The rest are polled.
 | Bochs display adapter | `bga.c` | `0x1CE` index, `0x1CF` data; framebuffer at PCI BAR 0 | none |
 | VGA | `vga.c` | `0x3D4`/`0x3D5` CRT controller, `0x3C4` sequencer, `0x3CE` graphics controller; memory at `0xA0000` and `0xB8000` | none |
 | 8259 PIC | `arch/x86/pic.c` | `0x20`/`0x21` master, `0xA0`/`0xA1` slave | |
+| Reboot and power-off | `arch/x86/power.c` | `0x64` 8042 status and command; `0x604` and `0xB004` ACPI PM1a control | |
 
 - **PIT.** Channel 0 in mode 3 with divisor `1193182 / 100`, so IRQ 0 fires 100 times a
   second and increments `ticks`. `timer_sleep_ms` rounds up to whole 10 ms ticks and halts
@@ -331,10 +332,22 @@ keyboard and the mouse are interrupt driven. The rest are polled.
 - **VGA.** Moves the text-mode cursor, and copies the 8x16 font out of plane 2 by switching
   the sequencer and graphics controller to flat access for the copy and back afterwards.
 
-The shell uses a few more ports: `reboot` writes `0xFE` to `0x64` (pulse the CPU reset line)
-and falls back to a triple fault, and `halt` writes `0x2000` to `0x604` (QEMU's ACPI) and
-`0xB004` (Bochs and older QEMU) to power off. `io_wait` writes to port `0x80` for a short
-delay between PIC commands.
+`arch/x86/power.c` restarts and switches off the machine. The shell's `reboot` and `halt`
+call it, and so can a power menu later:
+
+- **`power_reboot`** turns interrupts off, waits until the 8042 can take a command and
+  writes `0xFE` to `0x64`, which pulses the CPU reset line. If the machine is still running,
+  it loads an empty IDT and executes `int3`: the triple fault that follows resets the CPU.
+- **`power_off`** writes `0x2000` (`SLP_EN` with sleep type 0, soft off) to the ACPI PM1a
+  control register: `0x604` on QEMU's `pc` and `q35` machines, where SeaBIOS puts the power
+  management registers at `0x600`, and `0xB004` on Bochs and older QEMU. QEMU switches off a
+  moment after the write, so `power_off` waits for 200000 writes to port `0x80` (about 0.2 s
+  on real hardware, about 10 ms in QEMU without KVM) and returns only if the machine is still
+  running. `halt` then prints `It is now safe to turn off your computer.` and stops the CPU.
+  Real hardware needs the port and sleep type from the ACPI tables, which the kernel does not
+  read yet.
+
+`io_wait` writes to port `0x80` for a short delay between PIC commands and in `power_off`.
 
 ## Console
 
@@ -362,8 +375,8 @@ boot messages appear in the Terminal window. `console_use_vga` switches back.
   queue again and then `sti; hlt` (`irq_enable_and_halt`). `sti` takes effect after the next
   instruction, so an IRQ cannot slip in between the check and `hlt`. The serial port has no
   IRQ; the 100 Hz timer wakes the CPU to poll it. These helpers and `irq_enable` are in
-  `arch/x86/cpu.h`, so the console, the GUI and the timer have no inline `cli`, `sti` or
-  `hlt`.
+  `arch/x86/cpu.h`, so the console, the GUI, the timer and `kernel_main` have no inline
+  `cli`, `sti` or `hlt`.
 - **Flush hook.** `console_flush` calls a hook that the GUI sets to repaint the screen. The
   panic screen and `halt` call it, so their last words reach the screen before the CPU stops.
 
@@ -537,6 +550,11 @@ system can be tested without a display:
    must pass with it, and the free frames must drop by the module's 16 frames (up to 2 more
    for its list entry and command line). Then run `crash` and check for the divide-by-zero
    panic screen.
+6. Boot a third time with `-action reboot=reset`, which overrides `-no-reboot`, and run
+   `reboot`. The kernel must start again and reach the shell prompt; a power-off or a crash
+   would end QEMU instead.
+7. Boot a fourth time on a PC without ACPI (`-machine pc,acpi=off`) and run `halt`. It must
+   print that it is safe to turn off the computer, and QEMU must still be running afterwards.
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs the same test on
