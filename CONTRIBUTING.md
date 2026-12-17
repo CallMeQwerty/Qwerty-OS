@@ -174,9 +174,11 @@ While the version is below 1.0:
 | Commit | Version bump |
 |---|---|
 | `feat` | minor: 0.1.0 to 0.2.0 |
-| `fix`, `perf`, `revert` | patch: 0.1.0 to 0.1.1 |
+| `fix`, `perf`, `revert`, `docs`, `refactor`, `build` | patch: 0.1.0 to 0.1.1 |
 | breaking change (`!`) | minor, like a feature |
-| other types | none on their own |
+| `chore`, `ci`, `test`, `style` | none: not listed in the changelog |
+
+See [docs/releasing.md](docs/releasing.md) for the full release process.
 
 ## Roadmap and issues
 
