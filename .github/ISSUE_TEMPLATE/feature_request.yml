@@ -1,0 +1,56 @@
+name: Feature request
+description: Suggest a new feature or an improvement to an existing one.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [roadmap](https://github.com/CallMeQwerty/Qwerty-OS/blob/main/ROADMAP.md) and the [open issues](https://github.com/CallMeQwerty/Qwerty-OS/issues) first; the feature may already be planned.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is missing or hard to do today? Describe the need, not the solution.
+      placeholder: There is no way to keep a file between reboots.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What you would like Qwerty OS to do. Include how it would look or behave for the user, if that applies.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other ways to solve the problem, and why you prefer the proposal.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: The part of the system this touches. Pick the main one.
+      options:
+        - kernel
+        - drivers
+        - gui
+        - fs
+        - audio
+        - video
+        - net
+        - apps
+        - build
+        - docs
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Links, references to specifications, screenshots or mock-ups.
