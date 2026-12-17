@@ -43,11 +43,14 @@ jobs:
             test
           requireScope: false
           subjectPattern: ^[a-z].+$
-          subjectPatternError: |
-            The subject "{subject}" of the title "{title}" must start with a
-            lowercase letter, e.g. "feat(gui): add window resizing".
+          # Folded into one line: a multi-line message is cut off in the annotation.
+          subjectPatternError: >-
+            The subject "{subject}" must start with a lowercase letter,
+            e.g. "feat(gui): add window resizing".
 
       - name: Check the title length
+        # Also when the step above failed, so both problems show up at once.
+        if: ${{ !cancelled() }}
         # The title is passed through the environment, never pasted into the
         # script, so a crafted title cannot run commands.
         env:
