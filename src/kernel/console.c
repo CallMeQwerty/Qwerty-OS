@@ -1,13 +1,18 @@
 #include "kernel/console.h"
-#include "arch/x86/io.h"
+#include "drivers/keyboard.h"
+#include "drivers/serial.h"
+#include "drivers/vga.h"
 
 #include <stdarg.h>
 #include <stdint.h>
 
+_Static_assert(CONSOLE_COLS == VGA_TEXT_COLS && CONSOLE_ROWS == VGA_TEXT_ROWS,
+               "the console grid is copied to and from the VGA text screen");
+
 /* ---------- cell grid (VGA text memory or a GUI buffer) ---------- */
 
-static volatile uint16_t *const vga_mem = (volatile uint16_t *)0xB8000;
-static volatile uint16_t *cells = (volatile uint16_t *)0xB8000;
+static volatile uint16_t *const vga_mem = VGA_TEXT_MEMORY;
+static volatile uint16_t *cells = VGA_TEXT_MEMORY;
 static int on_vga = 1;
 static int row, col;
 static uint8_t attr = VGA_LIGHT_GREY | (VGA_BLACK << 4);
@@ -33,11 +38,7 @@ static void update_cursor(void)
         mark_dirty(row, row);               /* the GUI draws the cursor */
         return;
     }
-    uint16_t pos = (uint16_t)(row * CONSOLE_COLS + col);
-    outb(0x3D4, 0x0F);
-    outb(0x3D5, (uint8_t)(pos & 0xFF));
-    outb(0x3D4, 0x0E);
-    outb(0x3D5, (uint8_t)(pos >> 8));
+    vga_set_cursor(row, col);
 }
 
 static void scroll(void)
@@ -90,51 +91,6 @@ static void screen_putchar(char c)
     update_cursor();
 }
 
-/* ---------- COM1 serial (38400 8N1) ---------- */
-
-#define COM1 0x3F8
-
-static void serial_init(void)
-{
-    outb(COM1 + 1, 0x00);                   /* no serial interrupts, we poll */
-    outb(COM1 + 3, 0x80);                   /* DLAB on */
-    outb(COM1 + 0, 0x03);                   /* divisor 3 -> 38400 baud */
-    outb(COM1 + 1, 0x00);
-    outb(COM1 + 3, 0x03);                   /* DLAB off, 8 bits, no parity, 1 stop */
-    outb(COM1 + 2, 0xC7);                   /* enable + clear FIFOs */
-    outb(COM1 + 4, 0x03);                   /* DTR + RTS */
-}
-
-static void serial_raw(char c)
-{
-    /* Bounded wait: if the line never drains, drop the byte instead of hanging. */
-    for (int i = 0; i < 100000 && !(inb(COM1 + 5) & 0x20); i++)
-        ;
-    outb(COM1, (uint8_t)c);
-}
-
-static void serial_putchar(char c)
-{
-    if (c == '\n') {
-        serial_raw('\r');
-        serial_raw('\n');
-    } else if (c == '\b') {
-        serial_raw('\b');
-        serial_raw(' ');
-        serial_raw('\b');
-    } else {
-        serial_raw(c);
-    }
-}
-
-int serial_read(void)
-{
-    uint8_t lsr = inb(COM1 + 5);
-    if (lsr == 0xFF || !(lsr & 0x01))       /* 0xFF: no UART present */
-        return -1;
-    return inb(COM1);
-}
-
 /* ---------- console ---------- */
 
 void console_init(void)
@@ -150,8 +106,7 @@ void console_clear(void)
     row = col = 0;
     mark_dirty(0, CONSOLE_ROWS - 1);
     update_cursor();
-    serial_raw('\r');
-    serial_raw('\n');
+    serial_putchar('\n');                   /* a terminal cannot be cleared: start a new line */
 }
 
 void console_set_color(uint8_t fg, uint8_t bg)
@@ -169,6 +124,25 @@ void console_write(const char *s)
 {
     while (*s)
         console_putchar(*s++);
+}
+
+char console_getchar(void)
+{
+    for (;;) {
+        int c = keyboard_poll();
+        if (c < 0)
+            c = serial_getkey();
+        if (c >= 0)
+            return (char)c;
+
+        /* sti takes effect after the next instruction, so no IRQ can slip in
+         * between the check and hlt. The 100 Hz timer wakes us to poll serial. */
+        __asm__ volatile ("cli");
+        if (!keyboard_pending())
+            __asm__ volatile ("sti; hlt");
+        else
+            __asm__ volatile ("sti");
+    }
 }
 
 void console_use_buffer(uint16_t *buf)

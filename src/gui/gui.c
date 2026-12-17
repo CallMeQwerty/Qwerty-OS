@@ -2,6 +2,7 @@
 #include "drivers/keyboard.h"
 #include "drivers/mouse.h"
 #include "drivers/rtc.h"
+#include "drivers/serial.h"
 #include "drivers/timer.h"
 #include "drivers/vga.h"
 #include "gui/gfx.h"

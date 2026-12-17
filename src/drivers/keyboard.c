@@ -1,7 +1,6 @@
 #include "drivers/keyboard.h"
 #include "arch/x86/idt.h"
 #include "arch/x86/io.h"
-#include "kernel/console.h"
 
 #include <stdint.h>
 
@@ -118,33 +117,4 @@ int keyboard_poll(void)
 int keyboard_pending(void)
 {
     return head != tail;
-}
-
-int serial_getkey(void)
-{
-    int s = serial_read();
-    if (s == '\r')
-        return '\n';
-    if (s == 0x7F)
-        return '\b';                            /* terminals send DEL for backspace */
-    return s;
-}
-
-char keyboard_getchar(void)
-{
-    for (;;) {
-        int c = keyboard_poll();
-        if (c < 0)
-            c = serial_getkey();
-        if (c >= 0)
-            return (char)c;
-
-        /* sti takes effect after the next instruction, so no IRQ can slip in
-         * between the check and hlt. The 100 Hz timer wakes us to poll serial. */
-        __asm__ volatile ("cli");
-        if (head == tail)
-            __asm__ volatile ("sti; hlt");
-        else
-            __asm__ volatile ("sti");
-    }
 }

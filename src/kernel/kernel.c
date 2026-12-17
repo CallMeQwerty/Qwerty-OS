@@ -1,6 +1,7 @@
 #include "arch/x86/cpu.h"
 #include "arch/x86/gdt.h"
 #include "arch/x86/idt.h"
+#include "arch/x86/pic.h"
 #include "drivers/keyboard.h"
 #include "drivers/mouse.h"
 #include "drivers/timer.h"
@@ -25,6 +26,7 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
     }
 
     gdt_init();
+    pic_init();                                 /* remap IRQs off the exception vectors */
     idt_init();
     timer_init();
     keyboard_init();
@@ -42,5 +44,5 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
     kprintf("No Bochs/QEMU display adapter found, staying in text mode.\n");
     shell_init(mbi);
     for (;;)
-        shell_input(keyboard_getchar());
+        shell_input(console_getchar());
 }

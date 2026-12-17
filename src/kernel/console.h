@@ -21,14 +21,14 @@ void console_clear(void);
 void console_set_color(uint8_t fg, uint8_t bg);
 void console_putchar(char c);
 void console_write(const char *s);
+/* Blocks (halting the CPU between interrupts) until a key arrives from the
+ * PS/2 keyboard or the serial port. */
+char console_getchar(void);
 
 /* Supports %c %s %d %i %u %x %p %% with an optional 0 flag and width (e.g. %08x). */
 void kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* Same formats into buf; always NUL-terminates. Returns the untruncated length. */
 int ksnprintf(char *buf, size_t size, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
-
-/* Non-blocking read from COM1. Returns -1 when nothing is waiting. */
-int serial_read(void);
 
 /* ---- used by the GUI ---- */
 void console_use_buffer(uint16_t *buf);     /* copies the text screen into buf */

@@ -1,54 +1,7 @@
 #include "gui/gfx.h"
-#include "arch/x86/io.h"
+#include "drivers/bga.h"
 
 #include <stdint.h>
-
-/* ---------- Bochs Graphics Adapter (QEMU -vga std, Bochs, VirtualBox) ---------- */
-
-#define BGA_INDEX 0x01CE
-#define BGA_DATA  0x01CF
-
-enum {
-    BGA_ID, BGA_XRES, BGA_YRES, BGA_BPP, BGA_ENABLE,
-    BGA_BANK, BGA_VIRT_WIDTH, BGA_VIRT_HEIGHT, BGA_X_OFFSET, BGA_Y_OFFSET,
-};
-
-#define BGA_ENABLED      0x01
-#define BGA_LFB_ENABLED  0x40
-
-static void bga_write(uint16_t index, uint16_t value)
-{
-    outw(BGA_INDEX, index);
-    outw(BGA_DATA, value);
-}
-
-static uint16_t bga_read(uint16_t index)
-{
-    outw(BGA_INDEX, index);
-    return inw(BGA_DATA);
-}
-
-static uint32_t pci_read(unsigned bus, unsigned dev, unsigned fn, unsigned offset)
-{
-    outl(0xCF8, 0x80000000u | bus << 16 | dev << 11 | fn << 8 | (offset & 0xFC));
-    return inl(0xCFC);
-}
-
-/* The framebuffer address is BAR 0 of the display adapter's PCI function. */
-static uint32_t find_framebuffer(void)
-{
-    for (unsigned bus = 0; bus < 256; bus++) {
-        for (unsigned dev = 0; dev < 32; dev++) {
-            uint32_t id = pci_read(bus, dev, 0, 0x00);
-            if ((id & 0xFFFF) == 0xFFFF)
-                continue;
-            if (id == 0x11111234 ||             /* QEMU/Bochs std VGA: 1234:1111 */
-                id == 0xBEEF80EE)               /* VirtualBox VGA: 80ee:beef */
-                return pci_read(bus, dev, 0, 0x10) & 0xFFFFFFF0u;
-        }
-    }
-    return 0xE0000000u;                         /* Bochs' fixed default */
-}
 
 /* ---------- state ---------- */
 
@@ -73,30 +26,20 @@ static inline void fill32(uint32_t *dst, uint32_t value, uint32_t n)
 
 int gfx_detect(void)
 {
-    uint16_t id = bga_read(BGA_ID);
-    return id >= 0xB0C2 && id <= 0xB0CF;        /* 0xB0C2+ supports 32 bpp */
+    return bga_detect();
 }
 
 int gfx_init(int w, int h)
 {
     if (!gfx_detect() || w > GFX_MAX_W || h > GFX_MAX_H)
         return 0;
-
-    bga_write(BGA_ENABLE, 0);
-    bga_write(BGA_XRES, (uint16_t)w);
-    bga_write(BGA_YRES, (uint16_t)h);
-    bga_write(BGA_BPP, 32);
-    bga_write(BGA_ENABLE, BGA_ENABLED | BGA_LFB_ENABLED);
-
-    if (bga_read(BGA_XRES) != w || bga_read(BGA_YRES) != h || bga_read(BGA_BPP) != 32) {
-        bga_write(BGA_ENABLE, 0);
+    if (!bga_set_mode(w, h, 32))
         return 0;
-    }
 
     width  = w;
     height = h;
-    pitch  = (uint32_t)bga_read(BGA_VIRT_WIDTH) * 4;
-    lfb    = (uint8_t *)(uintptr_t)find_framebuffer();
+    pitch  = (uint32_t)bga_virtual_width() * 4;
+    lfb    = (uint8_t *)(uintptr_t)bga_framebuffer();
     clip   = rect_make(0, 0, w, h);
     return 1;
 }

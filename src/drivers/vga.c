@@ -3,6 +3,15 @@
 
 #include <stdint.h>
 
+void vga_set_cursor(int row, int col)
+{
+    uint16_t pos = (uint16_t)(row * VGA_TEXT_COLS + col);
+    outb(0x3D4, 0x0F);                          /* CRTC cursor location low */
+    outb(0x3D5, (uint8_t)(pos & 0xFF));
+    outb(0x3D4, 0x0E);                          /* CRTC cursor location high */
+    outb(0x3D5, (uint8_t)(pos >> 8));
+}
+
 /* In text mode the VGA card keeps the character set in plane 2 of its memory,
  * 32 bytes per glyph (only the first 16 rows are used by the 8x16 font).
  * Temporarily switch the card to flat plane access, copy it, then restore. */
