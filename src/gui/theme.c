@@ -21,6 +21,8 @@ const struct theme_accent theme_accents[] = {
     { "orange", 0xB04E12 },
     { "pink",   0xA8336E },
 };
+_Static_assert(sizeof(theme_accents) / sizeof(theme_accents[0]) == THEME_NUM_ACCENTS,
+               "THEME_NUM_ACCENTS must match the accent table");
 
 /* Sizes and the terminal palette are the same in both themes, so they are written
  * once. GCC does not warn about a field left out of a designated initializer, so a

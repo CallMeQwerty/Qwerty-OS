@@ -80,8 +80,9 @@ struct theme_accent {
 
 #define THEME_NUM_ACCENTS 6
 
-/* The accent options of the design guidelines. The first one, blue, is the default. */
-extern const struct theme_accent theme_accents[THEME_NUM_ACCENTS];
+/* The THEME_NUM_ACCENTS accent options of the design guidelines. The first one,
+ * blue, is the default. */
+extern const struct theme_accent theme_accents[];
 
 /* The active theme: the light or dark theme with the accent applied. Never NULL;
  * the desktop starts with the light theme and the blue accent. */
