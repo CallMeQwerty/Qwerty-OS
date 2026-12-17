@@ -67,22 +67,37 @@ box when you squash-merge.
 Pick a version higher than the last release. If that pull request is the only change since the
 last release, its type must not be `chore`, `ci`, `test` or `style`, or no release PR opens.
 
-## Gotcha: CI does not run on the release PR
+## Merging the release PR
 
-release-please opens and updates the release PR with `GITHUB_TOKEN`, and GitHub does not start
-`pull_request` workflows for events caused by that token. The `build-and-test` check that `main`
-requires therefore never appears on the release PR by itself, and the PR cannot be merged.
+The release PR is opened by `github-actions[bot]`. GitHub starts the `pull_request` workflows
+(CI and the PR title check) for it, but parks each run as `action_required` until someone
+approves it. On v0.1.0 (#53) the merge stayed blocked, with no checks listed on the PR, even
+after a manual `gh workflow run ci.yml` had passed on the PR's head commit. It became mergeable
+once the parked CI run for the head commit was approved and had passed.
 
-Right before merging, start CI on the release branch by hand:
+1. **Approve the newest CI run.** All CI runs of one PR share a concurrency group that cancels
+   the run in progress, so whichever run starts last wins, whatever commit it is for. Approve
+   only the run for the PR's current head commit; approving older runs afterwards makes them
+   cancel it. The PR title check has no concurrency group, so its runs can be approved in any
+   order.
 
-```sh
-gh pr list --label "autorelease: pending"   # the release PR
-gh workflow run ci.yml --ref release-please--branches--main--components--qwerty-os
-```
+   ```sh
+   B=release-please--branches--main--components--qwerty-os
+   gh pr view <number> --json headRefOid                      # the head commit
+   gh run list --branch "$B" --status action_required \
+     --json databaseId,workflowName,headSha,createdAt
+   gh api -X POST repos/CallMeQwerty/Qwerty-OS/actions/runs/<run-id>/approve
+   ```
 
-The run reports `build-and-test` on the head commit of the branch, which is the head commit of the
-PR. release-please rewrites the branch when new changes reach `main`, so if the check disappears
-from the PR again, start the run again.
+   The Actions tab offers the same as "Approve and run". If the head commit's run was
+   cancelled anyway, rerun it with `gh run rerun <run-id>`.
+
+2. **Merge.** When `build-and-test` has passed for the head commit and
+   `gh pr view <number> --json mergeStateStatus` says `CLEAN`, check the changelog and version,
+   then run `gh pr merge <number> --squash`.
+
+Each time another PR lands on `main`, release-please force-pushes the release branch, and the
+CI run for the new head commit needs approving again.
 
 ## When something goes wrong
 
