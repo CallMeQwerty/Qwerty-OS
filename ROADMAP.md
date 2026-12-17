@@ -49,7 +49,7 @@ This milestone has no feature issues; its work is the pull requests that set the
 - Commit message hook for Conventional Commits ([#2])
 - Editor config, issue forms and the pull request template ([#43])
 - Build and smoke-test workflow ([#44])
-- Automated releases with release-please ([#45])
+- Automated releases ([#45])
 - Pull request title lint ([#46]), and running it on `pull_request` ([#56])
 - Contributing guide and security policy ([#47])
 - Source tree organized by subsystem ([#48])

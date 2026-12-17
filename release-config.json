@@ -6,6 +6,8 @@
   "bump-minor-pre-major": true,
   "bump-patch-for-minor-pre-major": false,
   "initial-version": "0.1.0",
+  "pull-request-header": "Release of Qwerty OS. Merging this pull request tags the release, publishes it on GitHub and attaches the ISO, the kernel and their checksums.",
+  "pull-request-footer": "See docs/releasing.md for how releases work.",
   "changelog-sections": [
     { "type": "feat", "section": "Features" },
     { "type": "fix", "section": "Bug Fixes" },
