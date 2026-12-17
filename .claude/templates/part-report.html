@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<!--
+  Part report template for Qwerty OS. See "Part reports" in CLAUDE.md.
+
+  Copy this file to .claude/reports/part<N>/index.html (ignored by git) and replace only the
+  JSON in <script id="report">. Everything else stays as it is, so every report looks the same.
+  The example data below describes what each field holds; open this file in a browser to see it.
+
+  Fields (sections whose key is missing are left out, and so is their nav link):
+    project, repo, part, name, date   Header facts. repo is the GitHub URL.
+    title, summary                    Headline sentence and one short paragraph under it.
+    figures                           [["18", "pull requests merged"], ...], 3 to 6 of them.
+    screenshot                        {"src": "data:image/png;base64,...", "caption": "..."}. Embed the PNG
+                                      as a data URI, so the report stays one self-contained file.
+                                      Optional.
+    added                             {heading, lead?, groups: [{name, prs: [[number, "title as merged",
+                                      additions, deletions], ...]}]}. Every PR merged in the part.
+    explain                           Optional diagram: {nav, heading, lead, flow, caption}.
+    layers                            Optional code layout: {heading, lead, rows: [[name, "what it holds",
+                                      lines, shared?]]}. shared = true marks a library row.
+    caught                            {heading, lead, columns: [{title, items: [[kind, "where", "what"]]}]}.
+                                      kind: block (Blocking), fix (Fixed), left (Left as is), note (Note).
+    questions                         {heading, lead, items: [{title, text, options: [...], rec}]}.
+                                      rec is the index of the recommended option, preselected.
+    next                              {name, heading, lead, flow?, caption?, plan: [{title, items: [...]}]}.
+    roadmap                           {heading, lead, milestones: [["v0.2.0", "Theme", total, done, state?]]}.
+                                      state: "done" or "current".
+
+  flow is a list of rows: [{label, join?, steps: [{title, note?, kind?}]}]. Steps in a row are joined by
+  arrows labelled with join. kind: accent (the step that matters most), ok (an outcome such as a
+  release), dashed (only happens if the owner agrees).
+
+  Prose fields accept **bold**, `code`, #123 (links to that issue or pull request) and
+  [text](https://...). Text is escaped, so plain < and & are safe. Write <\/ instead of </ inside
+  strings, so the JSON cannot close the script element early.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Part report</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<script type="application/json" id="report">
+{
+ "project": "Qwerty OS",
+ "repo": "https://github.com/CallMeQwerty/Qwerty-OS",
+ "part": 0,
+ "name": "Example part",
+ "date": "1 January 2027",
+ "title": "Headline: what this part achieved, in one sentence",
+ "summary": "One short paragraph: how the work was done and how it was checked, for example that every change went through a pull request, CI and a reviewer before it was merged.",
+ "figures": [["12", "pull requests merged"], ["9", "agents worked on it"], ["3", "blocking bugs caught"], ["40", "roadmap issues open"]],
+ "screenshot": {"src": "data:image/png;base64,...", "caption": "What the screen looks like at the end of the part"},
+ "added": {
+  "heading": "12 pull requests: the claim this part makes, as a sentence",
+  "groups": [
+   {"name": "Area, such as Kernel", "prs": [[3, "feat(kernel): title exactly as merged", 640, 12], [4, "fix(kernel): a small fix stays visible", 9, 3]]},
+   {"name": "Another area, such as Docs", "prs": [[5, "docs: one row per merged pull request", 120, 40]]}
+  ]
+ },
+ "explain": {
+  "nav": "How it works",
+  "heading": "Optional: a diagram of how the new parts fit together",
+  "lead": "Leave this section out when the part needs no diagram.",
+  "flow": [
+   {"label": "A row of steps", "join": "then", "steps": [{"title": "First step", "note": "short note"}, {"title": "The key step", "note": "kind accent", "kind": "accent"}, {"title": "Outcome", "note": "kind ok", "kind": "ok"}]}
+  ],
+  "caption": "One sentence that tells the reader how to read the diagram."
+ },
+ "layers": {
+  "heading": "Optional: how the code is laid out now",
+  "lead": "Line counts come from the repository, for example with `wc -l` per folder.",
+  "rows": [["gui", "What the layer holds", 900], ["kernel", "What the layer holds", 400], ["lib", "Shared by every layer above", 230, true]]
+ },
+ "caught": {
+  "heading": "Reviews: what they stopped, as a sentence",
+  "lead": "How many review runs, blocking findings and suggestions, and what happened to them.",
+  "columns": [
+   {"title": "Found by reviewers", "items": [["block", "PR 3", "A problem that would have shipped"], ["fix", "PR 4", "A smaller problem, fixed before merge"]]},
+   {"title": "Found on the way", "items": [["left", "Issue #6", "Something deliberately left, and why"], ["note", "CI", "Anything else worth knowing"]]}
+  ]
+ },
+ "questions": {
+  "heading": "Decisions for the owner",
+  "lead": "My recommendation is preselected in each. Change what you disagree with, add notes, press Copy and paste the text to me in chat.",
+  "items": [
+   {"title": "A question only the owner can decide?", "text": "Why it matters, what each option costs, and what happens if nothing changes.", "options": ["The recommended option", "The alternative"], "rec": 0}
+  ]
+ },
+ "next": {
+  "name": "the next milestone",
+  "heading": "Next part: what it delivers",
+  "lead": "Why this comes next, and what it unblocks later.",
+  "flow": [
+   {"label": "Track A (in order)", "join": "needs", "steps": [{"title": "#3 First issue", "note": "what it gives", "kind": "accent"}, {"title": "#4 Second issue", "note": "what it gives"}, {"title": "Release", "note": "ISO, kernel, changelog", "kind": "ok"}]},
+   {"label": "Track B (only with your yes)", "steps": [{"title": "#5 Optional issue", "kind": "dashed"}]}
+  ],
+  "caption": "Solid boxes are planned; dashed boxes need your yes.",
+  "plan": [
+   {"title": "Agents", "items": ["Who builds what, one PR per issue", "A reviewer on every PR"]},
+   {"title": "Done when", "items": ["Checks that prove the part is finished"]},
+   {"title": "Not in this part", "items": ["What waits, and for which milestone"]}
+  ]
+ },
+ "roadmap": {
+  "heading": "The roadmap: where this part leaves it",
+  "lead": "The owner's wishes are in bold.",
+  "milestones": [["v0.1.0", "Foundation", 14, 14, "done"], ["v0.2.0", "Memory management and themes", 8, 3, "current"], ["v0.3.0", "Desktop toolkit and **UI Settings**", 7, 0]]
+ }
+}
+</script>
+<style>
+:root{color-scheme:light dark;
+ --bg:light-dark(#ffffff,#0b1330);--ink:light-dark(#141a2e,#e8edf8);--mute:light-dark(#4b5570,#a9b4cc);
+ --panel:light-dark(#eef1f7,#142347);--line:light-dark(#d5dbe8,#24365f);
+ --deep:#102850;--accent:light-dark(#2d5fa8,#7fb2ff);--accent2:#3c6eb4;--ok:light-dark(#1d7a46,#6fdca0)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;line-height:1.08;margin:0}
+h1{font-size:clamp(34px,5vw,52px)}
+h2{font-size:clamp(26px,3.2vw,36px);margin-bottom:8px}
+h3{font-size:19px}
+p{margin:0 0 12px}
+a{color:var(--accent)}
+code{font:14px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.band{padding-block:clamp(28px,4vw,60px);padding-inline:max(5vw,16px)}
+.band.alt{background:var(--panel)}
+.wrap{max-width:1240px;margin:0 auto}
+.lead{color:var(--mute);max-width:70ch}
+
+/* hero */
+.hero{background:var(--deep);color:#fff}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(20px,4vw,48px);align-items:center}
+.hero.noshot .wrap{grid-template-columns:minmax(0,1fr)}
+.hero p{color:#c9d6ee;max-width:60ch}
+.hero .sub{color:#7fb2ff;font-weight:600;margin-bottom:14px}
+.hero code{color:#fff}
+.hero a{color:#7fb2ff}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:22px}
+.fig{background:#1b3567;padding:12px 14px}
+.fig b{display:block;font:700 30px/1 "Space Grotesk",sans-serif;color:#fff}
+.fig span{font-size:13px;color:#b8c7e6}
+.shot{margin:0;background:#1c1c26;padding:8px;box-shadow:0 18px 40px #0008}
+.shot img{display:block;width:100%;height:auto;image-rendering:pixelated}
+.shot figcaption{color:#9aa6c2;font-size:13px;padding:8px 4px 0;margin:0}
+.todo{margin-top:20px;background:#fff;color:#102850;padding:14px 16px;font-weight:500}
+.todo a{color:#2d5fa8;font-weight:700}
+@media(max-width:860px){.hero .wrap{grid-template-columns:minmax(0,1fr)}}
+
+/* nav */
+.nav{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg)}
+.nav a{flex:none;padding:10px 14px;text-decoration:none;color:var(--ink);font-weight:500;background:var(--panel)}
+.nav a:hover,.nav a:focus-visible{background:var(--accent);color:#fff;outline:none}
+
+/* added */
+.groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:24px;margin-top:20px}
+.grp h3{margin-bottom:10px}
+.pr{display:grid;grid-template-columns:3.2em minmax(0,1fr) 7.5em;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line)}
+.pr .n{font-weight:600;color:var(--accent)}
+.pr .t{font-size:15px}
+.bar{height:6px;background:var(--line);margin-top:5px}
+.bar i{display:block;height:100%;background:var(--accent2)}
+.pr .d{font-size:13px;color:var(--mute);text-align:end;white-space:nowrap}
+
+/* flow diagrams */
+figure{margin:20px 0 0}
+figcaption{color:var(--mute);font-size:14px;margin-top:8px}
+.flow{display:grid;gap:20px;padding:18px;background:var(--panel)}
+.alt .flow{background:var(--bg)}
+.frow .lbl{font-size:13px;font-weight:600;color:var(--mute);margin-bottom:8px}
+.steps{display:flex;flex-wrap:wrap;align-items:stretch;row-gap:10px}
+.step{flex:1 1 160px;max-width:250px;border:1.5px solid var(--ink);padding:10px 12px}
+.step b{display:block;font-size:15px;font-weight:600}
+.step span{display:block;font-size:13px;color:var(--mute);margin-top:2px}
+.step.accent{border:3px solid var(--accent2)}
+.step.accent b{color:var(--accent)}
+.step.ok{border:3px solid var(--ok)}
+.step.ok b{color:var(--ok)}
+.step.dashed{border-style:dashed}
+.arrow{flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 8px;font-size:12px;color:var(--mute)}
+.arrow::after{content:"\2192";font-size:22px;line-height:1;color:var(--ink)}
+
+/* layers */
+.layers{display:grid;gap:6px;margin-top:20px}
+.layer{display:grid;grid-template-columns:8em minmax(0,1fr) 6em;gap:12px;align-items:center;background:var(--panel);padding:12px 14px}
+.alt .layer{background:var(--bg)}
+.layer b{font-family:"Space Grotesk",sans-serif;font-size:18px}
+.layer span{color:var(--mute);font-size:15px}
+.layer em{font-style:normal;text-align:end;font-size:14px;color:var(--mute)}
+.layer.lib{border-left:6px solid var(--accent2)}
+@media(max-width:600px){.layer{grid-template-columns:minmax(0,1fr)}.layer em{text-align:start}}
+
+/* caught */
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:28px;margin-top:16px}
+.item{padding:12px 0;border-top:1px solid var(--line)}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:2px 8px;margin-right:8px;color:#fff;background:var(--accent2)}
+.tag.block{background:#c43c2e}
+.tag.fix{background:#1d7a46}
+.tag.left{background:#6b7280}
+.item p{margin:6px 0 0;color:var(--mute);font-size:15px}
+
+/* questions */
+.qs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:18px;margin-top:20px}
+.q{background:var(--panel);padding:18px;border:0;margin:0}
+.alt .q{background:var(--bg)}
+.q legend{display:contents}
+.q h3{margin-bottom:6px}
+.q p{color:var(--mute);font-size:15px}
+.q label{display:flex;gap:10px;align-items:center;min-height:44px;padding:6px 10px;margin-top:6px;background:var(--bg);cursor:pointer;border:2px solid transparent}
+.alt .q label{background:var(--panel)}
+.q label:has(input:checked){border-color:var(--accent)}
+.q input{width:20px;height:20px;accent-color:var(--accent);flex:none}
+.rec{font-size:12px;font-weight:600;color:var(--ok);margin-left:auto;white-space:nowrap}
+textarea{width:100%;min-height:110px;font:16px/1.5 Inter,sans-serif;padding:12px;background:var(--bg);color:var(--ink);border:2px solid var(--line)}
+textarea:focus-visible,.q label:focus-within,button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.copyrow{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:16px}
+button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 22px;border:0;background:var(--accent2);color:#fff;cursor:pointer}
+#status{color:var(--mute)}
+#out{display:none;margin-top:12px}
+
+/* next */
+.plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px;margin-top:20px}
+.plan>div{background:var(--panel);padding:16px}
+.alt .plan>div{background:var(--bg)}
+.plan ul{margin:8px 0 0;padding-left:18px}
+.plan li{margin:4px 0}
+
+/* roadmap strip */
+.road{display:grid;gap:4px;margin-top:18px}
+.ms{display:grid;grid-template-columns:5em minmax(0,1fr) 3em;gap:12px;align-items:center;font-size:15px}
+.ms .track{height:22px;background:var(--line);position:relative}
+.ms .track i{position:absolute;inset:0 auto 0 0;background:var(--accent2)}
+.ms .track span{position:absolute;left:8px;top:1px;font-size:13px;white-space:nowrap;color:var(--ink)}
+.ms.done .track i{background:#1d7a46}
+.ms.done .track span{color:#fff}
+.ms.current b{color:var(--accent)}
+.ms em{font-style:normal;text-align:end;color:var(--mute)}
+footer{color:var(--mute);font-size:14px}
+.err{background:#c43c2e;color:#fff;padding:16px;font:600 16px Inter,sans-serif}
+@media (prefers-reduced-motion:no-preference){.nav a{transition:background .15s}}
+</style>
+</head>
+<body>
+<div id="page"></div>
+<script>
+{
+const page = document.getElementById('page');
+let D;
+try {
+ D = JSON.parse(document.getElementById('report').textContent);
+} catch (e) {
+ page.innerHTML = '<p class="err">The report data is not valid JSON: ' + String(e.message).replace(/[&<>]/g, '') + '</p>';
+ throw e;
+}
+
+const R = String(D.repo || '').replace(/\/+$/, '');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+// Inline markup for prose: `code`, **bold**, [text](https://...), #123.
+const md = s => esc(s).split(/(`[^`]*`)/).map((part, i) => i % 2 ? `<code>${part.slice(1, -1)}</code>` : part
+ .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+ .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>')
+ .replace(/(^|[^\w&\/">])#(\d+)(?![\w])/g, (m, pre, n) => `${pre}<a href="${R}/issues/${n}">#${n}</a>`)).join('');
+const list = a => Array.isArray(a) ? a : [];
+
+document.title = `${D.project} part ${D.part} report`;
+
+const flow = rows => `<div class="flow">` + list(rows).map(row => `<div class="frow">` +
+ (row.label ? `<div class="lbl">${md(row.label)}</div>` : '') + '<div class="steps">' +
+ list(row.steps).map((s, i) => (i ? `<div class="arrow" aria-hidden="true">${esc(row.join || '')}</div>` : '') +
+  `<div class="step ${esc(s.kind || '')}"><b>${md(s.title)}</b>${s.note ? `<span>${md(s.note)}</span>` : ''}</div>`).join('') +
+ '</div></div>').join('') + '</div>';
+
+const sections = [];
+const section = (id, nav, heading, lead, body) => sections.push({id, nav, html:
+ `<div class="wrap"><h2>${md(heading)}</h2>${lead ? `<p class="lead">${md(lead)}</p>` : ''}${body}</div>`});
+
+if (D.added) {
+ const prs = list(D.added.groups).flatMap(g => list(g.prs));
+ const max = Math.sqrt(Math.max(1, ...prs.map(p => p[2] || 0)));
+ section('added', 'What was added', D.added.heading,
+  D.added.lead ?? 'Grouped by area. The bar shows lines added, on a square-root scale so the small fixes stay visible.',
+  '<div class="groups">' + list(D.added.groups).map(g => `<div class="grp"><h3>${md(g.name)}</h3>` + list(g.prs).map(([n, t, a, d]) =>
+   `<div class="pr"><a class="n" href="${R}/pull/${n}">#${n}</a><div><div class="t">${esc(t)}</div><div class="bar"><i style="width:${(Math.sqrt(a || 0) / max * 100).toFixed(1)}%"></i></div></div><div class="d">+${(a || 0).toLocaleString('en')} / −${(d || 0).toLocaleString('en')}</div></div>`).join('') + '</div>').join('') + '</div>');
+}
+if (D.explain) {
+ section('explain', D.explain.nav || 'How it works', D.explain.heading, D.explain.lead,
+  `<figure>${flow(D.explain.flow)}${D.explain.caption ? `<figcaption>${md(D.explain.caption)}</figcaption>` : ''}</figure>`);
+}
+if (D.layers) {
+ section('layout', 'Code layout', D.layers.heading, D.layers.lead,
+  '<div class="layers">' + list(D.layers.rows).map(([n, s, l, shared]) =>
+   `<div class="layer${shared ? ' lib' : ''}"><b>${esc(n)}</b><span>${md(s)}</span><em>${l == null ? '' : `${Number(l).toLocaleString('en')} lines`}</em></div>`).join('') + '</div>');
+}
+if (D.caught) {
+ const tags = {block: 'Blocking', fix: 'Fixed', left: 'Left as is', note: 'Note'};
+ section('caught', 'What reviews caught', D.caught.heading, D.caught.lead,
+  '<div class="cols">' + list(D.caught.columns).map(c => `<div><h3>${md(c.title)}</h3>` + list(c.items).map(([k, w, t]) =>
+   `<div class="item"><span class="tag ${esc(k)}">${tags[k] || esc(k)}</span><b>${md(w)}</b><p>${md(t)}</p></div>`).join('') + '</div>').join('') + '</div>');
+}
+const qs = D.questions ? list(D.questions.items) : [];
+if (D.questions) {
+ section('questions', 'Questions', D.questions.heading || `${qs.length} decisions for you`,
+  D.questions.lead ?? 'My recommendation is preselected in each. Change what you disagree with, add notes, press Copy and paste the text to me in chat.',
+  '<form id="qform" class="qs">' + qs.map((q, qi) => `<fieldset class="q"><legend><h3>${md(q.title)}</h3></legend>${q.text ? `<p>${md(q.text)}</p>` : ''}` +
+   list(q.options).map((o, i) => `<label for="q${qi}-${i}"><input type="radio" name="q${qi}" id="q${qi}-${i}" value="${esc(o)}"${i === q.rec ? ' checked' : ''}>${md(o)}${i === q.rec ? '<span class="rec">Recommended</span>' : ''}</label>`).join('') +
+   '</fieldset>').join('') + '</form>' +
+  `<div class="q" style="margin-top:18px"><h3><label for="notes" style="all:unset">Notes, questions and decisions for later</label></h3>
+   <textarea id="notes" placeholder="Anything else: priorities, ideas, things to avoid"></textarea>
+   <div class="copyrow"><button type="button" id="copy">Copy answers</button><span id="status" aria-live="polite"></span></div>
+   <textarea id="out" readonly aria-label="Answers to copy"></textarea></div>`);
+}
+if (D.next) {
+ section('next', 'Next part', D.next.heading, D.next.lead,
+  (D.next.flow ? `<figure>${flow(D.next.flow)}${D.next.caption ? `<figcaption>${md(D.next.caption)}</figcaption>` : ''}</figure>` : '') +
+  '<div class="plan">' + list(D.next.plan).map(p => `<div><h3>${md(p.title)}</h3><ul>${list(p.items).map(t => `<li>${md(t)}</li>`).join('')}</ul></div>`).join('') + '</div>');
+}
+if (D.roadmap) {
+ section('roadmap', 'Roadmap', D.roadmap.heading, D.roadmap.lead,
+  '<div class="road">' + list(D.roadmap.milestones).map(([v, t, total, done, state]) =>
+   `<div class="ms ${esc(state || '')}"><b>${esc(v)}</b><div class="track"><i style="width:${total ? done / total * 100 : 0}%"></i><span>${md(t)}</span></div><em>${done}/${total}</em></div>`).join('') + '</div>');
+}
+
+const nextLink = D.next ? `The next part, <a href="#next">${md(D.next.name)}</a>, starts after that.` : '';
+const todo = qs.length
+ ? `Your turn: answer the <a href="#questions">${qs.length === 1 ? 'question' : `${qs.length} questions`}</a>, then paste ${qs.length === 1 ? 'it' : 'them'} back to me. ${nextLink}`
+ : `Nothing needs your answer this time.${D.next ? ` The next part, <a href="#next">${md(D.next.name)}</a>, starts when you say so.` : ''}`;
+const shot = D.screenshot && D.screenshot.src;
+
+page.innerHTML =
+ `<header class="band hero${shot ? '' : ' noshot'}"><div class="wrap"><div>
+   <p class="sub">Report for part ${esc(D.part)}: ${md(D.name)} · ${esc(D.date)}</p>
+   <h1>${md(D.title)}</h1>
+   ${D.summary ? `<p style="margin-top:16px">${md(D.summary)}</p>` : ''}
+   <div class="figs">${list(D.figures).map(([b, s]) => `<div class="fig"><b>${esc(b)}</b><span>${md(s)}</span></div>`).join('')}</div>
+   <div class="todo">${todo}</div></div>
+   ${shot ? `<figure class="shot"><img src="${esc(D.screenshot.src)}" alt="${esc(D.screenshot.caption || 'Screenshot')}" width="1024" height="768">${D.screenshot.caption ? `<figcaption>${md(D.screenshot.caption)}</figcaption>` : ''}</figure>` : ''}
+  </div></header>` +
+ `<nav class="nav" aria-label="Sections">${sections.map(s => `<a href="#${s.id}">${esc(s.nav)}</a>`).join('')}</nav>` +
+ sections.map((s, i) => `<section class="band${i % 2 ? ' alt' : ''}" id="${s.id}">${s.html}</section>`).join('') +
+ `<footer class="band"><div class="wrap">Local report for part ${esc(D.part)}, not committed to the repository. Figures are as of ${esc(D.date)}; links go to ${esc(R.replace(/^https?:\/\//, ''))}.</div></footer>`;
+
+const copy = document.getElementById('copy');
+if (copy) copy.addEventListener('click', async () => {
+ const lines = [`${D.project} part ${D.part} answers`];
+ qs.forEach((q, i) => {
+  const c = document.querySelector(`input[name="q${i}"]:checked`);
+  lines.push(`Q${i + 1} ${q.title} ${c ? c.value : '(no answer)'}`);
+ });
+ const n = document.getElementById('notes').value.trim();
+ if (n) lines.push('', 'Notes:', n);
+ const text = lines.join('\n');
+ const out = document.getElementById('out'), status = document.getElementById('status');
+ try {
+  await navigator.clipboard.writeText(text);
+  status.textContent = 'Copied. Paste it into the chat.';
+  out.style.display = 'none';
+ } catch (e) {
+  out.value = text;
+  out.style.display = 'block';
+  out.select();
+  status.textContent = 'Copy is blocked here: the text is selected below, press Ctrl+C.';
+ }
+});
+}
+</script>
+</body>
+</html>

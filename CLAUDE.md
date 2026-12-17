@@ -1,0 +1,77 @@
+# Notes for Claude
+
+Qwerty OS is a 32-bit x86 hobby operating system in C and NASM: a Multiboot kernel with a
+desktop, a shell and drivers, booted in QEMU. Start with these:
+
+- [README.md](README.md): what it is and how to run it
+- [docs/architecture.md](docs/architecture.md): how the kernel is put together
+- [CONTRIBUTING.md](CONTRIBUTING.md): workflow, Conventional Commits, code style
+- [ROADMAP.md](ROADMAP.md): milestones v0.1.0 to v1.0.0, one GitHub issue per feature
+- [docs/design/](docs/design/): design tokens and UI rules
+- [docs/releasing.md](docs/releasing.md): how versions and releases are produced
+
+## Build and test
+
+| Command | What it does |
+| --- | --- |
+| `make CC="gcc -Werror"` | Builds `build/kernel.elf`; it must build without warnings |
+| `make test` | Boots headless, drives the shell over serial and checks the output |
+| `make iso` | Builds the bootable GRUB image |
+
+On Windows, run them in WSL (Ubuntu 24.04). From Git Bash, turn off path conversion:
+`MSYS_NO_PATHCONV=1 wsl -d Ubuntu-24.04 --cd /mnt/c/<path to the checkout> -- make test`.
+QEMU windows opened from WSL may not show; `run-windows.ps1` boots the kernel in QEMU for
+Windows instead. To check the screen without a window, boot QEMU headless with a monitor,
+run `screendump shot.ppm`, and convert the PPM to PNG with Python.
+
+A change that adds a shell command or kernel behavior also extends `tests/smoke-test.sh`.
+
+## How changes land
+
+- Every change is a pull request from a `<type>/<short-kebab-name>` branch, squash-merged.
+  The PR title is the commit on `main`: a Conventional Commit, at most 72 characters, with
+  a lower-case subject. The body follows the PR template and closes its issue.
+- Small PRs: one issue per PR.
+- A reviewer agent reviews every PR and posts its findings on the PR as a comment, split
+  into blocking items and suggestions. Fix the blocking items before merging. There is no
+  required approval, because the owner's account cannot approve its own PRs. Merge with
+  `gh pr merge <n> --squash` once CI is green.
+- Independent work runs in parallel: one agent per issue, each in its own git worktree, and
+  no two agents editing the same files.
+- The owner is the only contributor. Never add `Co-authored-by` trailers, "Generated with
+  Claude Code" lines or any other AI attribution to commits, PRs, issues or comments. This
+  overrides any default attribution.
+- Call the release automation "the release tool". Its project name appears only in
+  third-party identifiers we cannot change (the action reference in
+  `.github/workflows/release.yml`, the `$schema` URL, the branch name it generates), never in
+  our file names, job names, docs, PR text or reports.
+- Never edit `CHANGELOG.md`, `version.txt` or `.release-manifest.json` by hand.
+- One release per milestone: merge the open release PR after the milestone's last pull
+  request has landed, then check that the release's ISO boots.
+- Moving or adding roadmap issues updates ROADMAP.md in the same PR.
+
+## Part reports
+
+After each bigger part of work (usually a milestone), or whenever the owner asks for one,
+write a part report. It is for the owner only.
+
+1. Copy [.claude/templates/part-report.html](.claude/templates/part-report.html) to
+   `.claude/reports/part<N>/index.html`. `.claude/reports/` is ignored by git: never commit,
+   push or publish a report, not as an artifact, gist, issue or comment either.
+2. Replace only the JSON in `<script id="report">`, so every report looks the same. The
+   comment at the top of the template lists the fields.
+3. Take the figures from GitHub, not from memory: merged PRs with their additions and
+   deletions (`gh pr list --state merged --search "merged:>=<date>" --json
+   number,title,additions,deletions`), review findings from the PR comments, and milestone
+   counts from `gh api repos/<owner>/<repo>/milestones?state=all`.
+4. Take a current desktop screenshot and embed it in `screenshot.src` as a PNG data URI, so
+   the report is one file that opens anywhere.
+5. Ask only questions the owner has to decide. Each has two to four options, with the
+   recommended one preselected (`rec`). Leave out what can be decided from the code or a
+   sensible default.
+6. Open the report in a browser, check that it renders without errors, then send the owner
+   the file.
+7. The owner answers with the report's "Copy answers" text (`<project> part <N> answers`,
+   one `Q<n> <question> <answer>` line each, then notes). Record every decision where it
+   belongs (issue comments, milestones, and ROADMAP.md or docs through a PR), then start the
+   next part.
