@@ -18,8 +18,14 @@ The visual direction is modern and flat.
   Every other window is grey. Inside a window, keyboard focus is a 2 px accent ring.
 - **Pixel-aligned text.** One 8x16 font, drawn at whole pixels. No scaling, no
   anti-aliasing, no bold.
-- **4 px grid.** Sizes, gaps and padding are multiples of 4 px. Exceptions: 1 and 2 px
-  strokes (borders, edges) and the 18 px panel line height.
+- **4 px grid.** Sizes, gaps and padding are multiples of 4 px. Exceptions, which are
+  not to be rounded to the grid:
+  - 1 and 2 px strokes (borders, edges)
+  - 2 px insets and gaps, such as the gap inside the focus ring and the scrollbar
+    thumb inset
+  - offsets that center a glyph or a smaller part inside a grid-sized box, such as the
+    title at y = 4, the slider track at y + 6 and list text 2 px below the row top
+  - the 18 px panel line height
 - **Readable.** Text has at least 4.5:1 contrast against its background. Borders and
   state indicators have at least 3:1 (see [Contrast](#contrast)).
 - **Colors come from the theme.** Drawing code reads tokens; it never uses a literal
@@ -39,7 +45,7 @@ Tokens use kebab-case here and snake_case in code: `surface-text` is
 | `wallpaper-top` | `#102850` | `#0B1730` | Wallpaper gradient, top row |
 | `wallpaper-bottom` | `#3C6EA0` | `#1F3D63` | Wallpaper gradient, reached at the taskbar |
 | `desktop-text` | `#AAC8EB` | `#C8D6E8` | Version label on the wallpaper |
-| `frame` | `#181820` | `#0A0A0F` | Window border |
+| `frame` | `#181820` | `#8C8C96` | Window border; in the dark theme it outlines windows against the wallpaper |
 | `title-active` | `#2D5FA8` | `#2D5FA8` | Title bar of the focused window |
 | `title-inactive` | `#696973` | `#3C3C48` | Title bar of other windows |
 | `title-text` | `#FFFFFF` | `#FFFFFF` | Window titles and the close glyph |
@@ -74,9 +80,13 @@ Tokens use kebab-case here and snake_case in code: `surface-text` is
 The Terminal window uses the 16 VGA text colors, so it looks like the text console
 at boot. The background is black unless a program sets another one. Both themes use
 the same palette. "On black" is the contrast of each color as text on the default
-background; the tuned palette is the proposed fix (see [Contrast](#contrast)).
+background.
 
-| # | Name | VGA (current) | On black | Tuned (proposed) |
+The tuned values are the proposed fix (see [Contrast](#contrast)), for text colors
+only. The terminal looks up a cell's text color (low attribute nibble) and its
+background (high nibble) separately, so backgrounds keep the classic values.
+
+| # | Name | VGA (current) | On black | Tuned, text only (proposed) |
 |---|---|---|---|---|
 | 0 | black | `#000000` | background | same |
 | 1 | blue | `#0000AA` | 1.58:1 **fails** | `#5F5FFF` (4.57:1) |
@@ -111,7 +121,7 @@ background; the tuned palette is the proposed fix (see [Contrast](#contrast)).
 | `field` | `#FFFFFF` | `#1A1A22` | Background of text fields, checkboxes and lists |
 | `surface-text-muted` | `#5A5A66` | `#A0A0AC` | Hints, placeholders, hovered scrollbar thumb |
 | `text-disabled` | `#8C8C96` | `#6E6E7A` | Labels of disabled controls |
-| `taskbar-button-hover` | `#4E4E5C` | `#3A3A46` | Taskbar button under the mouse |
+| `taskbar-button-hover` | `#4E4E5C` | `#3A3A46` | Taskbar button or start button under the mouse |
 
 ### Accent
 
@@ -124,7 +134,8 @@ The accent is one base color. The tokens that carry it are set from it:
 | `accent-pressed` | 20 % toward black | `#244C86` |
 | `surface-accent` | Light: the accent. Dark: 50 % toward white | `#2D5FA8`, dark `#96AFD4` |
 
-The logo uses the same two blues: a `#2D5FA8` keycap with a `#3C6EB4` top face.
+The logo uses tokens only: a `title-active` keycap with an `accent-hover` top face, a
+white Q, and the wordmark in `accent-hover`.
 
 Accent options for UI Settings (#11). Red is left out because it means danger. Each
 option keeps white text at 4.6:1 or more on `accent` and `accent-hover`.
@@ -155,15 +166,15 @@ so 4.5:1 applies to all text. Ratios use the WCAG relative luminance formula.
 | `surface-text` on `surface` | 14.33:1 | 12.53:1 |
 | `surface-accent` on `surface` | 5.48:1 | 6.96:1 |
 | `desktop-text` on the wallpaper behind it | 3.18:1 **fails** | 7.58:1 |
-| `taskbar-accent` on `taskbar` | 7.81:1 | 8.63:1 |
+| `taskbar-accent` on `taskbar` (label; start button at rest) | 7.81:1 | 8.63:1 |
 | `taskbar-text` on `taskbar` (clock) | 16.89:1 | 18.66:1 |
-| `taskbar-text` on `taskbar-button-active` | 5.15:1 | 5.15:1 |
+| `taskbar-text` on `taskbar-button-active` (focused window; any taskbar button while pressed; start button with the menu open) | 5.15:1 | 5.15:1 |
 | `taskbar-text` on `taskbar-button` | 10.22:1 | 13.43:1 |
-| `taskbar-text-dim` on `taskbar-button-closed` | 4.98:1 | 5.08:1 |
+| `taskbar-text-dim` on `taskbar-button-closed` (closed window, not hovered) | 4.98:1 | 5.08:1 |
 | Terminal: light grey on black (default) | 9.04:1 | 9.04:1 |
 | Terminal: light cyan on black (boot banner) | 17.13:1 | 17.13:1 |
 | Terminal: white on red (panic screen) | 7.75:1 | 7.75:1 |
-| Planned: `taskbar-text` on `taskbar-button-hover` | 8.18:1 | 11.21:1 |
+| Planned: `taskbar-text` on `taskbar-button-hover` (any hovered taskbar button, closed ones and the start button included) | 8.18:1 | 11.21:1 |
 | Planned: `accent-text` on `accent` | 6.34:1 | 6.34:1 |
 | Planned: `accent-text` on `accent-hover` | 5.15:1 | 5.15:1 |
 | Planned: `accent-text` on `accent-pressed` | 8.56:1 | 8.56:1 |
@@ -178,6 +189,16 @@ so 4.5:1 applies to all text. Ratios use the WCAG relative luminance formula.
 `text-disabled` is below 4.5:1 on purpose (2.88:1 on light `surface`). WCAG exempts
 disabled controls, and the low contrast is what marks them as disabled.
 
+Two labels change color with the button state, because they would fail on the hover
+and pressed fills:
+
+- A closed window's label is `taskbar-text-dim` only at rest. On `taskbar-button-hover`
+  it would be 2.79:1 (light) and 3.37:1 (dark), and on `taskbar-button-active` 1.76:1
+  and 1.55:1, so it switches to `taskbar-text` while hovered or pressed.
+- The start button's label is `taskbar-accent` only at rest. On
+  `taskbar-button-active` it would be 2.38:1, so it switches to `taskbar-text` while
+  hovered, pressed or open.
+
 ### Borders and indicators
 
 | Pair | Light | Dark |
@@ -189,6 +210,12 @@ disabled controls, and the low contrast is what marks them as disabled.
 | Focus ring, checked box, slider (`surface-accent`) against `surface` | 5.48:1 | 6.96:1 |
 | Slider fill (`surface-accent`) on its track (`control`) | 4.65:1 | 5.49:1 |
 | Check mark (`field`) on `surface-accent` | 6.34:1 | 7.72:1 |
+| Window outline against the wallpaper, top / bottom row | 12.59:1 / 4.62:1 (`surface`) | 5.35:1 / 3.31:1 (`frame`) |
+
+In the light theme the dark frame blends into the top of the wallpaper (1.21:1), but
+the light surface carries the window's shape. The dark surface does not (1.14:1 against
+`wallpaper-top`), so the dark theme uses a light grey frame. A darker grey such as
+`#5A5A66` would fall to 1.62:1 against `wallpaper-bottom`.
 
 ### Failing pairs and fixes
 
@@ -202,19 +229,21 @@ These change pixels, so they land with the theme engine (#7), not before.
    the gradient (`#3B6C9E`). Use `#FFFFFF`: 5.49:1.
 3. **Six terminal colors on black.** Blue, red, magenta, brown, dark grey and light
    blue are under 4.5:1 as text on the default black background. The shell only uses
-   light grey, light cyan and white on red, which all pass. The tuned palette above
-   lifts the six colors to 4.5:1 or more on black. The tuned blue, red, magenta, brown
-   and dark grey also keep white text on them at 4.5:1 or more, so the panic screen
-   (white on red) still passes at 4.60:1. Offer "Classic VGA colors" as an option in
-   UI Settings (#11).
+   light grey, light cyan and white on red, which all pass. Use the tuned palette for
+   text colors only: it lifts the six colors to 4.5:1 or more on black. Keep the
+   classic values for backgrounds, which the `color` command lets anyone set. As
+   backgrounds the tuned values would make common pairs worse: light grey on blue
+   would drop from 5.72:1 to 1.98:1, and yellow on red from 7.27:1 to 4.31:1. The
+   panic screen (white on classic red) stays at 7.75:1. Offer "Classic VGA colors" as
+   an option in UI Settings (#11).
 
 ## Typography
 
 - **Font.** The 8x16 VGA ROM font (code page 437), copied from the VGA adapter at boot
   before the switch to graphics. It is the only font: one size, one weight.
 - **Placement.** Text is drawn at whole pixels. A string is 8 px per character wide
-  and 16 px high. Only the glyph pixels are drawn, so text takes the color of
-  whatever is behind it. The terminal is the exception: it paints each cell's
+  and 16 px high. Only the glyph pixels are drawn, so whatever is behind the text
+  shows through around them. The terminal is the exception: it paints each cell's
   background.
 - **Line height.** 18 px in panels (16 px glyph and 2 px leading). 16 px in the
   terminal, where cells touch as in VGA text mode: 80 x 25 cells, 640 x 400 px.
@@ -229,6 +258,19 @@ These change pixels, so they land with the theme engine (#7), not before.
   "Mouse Speed". Window titles are short nouns: "Terminal", "Settings".
 - **Length.** Nothing truncates text yet. A title has room for
   (frame width - 36) / 8 characters; keep titles and labels short enough to fit.
+
+## Icons
+
+- **Bitmaps.** Small icons are 1-bit bitmaps on the pixel grid, like the mouse cursor
+  in `src/gui/gfx.c`: each pixel is on or off, and an icon with several colors is one
+  bitmap per color. Colors come from tokens. No vector shapes, smooth diagonals or
+  anti-aliasing.
+- **Drawing.** `gfx` only draws fills and 8x16 glyphs today. #8 adds a small helper that
+  draws a 1-bit bitmap in one color; the cursor can use it too.
+- **Keycap** (start button). 16 x 16: a `title-active` square, a 12 x 11
+  `accent-hover` top face at (2, 1), and a 6 x 7 white Q at (5, 3).
+- **Check mark** (checkbox, selected swatch). 10 x 7 with 2 px strokes, drawn at (3, 4)
+  in a 16 x 16 box: `field` in a checkbox, `accent-text` on a swatch.
 
 ## Metrics and anatomy
 
@@ -280,8 +322,8 @@ for #7. The v0.3.0 mockup below uses the targets.
 | Value | Now | Target |
 |---|---|---|
 | `content-pad` | 10 px | 12 px |
-| `taskbar-label-x` | 14 px | 12 px, inside the start button |
-| `taskbar-button-x` | 110 px | 124 px, after a 112 px start button and an 8 px gap |
+| `taskbar-label-x` | 14 px | The start button replaces the label: keycap at 12 px, label at 36 px |
+| `taskbar-button-x` | 110 px | 124 px: 8 px after the start button, which spans x 4 to 116 |
 | `taskbar-button-gap` | 10 px | 8 px |
 | `taskbar-button-pad` | 10 px | 12 px |
 | Clock text | 6 px into an 84 px area | Right-aligned, 12 px from the edge |
@@ -306,7 +348,7 @@ time.
 |---|---|---|---|
 | Focused | `taskbar-button-active` | `taskbar-text` | Hides the window |
 | Open, not focused | `taskbar-button` | `taskbar-text` | Raises and focuses it |
-| Closed | `taskbar-button-closed` | `taskbar-text-dim` | Opens and focuses it |
+| Closed | `taskbar-button-closed` | `taskbar-text-dim`; `taskbar-text` while hovered or pressed | Opens and focuses it |
 
 With the start menu (#10), closed apps leave the taskbar and open from the menu
 instead.
@@ -318,7 +360,8 @@ instead.
 | Primary button | `accent-hover` | `accent-pressed` |
 | Secondary button | `control-hover` | `control-pressed` |
 | Close button | `danger`, also on inactive windows | `danger-pressed` |
-| Taskbar button (open or closed) | `taskbar-button-hover` | `taskbar-button-active` |
+| Taskbar button (open or closed) | `taskbar-button-hover`, label `taskbar-text` | `taskbar-button-active`, label `taskbar-text` |
+| Start button | `taskbar-button-hover`, label `taskbar-text` | `taskbar-button-active`, label `taskbar-text` |
 | List row | `control-hover` | Selects the row |
 
 - States change color only, never size or position.
@@ -346,6 +389,16 @@ Shared rules:
   at most one per window. Secondary: `control` with `surface-text`.
 - **States.** As in [Hover and pressed](#hover-and-pressed-planned-for-8); focused
   adds the focus ring.
+
+### Segmented control
+
+- **Use.** A choice of two to four options that applies at once, such as the theme. It
+  selects; it does not run an action, so it does not count as a primary button.
+- **Size.** 24 px high. Segments are at least 80 px wide and touch, with no gap.
+- **Colors.** Selected segment `accent` with `accent-text`; the others `control` with
+  `surface-text`. An unselected segment under the mouse is `control-hover`.
+- **Keyboard.** One focus ring around the whole control. Left and Right move the
+  selection.
 
 ### Text field
 
@@ -393,14 +446,25 @@ Shared rules:
   `surface-text-muted`; dragged thumb `surface-accent`.
 - **Behavior.** Dragging the thumb scrolls; clicking the track moves one page.
 
+### Start button (planned for #10)
+
+- **Size.** 112 x 24 at x = 4, inset 4 px from the top and bottom of the taskbar like
+  the window buttons. Window buttons start 8 px after it, at x = 124.
+- **Content.** The keycap icon at x = 12 and the label "Qwerty OS" at x = 36, both
+  8 px below the top of the taskbar.
+- **States.** At rest: no fill, label `taskbar-accent`. Hover: `taskbar-button-hover`.
+  Pressed and while the menu is open: `taskbar-button-active`. The label is
+  `taskbar-text` in every state but rest.
+
 ## Target look for v0.3.0
 
-![Mockup of the v0.3.0 desktop: an inactive Terminal window, a focused Settings window with theme, accent, checkbox, slider and text field controls, and a taskbar with a start button](assets/desktop-v0.3.0.svg)
+![Mockup of the v0.3.0 desktop: an inactive Terminal window, a focused Settings window with a segmented control, accent swatches, checkboxes, a slider and a text field, and a taskbar with a start button](assets/desktop-v0.3.0.svg)
 
-- A start button with the keycap logo opens the start menu (#10). Window buttons
+- The start button is shown at rest; it opens the start menu (#10). Window buttons
   follow it on the 4 px grid.
-- The Settings window (#11) shows the planned widgets: a category list, primary and
-  secondary buttons, accent swatches with the focus ring, checkboxes, a slider and a
-  text field. Apply is in its hover state under the mouse.
+- The Settings window (#11) shows the planned widgets: a category list, a segmented
+  control, accent swatches with the focus ring, checkboxes, a slider, a text field,
+  and secondary and primary buttons. Apply is in its hover state under the mouse.
+- The keycap and the check marks are drawn as 1-bit bitmaps.
 - The inactive Terminal window has the flat close button from fix 1, and the version
   label uses the fixed `desktop-text`.
