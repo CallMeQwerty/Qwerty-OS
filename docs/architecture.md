@@ -4,9 +4,10 @@ This document describes how Qwerty OS works today: how it boots, where things si
 how interrupts reach the drivers, and how the console, the graphics code, the window manager
 and the shell fit together. File paths are relative to `src/` unless they say otherwise.
 
-Qwerty OS is a single 32-bit kernel image. Everything runs in ring 0 on one CPU, without
-paging, without a kernel heap and without processes; physical memory is tracked in 4 KiB
-frames. The [roadmap](../ROADMAP.md) adds the rest; this document will change with it.
+Qwerty OS is a single 32-bit kernel image. Everything runs in ring 0 on one CPU, without a
+kernel heap and without processes. Physical memory is tracked in 4 KiB frames, and paging
+identity-maps RAM with the first page left out, so a null pointer faults. The
+[roadmap](../ROADMAP.md) adds the rest; this document will change with it.
 
 ## Contents
 
@@ -14,6 +15,7 @@ frames. The [roadmap](../ROADMAP.md) adds the rest; this document will change wi
 - [Boot flow](#boot-flow)
 - [Memory layout](#memory-layout)
 - [Physical memory](#physical-memory)
+- [Paging](#paging)
 - [CPU setup](#cpu-setup)
 - [Interrupt path](#interrupt-path)
 - [Drivers](#drivers)
@@ -31,14 +33,15 @@ frames. The [roadmap](../ROADMAP.md) adds the rest; this document will change wi
 | `arch/x86/` | Multiboot entry, GDT, IDT and interrupt stubs, 8259 PIC, port I/O, reboot and power-off | `kernel/` (panic output only) |
 | `drivers/` | One `.c`/`.h` pair per device | `arch/x86/` |
 | `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine | nothing |
-| `kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator | `drivers/`, `lib/`; `kernel.c` starts every subsystem |
+| `kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator (`pmm`), paging (`vmm`), `panic` | `arch/x86/`, `drivers/`, `lib/`; `kernel.c` starts every subsystem |
 | `gui/` | `gfx` (drawing), `theme` (colors and sizes) and `gui` (window manager, taskbar, event loop) | `drivers/`, `kernel/`, `lib/`, `shell/` |
 | `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `gui/theme`, `kernel/`, `lib/` |
 
 Dependencies point one way: `lib/` at the bottom, then `arch/x86/` and `drivers/`, then the
 console, then `gui/` and `shell/` on top, with `kernel_main` starting everything. The one
-back edge is the exception panic in `arch/x86/idt.c`, which prints through the console.
-The shell's `theme` and `accent` commands use `gui/theme`, which depends on nothing.
+back edge is the exception handler in `arch/x86/idt.c`, which stops the kernel through
+`panic_regs` in `kernel/panic.c`. The shell's `theme` and `accent` commands use
+`gui/theme`, which depends on nothing.
 Headers are included by their path from `src/`, for example `#include "drivers/pci.h"`.
 
 ## Boot flow
@@ -53,8 +56,11 @@ flowchart TD
     magic -->|yes| cpu["gdt_init, pic_init, idt_init"]
     cpu --> pmm["pmm_init: frame bitmaps from the memory map"]
     pmm --> selftest{"pmm_self_test passed?"}
-    selftest -->|no| pmmstop["Print why and halt"]
-    selftest -->|yes| drivers["timer_init, keyboard_init, mouse_init"]
+    selftest -->|no| pmmstop["Panic: print why and halt"]
+    selftest -->|yes| vmm["vmm_init: identity-map RAM, paging on"]
+    vmm --> vmmtest{"vmm_self_test passed?"}
+    vmmtest -->|no| vmmstop["Panic: print why and halt"]
+    vmmtest -->|yes| drivers["timer_init, keyboard_init, mouse_init"]
     drivers --> sti["sti, print the boot messages"]
     sti --> gui["gui_run"]
     gui --> bga{"Bochs display adapter?"}
@@ -83,43 +89,49 @@ flowchart TD
    | 4 | `pic_init()` | Moves IRQ 0-15 to vectors 32-47 and masks them all |
    | 5 | `idt_init()` | Points vectors 0-47 at the assembly stubs and loads the IDT |
    | 6 | `pmm_init(mbi)` | Builds the page frame bitmaps from the memory map and reserves low memory, the kernel and the Multiboot data; see [Physical memory](#physical-memory) |
-   | 7 | `pmm_self_test()` | Allocates and frees every free frame. It needs every frame free, so it runs before anything else can allocate. If it fails, prints why in white on red and halts |
-   | 8 | `timer_init()` | PIT at 100 Hz, unmasks IRQ 0 |
-   | 9 | `keyboard_init()` | Drains the PS/2 output buffer, unmasks IRQ 1 |
-   | 10 | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |
-   | 11 | `sti` | Interrupts on |
-   | 12 | `kprintf` | Prints the version, `GDT, IDT, PIC, timer, keyboard and mouse ready.`, the usable memory and `Page frames: <free> of <total> free, self-test passed.` |
-   | 13 | `gui_run(mbi)` | Starts the desktop; returns only if there is no usable display adapter |
-   | 14 | fallback | Prints that it stays in text mode, starts the shell and feeds it `console_getchar()` forever |
+   | 7 | `pmm_self_test()` | Allocates and frees every free frame. It needs every frame free, so it runs before anything else can allocate. If it fails, `panic` prints why and halts |
+   | 8 | `vmm_init()` | Builds the page directory, identity-maps RAM without the first page and turns paging on; see [Paging](#paging) |
+   | 9 | `vmm_self_test()` | Maps, checks and unmaps a test page. If it fails, `panic` prints why and halts |
+   | 10 | `timer_init()` | PIT at 100 Hz, unmasks IRQ 0 |
+   | 11 | `keyboard_init()` | Drains the PS/2 output buffer, unmasks IRQ 1 |
+   | 12 | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |
+   | 13 | `sti` | Interrupts on |
+   | 14 | `kprintf` | Prints the version, `GDT, IDT, PIC, paging, timer, keyboard and mouse ready.`, the usable memory and `Page frames: <free> of <total> free, self-test passed.` |
+   | 15 | `gui_run(mbi)` | Starts the desktop; returns only if there is no usable display adapter |
+   | 16 | fallback | Prints that it stays in text mode, starts the shell and feeds it `console_getchar()` forever |
 
 5. **`gui_run`** (`gui/gui.c`) checks for the Bochs display adapter. If there is one, it moves
    the console into a RAM buffer (keeping the boot messages), copies the 8x16 font out of VGA
-   memory while the card is still in text mode, and switches to 1024x768x32. If the mode
-   switch fails, it moves the console back to the VGA text screen and returns. Otherwise it
-   applies the theme (cursor colors), installs the repaint hooks for theme switches and for
-   panics, prints the `Graphics:` line, starts the shell, paints the whole screen and enters
-   the event loop.
+   memory while the card is still in text mode, maps the framebuffer (`vmm_map_device`) and
+   switches to 1024x768x32. If either fails, it moves the console back to the VGA text
+   screen and returns. Otherwise it applies the theme (cursor colors), installs the repaint
+   hooks for theme switches and for panics, prints the `Graphics:` line, starts the shell,
+   paints the whole screen and enters the event loop.
 
 ## Memory layout
 
-There is no paging. `CR0.PG` stays off and the GDT segments are flat, so every pointer is a
-physical address. The kernel reaches the VGA memory, the framebuffer and the boot loader's
-data through plain pointers.
+Paging is on, but it identity-maps everything the kernel uses: a pointer's virtual address
+is its physical address, and the GDT segments are flat. The kernel reaches the VGA memory,
+the framebuffer and the boot loader's data through plain pointers. The addresses that are
+not mapped fault: the first 4 KiB, everything between the end of RAM and the framebuffer,
+and everything above the framebuffer. [Paging](#paging) has the details.
 
 | Address | What is there |
 | --- | --- |
+| `0x00000000` | Real-mode IVT. Not mapped: a null pointer faults |
 | `0x000A0000` | VGA plane memory window. Read once at boot to copy the font |
 | `0x000B8000` | VGA text buffer: 80x25 cells of character and attribute |
 | `0x00100000` (1 MiB) | Kernel `.text`, with the Multiboot header first |
 | next 4 KiB boundary | `.rodata` |
 | next 4 KiB boundary | `.data` |
-| next 4 KiB boundary | `.bss`: the 16 KiB boot stack, the IDT, the 3 MiB back buffer, the two 128 KiB page frame bitmaps, the terminal cells, the font, driver queues |
+| next 4 KiB boundary | `.bss`: the 16 KiB boot stack, the IDT, the 3 MiB back buffer, the two 128 KiB page frame bitmaps, the page directory and the first page table, the terminal cells, the font, driver queues |
 | `kernel_end` | End of the image, `.bss` included; `linker.ld` defines it and `kernel_start` (1 MiB) |
-| PCI BAR 0 of the display adapter | Linear framebuffer, `0xFD000000` in QEMU |
+| end of RAM | With `-m 3G`, `0xBFFE0000`; mapped up to the next 4 MiB boundary, `0xC0000000` |
+| PCI BAR 0 of the display adapter | Linear framebuffer, `0xFD000000` in QEMU; the 4 MiB from there are mapped |
 | wherever the boot loader put it | Multiboot information, memory map, command line and boot loader name, read in place. QEMU puts the first two below 1 MiB and the strings in the frame after `kernel_end` |
 
 `linker.ld` aligns every section to 4 KiB and discards `.comment`, `.note` and `.eh_frame`.
-In a current build `.text` is about 20 KiB, `.rodata` about 4.5 KiB and `.data` under
+In a current build `.text` is about 25 KiB, `.rodata` about 5.5 KiB and `.data` under
 1 KiB; `.bss` is about 3.3 MiB, almost all of it the back buffer and the frame bitmaps, so
 the image ends at about 4.3 MiB (`size -A build/kernel.elf` shows the exact numbers).
 
@@ -128,8 +140,9 @@ Things to keep in mind:
 - **No heap.** Every buffer is a static array sized at compile time. The page frame
   allocator hands out whole frames and keeps the kernel image, the Multiboot data and low
   memory out of them, but nothing allocates yet; the kernel heap comes in v0.2.0.
-- **No guard page.** The boot stack sits at the start of `.bss`, so a stack overflow
-  silently overwrites `.data` and `.rodata` below it.
+- **No stack guard page.** The boot stack sits at the start of `.bss`, so a stack overflow
+  silently overwrites `.data` and `.rodata` below it. Paging protects only the addresses it
+  leaves unmapped; all of RAM, the kernel included, is writable.
 - **Usable RAM** comes from the Multiboot memory map (`memory_usable_mib` in
   `kernel/memory.c`): the sum of all type 1 (usable) entries, or `mem_lower + mem_upper` if
   there is no map. With QEMU's `-m 3G` it reports about 3071 MiB.
@@ -171,6 +184,7 @@ the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` 
   of them are allocated. Holes, ROM and device memory are in none of the counts. With
   `-m 3G` there are 786,303 frames, and about 1,000 are reserved at boot: 159 of low
   memory, the kernel image, and the frame with QEMU's command line and boot loader name.
+  `pmm_ram_end_frame()` is one past the highest frame of RAM; paging maps RAM up to it.
 - **Self-test.** `pmm_self_test()` needs every frame free, so `kernel_main` runs it right
   after `pmm_init`. It checks that every range in the table above is reserved, modules
   included, allocates every free frame (each must be aligned, not reserved and above the
@@ -179,12 +193,92 @@ the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` 
   an allocated frame, a double free, frame 0, a kernel frame and a frame of the BIOS ROM are
   refused. It reads and writes only the bitmaps, never the frames, and takes about 0.1 s
   under QEMU without KVM. A failed self-test can leave the bitmaps in any state, so the
-  kernel prints why and halts.
+  kernel panics.
 
 Interrupt handlers do not allocate and there is one CPU, so the allocator has no lock. Paging
-in v0.2.0 identity-maps the kernel, so `kernel_start` and `kernel_end` stay physical
-addresses; when the kernel moves to `0xC0000000` in v0.5.0, the allocator has to subtract
-that offset from them.
+identity-maps the kernel, so `kernel_start` and `kernel_end` are physical addresses too;
+when the kernel moves to `0xC0000000` in v0.5.0, the allocator has to subtract that offset
+from them.
+
+## Paging
+
+`kernel/vmm.c` builds one page directory, the kernel's, and turns paging on right after the
+page frame allocator's self-test. It uses 32-bit paging without PAE, with 4 MiB pages (PSE)
+where it can. Virtual addresses are `uintptr_t`, physical addresses `uint32_t`.
+
+| Virtual addresses | Mapped to | How |
+| --- | --- | --- |
+| `0x00000000`-`0x00000FFF` | Not mapped: a null pointer faults | |
+| `0x00001000`-`0x003FFFFF` | The same physical addresses: low memory and the start of the kernel | 4 KiB pages in `low_table`, a page table in `.bss` |
+| `0x00400000` to the end of RAM, rounded up to 4 MiB | The same physical addresses: the rest of the kernel and all RAM | 4 MiB pages, one page directory entry each and no page tables |
+| From there up to the framebuffer | Not mapped | |
+| The framebuffer, rounded out to 4 MiB | The same physical addresses | 4 MiB pages, mapped by `gfx_init` through `vmm_map_device` |
+| Above the framebuffer | Not mapped | |
+
+With `-m 3G`, RAM is mapped up to `0xC0000000` and the framebuffer from `0xFD000000` to
+`0xFD3FFFFF`. Everything is mapped read/write, for ring 0 only.
+
+- **Why all RAM.** Every frame that `pmm_alloc_frame` hands out keeps its own address as
+  its virtual address, so the page tables that `vmm_map` takes from it can be written
+  directly, and so can the Multiboot strings that QEMU puts right after the kernel. With
+  4 MiB pages that costs no page tables: 3 GiB take 767 page directory entries.
+- **Null guard.** The first page holds only the real-mode IVT, and nothing reads it after
+  boot, so it is left out. `crash null` reads address 0 to show the result.
+- **`vmm_init()`** checks CPUID for 4 MiB pages and panics without them, fills `low_table`
+  and the page directory, sets `CR4.PSE`, loads `CR3` and sets `CR0.PG` and `CR0.WP`.
+  `CR0.WP` makes read-only pages read-only for ring 0 too; no page is read-only yet. The
+  code keeps running after `CR0.PG` because it is identity-mapped.
+- **Mapping pages.** `vmm_map(virt, phys, flags)` maps one 4 KiB page, read-only unless
+  `flags` has `VMM_WRITE`. When the page's 4 MiB has no page table yet, it takes one from
+  `pmm_alloc_frame`; page tables are never given back. It refuses unaligned addresses, a
+  page that is mapped already and an address inside a 4 MiB page, such as the RAM map.
+  `vmm_unmap(virt)` removes a 4 KiB page; freeing the frame behind it is the caller's job.
+  Both flush their page from the TLB with `invlpg`; `vmm_flush_tlb()` flushes it all.
+  `vmm_translate(virt, &phys)` looks an address up. The kernel heap can map its pages with
+  these anywhere outside the RAM map and the devices, for example from the first 4 MiB
+  boundary above the end of RAM.
+- **Devices.** `vmm_map_device(phys, size)` maps device memory in 4 MiB pages and returns
+  the virtual address to use. Today that is `phys`; callers use what it returns, so that
+  devices can move when the kernel does.
+- **Self-test.** `vmm_self_test()` runs right after `vmm_init`. In the highest 4 MiB that
+  has nothing mapped, it maps a frame at a second address and checks that both addresses
+  reach the same memory, that `vmm_translate` finds it, and that unaligned addresses, a
+  second mapping of the page and an address in the RAM map are refused. Then it unmaps the
+  page, checks that it is gone, and gives back the frame and the page table. A failure
+  panics.
+- **`vm`** prints whether paging is on, read from `CR0` and `CR4` when it runs, and walks the
+  page tables, printing each range of addresses that is mapped alike:
+
+  ```text
+  Paging: on (CR0.PG = 1, CR4.PSE = 1), page directory at 0x00452000
+    00000000-00000fff  not mapped
+    00001000-003fffff -> 00001000  4 KiB pages, read/write
+    00400000-bfffffff -> 00400000  4 MiB pages, read/write
+    c0000000-fcffffff  not mapped
+    fd000000-fd3fffff -> fd000000  4 MiB pages, read/write
+    fd400000-ffffffff  not mapped
+  ```
+
+- **Page faults.** Exception 14 panics with the address from `CR2`, the error code's bits in
+  words, and the registers, `EIP` included:
+
+  ```text
+  *** KERNEL PANIC: Page fault (exception 14) ***
+  Address 0x00000000: page not present, read, kernel mode
+  err=00000000  eip=00106158  cs=0008  eflags=00000246
+  eax=00000000  ebx=00453026  ecx=00107720  edx=0045302a
+  esi=00453020  edi=0000000b  ebp=0010deb8  cr2=00000000
+  System halted.
+  ```
+
+  The words come from the error code: bit 0 gives `page not present` or
+  `protection violation`, bit 1 `read` or `write`, bit 4 `instruction fetch` instead of
+  either, bit 2 `kernel mode` or `user mode`, and bit 3 adds `reserved bit set`.
+
+When the kernel moves to `0xC0000000` in v0.5.0, two helpers in `vmm.c` change: `table_at`,
+which turns a page table's physical address into a pointer, and `kernel_phys`, which turns a
+pointer into the kernel image into a physical address. They are the only places that assume
+the identity map.
 
 ## CPU setup
 
@@ -271,10 +365,17 @@ Step by step:
    `fs`, `es`, `ds`, the eight `pusha` registers, `int_no`, `err_code`, then `eip`, `cs` and
    `eflags` from the CPU.
 4. **`isr_handler`** (`arch/x86/idt.c`) dispatches on `int_no`:
-   - Below 32, a CPU exception: `exception_panic` prints the exception name and number, the
-     error code, `EIP`, `CS`, `EFLAGS`, the general registers and `CR2` in white on red,
-     calls `console_flush()` so the desktop shows it, and halts. No exception is recovered
-     from yet.
+   - Below 32, a CPU exception: `exception_panic` calls `panic_regs` with the exception name
+     and number; for a page fault also with the address and the cause (see
+     [Paging](#paging)). No exception is recovered from yet.
+
+     `panic(fmt, ...)` and `panic_regs(regs, fmt, ...)` in `kernel/panic.c` stop the kernel
+     for any reason; the self-tests at boot use `panic` too. They turn interrupts off and
+     print, in white on red, `*** KERNEL PANIC: <first line of the message> ***` and the
+     rest of the message. `panic_regs` adds the error code, `EIP`, `CS`, `EFLAGS`, the
+     general registers and `CR2`. Then they print `System halted.`, call `console_flush()`
+     so the desktop shows it, and halt. A panic during that flush skips the flush, so it
+     cannot loop.
    - 32-47, an IRQ: `pic_spurious` filters spurious IRQ 7 and 15 by reading the PIC's
      in-service register. A spurious IRQ 7 gets no EOI; a spurious IRQ 15 gets an EOI on the
      master only, which did see the cascade. Otherwise the registered handler runs, if any,
@@ -524,8 +625,9 @@ Terminal and repaints the whole screen.
   returns. That is why `sleep` is capped at 60 seconds until the scheduler arrives in
   v0.5.0.
 
-Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `color`, `theme`, `accent`,
-`sleep`, `crash`, `reboot`, `halt`. The [README](../README.md#shell) describes each one.
+Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `vm`, `color`, `theme`,
+`accent`, `sleep`, `crash`, `reboot`, `halt`. The [README](../README.md#shell) describes
+each one.
 
 ## Test harness
 
@@ -538,14 +640,16 @@ system can be tested without a display:
 2. Type commands into the serial port through a FIFO, and wait for the `> ` prompt before
    each one. The kernel clears the UART FIFO when it sets up COM1, so nothing is typed before
    the first prompt.
-3. Run `help`, `echo`, `mem`, `uptime`, a bad `color`, switches of the theme and the
+3. Run `help`, `echo`, `mem`, `vm`, `uptime`, a bad `color`, switches of the theme and the
    accent, a bad `theme` and `accent`, an unknown command and `halt`, and wait for QEMU to
    power off.
 4. Check the serial log for the version, the init and graphics messages, each command's
    output, about 3 GiB of usable RAM (the test expects `-m 3G`) and the memory map entry at
    1 MiB, and that there was no kernel panic. The `Page frames:` line must report a passed
    allocator self-test and a frame total within 1 MiB of the usable RAM that `mem` reports,
-   with between 1 MiB and 64 MiB of it in use at boot.
+   with between 1 MiB and 64 MiB of it in use at boot. `vm` must report `CR0.PG = 1` and
+   the expected map: the first page unmapped, RAM up to `0xc0000000`, nothing up to the
+   framebuffer, and the framebuffer's 4 MiB.
 5. Boot a second time with a 64 KiB Multiboot module (`-initrd`). The allocator's self-test
    must pass with it, and the free frames must drop by the module's 16 frames (up to 2 more
    for its list entry and command line). Then run `crash` and check for the divide-by-zero
@@ -555,6 +659,9 @@ system can be tested without a display:
    would end QEMU instead.
 7. Boot a fourth time on a PC without ACPI (`-machine pc,acpi=off`) and run `halt`. It must
    print that it is safe to turn off the computer, and QEMU must still be running afterwards.
+8. Boot a fifth time and run `crash null`. It must end in the page-fault panic with
+   `Address 0x00000000: page not present, read, kernel mode` and `cr2=00000000`. If the
+   first page were mapped, the command would say so and return, and the checks would fail.
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs the same test on

@@ -39,6 +39,9 @@ uint32_t pmm_used_frames(void);
 uint32_t pmm_reserved_frames(void);
 /* pmm_total_frames() - pmm_used_frames(). */
 uint32_t pmm_free_frames(void);
+/* One past the highest frame of usable RAM below 4 GiB (frame n starts at
+ * n * PMM_FRAME_SIZE). Every frame pmm_alloc_frame() hands out lies below it. */
+uint32_t pmm_ram_end_frame(void);
 
 /* Allocates every free frame, frees them all again and checks the counts and the
  * checks in pmm_free_frame(). Call it right after pmm_init(), while nothing else

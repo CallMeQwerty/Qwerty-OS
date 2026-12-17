@@ -24,6 +24,7 @@ static uint32_t reserved[BITMAP_WORDS];
 static uint32_t total_frames;                   /* frames of usable RAM */
 static uint32_t used_frames;                    /* of those: reserved or allocated */
 static uint32_t reserved_frames;                /* of those: reserved at boot */
+static uint32_t ram_end_frame;                  /* one past the highest frame of RAM */
 static uint32_t search_word;                    /* no free frame in the words below it */
 
 static const struct multiboot_info *boot_info;
@@ -78,6 +79,8 @@ static uint32_t add_ram(uint32_t first, uint32_t end)
             clear_bit(reserved, frame);
             clear_bit(used, frame);
             n++;
+            if (frame >= ram_end_frame)
+                ram_end_frame = frame + 1;
         }
     }
     return n;
@@ -147,6 +150,7 @@ void pmm_init(const struct multiboot_info *mbi)
     total_frames = 0;
     used_frames = 0;
     reserved_frames = 0;
+    ram_end_frame = 0;
     search_word = 0;
 
     if (mbi->flags & MB_INFO_MEM_MAP) {
@@ -241,6 +245,11 @@ uint32_t pmm_used_frames(void)
 uint32_t pmm_reserved_frames(void)
 {
     return reserved_frames;
+}
+
+uint32_t pmm_ram_end_frame(void)
+{
+    return ram_end_frame;
 }
 
 uint32_t pmm_free_frames(void)

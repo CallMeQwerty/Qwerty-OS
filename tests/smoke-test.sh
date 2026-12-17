@@ -179,6 +179,7 @@ wait_for_shell &&
     run 'help' &&
     run 'echo hello from Qwerty OS' &&
     run 'mem' &&
+    run 'vm' &&
     run 'uptime' &&
     run 'color 0015' &&
     run 'theme dark' &&
@@ -192,8 +193,16 @@ wait_for_shell &&
 stop_qemu
 
 check "Qwerty OS $VERSION"
-check "GDT, IDT, PIC, timer, keyboard and mouse ready."
+check "GDT, IDT, PIC, paging, timer, keyboard and mouse ready."
 check "^Page frames: [0-9]* of [0-9]* free, self-test passed\."
+# 'vm' reads CR0 and CR4 when it runs and walks the page tables. With -m 3G, RAM ends
+# just below 0xc0000000; QEMU's framebuffer is at 0xfd000000.
+check "^Paging: on (CR0.PG = 1, CR4.PSE = 1)"
+check "^  00000000-00000fff  not mapped"
+check "^  00001000-003fffff -> 00001000  4 KiB pages, read/write"
+check "^  00400000-bfffffff -> 00400000  4 MiB pages, read/write"
+check "^  c0000000-fcffffff  not mapped"
+check "^  fd000000-fd3fffff -> fd000000  4 MiB pages, read/write"
 check "Graphics: 1024x768, 32-bit"
 check "Type 'help' for a list of commands."
 check "uptime  - time since boot"
@@ -275,6 +284,24 @@ if wait_for_shell &&
 fi
 stop_qemu
 [ "$boot_failed" -eq 0 ] || dump_log "fourth boot"
+
+# Fifth boot: 'crash null' reads address 0. The first page is not mapped, so the
+# read must end in the page-fault panic with the address and the cause. If the page
+# were mapped, the command would say so and return to the prompt instead.
+null_read_done() {
+    seen "System halted." || seen "without a page fault" || prompts_at_least 2
+}
+boot null
+wait_for_shell &&
+    type_line 'crash null' &&
+    wait_until "the panic screen" null_read_done
+stop_qemu
+
+check "KERNEL PANIC: Page fault (exception 14) \*\*\*"
+check "^Address 0x00000000: page not present, read, kernel mode"
+check "cr2=00000000"
+check "^System halted."
+[ "$boot_failed" -eq 0 ] || dump_log "fifth boot"
 
 [ "$failed" -eq 0 ] || exit 1
 echo "All checks passed."
