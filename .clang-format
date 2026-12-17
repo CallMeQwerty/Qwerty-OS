@@ -1,0 +1,55 @@
+# C style for Qwerty OS. Needs clang-format 16 or newer.
+#
+# It describes the hand-written style of src/: 4-space indent, Linux-style braces
+# (function bodies open on their own line), `type *name`, 100 columns. The tree is
+# not reformatted in bulk; format only the lines you change:
+#
+#   git clang-format origin/main
+#
+# Trailing comments keep the spacing they were written with. clang-format does not
+# keep hand-aligned tables, struct fields or `=` columns; wrap such a block in
+# `/* clang-format off */` and `/* clang-format on */` when the layout matters.
+---
+Language: Cpp
+BasedOnStyle: LLVM
+
+# Layout
+IndentWidth: 4
+ContinuationIndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 100
+LineEnding: LF
+InsertNewlineAtEOF: true
+MaxEmptyLinesToKeep: 1
+
+# Braces and short statements
+BreakBeforeBraces: Linux
+IndentCaseLabels: false
+AllowShortFunctionsOnASingleLine: None
+AllowShortBlocksOnASingleLine: Never
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortEnumsOnASingleLine: true
+
+# Spacing
+PointerAlignment: Right
+DerivePointerAlignment: false
+SpaceBeforeParens: ControlStatements
+SpaceAfterCStyleCast: false
+Cpp11BracedListStyle: false
+
+# Alignment
+AlignAfterOpenBracket: Align
+AlignConsecutiveMacros: Consecutive
+AlignConsecutiveAssignments: None
+AlignConsecutiveDeclarations: None
+AlignEscapedNewlines: Left
+AlignTrailingComments:
+  Kind: Leave
+
+# Includes stay in the order they are written
+SortIncludes: Never
+IncludeBlocks: Preserve
+...
