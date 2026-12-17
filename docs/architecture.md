@@ -550,7 +550,9 @@ system can be tested without a display:
    must pass with it, and the free frames must drop by the module's 16 frames (up to 2 more
    for its list entry and command line). Then run `crash` and check for the divide-by-zero
    panic screen.
-6. Boot a third time and run `reboot`. With `-no-reboot`, QEMU exits when the machine resets.
+6. Boot a third time with `-action reboot=reset`, which overrides `-no-reboot`, and run
+   `reboot`. The kernel must start again and reach the shell prompt; a power-off or a crash
+   would end QEMU instead.
 7. Boot a fourth time on a PC without ACPI (`-machine pc,acpi=off`) and run `halt`. It must
    print that it is safe to turn off the computer and leave QEMU running with the CPU stopped.
 
