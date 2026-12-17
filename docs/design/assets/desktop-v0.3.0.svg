@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="768" viewBox="0 0 1024 768" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" font-size="14">
+  <title>Qwerty OS v0.3.0 target desktop, light theme: Terminal and Settings windows, taskbar with start button</title>
+  <defs>
+    <linearGradient id="wallpaper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#102850"/>
+      <stop offset="1" stop-color="#3C6EA0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- desktop -->
+  <rect x="0" y="0" width="1024" height="736" fill="url(#wallpaper)"/>
+  <text x="892" y="720" textLength="120" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">Qwerty OS 0.3.0</text>
+
+  <!-- Terminal: inactive window, flat close button -->
+  <rect x="24" y="36" width="644" height="426" fill="#181820"/>
+  <rect x="26" y="38" width="640" height="22" fill="#696973"/>
+  <text x="34" y="52" textLength="64" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">Terminal</text>
+  <text x="650" y="52" textLength="8" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">x</text>
+  <rect x="26" y="60" width="640" height="400" fill="#EEEEF2"/>
+  <rect x="26" y="60" width="640" height="400" fill="#000000"/>
+  <text x="26" y="72" textLength="120" lengthAdjust="spacingAndGlyphs" fill="#55FFFF">Qwerty OS 0.3.0</text>
+  <text x="26" y="88" textLength="376" lengthAdjust="spacingAndGlyphs" fill="#AAAAAA">GDT, IDT, PIC, timer, keyboard and mouse ready.</text>
+  <text x="26" y="104" textLength="208" lengthAdjust="spacingAndGlyphs" fill="#AAAAAA">3071 MiB of usable memory.</text>
+  <text x="26" y="120" textLength="424" lengthAdjust="spacingAndGlyphs" fill="#AAAAAA">Graphics: 1024x768, 32-bit, framebuffer at 0xfd000000</text>
+  <text x="26" y="136" textLength="280" lengthAdjust="spacingAndGlyphs" fill="#AAAAAA">Type &#39;help&#39; for a list of commands.</text>
+  <text x="26" y="168" textLength="64" lengthAdjust="spacingAndGlyphs" fill="#AAAAAA">&gt; uptime</text>
+  <text x="26" y="184" textLength="256" lengthAdjust="spacingAndGlyphs" fill="#AAAAAA">up 0 h 12 min 41 s (76100 ticks)</text>
+  <text x="26" y="200" textLength="8" lengthAdjust="spacingAndGlyphs" fill="#AAAAAA">&gt;</text>
+  <rect x="42" y="201" width="8" height="2" fill="#AAAAAA"/>
+
+  <!-- Settings: active window -->
+  <rect x="392" y="132" width="564" height="426" fill="#181820"/>
+  <rect x="394" y="134" width="560" height="22" fill="#2D5FA8"/>
+  <text x="402" y="148" textLength="64" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">Settings</text>
+  <rect x="934" y="136" width="16" height="16" fill="#C43C2E"/>
+  <text x="938" y="148" textLength="8" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">x</text>
+  <rect x="394" y="156" width="560" height="400" fill="#EEEEF2"/>
+  <!-- category list, "Appearance" selected -->
+  <rect x="406" y="168" width="136" height="376" fill="#FFFFFF"/>
+  <rect x="406.5" y="168.5" width="135" height="375" fill="none" stroke="#767680" stroke-width="1"/>
+  <rect x="407" y="169" width="134" height="20" fill="#2D5FA8"/>
+  <text x="414" y="183" textLength="80" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">Appearance</text>
+  <text x="414" y="203" textLength="72" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">Wallpaper</text>
+  <text x="414" y="223" textLength="40" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">Mouse</text>
+  <text x="414" y="243" textLength="40" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">Clock</text>
+  <text x="414" y="263" textLength="40" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">About</text>
+  <!-- Appearance page -->
+  <text x="558" y="180" textLength="80" lengthAdjust="spacingAndGlyphs" fill="#2D5FA8">Appearance</text>
+  <text x="558" y="212" textLength="40" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">Theme</text>
+  <!-- segmented control: segments touch, the selected one is accent -->
+  <rect x="558" y="220" width="80" height="24" fill="#2D5FA8"/>
+  <text x="578" y="236" textLength="40" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">Light</text>
+  <rect x="638" y="220" width="80" height="24" fill="#DCDCE4"/>
+  <text x="662" y="236" textLength="32" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">Dark</text>
+  <text x="558" y="272" textLength="96" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">Accent color</text>
+  <!-- accent swatches: the selected one has keyboard focus (2 px ring, 2 px gap) -->
+  <rect x="555.0" y="277.0" width="30" height="30" fill="none" stroke="#2D5FA8" stroke-width="2"/>
+  <rect x="558" y="280" width="24" height="24" fill="#2D5FA8"/>
+  <rect x="590" y="280" width="24" height="24" fill="#16756F"/>
+  <rect x="622" y="280" width="24" height="24" fill="#26703E"/>
+  <rect x="654" y="280" width="24" height="24" fill="#6A4AA8"/>
+  <rect x="686" y="280" width="24" height="24" fill="#B04E12"/>
+  <rect x="718" y="280" width="24" height="24" fill="#A8336E"/>
+  <path transform="translate(565 288)" fill="#FFFFFF" d="M8 0h2v1h-2zM7 1h2v1h-2zM6 2h2v1h-2zM0 3h2v1h-2zM5 3h2v1h-2zM1 4h2v1h-2zM4 4h2v1h-2zM2 5h3v1h-3zM3 6h1v1h-1z"/>
+  <rect x="558" y="320" width="16" height="16" fill="#2D5FA8"/>
+  <path transform="translate(561 324)" fill="#FFFFFF" d="M8 0h2v1h-2zM7 1h2v1h-2zM6 2h2v1h-2zM0 3h2v1h-2zM5 3h2v1h-2zM1 4h2v1h-2zM4 4h2v1h-2zM2 5h3v1h-3zM3 6h1v1h-1z"/>
+  <text x="582" y="332" textLength="200" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">Show seconds on the clock</text>
+  <rect x="558" y="344" width="16" height="16" fill="#FFFFFF"/>
+  <rect x="558.5" y="344.5" width="15" height="15" fill="none" stroke="#767680" stroke-width="1"/>
+  <text x="582" y="356" textLength="224" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">Snap windows to screen edges</text>
+  <text x="558" y="388" textLength="88" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">Mouse speed</text>
+  <!-- slider: 4 px track, filled part and 8 x 16 thumb in surface-accent -->
+  <rect x="558" y="402" width="288" height="4" fill="#DCDCE4"/>
+  <rect x="558" y="402" width="160" height="4" fill="#2D5FA8"/>
+  <rect x="718" y="396" width="8" height="16" fill="#2D5FA8"/>
+  <text x="558" y="440" textLength="104" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">Computer name</text>
+  <!-- text field -->
+  <rect x="558" y="448" width="288" height="24" fill="#FFFFFF"/>
+  <rect x="558.5" y="448.5" width="287" height="23" fill="none" stroke="#767680" stroke-width="1"/>
+  <text x="566" y="464" textLength="48" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">qwerty</text>
+  <!-- dialog buttons: Apply is hovered -->
+  <rect x="774" y="520" width="80" height="24" fill="#DCDCE4"/>
+  <text x="790" y="536" textLength="48" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">Cancel</text>
+  <rect x="862" y="520" width="80" height="24" fill="#3C6EB4"/>
+  <text x="882" y="536" textLength="40" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">Apply</text>
+
+  <!-- taskbar: start button, one button per window, clock -->
+  <rect x="0" y="736" width="1024" height="32" fill="#1C1C26"/>
+  <rect x="0" y="736" width="1024" height="1" fill="#505060"/>
+  <!-- start button at rest (4, 740, 112 x 24, no fill): keycap icon and name -->
+  <rect x="12" y="744" width="16" height="16" fill="#2D5FA8"/>
+  <rect x="14" y="745" width="12" height="11" fill="#3C6EB4"/>
+  <path transform="translate(17 747)" fill="#FFFFFF" d="M1 0h4v1h-4zM0 1h1v1h-1zM5 1h1v1h-1zM0 2h1v1h-1zM5 2h1v1h-1zM0 3h1v1h-1zM5 3h1v1h-1zM0 4h1v1h-1zM3 4h1v1h-1zM5 4h1v1h-1zM0 5h1v1h-1zM4 5h1v1h-1zM1 6h3v1h-3zM5 6h1v1h-1z"/>
+  <text x="36" y="756" textLength="72" lengthAdjust="spacingAndGlyphs" fill="#7FB2FF">Qwerty OS</text>
+  <rect x="124" y="740" width="120" height="24" fill="#40404C"/>
+  <text x="136" y="756" textLength="64" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">Terminal</text>
+  <rect x="252" y="740" width="120" height="24" fill="#3C6EB4"/>
+  <text x="264" y="756" textLength="64" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">Settings</text>
+  <text x="948" y="756" textLength="64" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">14:05:09</text>
+
+  <!-- mouse cursor -->
+  <g transform="translate(898 534)">
+    <path fill="#000000" d="M0 0h1v1h-1zM0 1h2v1h-2zM0 2h1v1h-1zM2 2h1v1h-1zM0 3h1v1h-1zM3 3h1v1h-1zM0 4h1v1h-1zM4 4h1v1h-1zM0 5h1v1h-1zM5 5h1v1h-1zM0 6h1v1h-1zM6 6h1v1h-1zM0 7h1v1h-1zM7 7h1v1h-1zM0 8h1v1h-1zM8 8h1v1h-1zM0 9h1v1h-1zM9 9h1v1h-1zM0 10h1v1h-1zM10 10h1v1h-1zM0 11h1v1h-1zM7 11h5v1h-5zM0 12h1v1h-1zM4 12h1v1h-1zM7 12h1v1h-1zM0 13h1v1h-1zM3 13h2v1h-2zM7 13h1v1h-1zM0 14h1v1h-1zM2 14h1v1h-1zM5 14h1v1h-1zM8 14h1v1h-1zM0 15h2v1h-2zM5 15h1v1h-1zM8 15h1v1h-1zM0 16h1v1h-1zM6 16h1v1h-1zM9 16h1v1h-1zM6 17h1v1h-1zM9 17h1v1h-1zM7 18h2v1h-2z"/>
+    <path fill="#FFFFFF" d="M1 2h1v1h-1zM1 3h2v1h-2zM1 4h3v1h-3zM1 5h4v1h-4zM1 6h5v1h-5zM1 7h6v1h-6zM1 8h7v1h-7zM1 9h8v1h-8zM1 10h9v1h-9zM1 11h6v1h-6zM1 12h3v1h-3zM5 12h2v1h-2zM1 13h2v1h-2zM5 13h2v1h-2zM1 14h1v1h-1zM6 14h2v1h-2zM6 15h2v1h-2zM7 16h2v1h-2zM7 17h2v1h-2z"/>
+  </g>
+</svg>
