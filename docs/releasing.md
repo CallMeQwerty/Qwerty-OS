@@ -46,7 +46,9 @@ release PR like on any other pull request.
 - The changelog groups commits under Features, Bug Fixes, Performance, Reverts, Documentation,
   Code Refactoring and Build System. `chore`, `ci`, `test` and `style` commits are left out.
 
-The settings live in [`release-config.json`](../release-config.json).
+The settings live in [`release-config.json`](../release-config.json). It also sets the release PR's
+header and footer: the squash merge copies the PR description into the release commit, so
+those lines end up on `main`.
 [`.release-manifest.json`](../.release-manifest.json) records the last released
 version; the release tool updates it, do not edit it by hand.
 
@@ -70,8 +72,8 @@ last release, its type must not be `chore`, `ci`, `test` or `style`, or no relea
 
 The release PR is a normal pull request: `build-and-test` and `pr-title` run on it like on any
 other. When they pass, check the changelog section and the version, then merge it with
-`gh pr merge <number> --squash`. Each time another PR lands on `main`, the release tool updates the
-release PR and CI runs again.
+`gh pr merge <number> --squash`. Each time a pull request that changes the changelog lands on
+`main`, the release tool updates the release PR and CI runs again.
 
 ## The release token
 
@@ -100,5 +102,5 @@ and run `gh workflow run release.yml --ref main`.
   and choose *Re-run failed jobs*. Files that were already uploaded are replaced.
 - **The release itself is broken:** do not delete or move the tag. Fix it in a new `fix:` pull
   request and ship a patch release.
-- **The release job failed:** run the workflow by hand with
+- **The `release` job failed:** run the workflow by hand with
   `gh workflow run release.yml --ref main` once the cause is fixed.
