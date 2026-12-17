@@ -18,6 +18,7 @@ those; this document will change with them.
 - [Drivers](#drivers)
 - [Console](#console)
 - [Graphics](#graphics)
+- [Theme](#theme)
 - [Window manager and event loop](#window-manager-and-event-loop)
 - [Shell](#shell)
 - [Test harness](#test-harness)
@@ -30,7 +31,7 @@ those; this document will change with them.
 | `drivers/` | One `.c`/`.h` pair per device | `arch/x86/` |
 | `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine | nothing |
 | `kernel/` | `kernel_main`, the console, the boot memory map | `drivers/`, `lib/`; `kernel.c` starts every subsystem |
-| `gui/` | `gfx` (drawing) and `gui` (window manager, taskbar, event loop) | `drivers/`, `kernel/`, `lib/`, `shell/` |
+| `gui/` | `gfx` (drawing), `theme` (colors and sizes) and `gui` (window manager, taskbar, event loop) | `drivers/`, `kernel/`, `lib/`, `shell/` |
 | `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `kernel/`, `lib/` |
 
 Dependencies point one way: `lib/` at the bottom, then `arch/x86/` and `drivers/`, then the
@@ -88,8 +89,8 @@ flowchart TD
    the console into a RAM buffer (keeping the boot messages), copies the 8x16 font out of VGA
    memory while the card is still in text mode, and switches to 1024x768x32. If the mode
    switch fails, it moves the console back to the VGA text screen and returns. Otherwise it
-   installs the panic repaint hook, prints the `Graphics:` line, starts the shell, paints the
-   whole screen and enters the event loop.
+   takes the cursor colors from the theme, installs the panic repaint hook, prints the
+   `Graphics:` line, starts the shell, paints the whole screen and enters the event loop.
 
 ## Memory layout
 
@@ -186,7 +187,8 @@ sequenceDiagram
     Stub->>Common: Push 0 as error code, push the vector
     Common->>Handler: Push registers, load kernel segments, call with struct regs pointer
     alt IRQ 7 or 15 with nothing in service (spurious)
-        Handler-->>Common: Return without EOI
+        Handler->>PIC: For IRQ 15 only, EOI to the master
+        Handler-->>Common: Return
     else Real IRQ
         Handler->>Driver: irq_handlers[n](regs)
         Driver-->>Handler: Return
@@ -324,29 +326,58 @@ boot messages appear in the Terminal window. `console_use_vga` switches back.
    buffer. To move it, `gfx_cursor_move` presents the old cursor rectangle from the back
    buffer, which erases it, and draws the arrow at the new position. `gfx_present` redraws
    the cursor whenever it overwrites it. Moving the mouse therefore never repaints a window.
+   The arrow's outline and fill colors come from the theme through `gfx_set_cursor_colors`,
+   so `gfx` keeps no colors of its own.
+
+`gfx.h` also names the glyph size, `GFX_GLYPH_W` by `GFX_GLYPH_H` (8x16), which the window
+manager uses for text layout.
+
+## Theme
+
+The desktop's colors and its window and taskbar sizes come from a theme, so that a second
+theme can replace the first without touching the drawing code.
+
+- **`struct theme`** (`gui/theme.h`) holds the color tokens of the
+  [design guidelines](design/README.md), with the token names in snake case (the token
+  `surface-text` is the field `surface_text`): the wallpaper gradient and desktop label,
+  frames, active and inactive title bars, the close buttons, the panel surface and its text,
+  the taskbar and its buttons, the cursor, and the 16 terminal colors. It also holds the
+  metrics: border, title bar height, paddings, close button size, line height, and the
+  taskbar's sizes. Colors are `0xRRGGBB`, sizes are pixels.
+- **`theme_current()`** (`gui/theme.c`) returns the active theme. There is one so far, the
+  light theme, a `static const` struct with the values the desktop had before themes
+  existed. A dark theme and switching between them come with the theme engine in v0.3.0.
+- **Drawing and layout code** in `gui/gui.c` reads its colors and its window and taskbar
+  metrics from `theme_current()`; there are no color literals left in it. The screen size
+  and the glyph size are not part of the theme.
 
 ## Window manager and event loop
 
-`gui/gui.c` holds a fixed table of three windows. Each has a title, an outer frame rectangle,
-a visible flag and a callback that paints its content area.
+`gui/gui.c` holds a fixed table of three windows. Each has a title, the position of its
+outer frame, the size of its content area, a visible flag and a callback that paints the
+content area. The frame around the content comes from the theme: `frame_rect` adds the
+border and the title bar to the content size, and `content_rect` and `close_rect` are
+computed from the same metrics, so a theme with other sizes lays the windows out correctly.
 
 | Window | Content size | Content |
 | --- | --- | --- |
-| Terminal | 640x400 (80x25 cells of 8x16) | The console grid, in the 16 VGA colors |
+| Terminal | 640x400 (80x25 cells of 8x16) | The console grid, in the theme's 16 terminal colors (the VGA palette) |
 | System | 300x112 | Usable memory, screen mode, uptime, clock, boot loader name |
 | Welcome | 324x130 | Short usage notes |
 
-A frame is a 2-pixel border, a 24-pixel title bar with a 16x16 close button, and the content
-area. The taskbar is the bottom 32 pixels of the screen.
+In the light theme a frame is a 2-pixel border, a 24-pixel title bar (top border included)
+with a 16x16 close button, and the content area. The taskbar is the bottom 32 pixels of the
+screen.
 
 - **Z-order and focus.** `zorder` lists the windows from bottom to top; at boot the Terminal
   is on top. The topmost visible window has the focus: its title bar, close button and
-  taskbar button are drawn in the active colors. Raising a window moves it to the end of `zorder`.
+  taskbar button use the theme's active colors (`title_active`, `danger`,
+  `taskbar_button_active`). Raising a window moves it to the end of `zorder`.
 - **Damage.** `invalidate(rect)` grows `dirty`, one bounding rectangle of everything that
-  needs repainting. `compose` sets the clip to `dirty`, redraws the desktop gradient, the
+  needs repainting. `compose` sets the clip to `dirty`, redraws the wallpaper gradient, the
   visible windows from bottom to top and the taskbar into the back buffer, presents `dirty`
   and clears it. Moving a window invalidates its old and new frame; a focus change
-  invalidates both title bars and the taskbar.
+  invalidates the frames of the old and the new top window and the taskbar.
 - **Mouse.** `handle_mouse` drains the mouse queue, adds the deltas to the pointer position,
   clamps it to the screen and moves the cursor. A left-button press calls `on_click`:
   - on a taskbar button: shows and raises that window, or hides it if it is already on top;

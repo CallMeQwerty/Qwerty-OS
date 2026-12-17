@@ -28,10 +28,9 @@ sudo apt install build-essential nasm qemu-system-x86
 | `build-essential` | `gcc`, `ld` (binutils), `make` | Every build |
 | `nasm` | The assembler for `src/arch/x86/*.asm` | Every build |
 | `qemu-system-x86` | `qemu-system-i386` | `make run`, `make run-term`, `make test` |
-| `grub-pc-bin`, `grub-common`, `xorriso` | `grub-mkrescue` and the BIOS GRUB modules | `make iso` only |
+| `grub-pc-bin`, `grub-common`, `xorriso`, `mtools` | `grub-mkrescue`, the BIOS GRUB modules, and `mformat` for hosts that also have EFI GRUB modules | `make iso` only |
 
-CI builds on Ubuntu 24.04 (GCC 13, NASM 2.16, QEMU 8.2) and also installs `mtools` for
-`make iso`.
+CI builds on Ubuntu 24.04 (GCC 13, NASM 2.16, QEMU 8.2) with the same packages.
 
 The host GCC builds the 32-bit kernel with `-m32 -ffreestanding`. No `gcc-multilib` or
 32-bit C library is needed: the kernel uses only the compiler's own freestanding headers
@@ -154,14 +153,14 @@ top of the script.
 ## Bootable ISO
 
 ```sh
-sudo apt install grub-pc-bin grub-common xorriso
+sudo apt install grub-pc-bin grub-common xorriso mtools
 make iso
 ```
 
 `make iso` copies the kernel to `build/iso/boot/kernel.elf`, writes a `grub.cfg` that boots
 it immediately with GRUB's `multiboot` command, and packs both with `grub-mkrescue` into
-`build/qwerty-os.iso`. GRUB boots it the same way as QEMU's `-kernel` option, so the System
-window then shows GRUB as the boot loader. To try the image in QEMU:
+`build/qwerty-os.iso`. GRUB loads the kernel through Multiboot, like QEMU's `-kernel`
+option; the System window then shows GRUB as the boot loader. To try the image in QEMU:
 
 ```sh
 qemu-system-i386 -cdrom build/qwerty-os.iso -m 3G -rtc base=localtime
@@ -234,9 +233,17 @@ QEMU keeps the virtual clock in UTC unless it gets `-rtc base=localtime`. The de
 
 - The QEMU path is wrong: see [Running on Windows](#running-on-windows).
 
-### `make iso` fails with `grub-mkrescue: not found` or a missing `xorriso`
+### `make iso` fails
 
-Install the ISO packages: `sudo apt install grub-pc-bin grub-common xorriso`.
+- `grub-mkrescue: not found`, or a message about a missing `xorriso`: install the ISO
+  packages.
+- `mformat invocation failed`: the host also has EFI GRUB modules (for example
+  `grub-efi-amd64-bin`), and `grub-mkrescue` needs `mtools` to build the EFI part of the
+  image.
+
+```sh
+sudo apt install grub-pc-bin grub-common xorriso mtools
+```
 
 ### The desktop freezes for a while
 
