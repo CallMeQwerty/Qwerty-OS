@@ -4,6 +4,10 @@
 # version.txt and CHANGELOG.md from the Conventional Commits since the last release.
 # Merging that PR makes the next run tag the release and create the GitHub Release,
 # and the publish job then builds, tests and attaches the boot images to it.
+#
+# release-please acts with RELEASE_TOKEN, a fine-grained token of the repository
+# owner, so the release PR, its commits and the tag are the owner's and CI runs on
+# the release PR like on any other PR. See docs/releasing.md for the token.
 name: Release
 
 on:
@@ -23,25 +27,36 @@ permissions: {}
 jobs:
   release-please:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write       # push the release branch, create the tag and the release
-      pull-requests: write  # open and update the release PR
-      issues: write         # create and set the "autorelease: ..." labels on it
+    # Every call goes through RELEASE_TOKEN; the job's own GITHUB_TOKEN is not used.
+    permissions: {}
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
       version: ${{ steps.release.outputs.version }}
     steps:
-      # v5 is the current major: the same inputs and outputs as v4, on the Node 24 runtime.
+      # Without this, a missing secret only shows up as the action's generic
+      # "Input required and not supplied: token"; point to the fix instead.
+      - name: Check that the release token is set
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          if [ -z "$RELEASE_TOKEN" ]; then
+            echo "::error::The RELEASE_TOKEN secret is missing; see docs/releasing.md."
+            exit 1
+          fi
+
+      # Pinned to a commit because the action receives a long-lived token: a tag
+      # like v5 can be moved. Same inputs and outputs as v4, on the Node 24 runtime.
       - id: release
-        uses: googleapis/release-please-action@v5
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
         with:
+          token: ${{ secrets.RELEASE_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-  # The upload lives in this workflow on purpose: tags and releases created with
-  # GITHUB_TOKEN do not trigger other workflows, so a separate workflow listening
-  # for "on: release" or "on: push: tags" would never run.
+  # The upload lives in this workflow so it runs right after the release exists,
+  # in one place with the rest of the release. Uploading assets needs no more than
+  # the job's own GITHUB_TOKEN.
   publish:
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'

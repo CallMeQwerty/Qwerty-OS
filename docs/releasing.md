@@ -25,11 +25,9 @@ decide the next version, and merging a release pull request publishes it.
    | `qwerty-os-X.Y.Z-kernel.elf` | Multiboot kernel for `qemu-system-i386 -kernel` |
    | `SHA256SUMS` | Checksums of both, for `sha256sum -c SHA256SUMS` |
 
-The upload is part of the release workflow, not a workflow of its own, because tags and releases
-created with the built-in `GITHUB_TOKEN` do not trigger other workflows.
-
-release-please needs the repository setting *Allow GitHub Actions to create and approve pull
-requests* (Settings → Actions → General) to open the release PR. It is turned on.
+release-please acts with the owner's release token (see [The release token](#the-release-token)),
+so the release PR, its commits and the tag belong to the repository owner, and CI runs on the
+release PR like on any other pull request.
 
 ## How the version is chosen
 
@@ -69,35 +67,31 @@ last release, its type must not be `chore`, `ci`, `test` or `style`, or no relea
 
 ## Merging the release PR
 
-The release PR is opened by `github-actions[bot]`. GitHub starts the `pull_request` workflows
-(CI and the PR title check) for it, but parks each run as `action_required` until someone
-approves it. On v0.1.0 (#53) the merge stayed blocked, with no checks listed on the PR, even
-after a manual `gh workflow run ci.yml` had passed on the PR's head commit. It became mergeable
-once the parked CI run for the head commit was approved and had passed.
+The release PR is a normal pull request: `build-and-test` and `pr-title` run on it like on any
+other. When they pass, check the changelog section and the version, then merge it with
+`gh pr merge <number> --squash`. Each time another PR lands on `main`, release-please updates the
+release PR and CI runs again.
 
-1. **Approve the newest CI run.** All CI runs of one PR share a concurrency group that cancels
-   the run in progress, so whichever run starts last wins, whatever commit it is for. Approve
-   only the run for the PR's current head commit; approving older runs afterwards makes them
-   cancel it. The PR title check has no concurrency group, so its runs can be approved in any
-   order.
+## The release token
 
-   ```sh
-   B=release-please--branches--main--components--qwerty-os
-   gh pr view <number> --json headRefOid                      # the head commit
-   gh run list --branch "$B" --status action_required \
-     --json databaseId,workflowName,headSha,createdAt
-   gh api -X POST repos/CallMeQwerty/Qwerty-OS/actions/runs/<run-id>/approve
-   ```
+The workflow reads a fine-grained personal access token of the repository owner from the
+repository secret `RELEASE_TOKEN`. With the built-in `GITHUB_TOKEN` instead, the release PR and its
+commits would be authored by `github-actions[bot]`, CI would wait for a manual approval on every
+release PR, and the squashed release commit would list the bot as an author (that happened to
+v0.1.0).
 
-   The Actions tab offers the same as "Approve and run". If the head commit's run was
-   cancelled anyway, rerun it with `gh run rerun <run-id>`.
+| Setting | Value |
+| --- | --- |
+| Repository access | Only `CallMeQwerty/Qwerty-OS` |
+| Contents | Read and write: release branch, commits, tag and GitHub Release |
+| Pull requests | Read and write: the release PR and its `autorelease: ...` labels |
+| Everything else | No access (Metadata read-only is added automatically) |
+| Expiration | One year; GitHub emails the owner before it expires |
 
-2. **Merge.** When `build-and-test` has passed for the head commit and
-   `gh pr view <number> --json mergeStateStatus` says `CLEAN`, check the changelog and version,
-   then run `gh pr merge <number> --squash`.
-
-Each time another PR lands on `main`, release-please force-pushes the release branch, and the
-CI run for the new head commit needs approving again.
+If the secret is missing, the workflow stops at its first step with an error that points here.
+When the token expires, release-please fails with `Bad credentials`: create a new token with the
+same settings, replace the secret (Settings → Secrets and variables → Actions → `RELEASE_TOKEN`),
+and run `gh workflow run release.yml --ref main`.
 
 ## When something goes wrong
 
