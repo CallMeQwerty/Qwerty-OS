@@ -6,6 +6,7 @@
 #include "drivers/timer.h"
 #include "drivers/vga.h"
 #include "gui/gfx.h"
+#include "gui/theme.h"
 #include "kernel/console.h"
 #include "kernel/memory.h"
 #include "kernel/multiboot.h"
@@ -14,37 +15,12 @@
 
 #include <stdint.h>
 
-#define SCREEN_W   1024
-#define SCREEN_H   768
-#define TASKBAR_H  32
-#define TITLE_H    24
-#define BORDER     2
-#define CLOSE_SIZE 16
-#define LINE_H     18
+#define SCREEN_W 1024
+#define SCREEN_H 768
 
-#define RGB(r, g, b) (((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b))
-
-#define COL_FRAME        RGB(24, 24, 32)
-#define COL_TITLE_ACTIVE RGB(45, 95, 168)
-#define COL_TITLE_IDLE   RGB(105, 105, 115)
-#define COL_CLOSE_ACTIVE RGB(196, 60, 46)
-#define COL_CLOSE_IDLE   RGB(140, 140, 150)
-#define COL_PANEL        RGB(238, 238, 242)
-#define COL_PANEL_TEXT   RGB(30, 30, 36)
-#define COL_WHITE        RGB(255, 255, 255)
-#define COL_TASKBAR      RGB(28, 28, 38)
-#define COL_TASKBAR_EDGE RGB(80, 80, 96)
-#define COL_BTN_ACTIVE   RGB(60, 110, 180)
-#define COL_BTN_OPEN     RGB(64, 64, 76)
-#define COL_BTN_CLOSED   RGB(40, 40, 50)
-#define COL_BTN_TEXT_DIM RGB(150, 150, 160)
-#define COL_LOGO         RGB(127, 178, 255)
-
-/* The 16 VGA text colors, so the terminal looks like the text console. */
-static const uint32_t vga_palette[16] = {
-    0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xAA5500, 0xAAAAAA,
-    0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF,
-};
+/* The VGA text cursor covers scan lines 13 and 14 of a 16-line character cell. */
+#define TERM_CURSOR_Y 13
+#define TERM_CURSOR_H 2
 
 /* ---------- windows ---------- */
 
@@ -52,7 +28,8 @@ enum { WIN_TERMINAL, WIN_SYSTEM, WIN_WELCOME, NUM_WINDOWS };
 
 struct window {
     const char *title;
-    int x, y, w, h;                             /* outer frame, screen coordinates */
+    int x, y;                                   /* outer frame, screen coordinates */
+    int content_w, content_h;                   /* the theme sets the frame around it */
     int visible;
     void (*draw)(int ox, int oy);               /* paints the content area */
 };
@@ -61,15 +38,13 @@ static void draw_terminal(int ox, int oy);
 static void draw_system(int ox, int oy);
 static void draw_welcome(int ox, int oy);
 
-#define FRAME_W(content_w) ((content_w) + 2 * BORDER)
-#define FRAME_H(content_h) ((content_h) + TITLE_H + BORDER)
-#define TERM_W (CONSOLE_COLS * 8)
-#define TERM_H (CONSOLE_ROWS * 16)
+#define TERM_W (CONSOLE_COLS * GFX_GLYPH_W)
+#define TERM_H (CONSOLE_ROWS * GFX_GLYPH_H)
 
 static struct window windows[NUM_WINDOWS] = {
-    [WIN_TERMINAL] = { "Terminal", 30, 40, FRAME_W(TERM_W), FRAME_H(TERM_H), 1, draw_terminal },
-    [WIN_SYSTEM]   = { "System", 700, 40, FRAME_W(300), FRAME_H(112), 1, draw_system },
-    [WIN_WELCOME]  = { "Welcome", 680, 230, FRAME_W(324), FRAME_H(130), 1, draw_welcome },
+    [WIN_TERMINAL] = { "Terminal", 30, 40, TERM_W, TERM_H, 1, draw_terminal },
+    [WIN_SYSTEM] = { "System", 700, 40, 300, 112, 1, draw_system },
+    [WIN_WELCOME] = { "Welcome", 680, 230, 324, 130, 1, draw_welcome },
 };
 
 /* Bottom to top. The top visible window has the focus. */
@@ -94,35 +69,45 @@ static struct rect screen_rect(void)
 
 static struct rect frame_rect(int i)
 {
-    return rect_make(windows[i].x, windows[i].y, windows[i].w, windows[i].h);
+    const struct theme *t = theme_current();
+    const struct window *w = &windows[i];
+    return rect_make(w->x, w->y, w->content_w + 2 * t->border,
+                     w->content_h + t->title_h + t->border);
 }
 
 static struct rect content_rect(int i)
 {
+    const struct theme *t = theme_current();
     const struct window *w = &windows[i];
-    return rect_make(w->x + BORDER, w->y + TITLE_H, w->w - 2 * BORDER, w->h - TITLE_H - BORDER);
+    return rect_make(w->x + t->border, w->y + t->title_h, w->content_w, w->content_h);
 }
 
 static struct rect close_rect(int i)
 {
-    const struct window *w = &windows[i];
-    return rect_make(w->x + w->w - BORDER - 4 - CLOSE_SIZE, w->y + (TITLE_H - CLOSE_SIZE) / 2,
-                     CLOSE_SIZE, CLOSE_SIZE);
+    const struct theme *t = theme_current();
+    struct rect f = frame_rect(i);
+    return rect_make(f.x + f.w - t->border - t->close_margin - t->close_size,
+                     f.y + (t->title_h - t->close_size) / 2, t->close_size, t->close_size);
 }
 
 static struct rect taskbar_rect(void)
 {
-    return rect_make(0, SCREEN_H - TASKBAR_H, SCREEN_W, TASKBAR_H);
+    const struct theme *t = theme_current();
+    return rect_make(0, SCREEN_H - t->taskbar_h, SCREEN_W, t->taskbar_h);
 }
 
 static struct rect taskbar_button(int i)
 {
-    return rect_make(110 + i * 130, SCREEN_H - TASKBAR_H + 4, 120, TASKBAR_H - 8);
+    const struct theme *t = theme_current();
+    return rect_make(t->taskbar_button_x + i * (t->taskbar_button_w + t->taskbar_button_gap),
+                     SCREEN_H - t->taskbar_h + t->taskbar_button_inset, t->taskbar_button_w,
+                     t->taskbar_h - 2 * t->taskbar_button_inset);
 }
 
 static struct rect clock_rect(void)
 {
-    return rect_make(SCREEN_W - 84, SCREEN_H - TASKBAR_H, 84, TASKBAR_H);
+    const struct theme *t = theme_current();
+    return rect_make(SCREEN_W - t->clock_w, SCREEN_H - t->taskbar_h, t->clock_w, t->taskbar_h);
 }
 
 /* ---------- damage tracking ---------- */
@@ -174,16 +159,18 @@ static void hide_window(int i)
 
 static void move_window(int i, int x, int y)
 {
+    const struct theme *t = theme_current();
     struct window *w = &windows[i];
+    int frame_w = frame_rect(i).w;
     /* Keep part of the title bar on screen so the window can always be grabbed. */
-    if (x < 60 - w->w)
-        x = 60 - w->w;
+    if (x < 60 - frame_w)
+        x = 60 - frame_w;
     if (x > SCREEN_W - 60)
         x = SCREEN_W - 60;
     if (y < 0)
         y = 0;
-    if (y > SCREEN_H - TASKBAR_H - TITLE_H)
-        y = SCREEN_H - TASKBAR_H - TITLE_H;
+    if (y > SCREEN_H - t->taskbar_h - t->title_h)
+        y = SCREEN_H - t->taskbar_h - t->title_h;
     if (x == w->x && y == w->y)
         return;
     invalidate(frame_rect(i));
@@ -194,41 +181,53 @@ static void move_window(int i, int x, int y)
 
 /* ---------- painting ---------- */
 
+/* Blends two colors channel by channel, num/den of the way from a to b. */
+static uint32_t color_mix(uint32_t a, uint32_t b, int num, int den)
+{
+    uint32_t mixed = 0;
+    for (int shift = 0; shift <= 16; shift += 8) {
+        int ca = (int)((a >> shift) & 0xFF);
+        int cb = (int)((b >> shift) & 0xFF);
+        mixed |= (uint32_t)(ca + (cb - ca) * num / den) << shift;
+    }
+    return mixed;
+}
+
 static void draw_desktop(void)
 {
+    const struct theme *t = theme_current();
     struct rect clip = gfx_get_clip();
-    int area_h = SCREEN_H - TASKBAR_H;
-    for (int y = clip.y; y < clip.y + clip.h && y < area_h; y++) {
-        /* vertical gradient, deep blue to steel blue */
-        uint32_t r = 16 + (44 * (uint32_t)y) / (uint32_t)area_h;
-        uint32_t g = 40 + (70 * (uint32_t)y) / (uint32_t)area_h;
-        uint32_t b = 80 + (80 * (uint32_t)y) / (uint32_t)area_h;
-        gfx_fill(clip.x, y, clip.w, 1, RGB(r, g, b));
-    }
+    int area_h = SCREEN_H - t->taskbar_h;
+    for (int y = clip.y; y < clip.y + clip.h && y < area_h; y++)
+        gfx_fill(clip.x, y, clip.w, 1, color_mix(t->wallpaper_top, t->wallpaper_bottom, y, area_h));
     static const char label[] = "Qwerty OS " QWERTY_VERSION;
-    gfx_text(SCREEN_W - 8 * (int)(sizeof(label) - 1) - 12, area_h - 26, label,
-             RGB(170, 200, 235), 0, 0);
+    gfx_text(SCREEN_W - GFX_GLYPH_W * (int)(sizeof(label) - 1) - t->desktop_label_margin,
+             area_h - t->desktop_label_bottom, label, t->desktop_text, 0, 0);
 }
 
 static void draw_window(int i, int active)
 {
+    const struct theme *t = theme_current();
     const struct window *w = &windows[i];
+    struct rect f = frame_rect(i);
 
-    gfx_fill(w->x, w->y, w->w, w->h, COL_FRAME);
-    gfx_fill(w->x + BORDER, w->y + BORDER, w->w - 2 * BORDER, TITLE_H - BORDER,
-             active ? COL_TITLE_ACTIVE : COL_TITLE_IDLE);
-    gfx_text(w->x + 10, w->y + (TITLE_H - 16) / 2, w->title, COL_WHITE, 0, 0);
+    gfx_fill(f.x, f.y, f.w, f.h, t->frame);
+    gfx_fill(f.x + t->border, f.y + t->border, f.w - 2 * t->border, t->title_h - t->border,
+             active ? t->title_active : t->title_inactive);
+    gfx_text(f.x + t->border + t->title_pad, f.y + (t->title_h - GFX_GLYPH_H) / 2, w->title,
+             t->title_text, 0, 0);
 
     struct rect cb = close_rect(i);
-    gfx_fill(cb.x, cb.y, cb.w, cb.h, active ? COL_CLOSE_ACTIVE : COL_CLOSE_IDLE);
-    gfx_char(cb.x + (CLOSE_SIZE - 8) / 2, cb.y, 'x', COL_WHITE, 0, 0);
+    gfx_fill(cb.x, cb.y, cb.w, cb.h, active ? t->danger : t->close_inactive);
+    gfx_char(cb.x + (cb.w - GFX_GLYPH_W) / 2, cb.y + (cb.h - GFX_GLYPH_H) / 2, 'x', t->title_text,
+             0, 0);
 
     struct rect cr = content_rect(i);
     struct rect saved = gfx_get_clip();
     struct rect inner = rect_intersect(saved, cr);
     if (!rect_empty(inner)) {
         gfx_set_clip(inner);
-        gfx_fill(cr.x, cr.y, cr.w, cr.h, COL_PANEL);
+        gfx_fill(cr.x, cr.y, cr.w, cr.h, t->surface);
         w->draw(cr.x, cr.y);
         gfx_set_clip(saved);
     }
@@ -236,19 +235,23 @@ static void draw_window(int i, int active)
 
 static void draw_taskbar(void)
 {
+    const struct theme *t = theme_current();
     struct rect tb = taskbar_rect();
     int top = top_window();
 
-    gfx_fill(tb.x, tb.y, tb.w, tb.h, COL_TASKBAR);
-    gfx_fill(tb.x, tb.y, tb.w, 1, COL_TASKBAR_EDGE);
-    gfx_text(14, tb.y + 8, "Qwerty OS", COL_LOGO, 0, 0);
+    gfx_fill(tb.x, tb.y, tb.w, tb.h, t->taskbar);
+    gfx_fill(tb.x, tb.y, tb.w, 1, t->taskbar_edge);
+    gfx_text(tb.x + t->taskbar_label_x, tb.y + (tb.h - GFX_GLYPH_H) / 2, "Qwerty OS",
+             t->taskbar_accent, 0, 0);
 
     for (int i = 0; i < NUM_WINDOWS; i++) {
         struct rect b = taskbar_button(i);
-        uint32_t bg = i == top ? COL_BTN_ACTIVE : windows[i].visible ? COL_BTN_OPEN : COL_BTN_CLOSED;
+        uint32_t bg = i == top             ? t->taskbar_button_active
+                      : windows[i].visible ? t->taskbar_button
+                                           : t->taskbar_button_closed;
         gfx_fill(b.x, b.y, b.w, b.h, bg);
-        gfx_text(b.x + 10, b.y + (b.h - 16) / 2, windows[i].title,
-                 windows[i].visible ? COL_WHITE : COL_BTN_TEXT_DIM, 0, 0);
+        gfx_text(b.x + t->taskbar_button_pad, b.y + (b.h - GFX_GLYPH_H) / 2, windows[i].title,
+                 windows[i].visible ? t->taskbar_text : t->taskbar_text_dim, 0, 0);
     }
 
     int h, m, s;
@@ -256,7 +259,7 @@ static void draw_taskbar(void)
     rtc_time(&h, &m, &s);
     ksnprintf(buf, sizeof(buf), "%02d:%02d:%02d", h, m, s);
     struct rect c = clock_rect();
-    gfx_text(c.x + 6, c.y + 8, buf, COL_WHITE, 0, 0);
+    gfx_text(c.x + t->clock_pad, c.y + (c.h - GFX_GLYPH_H) / 2, buf, t->taskbar_text, 0, 0);
 }
 
 static void compose(void)
@@ -281,9 +284,10 @@ static void compose(void)
 
 static void draw_terminal(int ox, int oy)
 {
+    const uint32_t *palette = theme_current()->terminal;
     struct rect clip = gfx_get_clip();
-    int c0 = (clip.x - ox) / 8, c1 = (clip.x + clip.w - 1 - ox) / 8;
-    int r0 = (clip.y - oy) / 16, r1 = (clip.y + clip.h - 1 - oy) / 16;
+    int c0 = (clip.x - ox) / GFX_GLYPH_W, c1 = (clip.x + clip.w - 1 - ox) / GFX_GLYPH_W;
+    int r0 = (clip.y - oy) / GFX_GLYPH_H, r1 = (clip.y + clip.h - 1 - oy) / GFX_GLYPH_H;
     if (c0 < 0) c0 = 0;
     if (r0 < 0) r0 = 0;
     if (c1 > CONSOLE_COLS - 1) c1 = CONSOLE_COLS - 1;
@@ -294,8 +298,8 @@ static void draw_terminal(int ox, int oy)
         for (int c = c0; c <= c1; c++) {
             uint16_t v = cells[r * CONSOLE_COLS + c];
             uint8_t attr = (uint8_t)(v >> 8);
-            gfx_char(ox + c * 8, oy + r * 16, (unsigned char)(v & 0xFF),
-                     vga_palette[attr & 0x0F], vga_palette[attr >> 4], 1);
+            gfx_char(ox + c * GFX_GLYPH_W, oy + r * GFX_GLYPH_H, (unsigned char)(v & 0xFF),
+                     palette[attr & 0x0F], palette[attr >> 4], 1);
         }
     }
 
@@ -303,34 +307,36 @@ static void draw_terminal(int ox, int oy)
     console_cursor(&cr, &cc);
     if (cr >= r0 && cr <= r1 && cc < CONSOLE_COLS) {
         uint8_t attr = (uint8_t)(cells[cr * CONSOLE_COLS + cc] >> 8);
-        gfx_fill(ox + cc * 8, oy + cr * 16 + 13, 8, 2, vga_palette[attr & 0x0F]);
+        gfx_fill(ox + cc * GFX_GLYPH_W, oy + cr * GFX_GLYPH_H + TERM_CURSOR_Y, GFX_GLYPH_W,
+                 TERM_CURSOR_H, palette[attr & 0x0F]);
     }
 }
 
 static void draw_system(int ox, int oy)
 {
+    const struct theme *t = theme_current();
     char buf[48];
-    int x = ox + 10, y = oy + 10;
+    int x = ox + t->content_pad, y = oy + t->content_pad;
     uint32_t secs = timer_ticks() / TIMER_HZ;
     int h, m, s;
     rtc_time(&h, &m, &s);
 
     ksnprintf(buf, sizeof(buf), "Memory:  %u MiB usable", usable_mib);
-    gfx_text(x, y, buf, COL_PANEL_TEXT, 0, 0);
-    y += LINE_H;
+    gfx_text(x, y, buf, t->surface_text, 0, 0);
+    y += t->line_h;
     ksnprintf(buf, sizeof(buf), "Screen:  %dx%d, 32-bit", SCREEN_W, SCREEN_H);
-    gfx_text(x, y, buf, COL_PANEL_TEXT, 0, 0);
-    y += LINE_H;
+    gfx_text(x, y, buf, t->surface_text, 0, 0);
+    y += t->line_h;
     ksnprintf(buf, sizeof(buf), "Uptime:  %u:%02u:%02u", secs / 3600, (secs / 60) % 60, secs % 60);
-    gfx_text(x, y, buf, COL_PANEL_TEXT, 0, 0);
-    y += LINE_H;
+    gfx_text(x, y, buf, t->surface_text, 0, 0);
+    y += t->line_h;
     ksnprintf(buf, sizeof(buf), "Clock:   %02d:%02d:%02d", h, m, s);
-    gfx_text(x, y, buf, COL_PANEL_TEXT, 0, 0);
-    y += LINE_H;
+    gfx_text(x, y, buf, t->surface_text, 0, 0);
+    y += t->line_h;
     const char *loader = (boot_info->flags & MB_INFO_LOADER_NAME)
                          ? (const char *)(uintptr_t)boot_info->boot_loader_name : "unknown";
     ksnprintf(buf, sizeof(buf), "Booted:  %s", loader);
-    gfx_text(x, y, buf, COL_PANEL_TEXT, 0, 0);
+    gfx_text(x, y, buf, t->surface_text, 0, 0);
 }
 
 static void draw_welcome(int ox, int oy)
@@ -343,9 +349,10 @@ static void draw_welcome(int ox, int oy)
         "- Type in the Terminal: try 'help'.",
         "- Ctrl+Alt+G frees the mouse (QEMU).",
     };
+    const struct theme *t = theme_current();
     for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++)
-        gfx_text(ox + 10, oy + 10 + (int)i * LINE_H, lines[i],
-                 i == 0 ? COL_TITLE_ACTIVE : COL_PANEL_TEXT, 0, 0);
+        gfx_text(ox + t->content_pad, oy + t->content_pad + (int)i * t->line_h, lines[i],
+                 i == 0 ? t->surface_accent : t->surface_text, 0, 0);
 }
 
 /* ---------- input ---------- */
@@ -373,7 +380,7 @@ static void on_click(int x, int y)
             raise_window(i);
         if (rect_contains(close_rect(i), x, y)) {
             hide_window(i);
-        } else if (y < windows[i].y + TITLE_H) {
+        } else if (y < windows[i].y + theme_current()->title_h) {
             drag_win = i;
             drag_dx = x - windows[i].x;
             drag_dy = y - windows[i].y;
@@ -429,7 +436,7 @@ static void sync_terminal(void)
     if (!console_take_dirty(&first, &last) || !windows[WIN_TERMINAL].visible)
         return;
     struct rect cr = content_rect(WIN_TERMINAL);
-    invalidate(rect_make(cr.x, cr.y + first * 16, cr.w, (last - first + 1) * 16));
+    invalidate(rect_make(cr.x, cr.y + first * GFX_GLYPH_H, cr.w, (last - first + 1) * GFX_GLYPH_H));
 }
 
 /* Before a kernel panic halts the CPU: bring the terminal up and paint everything. */
@@ -453,6 +460,7 @@ int gui_run(const struct multiboot_info *mbi)
         return 0;
     }
     gfx_set_font(font);
+    gfx_set_cursor_colors(theme_current()->cursor_outline, theme_current()->cursor_fill);
     boot_info = mbi;
     usable_mib = memory_usable_mib(mbi);
     console_set_flush_hook(panic_repaint);

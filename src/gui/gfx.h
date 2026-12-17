@@ -11,6 +11,10 @@
 #define GFX_MAX_W 1024
 #define GFX_MAX_H 768
 
+/* The VGA ROM font: one byte per row, 16 rows per glyph. */
+#define GFX_GLYPH_W 8
+#define GFX_GLYPH_H 16
+
 struct rect {
     int x, y, w, h;
 };
@@ -70,6 +74,8 @@ void gfx_char(int x, int y, unsigned char c, uint32_t fg, uint32_t bg, int opaqu
 void gfx_text(int x, int y, const char *s, uint32_t fg, uint32_t bg, int opaque);
 
 void gfx_present(struct rect r);
+/* Colors of the arrow's outline and fill. Set them before the first gfx_cursor_move(). */
+void gfx_set_cursor_colors(uint32_t outline, uint32_t fill);
 void gfx_cursor_move(int x, int y);
 
 #endif
