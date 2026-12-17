@@ -1,6 +1,7 @@
 # Releasing
 
-Releases are automated with [release-please](https://github.com/googleapis/release-please).
+Releases are automated by the [Release workflow](../.github/workflows/release.yml), which runs
+Google's open-source [release tool](https://github.com/googleapis/release-please).
 Nobody edits `version.txt` or `CHANGELOG.md` or creates tags by hand: the commits on `main`
 decide the next version, and merging a release pull request publishes it.
 
@@ -9,12 +10,12 @@ decide the next version, and merging a release pull request publishes it.
 1. Every change reaches `main` as a squash-merged pull request whose title is a
    [Conventional Commit](https://www.conventionalcommits.org), such as `feat(gui): add window resizing`.
    The title becomes the commit on `main`, so it decides both the version bump and the changelog line.
-2. On every push to `main`, the [Release workflow](../.github/workflows/release.yml) runs release-please.
+2. On every push to `main`, the Release workflow runs the release tool.
    It reads the commits since the last release and opens, or updates, a single release pull request
-   titled `chore(main): release X.Y.Z`. That PR bumps `version.txt` and `.release-please-manifest.json`
+   titled `chore(main): release X.Y.Z`. That PR bumps `version.txt` and `.release-manifest.json`
    and adds the new section to `CHANGELOG.md`.
 3. The release PR stays open and collects changes until you merge it. Merge it when you want to ship.
-4. The merge runs the workflow again. This time release-please tags the merge commit `vX.Y.Z` and
+4. The merge runs the workflow again. This time the release tool tags the merge commit `vX.Y.Z` and
    creates the GitHub Release, with the changelog section as its notes.
 5. In the same run, the `publish` job checks out the tag, runs `make`, `make test` and `make iso`,
    and attaches these files to the release a few minutes later:
@@ -25,7 +26,7 @@ decide the next version, and merging a release pull request publishes it.
    | `qwerty-os-X.Y.Z-kernel.elf` | Multiboot kernel for `qemu-system-i386 -kernel` |
    | `SHA256SUMS` | Checksums of both, for `sha256sum -c SHA256SUMS` |
 
-release-please acts with the owner's release token (see [The release token](#the-release-token)),
+The release tool acts with the owner's release token (see [The release token](#the-release-token)),
 so the release PR, its commits and the tag belong to the repository owner, and CI runs on the
 release PR like on any other pull request.
 
@@ -41,13 +42,13 @@ release PR like on any other pull request.
 - Below 1.0, a breaking change bumps the minor version (`bump-minor-pre-major`), so the project
   never reaches 1.0.0 by accident. Going to 1.0.0 is a deliberate step, see below.
 - The first release is 0.1.0. It is set with `initial-version`, because without a previous release
-  tag release-please would start at 1.0.0.
+  tag the tool would start at 1.0.0.
 - The changelog groups commits under Features, Bug Fixes, Performance, Reverts, Documentation,
   Code Refactoring and Build System. `chore`, `ci`, `test` and `style` commits are left out.
 
-The settings live in [`release-please-config.json`](../release-please-config.json).
-[`.release-please-manifest.json`](../.release-please-manifest.json) records the last released
-version; release-please updates it, do not edit it by hand.
+The settings live in [`release-config.json`](../release-config.json).
+[`.release-manifest.json`](../.release-manifest.json) records the last released
+version; the release tool updates it, do not edit it by hand.
 
 ## Forcing a version
 
@@ -58,7 +59,7 @@ a pull request description, with a blank line before it:
 Release-As: 1.0.0
 ```
 
-The squash merge copies the description into the commit body, where release-please reads it, and
+The squash merge copies the description into the commit body, where the release tool reads it, and
 the release PR is updated to that version. You can also type the footer into the commit message
 box when you squash-merge.
 
@@ -69,7 +70,7 @@ last release, its type must not be `chore`, `ci`, `test` or `style`, or no relea
 
 The release PR is a normal pull request: `build-and-test` and `pr-title` run on it like on any
 other. When they pass, check the changelog section and the version, then merge it with
-`gh pr merge <number> --squash`. Each time another PR lands on `main`, release-please updates the
+`gh pr merge <number> --squash`. Each time another PR lands on `main`, the release tool updates the
 release PR and CI runs again.
 
 ## The release token
@@ -89,7 +90,7 @@ v0.1.0).
 | Expiration | One year; GitHub emails the owner before it expires |
 
 If the secret is missing, the workflow stops at its first step with an error that points here.
-When the token expires, release-please fails with `Bad credentials`: create a new token with the
+When the token expires, the release tool fails with `Bad credentials`: create a new token with the
 same settings, replace the secret (Settings → Secrets and variables → Actions → `RELEASE_TOKEN`),
 and run `gh workflow run release.yml --ref main`.
 
@@ -99,5 +100,5 @@ and run `gh workflow run release.yml --ref main`.
   and choose *Re-run failed jobs*. Files that were already uploaded are replaced.
 - **The release itself is broken:** do not delete or move the tag. Fix it in a new `fix:` pull
   request and ship a patch release.
-- **The release-please job failed:** run the workflow by hand with
+- **The release job failed:** run the workflow by hand with
   `gh workflow run release.yml --ref main` once the cause is fixed.

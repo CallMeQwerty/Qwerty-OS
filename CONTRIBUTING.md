@@ -164,7 +164,7 @@ Qwerty OS follows [Semantic Versioning](https://semver.org). The current version
 `version.txt`; it is compiled into the kernel and shown at boot and by the `about`
 command.
 
-Releases are automated with [release-please](https://github.com/googleapis/release-please).
+Releases are automated; [docs/releasing.md](docs/releasing.md) describes the whole process.
 It reads the Conventional Commits on `main` and keeps a release pull request open that
 bumps `version.txt` and updates `CHANGELOG.md`. Merging that pull request tags the
 release (`vX.Y.Z`) and publishes it on GitHub.

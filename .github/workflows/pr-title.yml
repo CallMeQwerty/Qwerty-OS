@@ -1,7 +1,7 @@
 name: PR title
 
 # Pull requests are squash-merged and the title becomes the commit message on
-# main, which release-please reads to pick the next version and write the
+# main, which the release automation reads to pick the next version and write the
 # changelog. The title has to be a Conventional Commit, like the commits the
 # commit-msg hook checks locally.
 #
