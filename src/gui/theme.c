@@ -25,12 +25,21 @@ const struct theme_accent theme_accents[] = {
 _Static_assert(sizeof(theme_accents) / sizeof(theme_accents[0]) == THEME_NUM_ACCENTS,
                "THEME_NUM_ACCENTS must match the accent table");
 
-/* Sizes and the terminal palette are the same in both themes, so they are written
+/* Sizes and the terminal palettes are the same in both themes, so they are written
  * once. GCC does not warn about a field left out of a designated initializer, so a
- * second copy could silently leave a size at 0. */
+ * second copy could silently leave a size at 0.
+ *
+ * The terminal uses the VGA palette, so it looks like the text console at boot. Six
+ * VGA colors are under 4.5:1 as text on the black default background: blue, red,
+ * magenta, brown, dark grey and light blue. Text uses tuned values for them. The
+ * backgrounds keep the classic values, because the tuned ones would make common
+ * pairs worse (light grey on blue would drop from 5.72:1 to 1.98:1). */
 #define THEME_SHARED                                                                    \
-    /* The VGA palette, so the Terminal window looks like the text console at boot. */  \
-    .terminal = {                                                                       \
+    .terminal_text = {                                                                  \
+        0x000000, 0x5F5FFF, 0x00AA00, 0x00AAAA, 0xEC0000, 0xD000D0, 0xB85C00, 0xAAAAAA, \
+        0x767676, 0x8888FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF, \
+    },                                                                                  \
+    .terminal_bg = {                                                                    \
         0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xAA5500, 0xAAAAAA, \
         0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF, \
     },                                                                                  \
@@ -60,17 +69,16 @@ _Static_assert(sizeof(theme_accents) / sizeof(theme_accents[0]) == THEME_NUM_ACC
  * surface_accent and taskbar_button_active) are not listed: build() sets them
  * from the accent. */
 
-/* The light theme: the look the desktop had before themes existed. */
+/* The light theme: the desktop's original look, with the contrast fixes of #58. */
 static const struct theme theme_light = {
     .wallpaper_top         = 0x102850,
     .wallpaper_bottom      = 0x3C6EA0,
-    .desktop_text          = 0xAAC8EB,
+    .desktop_text          = 0xFFFFFF,
 
     .frame                 = 0x181820,
     .title_inactive        = 0x696973,
     .title_text            = 0xFFFFFF,
     .danger                = 0xC43C2E,
-    .close_inactive        = 0x8C8C96,
     .surface               = 0xEEEEF2,
     .surface_text          = 0x1E1E24,
 
@@ -99,7 +107,6 @@ static const struct theme theme_dark = {
     .title_inactive        = 0x3C3C48,
     .title_text            = 0xFFFFFF,
     .danger                = 0xC43C2E,
-    .close_inactive        = 0x3C3C48,
     .surface               = 0x23232C,
     .surface_text          = 0xE6E6EC,
 

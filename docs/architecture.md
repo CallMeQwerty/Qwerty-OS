@@ -400,16 +400,17 @@ the theme or the accent changes the whole desktop without touching the drawing c
 - **`struct theme`** (`gui/theme.h`) holds the color tokens of the
   [design guidelines](design/README.md), with the token names in snake case (the token
   `surface-text` is the field `surface_text`): the wallpaper gradient and desktop label,
-  frames, active and inactive title bars, the close buttons, the panel surface and its text,
-  the accent and its hover and pressed shades, the taskbar and its buttons, the cursor, and
-  the 16 terminal colors. It also holds the metrics: border, title bar height, paddings,
-  close button size, line height, and the taskbar's sizes. Colors are `0xRRGGBB`, sizes are
-  pixels.
+  frames, active and inactive title bars, the focused window's close button, the panel
+  surface and its text, the accent and its hover and pressed shades, the taskbar and its
+  buttons, the cursor, and the terminal's 16 text and 16 background colors. It also holds
+  the metrics: border, title bar height, paddings, close button size, line height, and the
+  taskbar's sizes. Colors are `0xRRGGBB`, sizes are pixels.
 - **Light and dark.** `gui/theme.c` holds both themes as `static const` structs, written
-  from the light and dark columns of the guidelines; the light theme is the look the desktop
-  had before themes existed. The sizes and the terminal palette are the same in both and
-  written once (`THEME_SHARED`), because GCC does not warn about a field left out of a
-  designated initializer.
+  from the light and dark columns of the guidelines; the light theme is the desktop's
+  original look with the contrast fixes of #58. The sizes and the terminal palettes are the
+  same in both and written once (`THEME_SHARED`), because GCC does not warn about a field
+  left out of a designated initializer. The terminal's text colors are the VGA palette with
+  six colors tuned to reach 4.5:1 on black; its backgrounds keep the classic values.
 - **Accent.** The accent is one base color from `theme_accents`, the six options of the
   guidelines (blue, teal, green, purple, orange, pink). The other accent tokens are derived
   from it by the guidelines' rules: `title_active` is the accent; `accent_hover` and
@@ -439,7 +440,7 @@ computed from the same metrics, so a theme with other sizes lays the windows out
 
 | Window | Content size | Content |
 | --- | --- | --- |
-| Terminal | 640x400 (80x25 cells of 8x16) | The console grid, in the theme's 16 terminal colors (the VGA palette) |
+| Terminal | 640x400 (80x25 cells of 8x16) | The console grid, in the theme's terminal colors (the VGA palette, six text colors tuned for contrast) |
 | System | 300x112 | Usable memory, screen mode, uptime, clock, boot loader name |
 | Welcome | 324x130 | Short usage notes |
 
@@ -450,7 +451,8 @@ screen.
 - **Z-order and focus.** `zorder` lists the windows from bottom to top; at boot the Terminal
   is on top. The topmost visible window has the focus: its title bar, close button and
   taskbar button use the theme's active colors (`title_active`, `danger`,
-  `taskbar_button_active`). Raising a window moves it to the end of `zorder`.
+  `taskbar_button_active`). Other windows draw their close button flat, with the glyph on
+  the title bar. Raising a window moves it to the end of `zorder`.
 - **Damage.** `invalidate(rect)` grows `dirty`, one bounding rectangle of everything that
   needs repainting. `compose` sets the clip to `dirty`, redraws the wallpaper gradient, the
   visible windows from bottom to top and the taskbar into the back buffer, presents `dirty`

@@ -47,13 +47,12 @@ lower case.
 |---|---|---|---|
 | `wallpaper-top` | `#102850` | `#0B1730` | Wallpaper gradient, top row |
 | `wallpaper-bottom` | `#3C6EA0` | `#1F3D63` | Wallpaper gradient, reached at the taskbar |
-| `desktop-text` | `#AAC8EB` | `#C8D6E8` | Version label on the wallpaper |
+| `desktop-text` | `#FFFFFF` | `#C8D6E8` | Version label on the wallpaper |
 | `frame` | `#181820` | `#8C8C96` | Window border; in the dark theme it outlines windows against the wallpaper |
 | `title-active` | `#2D5FA8` | `#2D5FA8` | Title bar of the focused window |
 | `title-inactive` | `#696973` | `#3C3C48` | Title bar of other windows |
 | `title-text` | `#FFFFFF` | `#FFFFFF` | Window titles and the close glyph |
 | `danger` | `#C43C2E` | `#C43C2E` | Close button of the focused window |
-| `close-inactive` | `#8C8C96` | `#3C3C48` | Close button of other windows |
 | `surface` | `#EEEEF2` | `#23232C` | Window content panel |
 | `surface-text` | `#1E1E24` | `#E6E6EC` | Text in panels |
 | `surface-accent` | `#2D5FA8` | `#96AFD4` | Headings in panels; later focus rings and indicators |
@@ -80,33 +79,34 @@ lower case.
 
 ### Terminal palette
 
-The Terminal window uses the 16 VGA text colors, so it looks like the text console
-at boot. The background is black unless a program sets another one. Both themes use
-the same palette. "On black" is the contrast of each color as text on the default
-background.
+The Terminal window uses the 16 VGA colors, so it looks like the text console at
+boot. The background is black unless a program sets another one. Both themes use the
+same palette.
 
-The tuned values are the proposed fix (see [Contrast](#contrast)), for text colors
-only. The terminal looks up a cell's text color (low attribute nibble) and its
-background (high nibble) separately, so backgrounds keep the classic values.
+The terminal looks up a cell's text color (low attribute nibble) and its background
+(high nibble) separately. Backgrounds use the classic VGA values. Text uses them too,
+except for six colors that are under 4.5:1 on black as classic VGA text: those use
+tuned values (see [Pairs fixed in #58](#pairs-fixed-in-58)). "On black" is the
+contrast of the text color on the default background.
 
-| # | Name | VGA (current) | On black | Tuned, text only (proposed) |
+| # | Name | Text | On black | Background (classic VGA) |
 |---|---|---|---|---|
-| 0 | black | `#000000` | background | same |
-| 1 | blue | `#0000AA` | 1.58:1 **fails** | `#5F5FFF` (4.57:1) |
-| 2 | green | `#00AA00` | 6.75:1 | same |
-| 3 | cyan | `#00AAAA` | 7.33:1 | same |
-| 4 | red | `#AA0000` | 2.71:1 **fails** | `#EC0000` (4.57:1) |
-| 5 | magenta | `#AA00AA` | 3.29:1 **fails** | `#D000D0` (4.59:1) |
-| 6 | brown | `#AA5500` | 4.01:1 **fails** | `#B85C00` (4.57:1) |
-| 7 | light grey | `#AAAAAA` | 9.04:1 | same |
-| 8 | dark grey | `#555555` | 2.82:1 **fails** | `#767676` (4.62:1) |
-| 9 | light blue | `#5555FF` | 4.13:1 **fails** | `#8888FF` (7.01:1) |
-| 10 | light green | `#55FF55` | 15.82:1 | same |
-| 11 | light cyan | `#55FFFF` | 17.13:1 | same |
-| 12 | light red | `#FF5555` | 6.68:1 | same |
-| 13 | light magenta | `#FF55FF` | 8.00:1 | same |
-| 14 | yellow | `#FFFF55` | 19.69:1 | same |
-| 15 | white | `#FFFFFF` | 21.00:1 | same |
+| 0 | black | `#000000` | background | `#000000` |
+| 1 | blue | `#5F5FFF` (classic `#0000AA`: 1.58:1) | 4.57:1 | `#0000AA` |
+| 2 | green | `#00AA00` | 6.75:1 | `#00AA00` |
+| 3 | cyan | `#00AAAA` | 7.33:1 | `#00AAAA` |
+| 4 | red | `#EC0000` (classic `#AA0000`: 2.71:1) | 4.57:1 | `#AA0000` |
+| 5 | magenta | `#D000D0` (classic `#AA00AA`: 3.29:1) | 4.59:1 | `#AA00AA` |
+| 6 | brown | `#B85C00` (classic `#AA5500`: 4.01:1) | 4.57:1 | `#AA5500` |
+| 7 | light grey | `#AAAAAA` | 9.04:1 | `#AAAAAA` |
+| 8 | dark grey | `#767676` (classic `#555555`: 2.82:1) | 4.62:1 | `#555555` |
+| 9 | light blue | `#8888FF` (classic `#5555FF`: 4.13:1) | 7.01:1 | `#5555FF` |
+| 10 | light green | `#55FF55` | 15.82:1 | `#55FF55` |
+| 11 | light cyan | `#55FFFF` | 17.13:1 | `#55FFFF` |
+| 12 | light red | `#FF5555` | 6.68:1 | `#FF5555` |
+| 13 | light magenta | `#FF55FF` | 8.00:1 | `#FF55FF` |
+| 14 | yellow | `#FFFF55` | 19.69:1 | `#FFFF55` |
+| 15 | white | `#FFFFFF` | 21.00:1 | `#FFFFFF` |
 
 ### Tokens for widgets (#8)
 
@@ -170,12 +170,11 @@ so 4.5:1 applies to all text. Ratios use the WCAG relative luminance formula.
 | Pair | Light | Dark |
 |---|---|---|
 | `title-text` on `title-active` | 6.34:1 | 6.34:1 |
-| `title-text` on `title-inactive` | 5.43:1 | 10.87:1 |
+| `title-text` on `title-inactive` (title; close glyph of other windows) | 5.43:1 | 10.87:1 |
 | `title-text` on `danger` (close glyph) | 5.21:1 | 5.21:1 |
-| `title-text` on `close-inactive` | 3.33:1 **fails** | 10.87:1 |
 | `surface-text` on `surface` | 14.33:1 | 12.53:1 |
 | `surface-accent` on `surface` | 5.48:1 | 6.96:1 |
-| `desktop-text` on the wallpaper behind it | 3.18:1 **fails** | 7.58:1 |
+| `desktop-text` on the wallpaper behind it (worst row) | 5.49:1 | 7.58:1 |
 | `taskbar-accent` on `taskbar` (label; start button at rest) | 7.81:1 | 8.63:1 |
 | `taskbar-text` on `taskbar` (clock) | 16.89:1 | 18.66:1 |
 | `taskbar-text` on `taskbar-button-active` (focused window; any taskbar button while pressed; start button with the menu open) | 5.15:1 | 5.15:1 |
@@ -184,6 +183,7 @@ so 4.5:1 applies to all text. Ratios use the WCAG relative luminance formula.
 | Terminal: light grey on black (default) | 9.04:1 | 9.04:1 |
 | Terminal: light cyan on black (boot banner) | 17.13:1 | 17.13:1 |
 | Terminal: white on red (panic screen) | 7.75:1 | 7.75:1 |
+| Terminal: any text color on black | 4.57:1 or more | 4.57:1 or more |
 | Planned: `taskbar-text` on `taskbar-button-hover` (any hovered taskbar button, closed ones and the start button included) | 8.18:1 | 11.21:1 |
 | Planned: `accent-text` on `accent` | 6.34:1 | 6.34:1 |
 | Planned: `accent-text` on `accent-hover` | 5.15:1 | 5.15:1 |
@@ -227,25 +227,26 @@ the light surface carries the window's shape. The dark surface does not (1.14:1 
 `wallpaper-top`), so the dark theme uses a light grey frame. A darker grey such as
 `#5A5A66` would fall to 1.62:1 against `wallpaper-bottom`.
 
-### Failing pairs and fixes
+### Pairs fixed in #58
 
-These change pixels, so they land in #58, after the theme engine (#7).
+Three text pairs were below 4.5:1 until #58. Every text pair above now passes in both
+themes.
 
-1. **Close glyph on `close-inactive`, 3.33:1.** Draw the close button of inactive
-   windows flat: no fill, so the glyph sits on `title-inactive` at 5.43:1. On hover
-   it fills with `danger`, as on the focused window. The dark theme already does
-   this (`close-inactive` equals `title-inactive`).
+1. **Close glyph of other windows, 3.33:1.** Their close button had its own grey fill
+   (`#8C8C96` in the light theme). It is now flat: no fill, so the glyph sits on
+   `title-inactive` at 5.43:1. On hover (#8) it fills with `danger`, as on the
+   focused window. The dark theme looked flat already, because its fill was the
+   title bar color.
 2. **`desktop-text` on the wallpaper, 3.18:1.** The label sits on the lightest part of
-   the gradient (`#3B6C9E`). Use `#FFFFFF`: 5.49:1.
+   the gradient (`#3B6C9E`). It was `#AAC8EB` and is now `#FFFFFF`: 5.49:1.
 3. **Six terminal colors on black.** Blue, red, magenta, brown, dark grey and light
-   blue are under 4.5:1 as text on the default black background. The shell only uses
-   light grey, light cyan and white on red, which all pass. Use the tuned palette for
-   text colors only: it lifts the six colors to 4.5:1 or more on black. Keep the
-   classic values for backgrounds, which the `color` command lets anyone set. As
-   backgrounds the tuned values would make common pairs worse: light grey on blue
-   would drop from 5.72:1 to 1.98:1, and yellow on red from 7.27:1 to 4.31:1. The
-   panic screen (white on classic red) stays at 7.75:1. Offer "Classic VGA colors" as
-   an option in UI Settings (#11).
+   blue were under 4.5:1 as text on the default black background. Text now uses the
+   tuned values in the [Terminal palette](#terminal-palette), which lift them to
+   4.5:1 or more. Backgrounds, which the `color` command lets anyone set, keep the
+   classic values: as backgrounds the tuned values would make common pairs worse
+   (light grey on blue would drop from 5.72:1 to 1.98:1, and yellow on red from
+   7.27:1 to 4.31:1). The panic screen (white on classic red) stays at 7.75:1. Offer
+   "Classic VGA colors" as an option in UI Settings (#11).
 
 ## Typography
 
@@ -346,7 +347,7 @@ engine (#7) leaves them as they are. The v0.3.0 mockup below uses the targets.
 | State | Title bar | Close button | Keyboard input |
 |---|---|---|---|
 | Focused (top of the stack) | `title-active` | `danger` | Goes to this window |
-| Inactive | `title-inactive` | `close-inactive`; flat after fix 1 | None |
+| Inactive | `title-inactive` | Flat: no fill, the glyph on `title-inactive` | None |
 | Closed | Not drawn | - | None |
 
 Clicking anywhere on a window raises and focuses it. Only one window is focused at a
@@ -476,5 +477,5 @@ Shared rules:
   control, accent swatches with the focus ring, checkboxes, a slider, a text field,
   and secondary and primary buttons. Apply is in its hover state under the mouse.
 - The keycap and the check marks are drawn as 1-bit bitmaps.
-- The inactive Terminal window has the flat close button from fix 1, and the version
-  label uses the fixed `desktop-text`.
+- The inactive Terminal window has the flat close button, and the version label is
+  white (`desktop-text`).
