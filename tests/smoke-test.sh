@@ -248,5 +248,31 @@ else
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "second boot"
 
+# Third boot: 'reboot' must reset the machine. With -no-reboot, QEMU exits on the
+# reset instead of starting the kernel again.
+boot reboot
+wait_for_shell &&
+    type_line 'reboot' &&
+    wait_until "QEMU to reset after 'reboot'" qemu_stopped
+stop_qemu
+
+check "Rebooting..."
+[ "$boot_failed" -eq 0 ] || dump_log "third boot"
+
+# Fourth boot: on a PC without ACPI, 'halt' cannot power off. It must say so and
+# stop the CPU, which leaves QEMU running.
+boot halt-no-acpi -machine pc,acpi=off
+if wait_for_shell &&
+    type_line 'halt' &&
+    wait_until "the message after 'halt'" seen "It is now safe to turn off your computer."; then
+    if qemu_running; then
+        echo "ok    halt without ACPI -> message, CPU stopped"
+    else
+        error "QEMU exited after 'halt' without ACPI"
+    fi
+fi
+stop_qemu
+[ "$boot_failed" -eq 0 ] || dump_log "fourth boot"
+
 [ "$failed" -eq 0 ] || exit 1
 echo "All checks passed."
