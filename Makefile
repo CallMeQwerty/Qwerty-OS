@@ -10,18 +10,26 @@ VERSION := $(shell cat version.txt)
 # 3 GiB of RAM; clock in local time for the taskbar
 QEMUFLAGS ?= -m 3G -rtc base=localtime
 
+# -Isrc: headers are included by their path from src/, e.g. "drivers/keyboard.h"
 CFLAGS := -m32 -std=gnu11 -O2 -g -Wall -Wextra \
           -ffreestanding -fno-builtin -fno-pie -fno-pic \
           -fno-stack-protector -fcf-protection=none \
           -fno-asynchronous-unwind-tables -fno-omit-frame-pointer \
           -mno-sse -mno-sse2 -mno-mmx -mno-80387 \
-          -DQWERTY_VERSION='"$(VERSION)"'
+          -Isrc -DQWERTY_VERSION='"$(VERSION)"'
 LDFLAGS := -m elf_i386 -T linker.ld -nostdlib -z noexecstack
 ASFLAGS := -f elf32 -g
 
-SRC_C  := $(wildcard src/*.c)
-SRC_AS := $(wildcard src/*.asm)
-OBJ    := $(patsubst src/%.asm,build/%.asm.o,$(SRC_AS)) $(patsubst src/%.c,build/%.o,$(SRC_C))
+# Every source under src/, in any subdirectory. Sorted so the link order (and so
+# the kernel image) does not depend on the order find returns them in.
+SRC_C  := $(sort $(shell find src -name '*.c'))
+SRC_AS := $(sort $(shell find src -name '*.asm'))
+
+# The object tree mirrors src/: src/drivers/pci.c -> build/drivers/pci.o
+OBJ_C  := $(patsubst src/%.c,build/%.o,$(SRC_C))
+OBJ_AS := $(patsubst src/%.asm,build/%.asm.o,$(SRC_AS))
+OBJ    := $(OBJ_AS) $(OBJ_C)
+DEP    := $(OBJ_C:.o=.d)
 KERNEL := build/kernel.elf
 
 .PHONY: all run run-term iso test clean
@@ -31,14 +39,15 @@ all: $(KERNEL)
 $(KERNEL): $(OBJ) linker.ld
 	$(LD) $(LDFLAGS) -o $@ $(OBJ)
 
-build/%.o: src/%.c version.txt | build
+# Each object creates its own directory, so parallel builds (make -j) need no
+# separate directory targets. -MMD -MP writes the header dependencies next to it.
+build/%.o: src/%.c version.txt
+	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
-build/%.asm.o: src/%.asm | build
+build/%.asm.o: src/%.asm
+	@mkdir -p $(@D)
 	$(AS) $(ASFLAGS) $< -o $@
-
-build:
-	mkdir -p build
 
 # QEMU window: the graphical desktop
 run: $(KERNEL)
@@ -62,4 +71,4 @@ test: $(KERNEL)
 clean:
 	rm -rf build
 
--include $(OBJ:.o=.d)
+-include $(DEP)
