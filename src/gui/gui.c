@@ -44,14 +44,20 @@ static void apply_theme(void)
     wm_invalidate(screen_rect());
 }
 
-/* The windows the desktop starts with. The taskbar lists them in this order; the
- * Terminal ends up on top, with the focus, so typing goes to the shell. */
+/* The windows the desktop starts with. They are pinned to the taskbar in this order, so
+ * their buttons stay after they are closed and open them again: until the start menu
+ * exists, that is the only way back to them. The Terminal ends up on top, with the
+ * focus, so typing goes to the shell. */
 static void open_windows(const struct multiboot_info *mbi)
 {
+    static struct window *(*const open[])(void) = { terminal_open, system_open, welcome_open };
     system_set_boot_info(mbi);
-    struct window *terminal = terminal_open();
-    system_open();
-    welcome_open();
+    for (unsigned i = 0; i < sizeof(open) / sizeof(open[0]); i++) {
+        struct window *w = open[i]();
+        if (w)
+            taskbar_pin(w, open[i]);
+    }
+    struct window *terminal = terminal_window();
     if (terminal)
         wm_raise(terminal);
 }
@@ -89,14 +95,11 @@ static void handle_keys(void)
         shell_input((char)c);
 }
 
-/* Once a second: repaints the taskbar clock, then what the windows show of the time,
- * such as the System window's uptime and clock. The damage is one rectangle, so the
- * clock and the windows are composed one after the other: together they would take in
- * most of the right half of the screen. */
+/* Once a second: repaints the taskbar clock and what the windows show of the time, such
+ * as the System window's uptime and clock. They stay separate rectangles of damage. */
 static void second_passed(void)
 {
     taskbar_every_second();
-    wm_compose();
     wm_every_second();
     wm_compose();
 }
