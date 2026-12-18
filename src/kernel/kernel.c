@@ -53,7 +53,14 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
     kprintf("Qwerty OS %s\n", QWERTY_VERSION);
     console_set_color(VGA_LIGHT_GREY, VGA_BLACK);
     kprintf("GDT, IDT, PIC, paging, timer, keyboard and mouse ready.\n");
-    kprintf("%u MiB of usable memory.\n", memory_usable_mib(mbi));
+    struct memory_usable usable;
+    memory_usable(mbi, &usable);
+    uint32_t tenths = memory_mib_tenths(usable.below_4g_kib);
+    kprintf("%u.%u MiB of usable memory below 4 GiB.\n", tenths / 10, tenths % 10);
+    if (usable.above_4g_kib) {
+        tenths = memory_mib_tenths(usable.above_4g_kib);
+        kprintf("%u.%u MiB above 4 GiB, which the kernel cannot use.\n", tenths / 10, tenths % 10);
+    }
     kprintf("Page frames: %u of %u free, self-test passed.\n", pmm_free_frames(),
             pmm_total_frames());
     struct heap_stats heap;
