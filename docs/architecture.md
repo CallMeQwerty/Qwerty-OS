@@ -238,7 +238,10 @@ where it can. Virtual addresses are `uintptr_t`, physical addresses `uint32_t`.
 
 With `-m 3G`, RAM is mapped up to `0xC0000000`, the heap from there, and the framebuffer
 from `0xFD000000` to `0xFD3FFFFF`. Everything is mapped read/write, for ring 0 only. RAM
-and the heap are cached as usual; device memory is not.
+and the heap are cached as usual; device memory is not. With `-m 4M`, `low_table` maps all
+of RAM and the heap starts at `0x00400000`. About 2.5 MiB of frames are free then, too few
+for the desktop's 3 MiB back buffer, so the kernel stays in text mode with the shell;
+`-m 5M` is enough for the desktop.
 
 - **Why all RAM.** Every frame that `pmm_alloc_frame` hands out keeps its own address as
   its virtual address, so the page tables that `vmm_map` takes from it can be written
@@ -279,9 +282,10 @@ and the heap are cached as usual; device memory is not.
 - **Self-test.** `vmm_self_test()` runs right after `vmm_init`. In the highest 4 MiB that
   has nothing mapped, it maps a frame at a second address and checks that both addresses
   reach the same memory, that `vmm_translate` finds it, and that the first page, unaligned
-  addresses, a second mapping of the page and an address in the RAM map are refused. Then
-  it unmaps the page, checks that it is gone, and gives back the frame and the page table.
-  A failure panics.
+  addresses, a second mapping of the page and an address in the RAM map's highest 4 MiB
+  page are refused. With RAM up to 4 MiB (`-m 4M`) the RAM map has no 4 MiB page, and that
+  last check is left out. Then it unmaps the page, checks that it is gone, and gives back
+  the frame and the page table. A failure panics.
 - **`vm`** prints whether paging is on, read from `CR0` and `CR4` when it runs, and walks the
   page tables, printing each range of addresses that is mapped alike:
 
@@ -915,6 +919,11 @@ system can be tested without a display:
     `0x01000000`, right above RAM, and the out-of-memory test must pass: failed
     allocations give their frames back, and filling and freeing the heap leaves it as it
     was.
+11. Boot an eighth time with `-m 4M`, where the RAM map has no 4 MiB page, and run `vm`.
+    The paging self-test must pass and the heap must start at `0x00400000`. The back
+    buffer does not fit, so the kernel must say that setting up graphics failed and start
+    the shell in text mode. `vm` must show 4 KiB pages right above the first 4 MiB, where
+    the heap is, not a 4 MiB page of RAM.
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs the same test on

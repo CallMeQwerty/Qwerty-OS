@@ -495,5 +495,24 @@ if seen "KERNEL PANIC"; then
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "seventh boot"
 
+# Eighth boot: with 4 MiB of RAM, which the first page table maps alone, so the RAM map has
+# no 4 MiB page. The paging self-test must pass without one, and the heap must start right
+# above RAM, at 4 MiB. The desktop's 3 MiB back buffer does not fit: the kernel must say so
+# and start the shell in text mode.
+boot small -m 4M
+wait_for_shell &&
+    run 'vm'
+stop_qemu
+
+check "^Kernel heap at 0x00400000, self-test passed\."
+check "^Display adapter found, but setting up graphics failed"
+check "Staying in text mode\."
+check "^  00001000-003fffff -> 00001000  4 KiB pages, read/write"
+check "^  00400000-004[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
+if seen "KERNEL PANIC" || seen "^Graphics:"; then
+    error "kernel panicked or started the desktop with 4 MiB of RAM"
+fi
+[ "$boot_failed" -eq 0 ] || dump_log "eighth boot"
+
 [ "$failed" -eq 0 ] || exit 1
 echo "All checks passed."

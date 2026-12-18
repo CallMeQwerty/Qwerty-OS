@@ -229,7 +229,10 @@ static const char *map_test(uint32_t pde_slot, uint32_t frame)
 
     if (vmm_map(virt, frame, VMM_WRITE) == 0)
         return "a page was mapped twice";
-    if (vmm_map(LARGE_PAGE_SIZE, frame, VMM_WRITE) == 0)
+    /* An address inside the RAM map's highest 4 MiB page. RAM up to 4 MiB has none:
+     * low_table maps it in 4 KiB pages, which vmm_map refuses as mapped already, like
+     * the page above. */
+    if (ram_pdes > 1 && vmm_map((ram_pdes - 1) * LARGE_PAGE_SIZE, frame, VMM_WRITE) == 0)
         return "a page was mapped inside the RAM map";
 
     if (vmm_unmap(virt) != 0)
