@@ -81,7 +81,7 @@
  },
  "questions": {
   "heading": "Decisions for the owner",
-  "lead": "My recommendation is preselected in each. Change what you disagree with, add notes, press Copy and paste the text to me in chat.",
+  "lead": "My recommendation is preselected in each. Change what you disagree with, add notes, then copy your answers at the bottom and paste them to me in chat.",
   "items": [
    {"title": "A question only the owner can decide?", "text": "Why it matters, what each option costs, and what happens if nothing changes.", "options": ["The recommended option", "The alternative"], "rec": 0}
   ]
@@ -362,7 +362,10 @@ const answers = () => {
  if (n) lines.push('', 'Notes:', n);
  return lines.join('\n');
 };
-const refresh = () => { out.value = answers(); };
+const refresh = () => {
+ out.value = answers();
+ out.rows = out.value.split('\n').length + 1;
+};
 if (out) {
  refresh();
  document.getElementById('qform').addEventListener('change', refresh);
@@ -370,6 +373,7 @@ if (out) {
  document.getElementById('copy').addEventListener('click', async () => {
   refresh();
   const status = document.getElementById('status');
+  status.textContent = '';
   out.focus();
   out.select();
   let ok = false;
@@ -387,6 +391,7 @@ if (out) {
     ok = false;
    }
   }
+  if (ok) document.getElementById('copy').focus();
   status.textContent = ok ? 'Copied. Paste it into the chat.'
    : 'Copying is blocked here. Your answers above are selected: press Ctrl+C, or select them and copy.';
  });
