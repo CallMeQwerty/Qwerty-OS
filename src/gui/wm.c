@@ -173,12 +173,12 @@ static int in_content(const struct window *w, int x, int y)
     return rect_contains(wm_content_rect(w), x, y) && !resize_edges(w, x, y);
 }
 
-/* Keeps a frame at (*x, *y) where part of its title bar is on the desktop, above the
- * taskbar, so the window can always be grabbed. */
-static void clamp_position(const struct window *w, int *x, int *y)
+/* Keeps a frame at (*x, *y), around a content area content_w wide, where part of its
+ * title bar is on the desktop, above the taskbar, so the window can always be grabbed. */
+static void clamp_position(int content_w, int *x, int *y)
 {
     struct rect d = desktop_rect();
-    int frame_w = wm_frame_rect(w).w;
+    int frame_w = content_w + 2 * theme_current()->border;
     int max_y = d.y + d.h - theme_current()->title_h;
     if (*x < d.x + GRAB_MIN - frame_w)
         *x = d.x + GRAB_MIN - frame_w;
@@ -319,12 +319,13 @@ struct window *wm_create(const struct window_class *cls, const char *title, int 
     w->cls = cls;
     w->title = title;
     w->data = data;
-    w->content_w = content_w;
-    w->content_h = content_h;
     w->resizable = 1;
     w->min_w = WM_MIN_W;
     w->min_h = WM_MIN_H;
-    clamp_position(w, &x, &y);
+    /* Smaller, the title-bar buttons would not fit in the frame. */
+    w->content_w = content_w > WM_MIN_W ? content_w : WM_MIN_W;
+    w->content_h = content_h > WM_MIN_H ? content_h : WM_MIN_H;
+    clamp_position(w->content_w, &x, &y);
     w->x = x;
     w->y = y;
     w->visible = 1;
@@ -426,7 +427,13 @@ static void set_geometry(struct window *w, int x, int y, int content_w, int cont
 
 void wm_move(struct window *w, int x, int y)
 {
-    clamp_position(w, &x, &y);
+    if (w->maximized) {                         /* for when it is restored */
+        clamp_position(w->normal.w, &x, &y);
+        w->normal.x = x;
+        w->normal.y = y;
+        return;
+    }
+    clamp_position(w->content_w, &x, &y);
     set_geometry(w, x, y, w->content_w, w->content_h);
 }
 
@@ -439,9 +446,12 @@ void wm_resize(struct window *w, int content_w, int content_h)
     if (w->maximized) {                         /* for when it is restored */
         w->normal.w = content_w;
         w->normal.h = content_h;
+        clamp_position(content_w, &w->normal.x, &w->normal.y);
         return;
     }
-    set_geometry(w, w->x, w->y, content_w, content_h);
+    int x = w->x, y = w->y;                     /* a narrower window may need to move in */
+    clamp_position(content_w, &x, &y);
+    set_geometry(w, x, y, content_w, content_h);
 }
 
 void wm_maximize(struct window *w)
@@ -464,7 +474,9 @@ void wm_restore(struct window *w)
     if (!w->maximized)
         return;
     w->maximized = 0;
-    set_geometry(w, w->normal.x, w->normal.y, w->normal.w, w->normal.h);
+    int x = w->normal.x, y = w->normal.y;
+    clamp_position(w->normal.w, &x, &y);
+    set_geometry(w, x, y, w->normal.w, w->normal.h);
 }
 
 /* ---------- painting ---------- */
@@ -713,7 +725,7 @@ static void press(int x, int y)
 }
 
 /* Drags the grabbed edges to follow the pointer at (x, y), keeping the minimum size and
- * the title bar on the desktop. */
+ * enough of the title bar on the desktop to grab it (as clamp_position). */
 static void resize_to(int x, int y)
 {
     const struct theme *t = theme_current();
@@ -728,10 +740,14 @@ static void resize_to(int x, int y)
         x0 += dx;
         if (x0 > x1 - min_w)
             x0 = x1 - min_w;
+        if (x0 > d.x + d.w - GRAB_MIN)
+            x0 = d.x + d.w - GRAB_MIN;
     } else if (grab.edges & EDGE_RIGHT) {
         x1 += dx;
         if (x1 < x0 + min_w)
             x1 = x0 + min_w;
+        if (x1 < d.x + GRAB_MIN)
+            x1 = d.x + GRAB_MIN;
     }
     if (grab.edges & EDGE_TOP) {
         y0 += dy;

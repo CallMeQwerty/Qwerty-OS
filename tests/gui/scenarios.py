@@ -152,6 +152,9 @@ SCENARIOS = {
         check("welcome-resized-edge"),
         drag(1005, 383, 700, 260),              # Welcome's bottom right corner, too far
         check("welcome-min-size"),              # 160x64 content: the smallest size
+        drag(701, 150, 1010, 150),              # System's left edge, far to the right
+        check("system-min-width-left-edge",     # 160 wide: System moved 156 to the right
+              [TASKBAR_CLOCK, *(m.moved(156, 0) for m in SYSTEM), TERMINAL_FREE_FRAMES]),
     ],
     # Title-bar buttons under the mouse and held down. The action runs on the release,
     # and only over the button.

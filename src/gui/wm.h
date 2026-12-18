@@ -79,7 +79,9 @@ struct window_class {
 
 struct window {
     const struct window_class *cls;
-    const char *title;                          /* not copied: must outlive the window */
+    /* Not copied: it must outlive the window, and stay for good if the window is pinned
+     * to the taskbar (taskbar_pin), for example a string literal. */
+    const char *title;
     void *data;                                 /* the app's, for its callbacks */
 
     /* Read these, but change them only through wm_move, wm_resize, wm_maximize,
@@ -107,7 +109,8 @@ struct window {
 #define WM_MIN_H 64
 
 /* Opens a window with its frame's top left corner at (x, y), on top of the others and
- * with the focus. Returns NULL if the heap is out of memory. data is stored in w->data. */
+ * with the focus, and a content area of at least WM_MIN_W x WM_MIN_H. Returns NULL if the
+ * heap is out of memory. data is stored in w->data. */
 struct window *wm_create(const struct window_class *cls, const char *title, int x, int y,
                          int content_w, int content_h, void *data);
 /* Closes w for good: calls its destroy callback, repaints what it covered and frees it.
@@ -121,10 +124,12 @@ void wm_raise(struct window *w);
 /* Hides w: what the minimize button does. It keeps its place in the list of windows,
  * so the taskbar still shows it; the focus goes to the top window still shown. */
 void wm_hide(struct window *w);
-/* Moves w's frame to (x, y), kept where its title bar can still be grabbed. */
+/* Moves w's frame to (x, y), kept where its title bar can still be grabbed. While w is
+ * maximized, the new place is where wm_restore puts it. */
 void wm_move(struct window *w, int x, int y);
 /* Gives w's content area a new size, at least w->min_w x w->min_h. The frame's top left
- * corner stays. */
+ * corner stays, unless the title bar would leave the screen. While w is maximized, the
+ * new size is what wm_restore gives it. */
 void wm_resize(struct window *w, int content_w, int content_h);
 /* Makes a resizable w fill the desktop above the taskbar, and wm_restore puts it back
  * where it was. A maximized window cannot be moved or resized with the mouse. */

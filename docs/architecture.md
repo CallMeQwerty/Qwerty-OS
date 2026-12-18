@@ -912,12 +912,16 @@ window to show in without allocating one.
   `desktop_rect()`, the 1024x736 above the taskbar; `wm_restore` puts it back. The maximize
   button, and a double click on the title bar, toggle between the two. A double click is a
   second press on the same title bar within half a second (`TIMER_HZ / 2` ticks) and 4
-  pixels. A maximized window cannot be dragged or resized.
+  pixels. A maximized window cannot be dragged or resized with the mouse; `wm_move` and
+  `wm_resize` change where and how big `wm_restore` puts it back, kept on the screen too.
 - **Resize.** A press within 4 pixels of a resizable window's outer edge (the 2-pixel border
   and 2 pixels inside it) drags that edge; within 12 pixels of a corner, along either edge,
-  it drags both edges of the corner. The window keeps at least `min_w` x `min_h` of content,
-  and a top edge stays on the desktop. `wm_resize` sets a size from code. The window's
-  `resize` callback runs after every change of size.
+  it drags both edges of the corner. The window keeps at least `min_w` x `min_h` of content
+  (`wm_create` starts every window at `WM_MIN_W` x `WM_MIN_H` or more), and its title bar
+  stays where it can be grabbed, as when it is dragged: at least 60 pixels of the frame on
+  the desktop sideways, and the top edge on the desktop. `wm_resize` sets a size from code
+  and moves the window in if the title bar would leave the screen. The window's `resize`
+  callback runs after every change of size.
 - **Close.** `wm_close`, which the close button calls, runs the window's `close` callback,
   or `wm_destroy` without one. `wm_destroy` ends a hold on the mouse with
   `WM_MOUSE_CANCEL`, tells the taskbar, calls the `destroy` callback, repaints what the
@@ -1306,7 +1310,7 @@ sent next reach the window the command opened, not the one that had the focus be
 | `windows` | `desktop` after boot, `system-focused` after a click on System's title bar, `welcome-closed` after Welcome's close button destroys it, `welcome-reopened` after its pinned taskbar button opens it again, `terminal-dragged` after dragging the Terminal 100 pixels right and 150 down |
 | `minimize` | `system-minimized` after System's minimize button, `system-unminimized` after its taskbar button |
 | `maximize` | `welcome-maximized` and `welcome-unmaximized` after Welcome's maximize and restore buttons; `welcome-maximized-by-double-click` and `welcome-unmaximized-by-double-click` after double clicks on its title bar |
-| `resize` | `system-resized-corner` after dragging System's bottom right corner, `welcome-resized-edge` after dragging Welcome's left edge, `welcome-min-size` after dragging Welcome's corner past the minimum size |
+| `resize` | `system-resized-corner` after dragging System's bottom right corner, `welcome-resized-edge` after dragging Welcome's left edge, `welcome-min-size` after dragging Welcome's corner past the minimum size, `system-min-width-left-edge` after dragging System's left edge past the minimum width |
 | `title-buttons` | `close-hover` with the pointer on the close button of a window without the focus, `minimize-hover` on the focused Terminal's minimize button, `maximize-pressed` while System's maximize button is held down, `maximize-released-elsewhere` after letting go away from it, which does nothing |
 | `terminal-close` | `terminal-closed` after the Terminal's close button hides it, `terminal-reopened` after its taskbar button |
 | `dark` | `theme-dark`, after typing `theme dark` on the keyboard, and `theme-dark-hover` with the pointer on System's minimize button |
