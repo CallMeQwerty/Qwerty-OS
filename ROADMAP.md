@@ -186,10 +186,11 @@ Modern codecs such as H.264 are out of scope for now.
 - [#39] Layout and rendering engine
 - [#40] Web Browser app
 
-HTTPS is required, because most of the web is only served over HTTPS. It needs its own
+HTTPS is required, because most of the web is only served over HTTPS. It needs
 cryptography, certificate checks and a TLS client, which makes this the largest milestone
-by effort. The cryptography and the TLS engine come from a port of BearSSL, a small,
-audited C library under the MIT license; we write the glue around it, not the math.
+by effort. The cryptography and the TLS engine come from a port of BearSSL, a small C
+library under the MIT license with constant-time code and no `malloc`; Qwerty OS writes the
+glue around it.
 Plain HTTP stays supported for servers without TLS.
 
 **Status:** planned.

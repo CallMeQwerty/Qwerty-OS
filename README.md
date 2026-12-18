@@ -158,8 +158,8 @@ troubleshooting.
 
 ## Roadmap
 
-Each milestone is a minor release, and each feature is a GitHub issue. v0.2.0, memory
-management and themes, is released. Next up:
+Each milestone is a minor release, and each feature is a GitHub issue. v0.1.0 and v0.2.0
+are released. Next up:
 
 | Milestone | Theme |
 | --- | --- |
@@ -167,8 +167,8 @@ management and themes, is released. Next up:
 | v0.4.0 | Storage: virtual file system, RAM disk, ATA, FAT32, File Manager, Text Editor |
 | v0.5.0 | Processes and user space: scheduler, ring 3, system calls, ELF programs |
 
-Later milestones add processes and user space, audio, images and video, networking and an
-HTTPS web browser, on the way to v1.0.0. See [ROADMAP.md](ROADMAP.md) and the
+Later milestones add audio, images and video, networking and an HTTPS web browser, on the
+way to v1.0.0. See [ROADMAP.md](ROADMAP.md) and the
 [milestones](https://github.com/CallMeQwerty/Qwerty-OS/milestones).
 
 ## Limits
@@ -182,7 +182,7 @@ HTTPS web browser, on the way to v1.0.0. See [ROADMAP.md](ROADMAP.md) and the
   pointers outside RAM, but all of RAM, the kernel included, is writable, so a bug anywhere
   can take the whole system down. Do not use it for anything that matters.
 - **Pentium Pro or newer.** The kernel is built for i686 and its paging uses 4 MiB pages, so
-  a 486 or older CPU cannot run it.
+  a Pentium or older CPU cannot run it.
 - **One of everything.** One CPU core, one fixed resolution, a US keyboard layout, and only
   PS/2 input: there is no USB driver.
 - **One thing at a time.** There is no scheduler yet, so a long shell command such as
