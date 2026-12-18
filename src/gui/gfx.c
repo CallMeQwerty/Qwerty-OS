@@ -11,7 +11,8 @@ static uint32_t *backbuf;                       /* width * height pixels, from t
 static uint8_t *lfb;
 static uint32_t pitch;                          /* bytes per screen row */
 static int width, height;
-static struct rect clip;
+static struct rect clip;                        /* screen coordinates */
+static int origin_x, origin_y;                  /* added to every drawing call's coordinates */
 static const uint8_t *font;
 
 static int cursor_x, cursor_y, cursor_shown;
@@ -66,21 +67,41 @@ void gfx_set_font(const uint8_t *font8x16)
     font = font8x16;
 }
 
+void gfx_set_origin(int x, int y)
+{
+    origin_x = x;
+    origin_y = y;
+}
+
 void gfx_set_clip(struct rect r)
 {
-    clip = rect_intersect(r, rect_make(0, 0, width, height));
+    clip = rect_intersect(rect_make(r.x + origin_x, r.y + origin_y, r.w, r.h),
+                          rect_make(0, 0, width, height));
+}
+
+void gfx_get_origin(int *x, int *y)
+{
+    *x = origin_x;
+    *y = origin_y;
 }
 
 struct rect gfx_get_clip(void)
 {
-    return clip;
+    return rect_make(clip.x - origin_x, clip.y - origin_y, clip.w, clip.h);
+}
+
+struct rect gfx_narrow_clip(struct rect r)
+{
+    struct rect old = gfx_get_clip();
+    gfx_set_clip(rect_intersect(old, r));
+    return old;
 }
 
 /* ---------- drawing into the back buffer ---------- */
 
 void gfx_fill(int x, int y, int w, int h, uint32_t color)
 {
-    struct rect r = rect_intersect(rect_make(x, y, w, h), clip);
+    struct rect r = rect_intersect(rect_make(x + origin_x, y + origin_y, w, h), clip);
     if (rect_empty(r))
         return;
     for (int row = r.y; row < r.y + r.h; row++)
@@ -91,6 +112,8 @@ void gfx_char(int x, int y, unsigned char c, uint32_t fg, uint32_t bg, int opaqu
 {
     if (!font)
         return;
+    x += origin_x;
+    y += origin_y;
     int x0 = clip.x, x1 = clip.x + clip.w;
     int y0 = clip.y, y1 = clip.y + clip.h;
     if (x + GFX_GLYPH_W <= x0 || x >= x1 || y + GFX_GLYPH_H <= y0 || y >= y1)

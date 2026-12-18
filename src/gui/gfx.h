@@ -6,7 +6,12 @@
 /* Linear 32-bit framebuffer through the Bochs/QEMU display adapter (BGA), with a
  * RAM back buffer. Drawing goes to the back buffer, clipped to the clip rect;
  * gfx_present() copies a rectangle to the screen. The mouse cursor lives only
- * on the screen, on top of whatever was presented. */
+ * on the screen, on top of whatever was presented.
+ *
+ * Drawing calls and the clip are relative to the origin, which is the screen's top
+ * left corner unless gfx_set_origin moves it: the window manager moves it to a
+ * window's content area while the window draws, so the window draws in its own
+ * coordinates. gfx_present and the cursor always take screen coordinates. */
 
 /* The back buffer comes from the kernel heap, sized to the mode. This only keeps its
  * size sane: 4096 x 4096 pixels, 64 MiB. */
@@ -67,8 +72,17 @@ int  gfx_height(void);
 uint32_t gfx_framebuffer(void);
 
 void gfx_set_font(const uint8_t *font8x16);
+/* Moves the origin to (x, y) on the screen. The clip stays where it is on the screen;
+ * gfx_get_clip then returns it relative to the new origin. */
+void gfx_set_origin(int x, int y);
+/* Where the origin is on the screen, to restore it after a gfx_set_origin. */
+void gfx_get_origin(int *x, int *y);
+/* Sets the clip, relative to the origin; it is kept inside the screen. */
 void gfx_set_clip(struct rect r);
 struct rect gfx_get_clip(void);
+/* Narrows the clip to its overlap with r, relative to the origin, so drawing stays inside
+ * both. Returns the clip from before, for gfx_set_clip to restore it. */
+struct rect gfx_narrow_clip(struct rect r);
 
 void gfx_fill(int x, int y, int w, int h, uint32_t color);
 void gfx_char(int x, int y, unsigned char c, uint32_t fg, uint32_t bg, int opaque);

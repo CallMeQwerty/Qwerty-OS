@@ -36,14 +36,16 @@ space above RAM. The
 | `drivers/` | One `.c`/`.h` pair per device | `arch/x86/` |
 | `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine | nothing |
 | `kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator (`pmm`), paging (`vmm`), the kernel heap (`heap`, with its stress test in `heap_stress.c`), `panic` | `arch/x86/`, `drivers/`, `lib/`; `kernel.c` starts every subsystem |
-| `gui/` | `gfx` (drawing), `theme` (colors and sizes) and `gui` (window manager, taskbar, event loop) | `drivers/`, `kernel/`, `lib/`, `shell/` |
+| `gui/` | `gfx` (drawing), `theme` (colors and sizes), `wm` (window manager), `desktop` (background), `taskbar`, and `gui` (start-up and event loop) | `drivers/`, `kernel/`, `lib/`, `shell/`; `gui.c` also `apps/` |
+| `apps/` | The desktop's windows, one `.c`/`.h` pair each: Terminal, System, Welcome | `drivers/`, `gui/`, `kernel/`, `lib/`, `shell/` |
 | `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `gui/theme`, `kernel/`, `lib/` |
 
 Dependencies point one way: `lib/` at the bottom, then `arch/x86/` and `drivers/`, then the
-console, then `gui/` and `shell/` on top, with `kernel_main` starting everything. The one
-back edge is the exception handler in `arch/x86/idt.c`, which stops the kernel through
-`panic_regs` in `kernel/panic.c`. The shell's `theme` and `accent` commands use
-`gui/theme`, which depends on nothing.
+console, then `gui/` and `shell/`, then `apps/` on top, with `kernel_main` starting
+everything. There are two back edges. The exception handler in `arch/x86/idt.c` stops the
+kernel through `panic_regs` in `kernel/panic.c`. `gui/gui.c` opens the apps' windows at boot,
+and calls `terminal_sync` from the event loop and `terminal_window` from the panic hook. The
+shell's `theme` and `accent` commands use `gui/theme`, which depends on nothing.
 Headers are included by their path from `src/`, for example `#include "drivers/pci.h"`.
 
 ## Boot flow
@@ -112,9 +114,9 @@ flowchart TD
    memory while the card is still in text mode, maps the framebuffer (`vmm_map_device`),
    allocates the back buffer from the heap and switches to 1024x768x32. If any of that
    fails, it moves the console back to the VGA text screen and returns. Otherwise it applies
-   the theme (cursor colors), installs the repaint hooks for theme switches and for panics,
-   prints the `Graphics:` line, starts the shell, paints the whole screen and enters the
-   event loop.
+   the theme (cursor colors), opens the Terminal, System and Welcome windows, installs the
+   repaint hooks for theme switches and for panics, prints the `Graphics:` line, starts the
+   shell, paints the whole screen and enters the event loop.
 
 ## Memory layout
 
@@ -688,10 +690,16 @@ boot messages appear in the Terminal window. `console_use_vga` switches back.
    keeps the size sane. `gfx_fill` fills rows with `rep stosl`. `gfx_char` and `gfx_text` draw
    8x16 glyphs from the font copied out of VGA memory at boot, either transparent or with a
    background color.
-3. **Clipping.** Every drawing call is clipped to the current clip rectangle, which
-   `gfx_set_clip` keeps inside the screen. The window manager sets it to the damaged area
-   while it repaints, and narrows it to the window's content area while a window draws its
-   content.
+3. **Clipping and origin.** Every drawing call is clipped to the current clip rectangle,
+   which `gfx_set_clip` keeps inside the screen. Drawing calls and the clip are relative to
+   an origin, the screen's top left corner unless `gfx_set_origin` moves it;
+   `gfx_get_origin` reads it, so code that moves it can put it back. `gfx_narrow_clip(rect)`
+   narrows the clip to its overlap with a rectangle and returns the old clip to restore, so
+   nested drawing never paints outside the area it was given. The window manager sets the
+   clip to the damaged area while it repaints. While a window draws its content, it narrows
+   the clip to the content area and moves the origin to the content area's corner, so the
+   window draws in its own coordinates. `gfx_present` and the cursor always take screen
+   coordinates.
 4. **Present.** `gfx_present(rect)` copies the rows of a rectangle from the back buffer to
    the framebuffer with `rep movsl`.
 5. **Cursor.** The 12x19 arrow is drawn straight onto the framebuffer and never into the back
@@ -734,21 +742,66 @@ the theme or the accent changes the whole desktop without touching the drawing c
   with the light theme and the blue accent.
 - **Switching.** `theme_set_mode()` and `theme_set_accent()` change the theme and call a
   change hook. The GUI's hook sets the cursor colors and invalidates the whole screen, so the
-  next `compose` repaints everything in the new colors. Until UI Settings (#11) exists, the
-  shell's `theme` and `accent` commands call them. In text mode no hook is set
+  next `wm_compose` repaints everything in the new colors. Until UI Settings (#11) exists,
+  the shell's `theme` and `accent` commands call them. In text mode no hook is set
   (`theme_is_shown()` is 0), and the commands say that the theme applies to the desktop
   only.
-- **Drawing and layout code** in `gui/gui.c` reads its colors and its window and taskbar
-  metrics from `theme_current()`; there are no color literals left in it. The screen size
-  and the glyph size are not part of the theme.
+- **Drawing and layout code** in `gui/` and `apps/` reads its colors and its window and
+  taskbar metrics from `theme_current()`; there are no color literals left in it. The screen
+  size and the glyph size are not part of the theme.
 
 ## Window manager and event loop
 
-`gui/gui.c` holds a fixed table of three windows. Each has a title, the position of its
-outer frame, the size of its content area, a visible flag and a callback that paints the
-content area. The frame around the content comes from the theme: `frame_rect` adds the
-border and the title bar to the content size, and `content_rect` and `close_rect` are
-computed from the same metrics, so a theme with other sizes lays the windows out correctly.
+The desktop is split by job:
+
+| File | Job |
+| --- | --- |
+| `gui/gui.c` | `gui_run`: sets up the screen, opens the first windows and runs the event loop |
+| `gui/wm.c` | The window manager: window objects, stacking order and focus, damage and repainting, and where mouse and keyboard input goes |
+| `gui/desktop.c` | The desktop background, painted by `desktop_draw` |
+| `gui/taskbar.c` | The taskbar: a button for each window, and the clock |
+| `apps/terminal.c`, `apps/system.c`, `apps/welcome.c` | The three windows: what they show and what they do with input |
+
+### Windows
+
+A window is a `struct window` (`gui/wm.h`) that `wm_create` allocates from the
+[kernel heap](#kernel-heap) and `wm_destroy` frees. It holds its title, the position of its
+outer frame, the size of its content area, a visible flag, a pointer to the app's own data,
+and its class: a `struct window_class` of callbacks that the window manager calls. Only
+`draw` is required.
+
+| Callback | When |
+| --- | --- |
+| `draw(w, damage)` | To paint `damage`, the part of the content area to repaint. `damage`, the clip and the gfx origin are in content coordinates, where (0, 0) is the content area's top left corner, and the area is filled with `surface` already |
+| `mouse(w, e)` | A left-button press in the content area (`WM_MOUSE_DOWN`), then every move (`WM_MOUSE_MOVE`) and the release (`WM_MOUSE_UP`) that follow it, wherever the pointer goes: the window holds the mouse until the button goes up. The event has the pointer in content coordinates and the buttons |
+| `key(w, c)` | A key typed on the keyboard while the window has the focus |
+| `every_second(w)` | Once a second, for every window, hidden ones too |
+| `destroy(w)` | In `wm_destroy`, just before the window is freed |
+
+The callbacks run one at a time, inside the event loop, and follow a few rules:
+
+- `draw` only paints. It does not create, destroy, raise, hide or move windows, and it does
+  not invalidate: `wm_compose` clears the damage after it presents, so the invalidation
+  would be lost. A focus change repaints the whole window, content included, so `draw` may
+  look at `wm_focused() == w`, for example for a focus ring.
+- `mouse` and `key` may hide or destroy their own window, as long as they do not touch it
+  afterwards.
+- A window that is hidden or destroyed while it holds the mouse, by its own callbacks too,
+  gets `WM_MOUSE_CANCEL` instead of the release, so a button under the pointer does not
+  take it for a click. It must not destroy itself in reply.
+- `every_second` does not create or destroy windows.
+
+For now a window gets moves only while it holds the mouse. Moves without a button, for hover
+states, and a `WM_MOUSE_LEAVE` when the pointer leaves the window come with the rest of #9.
+
+The frame around the content comes from the theme: `wm_frame_rect` adds the border and the
+title bar to the content size, and `wm_content_rect` and the close button are computed from
+the same metrics, so a theme with other sizes lays the windows out correctly. In both themes
+a frame is a 2-pixel border, a 24-pixel title bar (top border included) with a 16x16 close
+button, and the content area. The taskbar is the bottom 32 pixels of the screen.
+
+Each app opens its window with `terminal_open`, `system_open` or `welcome_open`. An app keeps
+at most one window and returns it if it is open already. `gui_run` opens all three at boot:
 
 | Window | Content size | Content |
 | --- | --- | --- |
@@ -756,52 +809,78 @@ computed from the same metrics, so a theme with other sizes lays the windows out
 | System | 300x148 | Usable memory, used and free memory, screen mode, uptime, clock, boot loader name |
 | Welcome | 324x130 | Short usage notes |
 
-In both themes a frame is a 2-pixel border, a 24-pixel title bar (top border included)
-with a 16x16 close button, and the content area. The taskbar is the bottom 32 pixels of the
-screen.
+### Window manager
 
-- **Z-order and focus.** `zorder` lists the windows from bottom to top; at boot the Terminal
-  is on top. The topmost visible window has the focus: its title bar, close button and
-  taskbar button use the theme's active colors (`title_active`, `danger`,
-  `taskbar_button_active`). Other windows draw their close button flat, with the glyph on
-  the title bar. Raising a window moves it to the end of `zorder`.
-- **Damage.** `invalidate(rect)` grows `dirty`, one bounding rectangle of everything that
-  needs repainting. `compose` sets the clip to `dirty`, redraws the wallpaper gradient, the
-  visible windows from bottom to top and the taskbar into the back buffer, presents `dirty`
-  and clears it. Moving a window invalidates its old and new frame; a focus change
-  invalidates the frames of the old and the new top window and the taskbar.
-- **Mouse.** `handle_mouse` drains the mouse queue, adds the deltas to the pointer position,
-  clamps it to the screen and moves the cursor. A left-button press calls `on_click`:
-  - on a taskbar button: shows and raises that window, or hides it if it is already on top;
-  - on a window: raises it, then closes it if the press is on the close button, or starts a
-    drag if the press is on the title bar.
+- **Lists.** The window manager links the windows into two lists: every window, oldest
+  first, which is the taskbar's order (`wm_first`, `wm_next`), and the stacking order from
+  bottom to top. A new window goes on top. At boot the Terminal is raised once the others
+  are open, so it starts on top.
+- **Taskbar.** `wm.c` and `taskbar.c` call each other: the window manager paints the
+  taskbar and passes presses on it to `taskbar_click`, and the taskbar reads the list of
+  windows and raises and hides them.
+- **Z-order and focus.** The topmost visible window has the focus (`wm_focused`): its title
+  bar, close button and taskbar button use the theme's active colors (`title_active`,
+  `danger`, `taskbar_button_active`). Other windows draw their close button flat, with the
+  glyph on the title bar. `wm_raise` shows a window and moves it to the top. `wm_hide` hides
+  it but keeps it in both lists, so its taskbar button stays and can show it again.
+- **Damage.** `wm_invalidate(rect)` grows `dirty`, one bounding rectangle, in screen
+  coordinates, of everything that needs repainting. `wm_invalidate_content(w, rect)` does the
+  same for a rectangle in a window's content coordinates, and nothing while the window is
+  hidden. `wm_compose` puts the gfx origin back at the screen's corner, in case a panic
+  inside a `draw` left it moved, sets the clip to `dirty` and repaints it into the back
+  buffer, back to front: `desktop_draw(dirty)`, the visible windows from bottom to top, then
+  `taskbar_draw()`. For each window it draws the frame, then narrows the clip to the damage
+  inside the content area, fills it with `surface`, moves the gfx origin to the content
+  area's corner and calls `draw`. Then it presents `dirty` and clears it. Moving a window
+  invalidates its old and new frame; a focus change invalidates the frames of the window that
+  had the focus and the one that has it now, and the taskbar.
+- **Desktop background.** `desktop_draw(rect)` in `gui/desktop.c` is the one place that
+  paints the background: the theme's wallpaper gradient and the version label. The window
+  manager calls it first in every repaint, with the clip set to the damaged area.
+  `desktop_rect()` is the area above the taskbar, where the background shows and where
+  windows are kept.
+- **Mouse.** The pointer starts in the middle of the screen; `gui_run` tells the window
+  manager with `wm_set_pointer`. `handle_mouse` in `gui/gui.c` drains the mouse queue, adds
+  the deltas to the pointer position and clamps it to the screen. After every packet it
+  passes the position and the buttons to `wm_mouse`, and at the end it moves the cursor. A
+  left-button press:
+  - on the taskbar goes to `taskbar_click`. A window's button shows and raises that window,
+    or hides it if it has the focus already;
+  - on a window raises it, then hides it if the press is on the close button, starts a drag
+    if it is on the title bar, or goes to the window's `mouse` callback if it is in the
+    content area.
 
-  While a drag is active, every movement moves the window, clamped so that its title bar
-  stays reachable. Releasing the button ends the drag.
-- **Keyboard.** Keys go to the shell only while the Terminal has the focus. Serial input
-  always goes to the shell; that is how `make test` drives it.
-- **Terminal output.** `sync_terminal` turns the console's dirty rows into a damaged
-  rectangle inside the Terminal window.
+  While a drag is active, every movement moves the window (`wm_move`), clamped so that part
+  of its title bar stays on the desktop, above the taskbar. Releasing the button ends the
+  drag.
+- **Keyboard.** `wm_key` passes keys from the keyboard to the focused window's `key`
+  callback; the Terminal's passes them to the shell. Serial input always goes to the shell;
+  that is how `make test` drives it.
+- **Terminal output.** `terminal_sync` turns the console's dirty rows into damage inside the
+  Terminal window.
 - **Once a second** `second_passed` repaints what changes with time, and only that. It
-  invalidates and composes the taskbar clock first, on its own: `dirty` is one rectangle,
-  and around the clock and the System window together it would take in most of the right
-  half of the screen. Then it invalidates the System window's uptime and clock lines, which
-  read the tick count and the RTC when they are drawn. It also samples
+  invalidates and composes the taskbar clock first, on its own (`taskbar_every_second`):
+  `dirty` is one rectangle, and around the clock and the System window together it would
+  take in most of the right half of the screen. Then `wm_every_second` calls the windows'
+  `every_second` callbacks. The System window's invalidates its uptime and clock lines,
+  which read the tick count and the RTC when they are drawn. It also samples
   `pmm_used_frames()`: if a frame was allocated or freed since the last second, it
   invalidates the window's used and free lines too. The window draws the sampled count
   (`shown_used_frames`), not a fresh one, so every repaint until the next sample shows the
-  same numbers. The sample goes on while the window is closed, so a window that opens again
-  shows the last one, at most a second old. The memory lines round the way `free` does, so
-  both show the same MiB, and Used plus Free is always Memory.
+  same numbers. The sample goes on while the window is hidden, so a window that is shown
+  again shows the last one, at most a second old. The memory lines round the way `free`
+  does, so both show the same MiB, and Used plus Free is always Memory.
 
-The event loop never returns:
+### Event loop
+
+The event loop in `gui_run` never returns:
 
 ```c
 for (;;) {
     handle_mouse();
     handle_keys();
-    sync_terminal();
-    compose();
+    terminal_sync();
+    wm_compose();
     /* once a second: second_passed() */
     /* cli; if no keyboard or mouse input is waiting: sti; hlt, else sti */
 }
@@ -811,8 +890,10 @@ The idle step uses the same `cli`, check, `sti; hlt` sequence as `console_getcha
 CPU sleeps until the next interrupt without missing input. The timer wakes it at least 100
 times a second, which also polls the serial port and updates the clock.
 
-Before a panic halts the CPU, the flush hook (`panic_repaint`) ends any drag, raises the
-Terminal and repaints the whole screen.
+Before a panic halts the CPU, the flush hook (`panic_repaint`) forgets any drag and any
+window's hold on the mouse with `wm_cancel_mouse`, which calls no window back: the panic may
+have come from that window's code. Then it raises the Terminal and repaints the whole
+screen, which runs the windows' `draw` callbacks and nothing else of theirs.
 
 ## Shell
 
@@ -865,18 +946,19 @@ Memory map:
 > free
 RAM below 4 GiB, in page frames:
   total        3145212 KiB  3071.4 MiB
-  used            4072 KiB     3.9 MiB
-    reserved       992 KiB     0.9 MiB  at boot
+  used            4076 KiB     3.9 MiB
+    reserved       996 KiB     0.9 MiB  at boot
     allocated     3080 KiB     3.0 MiB  since boot
-  free         3141140 KiB  3067.5 MiB
+  free         3141136 KiB  3067.5 MiB
 Kernel heap (counted in allocated): 3149824 bytes mapped
-  3145760 bytes in use in 1 allocation, 4064 bytes free
+  3146000 bytes in use in 4 allocations, 3824 bytes free
 ```
 
 The allocator's total is 3 KiB lower than the usable RAM of `mem`: QEMU's first usable entry
 ends at 639 KiB, and the allocator counts only the 159 whole frames in it. Both read
 3071.4 MiB. The allocated memory is the heap's 3076 KiB, almost all of it the desktop's
-3 MiB back buffer, and the page table that maps it.
+3 MiB back buffer, and the page table that maps it. The other three allocations are the
+desktop's windows.
 
 ## Test harness
 
