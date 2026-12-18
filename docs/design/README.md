@@ -51,8 +51,9 @@ lower case, and `wallpaper <name>` with a name from the [wallpapers](#wallpapers
 | `frame` | `#181820` | `#8C8C96` | Window border; in the dark theme it outlines windows against the wallpaper |
 | `title-active` | `#2D5FA8` | `#2D5FA8` | Title bar of the focused window |
 | `title-inactive` | `#696973` | `#3C3C48` | Title bar of other windows |
-| `title-text` | `#FFFFFF` | `#FFFFFF` | Window titles and the close glyph |
-| `danger` | `#C43C2E` | `#C43C2E` | Close button of the focused window |
+| `title-text` | `#FFFFFF` | `#FFFFFF` | Window titles and the title-bar button glyphs |
+| `danger` | `#C43C2E` | `#C43C2E` | Close button of the focused window, and of any window under the mouse |
+| `danger-pressed` | `#9D3025` | `#9D3025` | Close button held down |
 | `surface` | `#EEEEF2` | `#23232C` | Window content panel |
 | `surface-text` | `#1E1E24` | `#E6E6EC` | Text in panels |
 | `surface-accent` | `#2D5FA8` | `#96AFD4` | Headings in panels; later focus rings and indicators |
@@ -112,8 +113,9 @@ contrast of the text color on the default background.
 
 These are theme fields. `accent`, `accent-hover` and `accent-pressed` are set from the
 accent (see [Accent](#accent)) since the theme engine (#7); the others came with the widget
-toolkit (#8) and are the same for every accent. `danger-pressed` and `taskbar-button-hover`
-are still planned: they belong to the title bar and taskbar buttons of #9 and #10.
+toolkit (#8) and are the same for every accent. The minimize and maximize buttons of the
+title bar (#9) use `accent-hover` and `accent-pressed` too. `taskbar-button-hover` is still
+planned, for the taskbar buttons of #10.
 
 | Token | Light | Dark | Used for |
 |---|---|---|---|
@@ -121,7 +123,6 @@ are still planned: they belong to the title bar and taskbar buttons of #9 and #1
 | `accent-hover` | `#3C6EB4` | `#3C6EB4` | Primary button under the mouse |
 | `accent-pressed` | `#244C86` | `#244C86` | Primary button held down |
 | `accent-text` | `#FFFFFF` | `#FFFFFF` | Text on any accent fill |
-| `danger-pressed` | `#9D3025` | `#9D3025` | Planned: close button held down |
 | `control` | `#DCDCE4` | `#34343F` | Secondary button, segment; slider and scrollbar track; inside disabled boxes |
 | `control-hover` | `#CFCFD9` | `#3E3E4A` | Secondary button or segment under the mouse; list row under the mouse |
 | `control-pressed` | `#C2C2CE` | `#484856` | Secondary button or segment held down |
@@ -233,9 +234,12 @@ so 4.5:1 applies to all text. Ratios use the WCAG relative luminance formula.
 
 | Pair | Light | Dark |
 |---|---|---|
-| `title-text` on `title-active` | 6.34:1 | 6.34:1 |
-| `title-text` on `title-inactive` (title; close glyph of other windows) | 5.43:1 | 10.87:1 |
-| `title-text` on `danger` (close glyph) | 5.21:1 | 5.21:1 |
+| `title-text` on `title-active` (title and button glyphs of the focused window) | 6.34:1 | 6.34:1 |
+| `title-text` on `title-inactive` (title and button glyphs of other windows) | 5.43:1 | 10.87:1 |
+| `title-text` on `danger` (close glyph: focused window, or under the mouse) | 5.21:1 | 5.21:1 |
+| `title-text` on `danger-pressed` (close glyph held down) | 7.28:1 | 7.28:1 |
+| `title-text` on `accent-hover` (minimize or maximize glyph under the mouse) | 5.15:1 | 5.15:1 |
+| `title-text` on `accent-pressed` (minimize or maximize glyph held down) | 8.56:1 | 8.56:1 |
 | `surface-text` on `surface` | 14.33:1 | 12.53:1 |
 | `surface-accent` on `surface` | 5.48:1 | 6.96:1 |
 | `desktop-text` on the wallpaper behind it (worst row of the worst [wallpaper](#wallpapers), Horizon) | 5.49:1 | 7.58:1 |
@@ -249,12 +253,15 @@ so 4.5:1 applies to all text. Ratios use the WCAG relative luminance formula.
 | Terminal: white on red (panic screen) | 7.75:1 | 7.75:1 |
 | Terminal: any text color but black, on black | 4.57:1 or more | 4.57:1 or more |
 | Planned: `taskbar-text` on `taskbar-button-hover` (any hovered taskbar button, closed ones and the start button included) | 8.18:1 | 11.21:1 |
-| Planned: `title-text` on `danger-pressed` | 7.28:1 | 7.28:1 |
 | Planned: `surface-text` on `field` | 16.58:1 | 13.91:1 |
 | Planned: `surface-text-muted` on `field` | 6.80:1 | 6.68:1 |
 
 The widgets' own pairs are in [Widgets](#widgets) below; the text field and the list
 (`surface-text` and `surface-text-muted` on `field`) are still planned.
+
+The title-bar rows with an accent token are for blue. With the other accents, white keeps
+4.62:1 or more on `accent-hover` (orange is the lowest) and 7.43:1 or more on
+`accent-pressed`.
 
 `text-disabled` is below 4.5:1 on purpose (2.88:1 on light `surface`). WCAG exempts
 disabled controls, and the low contrast is what marks them as disabled.
@@ -327,6 +334,15 @@ do not need to, because something else shows the control and its state:
 | Check mark (`field`) on `surface-accent` | 6.34:1 | 7.72:1 |
 | Window outline against Horizon, top / bottom color; the other [wallpapers](#wallpapers) keep more | 12.59:1 / 4.62:1 (`surface`) | 5.35:1 / 3.31:1 (`frame`) |
 
+The hover and pressed fills of the title-bar buttons are feedback under the pointer, not a
+state the user has to find, so they are not held to 3:1. They differ from the title bar
+mostly in hue: by luminance, `accent-hover` is 1.23:1 against `title-active` and 1.05:1
+against light `title-inactive`, and `danger` 1.04:1 against light `title-inactive`; across
+the accents the fills range from 1.01:1 (pink hover on light `title-inactive`) to 2.35:1
+(orange hover on dark `title-inactive`). The glyph on them stays above 4.5:1 in every
+state. The same holds for the focused window's close button at rest: with the orange
+accent, `danger` is 1.02:1 against `title-active`, and its x 5.21:1.
+
 In the light theme the dark frame blends into the top of Horizon (1.21:1), but the light
 surface carries the window's shape. The dark surface does not (1.14:1 against Horizon's
 top color), so the dark theme uses a light grey frame. A darker grey such as `#5A5A66`
@@ -369,7 +385,8 @@ themes.
 - **Line height.** 18 px in panels (16 px glyph and 2 px leading). 16 px in the
   terminal, where cells touch as in VGA text mode: 80 x 25 cells, 640 x 400 px.
 - **Title bars.** The title starts 8 px inside the frame (x = 10) and is centered
-  on the 24 px title bar height (y = 4).
+  on the 24 px title bar height (y = 4). It is clipped 4 px before the first title-bar
+  button.
 - **Buttons.** Labels are centered vertically: (height - 16) / 2, which is 4 px on a
   24 px button. Taskbar labels are left-aligned 10 px in; widget buttons center the
   label.
@@ -377,8 +394,9 @@ themes.
   VGA cursor, in the cell's text color.
 - **Wording.** Sentence case for titles, labels and buttons: "Mouse speed", not
   "Mouse Speed". Window titles are short nouns: "Terminal", "Settings".
-- **Length.** Nothing truncates text yet. A title has room for
-  (frame width - 36) / 8 characters; keep titles and labels short enough to fit.
+- **Length.** A title has room for (frame width - 76) / 8 characters, or
+  (frame width - 56) / 8 on a window without a maximize button; the rest is clipped.
+  Nothing else truncates text yet: keep titles and labels short enough to fit.
 
 ## Icons
 
@@ -391,6 +409,11 @@ themes.
   its own drawing code.
 - **Keycap** (start button). 16 x 16: a `title-active` square, a 12 x 11
   `accent-hover` top face at (2, 1), and a 6 x 7 white Q at (5, 3).
+- **Title-bar glyphs.** In `title-text`, in an 8 x 8 box centered on the 16 x 16 button,
+  the size of the font's x: minimize is an 8 x 2 bar along the bottom; maximize is an
+  8 x 8 window with a 2 px top and 1 px sides and bottom; restore is two 6 x 6 windows of
+  the same kind, the front one at the bottom left and the back one 2 px right and 2 px up.
+  The close glyph is the font's x.
 - **Check mark** (checkbox, selected swatch). 10 x 7 with 2 px strokes, drawn at (3, 4)
   in a 16 x 16 box: `field` in a checkbox, `accent-text` on a swatch.
 
@@ -405,14 +428,28 @@ themes.
 | `border` | 2 px | Frame on all four sides, in `frame` |
 | `title-h` | 24 px | Title bar height, top border included; the fill is 22 px |
 | `title-pad` | 8 px | Title text inset from the inner edge of the frame |
-| `close-size` | 16 px | Square close button, centered on the title bar height |
-| `close-margin` | 4 px | Gap between the close button and the right border |
+| `close-size` | 16 px | Square title-bar buttons, centered on the title bar height |
+| `close-margin` | 4 px | Gap between the title-bar buttons, and between the close button and the right border |
 | `content-pad` | 10 px | Text inset in panels |
 | `line-h` | 18 px | Line height in panels |
 
 A window is `content width + 2 x border` wide and
 `content height + title-h + border` high. The content panel starts at
 (`border`, `title-h`) inside the frame.
+
+The title bar ends in three buttons, right to left: close, maximize and minimize, each
+`close-size` square and `close-margin` apart. A window that cannot be resized, such as the
+Terminal with its fixed 80 x 25 grid, has no maximize button.
+
+These sizes belong to the window manager, not to the theme:
+
+| Size | Value | Notes |
+|---|---|---|
+| Resize band | 4 px | From a resizable window's outer edge: the border and 2 px inside it |
+| Resize corner | 12 px | Along either edge from a corner, the band resizes both edges |
+| Smallest content | 160 x 64 px | Unless the window sets a larger minimum; room for the buttons and an 11-character title |
+| Maximized frame | 1024 x 736 px | The desktop above the taskbar |
+| Double click | 0.5 s, 4 px | Two presses on the same title bar at most this far apart |
 
 ### Taskbar and desktop
 
@@ -458,23 +495,32 @@ engine (#7) leaves them as they are. The v0.3.0 mockup below uses the targets.
 |---|---|---|---|
 | Focused (top of the stack) | `title-active` | `danger` | Goes to this window |
 | Inactive | `title-inactive` | Flat: no fill, the glyph on `title-inactive` | None |
+| Minimized | Not drawn; its taskbar button stays | - | None |
 | Closed | Not drawn | - | None |
 
 Clicking anywhere on a window raises and focuses it. Only one window is focused at a
-time.
+time. A maximized window fills the desktop above the taskbar, shows the restore glyph
+instead of maximize, and cannot be dragged or resized; the restore button or a double
+click on its title bar puts it back. Minimize and maximize are flat in every window at
+rest.
 
 ### Taskbar buttons
 
 | Window | Background | Label | Click |
 |---|---|---|---|
-| Focused | `taskbar-button-active` | `taskbar-text` | Hides the window |
+| Focused | `taskbar-button-active` | `taskbar-text` | Minimizes the window |
 | Open, not focused | `taskbar-button` | `taskbar-text` | Raises and focuses it |
-| Closed | `taskbar-button-closed` | `taskbar-text-dim`; `taskbar-text` while hovered or pressed | Opens and focuses it |
+| Minimized or closed | `taskbar-button-closed` | `taskbar-text-dim`; `taskbar-text` while hovered or pressed | Shows or opens it again, and focuses it |
+
+The desktop's own windows are pinned: their buttons stay, in the same place, when they are
+closed.
 
 With the start menu (#10), closed apps leave the taskbar and open from the menu
 instead.
 
 ### Hover and pressed
+
+The title-bar buttons have these states since #9; the rest comes with #8.
 
 | Element | Hover | Pressed |
 |---|---|---|
@@ -482,8 +528,9 @@ instead.
 | Secondary button | `control-hover` | `control-pressed` |
 | Segment, not the chosen one | `control-hover` | `control-pressed` |
 | Checkbox, radio button | Border `surface-accent` | Border `surface-accent` |
-| Close button (planned for #9) | `danger`, also on inactive windows | `danger-pressed` |
-| Taskbar button, open or closed (planned for #9) | `taskbar-button-hover`, label `taskbar-text` | `taskbar-button-active`, label `taskbar-text` |
+| Close button | `danger`, also on inactive windows | `danger-pressed` |
+| Minimize and maximize buttons | `accent-hover`, also on inactive windows | `accent-pressed` |
+| Taskbar button, open or closed (planned for #10) | `taskbar-button-hover`, label `taskbar-text` | `taskbar-button-active`, label `taskbar-text` |
 | Start button (planned for #10) | `taskbar-button-hover`, label `taskbar-text` | `taskbar-button-active`, label `taskbar-text` |
 | List row (planned for #8) | `control-hover` | Selects the row |
 
@@ -653,5 +700,6 @@ Shared rules:
   control, accent swatches with the focus ring, checkboxes, a slider, a text field,
   and secondary and primary buttons. Apply is in its hover state under the mouse.
 - The keycap and the check marks are drawn as 1-bit bitmaps.
-- The inactive Terminal window has the flat close button, and the version label is
-  white (`desktop-text`).
+- The inactive Terminal window has flat minimize and close buttons and no maximize
+  button, since it cannot be resized. The focused Settings window has all three, with the
+  close button in `danger`. The version label is white (`desktop-text`).

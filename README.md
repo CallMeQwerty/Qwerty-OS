@@ -64,8 +64,10 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 - Light and dark themes with six accent colors
 - Three windows: Terminal (the shell), System (usable, used and free memory, updated live;
   screen, uptime, clock, boot loader) and Welcome
-- Drag windows by the title bar, click to bring one to the front, close it with the x button
-- Taskbar with a button per window and a clock
+- Drag windows by the title bar and click to bring one to the front; minimize, maximize
+  (also by double-clicking the title bar) and close them with the title-bar buttons, and
+  resize them from their edges and corners
+- Taskbar with a button per window, which also reopens a closed one, and a clock
 - Widget toolkit: labels, buttons, checkboxes, radio groups, segmented controls and sliders,
   used with the mouse or the keyboard (Tab, Shift+Tab, Enter, Space, arrows); the `widgets`
   command opens a window with all of them

@@ -86,7 +86,7 @@ struct window {
      * wm_restore, wm_raise and wm_hide, which repaint what changed. */
     int x, y;                                   /* outer frame, screen coordinates */
     int content_w, content_h;                   /* the theme sets the frame around it */
-    int visible;                                /* 0 while minimized */
+    int visible;                                /* 0 while minimized or hidden */
     int maximized;
     /* While maximized: the frame's x and y, and the content size, to restore. */
     struct rect normal;
