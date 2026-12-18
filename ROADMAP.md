@@ -8,8 +8,8 @@ order.
 | Milestone | Theme | Status |
 | --- | --- | --- |
 | [v0.1.0](#v010-foundation) | Foundation | Released |
-| [v0.2.0](#v020-memory-management-and-themes) | Memory management and themes | In progress |
-| [v0.3.0](#v030-desktop-toolkit) | Desktop toolkit | Planned |
+| [v0.2.0](#v020-memory-management-and-themes) | Memory management and themes | Released |
+| [v0.3.0](#v030-desktop-toolkit) | Desktop toolkit | In progress |
 | [v0.4.0](#v040-storage-and-file-system) | Storage and file system | Planned |
 | [v0.5.0](#v050-processes-and-user-space) | Processes and user space | Planned |
 | [v0.6.0](#v060-audio) | Audio | Planned |
@@ -85,7 +85,7 @@ Two clean-ups from the review of [#48] are in this milestone too:
 - [#49] Interrupt helpers in `arch/x86/cpu.h`
 - [#50] Power module for reboot and power-off
 
-**Status:** in progress.
+**Status:** released as [v0.2.0][v0.2.0].
 
 ## v0.3.0: Desktop toolkit
 
@@ -99,9 +99,16 @@ Two clean-ups from the review of [#48] are in this milestone too:
 - [#12] Desktop wallpapers
 
 The GUI tests come first in this milestone, so the rest of the desktop work is checked
-against reference screenshots.
+against reference screenshots. The desktop keeps starting in the light theme with the blue
+accent; UI Settings lets the user change both, and the choice is saved once the file system
+exists (v0.4.0).
 
-**Status:** planned.
+Two small fixes found in the reviews of v0.2.0 are in this milestone too:
+
+- [#79] Paging self-test fails with 4 MiB of RAM
+- [#81] `heaptest` fails when the heap starts with a short free end
+
+**Status:** in progress.
 
 ## v0.4.0: Storage and file system
 
@@ -179,9 +186,11 @@ Modern codecs such as H.264 are out of scope for now.
 - [#39] Layout and rendering engine
 - [#40] Web Browser app
 
-HTTPS is required, because most of the web is only served over HTTPS. It needs its own
+HTTPS is required, because most of the web is only served over HTTPS. It needs
 cryptography, certificate checks and a TLS client, which makes this the largest milestone
-by effort.
+by effort. The cryptography and the TLS engine come from a port of BearSSL, a small C
+library under the MIT license with constant-time code and no `malloc`; Qwerty OS writes the
+glue around it.
 Plain HTTP stays supported for servers without TLS.
 
 **Status:** planned.
@@ -205,6 +214,7 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 
 [milestones]: https://github.com/CallMeQwerty/Qwerty-OS/milestones
 [v0.1.0]: https://github.com/CallMeQwerty/Qwerty-OS/releases/tag/v0.1.0
+[v0.2.0]: https://github.com/CallMeQwerty/Qwerty-OS/releases/tag/v0.2.0
 [#1]: https://github.com/CallMeQwerty/Qwerty-OS/pull/1
 [#2]: https://github.com/CallMeQwerty/Qwerty-OS/pull/2
 [#43]: https://github.com/CallMeQwerty/Qwerty-OS/pull/43
@@ -265,3 +275,5 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [#65]: https://github.com/CallMeQwerty/Qwerty-OS/issues/65
 [#66]: https://github.com/CallMeQwerty/Qwerty-OS/issues/66
 [#67]: https://github.com/CallMeQwerty/Qwerty-OS/issues/67
+[#79]: https://github.com/CallMeQwerty/Qwerty-OS/issues/79
+[#81]: https://github.com/CallMeQwerty/Qwerty-OS/issues/81
