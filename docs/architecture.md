@@ -4,9 +4,10 @@ This document describes how Qwerty OS works today: how it boots, where things si
 how interrupts reach the drivers, and how the console, the graphics code, the window manager
 and the shell fit together. File paths are relative to `src/` unless they say otherwise.
 
-Qwerty OS is a single 32-bit kernel image. Everything runs in ring 0 on one CPU, without a
-kernel heap and without processes. Physical memory is tracked in 4 KiB frames, and paging
-identity-maps RAM with the first page left out, so a null pointer faults. The
+Qwerty OS is a single 32-bit kernel image. Everything runs in ring 0 on one CPU, without
+processes. Physical memory is tracked in 4 KiB frames, paging identity-maps RAM with the
+first page left out, so a null pointer faults, and the kernel heap lives in the free address
+space above RAM. The
 [roadmap](../ROADMAP.md) adds the rest; this document will change with it.
 
 ## Contents
@@ -16,6 +17,7 @@ identity-maps RAM with the first page left out, so a null pointer faults. The
 - [Memory layout](#memory-layout)
 - [Physical memory](#physical-memory)
 - [Paging](#paging)
+- [Kernel heap](#kernel-heap)
 - [CPU setup](#cpu-setup)
 - [Interrupt path](#interrupt-path)
 - [Drivers](#drivers)
@@ -33,7 +35,7 @@ identity-maps RAM with the first page left out, so a null pointer faults. The
 | `arch/x86/` | Multiboot entry, GDT, IDT and interrupt stubs, 8259 PIC, port I/O, reboot and power-off | `kernel/` (panic output only) |
 | `drivers/` | One `.c`/`.h` pair per device | `arch/x86/` |
 | `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine | nothing |
-| `kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator (`pmm`), paging (`vmm`), `panic` | `arch/x86/`, `drivers/`, `lib/`; `kernel.c` starts every subsystem |
+| `kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator (`pmm`), paging (`vmm`), the kernel heap (`heap`, with its stress test in `heap_stress.c`), `panic` | `arch/x86/`, `drivers/`, `lib/`; `kernel.c` starts every subsystem |
 | `gui/` | `gfx` (drawing), `theme` (colors and sizes) and `gui` (window manager, taskbar, event loop) | `drivers/`, `kernel/`, `lib/`, `shell/` |
 | `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `gui/theme`, `kernel/`, `lib/` |
 
@@ -60,7 +62,10 @@ flowchart TD
     selftest -->|yes| vmm["vmm_init: identity-map RAM, paging on"]
     vmm --> vmmtest{"vmm_self_test passed?"}
     vmmtest -->|no| vmmstop["Panic: print why and halt"]
-    vmmtest -->|yes| drivers["timer_init, keyboard_init, mouse_init"]
+    vmmtest -->|yes| heap["heap_init: the heap's place above RAM"]
+    heap --> heaptest{"heap_self_test passed?"}
+    heaptest -->|no| heapstop["Panic: print why and halt"]
+    heaptest -->|yes| drivers["timer_init, keyboard_init, mouse_init"]
     drivers --> sti["sti, print the boot messages"]
     sti --> gui["gui_run"]
     gui --> bga{"Bochs display adapter?"}
@@ -92,29 +97,34 @@ flowchart TD
    | 7 | `pmm_self_test()` | Allocates and frees every free frame. It needs every frame free, so it runs before anything else can allocate. If it fails, `panic` prints why and halts |
    | 8 | `vmm_init()` | Builds the page directory, identity-maps RAM without the first page and turns paging on; see [Paging](#paging) |
    | 9 | `vmm_self_test()` | Maps, checks and unmaps a test page. If it fails, `panic` prints why and halts |
-   | 10 | `timer_init()` | PIT at 100 Hz, unmasks IRQ 0 |
-   | 11 | `keyboard_init()` | Drains the PS/2 output buffer, unmasks IRQ 1 |
-   | 12 | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |
-   | 13 | `sti` | Interrupts on |
-   | 14 | `kprintf` | Prints the version, `GDT, IDT, PIC, paging, timer, keyboard and mouse ready.`, the usable memory and `Page frames: <free> of <total> free, self-test passed.` |
-   | 15 | `gui_run(mbi)` | Starts the desktop; returns only if there is no usable display adapter |
-   | 16 | fallback | Prints that it stays in text mode, starts the shell and feeds it `console_getchar()` forever |
+   | 10 | `heap_init()` | Places the kernel heap at the start of the free window above RAM; see [Kernel heap](#kernel-heap). Nothing is mapped until something allocates |
+   | 11 | `heap_self_test()` | Allocates, resizes and frees a few blocks and checks that damage is detected. If it fails, `panic` prints why and halts |
+   | 12 | `timer_init()` | PIT at 100 Hz, unmasks IRQ 0 |
+   | 13 | `keyboard_init()` | Drains the PS/2 output buffer, unmasks IRQ 1 |
+   | 14 | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |
+   | 15 | `sti` | Interrupts on |
+   | 16 | `kprintf` | Prints the version, `GDT, IDT, PIC, paging, timer, keyboard and mouse ready.`, the usable memory, `Page frames: <free> of <total> free, self-test passed.` and `Kernel heap at <address>, self-test passed.` |
+   | 17 | `gui_run(mbi)` | Starts the desktop; returns only if the desktop cannot run |
+   | 18 | fallback | Prints that it stays in text mode, and why: no display adapter, or an adapter whose framebuffer, back buffer or mode switch failed. Then starts the shell and feeds it `console_getchar()` forever |
 
 5. **`gui_run`** (`gui/gui.c`) checks for the Bochs display adapter. If there is one, it moves
    the console into a RAM buffer (keeping the boot messages), copies the 8x16 font out of VGA
-   memory while the card is still in text mode, maps the framebuffer (`vmm_map_device`) and
-   switches to 1024x768x32. If either fails, it moves the console back to the VGA text
-   screen and returns. Otherwise it applies the theme (cursor colors), installs the repaint
-   hooks for theme switches and for panics, prints the `Graphics:` line, starts the shell,
-   paints the whole screen and enters the event loop.
+   memory while the card is still in text mode, maps the framebuffer (`vmm_map_device`),
+   allocates the back buffer from the heap and switches to 1024x768x32. If any of that
+   fails, it moves the console back to the VGA text screen and returns. Otherwise it applies
+   the theme (cursor colors), installs the repaint hooks for theme switches and for panics,
+   prints the `Graphics:` line, starts the shell, paints the whole screen and enters the
+   event loop.
 
 ## Memory layout
 
-Paging is on, but it identity-maps everything the kernel uses: a pointer's virtual address
-is its physical address, and the GDT segments are flat. The kernel reaches the VGA memory,
-the framebuffer and the boot loader's data through plain pointers. The addresses that are
-not mapped fault: the first 4 KiB, everything between the end of RAM and the framebuffer,
-and everything above the framebuffer. [Paging](#paging) has the details.
+Paging is on, but it identity-maps RAM and the devices: a pointer's virtual address is its
+physical address, and the GDT segments are flat. The kernel reaches the VGA memory, the
+framebuffer and the boot loader's data through plain pointers. The kernel heap is the one
+exception: its pages sit above RAM, at addresses that are not the frames behind them. The
+addresses that are not mapped fault: the first 4 KiB, the part of the window between RAM and
+the framebuffer that the heap does not use, and everything above the framebuffer.
+[Paging](#paging) has the details.
 
 | Address | What is there |
 | --- | --- |
@@ -124,22 +134,26 @@ and everything above the framebuffer. [Paging](#paging) has the details.
 | `0x00100000` (1 MiB) | Kernel `.text`, with the Multiboot header first |
 | next 4 KiB boundary | `.rodata` |
 | next 4 KiB boundary | `.data` |
-| next 4 KiB boundary | `.bss`: the 16 KiB boot stack, the IDT, the 3 MiB back buffer, the two 128 KiB page frame bitmaps, the page directory and the first page table, the terminal cells, the font, driver queues |
+| next 4 KiB boundary | `.bss`: the 16 KiB boot stack, the IDT, the two 128 KiB page frame bitmaps, the page directory and the first page table, the terminal cells, the font, driver queues |
 | `kernel_end` | End of the image, `.bss` included; `linker.ld` defines it and `kernel_start` (1 MiB) |
 | end of RAM | With `-m 3G`, `0xBFFE0000`; mapped up to the next 4 MiB boundary, `0xC0000000` |
-| PCI BAR 0 of the display adapter | Linear framebuffer, `0xFD000000` in QEMU; the 4 MiB from there are mapped, uncached |
+| `0xC0000000` with `-m 3G` | The kernel heap: the first 4 MiB boundary above RAM, growing up as it needs pages. The desktop's 3 MiB back buffer is its biggest block |
+| PCI BAR 0 of the display adapter | Linear framebuffer, `0xFD000000` in QEMU; the 4 MiB from there are mapped, uncached. It ends the heap's window |
 | wherever the boot loader put it | Multiboot information, memory map, command line and boot loader name, read in place. QEMU puts the first two below 1 MiB and the strings in the frame after `kernel_end` |
 
 `linker.ld` aligns every section to 4 KiB and discards `.comment`, `.note` and `.eh_frame`.
-In a current build `.text` is about 25 KiB, `.rodata` about 5.5 KiB and `.data` under
-1 KiB; `.bss` is about 3.3 MiB, almost all of it the back buffer and the frame bitmaps, so
-the image ends at about 4.3 MiB (`size -A build/kernel.elf` shows the exact numbers).
+In a current build `.text` is about 33 KiB, `.rodata` about 8 KiB and `.data` under 1 KiB;
+`.bss` is about 300 KiB, most of it the frame bitmaps, so the image ends at about 1.3 MiB
+(`size -A build/kernel.elf` shows the exact numbers).
 
 Things to keep in mind:
 
-- **No heap.** Every buffer is a static array sized at compile time. The page frame
-  allocator hands out whole frames and keeps the kernel image, the Multiboot data and low
-  memory out of them, but nothing allocates yet; the kernel heap comes in v0.2.0.
+- **Static or heap.** Buffers whose size depends on what the machine has, such as the back
+  buffer sized to the screen mode, come from the [kernel heap](#kernel-heap). What has to
+  exist before the heap (the frame bitmaps, the page directory, the boot stack), what
+  interrupt handlers use (the keyboard and mouse queues) and what has a fixed size by
+  design (the 80x25 terminal cells, the 4 KiB font, the shell's 128-character line, the
+  three built-in windows) stays static.
 - **No stack guard page.** The boot stack sits at the start of `.bss`, so a stack overflow
   silently overwrites `.data` and `.rodata` below it. Paging protects only the addresses it
   leaves unmapped; all of RAM, the kernel included, is writable.
@@ -182,8 +196,8 @@ the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` 
   ones among them that are reserved or allocated, and `pmm_free_frames()` the rest.
   `pmm_reserved_frames()` is the part of the used frames that `pmm_init` reserved; the rest
   of them are allocated. Holes, ROM and device memory are in none of the counts. With
-  `-m 3G` there are 786,303 frames, and about 1,000 are reserved at boot: 159 of low
-  memory, the kernel image, and the frame with QEMU's command line and boot loader name.
+  `-m 3G` there are 786,303 frames, and about 250 are reserved at boot: 159 of low memory,
+  the kernel image, and the frame with QEMU's command line and boot loader name.
   `pmm_ram_end_frame()` is one past the highest frame of RAM; paging maps RAM up to it.
 - **Self-test.** `pmm_self_test()` needs every frame free, so `kernel_main` runs it right
   after `pmm_init`. It checks that every range in the table above is reserved, modules
@@ -211,13 +225,13 @@ where it can. Virtual addresses are `uintptr_t`, physical addresses `uint32_t`.
 | `0x00000000`-`0x00000FFF` | Not mapped: a null pointer faults | |
 | `0x00001000`-`0x003FFFFF` | The same physical addresses: low memory and the start of the kernel | 4 KiB pages in `low_table`, a page table in `.bss` |
 | `0x00400000` to the end of RAM, rounded up to 4 MiB | The same physical addresses: the rest of the kernel and all RAM | 4 MiB pages, one page directory entry each and no page tables |
-| From there up to the framebuffer | Not mapped | |
+| From there up to the framebuffer: the free window | The kernel heap's pages from the bottom up, each backed by any free frame; the rest is not mapped | 4 KiB pages through `vmm_map`, with page tables from `pmm_alloc_frame` |
 | The framebuffer, rounded out to 4 MiB | The same physical addresses | 4 MiB pages, uncached, mapped by `gfx_init` through `vmm_map_device` |
 | Above the framebuffer | Not mapped | |
 
-With `-m 3G`, RAM is mapped up to `0xC0000000` and the framebuffer from `0xFD000000` to
-`0xFD3FFFFF`. Everything is mapped read/write, for ring 0 only. RAM is cached as usual;
-device memory is not.
+With `-m 3G`, RAM is mapped up to `0xC0000000`, the heap from there, and the framebuffer
+from `0xFD000000` to `0xFD3FFFFF`. Everything is mapped read/write, for ring 0 only. RAM
+and the heap are cached as usual; device memory is not.
 
 - **Why all RAM.** Every frame that `pmm_alloc_frame` hands out keeps its own address as
   its virtual address, so the page tables that `vmm_map` takes from it can be written
@@ -239,9 +253,16 @@ device memory is not.
   first page, a page that is mapped already and an address inside a 4 MiB page, such as the
   RAM map. `vmm_unmap(virt)` removes a 4 KiB page; freeing the frame behind it is the
   caller's job. Both flush their page from the TLB with `invlpg`; `vmm_flush_tlb()` flushes
-  it all. `vmm_translate(virt, &phys)` looks an address up. The kernel heap can map its
-  pages with these anywhere outside the RAM map and the devices, for example from the first
-  4 MiB boundary above the end of RAM.
+  it all. `vmm_translate(virt, &phys)` looks an address up.
+- **Free window.** `vmm_free_window(&start, &end)` returns the kernel heap's part of the
+  address space: from the first 4 MiB boundary above the RAM map up to the first device
+  mapping above it, or up to the last 4 MiB, which stay free for the self-test and for
+  temporary mappings later. Page tables do not end the window, so the heap's own pages do
+  not shrink it, but neither would anyone else's: other code that maps 4 KiB pages must put
+  them in the last 4 MiB, or the heap would stop growing at them without a message. The end
+  moves down when a device is mapped inside the window, so the heap asks again each time it
+  grows. With `-m 3G` and the desktop running, the window is
+  `0xC0000000`-`0xFCFFFFFF`, 976 MiB; with `-m 3400M` it starts at `0xD4800000`.
 - **Devices.** `vmm_map_device(phys, size)` maps device memory in 4 MiB pages and returns
   the virtual address to use. Today that is `phys`; callers use what it returns, so that
   devices can move when the kernel does. The pages are uncached: `PCD` is set and `PWT`
@@ -258,14 +279,20 @@ device memory is not.
   page tables, printing each range of addresses that is mapped alike:
 
   ```text
-  Paging: on (CR0.PG = 1, CR4.PSE = 1), page directory at 0x00452000
+  Paging: on (CR0.PG = 1, CR4.PSE = 1), page directory at 0x00156000
     00000000-00000fff  not mapped
     00001000-003fffff -> 00001000  4 KiB pages, read/write
     00400000-bfffffff -> 00400000  4 MiB pages, read/write
-    c0000000-fcffffff  not mapped
+    c0000000-c0000fff -> 00159000  4 KiB pages, read/write
+    c0001000-c0300fff -> 0015b000  4 KiB pages, read/write
+    c0301000-fcffffff  not mapped
     fd000000-fd3fffff -> fd000000  4 MiB pages, read/write, uncached
     fd400000-ffffffff  not mapped
   ```
+
+  The two runs at `0xC0000000` are the heap, most of it the desktop's back buffer. The
+  frame between them, `0x0015A000`, is the page table that `vmm_map` took when the heap
+  mapped its first page.
 
 - **Page faults.** Exception 14 panics with the address from `CR2`, the error code's bits in
   words, and the registers, `EIP` included:
@@ -301,12 +328,121 @@ in v0.5.0 (#64), the identity map goes, and more code than paging assumes it:
   font at `0xA0000`.
 - The shell (`about`) and the System window read the command line and the boot loader name
   through their physical addresses.
+- The kernel heap takes the free window above the RAM map. After the move it needs a fixed
+  range in the kernel's part of the address space instead.
 
 `kernel_phys` can then subtract the offset, but `table_at` cannot simply add it. Once user
 space takes the lower 3 GiB, the kernel's 1 GiB cannot map all of RAM, so a page table that
 `pmm_alloc_frame` hands out may have no kernel address. The move needs another way to reach
 page tables, such as a page directory entry that points at the page directory itself, or a
 slot where one page table at a time is mapped while it is changed.
+
+## Kernel heap
+
+`kernel/heap.c` gives the kernel memory of any size: `kmalloc(size)`, `kzalloc(size)`
+(cleared), `krealloc(p, size)` and `kfree(p)`. Every pointer it hands out is 16-byte
+aligned. It is a first-fit allocator with one free list, in the free window of the address
+space above RAM ([Paging](#paging)).
+
+- **Place.** `heap_init()` takes the start of `vmm_free_window` as the heap's start,
+  `0xC0000000` with `-m 3G`, and maps nothing yet. The address is not fixed: it moves with
+  the amount of RAM.
+- **Blocks.** The heap is one run of blocks from its start to its end, with no gaps. Each
+  block starts with a 16-byte header: a magic number (in use or free), the block's size,
+  the size of the block before it, and for a block in use the number of bytes asked for.
+  So every block can find both neighbours. A free block keeps the links of the doubly linked
+  free list in its first 8 bytes after the header. Block sizes are multiples of 16, at least
+  32 bytes.
+- **Allocating.** `kmalloc` needs a block of the header, the bytes asked for and at least 4
+  canary bytes, rounded up to 16. It takes the first free block that is big enough. If the
+  rest is 32 bytes or more, it becomes a new free block; otherwise the allocation keeps it.
+  The bytes after the ones asked for are filled with the canary `0xCB`. `kmalloc(0)` and
+  requests over 1 GiB return `NULL`.
+- **Growing.** When no free block fits, the heap asks `vmm_free_window` for the current end
+  of the window, takes frames from `pmm_alloc_frame` and maps them with `vmm_map` at its
+  end, at least 64 KiB at a time, or just what it needs when 64 KiB of frames are not to be
+  had. A free last block grows; otherwise the new pages become a new free block. If frames
+  or address space run out, `kmalloc` returns `NULL` and the pages mapped so far are given
+  back; only page tables that `vmm_map` took for them stay. The heap's frames need not be contiguous: each page
+  maps whatever frame the allocator hands out.
+- **Freeing.** `kfree` checks the block (below), marks it free and merges it with a free
+  block before or after it, so two free blocks are never side by side. When the last block
+  is free and at least 64 KiB of it lie in whole pages, those pages are unmapped and their
+  frames given back; the block keeps its first page or so.
+- **Resizing.** `krealloc` shrinks a block in place, giving the rest back as a free block.
+  To grow, it first takes in a free block right after it, and moves the block (`kmalloc`,
+  copy, `kfree`) only if that is not enough. `krealloc(NULL, n)` is `kmalloc(n)`,
+  `krealloc(p, 0)` frees `p`, and when memory runs out it returns `NULL` and leaves `p` as
+  it was.
+- **Checks.** Before `kfree` or `krealloc` touches a block, it checks:
+
+  | Check | Message |
+  | --- | --- |
+  | The pointer lies in the heap and is 16-byte aligned | `not a pointer from kmalloc` |
+  | The header's magic says free | `double free` |
+  | The header's magic is valid | `bad header magic` |
+  | The size is a multiple of 16, at least 32, and inside the heap | `block size overwritten` |
+  | The block before has the size this block's header says | `the block before does not lead here` |
+  | The block after has a valid magic and points back | `the block after does not lead back here` |
+  | The bytes asked for fit the block | `requested size overwritten` |
+  | Every canary byte is still `0xCB` | `canary overwritten` |
+  | A free block that is about to be taken, split, merged or grown passes the checks above too: its size and both neighbours | the message of the check that failed |
+
+  The last row runs in `kmalloc` (on the block it found, and on a free last block before
+  growing it), in `kfree` (on a free block after the one being freed, before merging) and
+  in `krealloc` (on a free block after the one being grown). Without it, a damaged size in
+  a free header would make the heap write outside its blocks. Taking a block off the free
+  list also checks that its neighbours on the list link back to it. That catches a write
+  to freed memory only if it hits the 8 bytes of links right after the header; writes to
+  the rest of a free block go unnoticed until the block is handed out again. Any failure
+  panics with the message, the function and pointer, the block's header, the address where
+  the damage shows and the caller's return address:
+
+  ```text
+  *** KERNEL PANIC: Kernel heap: double free: the block is free already ***
+  kfree(0xc0300030): block at 0xc0300020, magic f4eeb10c, size 4064, requested 0
+  Problem at 0xc0300030, called from 0x0010828c.
+  ```
+
+  `addr2line -f -e build/kernel.elf 0x0010828c` names the caller, here `cmd_crash` at the
+  second `kfree`. A block merged into the one before it keeps its free magic, so freeing it
+  again is still a double free. A block that was freed and then handed out again at the
+  same address is not: the second `kfree` frees the new owner's block. `heap_check()` walks
+  every block and the free list. It runs the block checks on every block in the heap and
+  on every block on the free list, so a list entry that points at a stale header inside a
+  merged block shows up too. It also checks that no two free blocks are side by side, that
+  the free list holds every free block once, and that the counts match.
+- **Counts.** `heap_get_stats` returns the heap's start, its size (mapped bytes), the bytes
+  in blocks in use (headers and canaries included), the bytes in free blocks and the
+  number of blocks in use. The size is always used plus free. The `free` command and the
+  System window will show them (#6).
+- **Self-test.** `heap_self_test()` runs at boot. It allocates four blocks of 1 B to
+  100 KiB, checks their alignment and that `kzalloc` cleared its block, then damages a
+  canary and a neighbour's header, frees a block twice and damages the size in that free
+  block's header, and checks that each is detected without panicking. Then it shrinks a
+  block in place, grows one into the free block after it and moves a third, checking the
+  contents each time. Finally it frees everything and checks that the heap is consistent,
+  back to its counts, and has unmapped its free end.
+- **Stress test.** `heaptest [n]` in the shell (`kernel/heap_stress.c`) makes `n` random
+  calls, 20,000 by default, on 128 slots: `kmalloc` or `kzalloc` of 1 B to 64 KiB into an
+  empty slot, or `krealloc` or `kfree` of a full one. Every byte of every block holds a
+  pattern made from the block's seed and the byte's offset; the whole block is checked
+  before it is resized or freed, and the kept part after `krealloc`. `heap_check()` runs
+  every 64 calls. At the end everything is freed, and the heap must be back to its blocks
+  and bytes in use and have unmapped the pages it grew by. It prints its counts and
+  `heaptest: passed`, or what failed. 20,000 calls write and check about 60 MiB and take
+  about a second under QEMU without KVM.
+- **Out of memory.** `heaptest oom` runs the heap out of memory. A `kmalloc` larger than
+  the free RAM must return `NULL` and give back every frame it mapped, apart from the page
+  tables it took (at most one per 4 MiB); a second try, with the page tables in place, must
+  give back every frame. A `krealloc` that large must return `NULL` and leave its block as
+  it was. Then 64 KiB blocks fill the heap until `kmalloc` returns `NULL`, and freeing them
+  must leave the heap's size and counts as they were and the free frames down by at most
+  the page tables. It is meant for a small `-m`, where frames run out before the window:
+  the smoke test runs it with `-m 16M`.
+
+There is no lock: interrupt handlers must not allocate, and there is one CPU. The heap's
+page tables, like all of `vmm_map`'s, are never given back.
 
 ## CPU setup
 
@@ -519,11 +655,13 @@ boot messages appear in the Terminal window. `console_use_vga` switches back.
 
 `gui/gfx.c` draws; `drivers/bga.c` sets the video mode.
 
-1. **Mode set.** `gfx_init(1024, 768)` calls `bga_set_mode(1024, 768, 32)`, takes the pitch
-   (bytes per row) from the adapter's virtual width times 4, and the framebuffer address from
-   `bga_framebuffer`. Pixels are `0x00RRGGBB`.
-2. **Back buffer.** All drawing goes to `backbuf`, a static 1024x768 array of 32-bit pixels
-   in `.bss` (3 MiB). `gfx_fill` fills rows with `rep stosl`. `gfx_char` and `gfx_text` draw
+1. **Mode set.** `gfx_init(1024, 768)` maps the framebuffer from `bga_framebuffer`, allocates
+   the back buffer, then calls `bga_set_mode(1024, 768, 32)` and takes the pitch (bytes per
+   row) from the adapter's virtual width times 4. If any step fails, the card stays in text
+   mode. Pixels are `0x00RRGGBB`.
+2. **Back buffer.** All drawing goes to `backbuf`, width x height 32-bit pixels from the
+   kernel heap, sized to the mode: 3 MiB at 1024x768. `GFX_MAX_PIXELS` (4096 x 4096) only
+   keeps the size sane. `gfx_fill` fills rows with `rep stosl`. `gfx_char` and `gfx_text` draw
    8x16 glyphs from the font copied out of VGA memory at boot, either transparent or with a
    background color.
 3. **Clipping.** Every drawing call is clipped to the current clip rectangle, which
@@ -661,9 +799,9 @@ Terminal and repaints the whole screen.
   returns. That is why `sleep` is capped at 60 seconds until the scheduler arrives in
   v0.5.0.
 
-Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `vm`, `color`, `theme`,
-`accent`, `sleep`, `crash`, `reboot`, `halt`. The [README](../README.md#shell) describes
-each one.
+Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `vm`, `heaptest`, `color`,
+`theme`, `accent`, `sleep`, `crash`, `reboot`, `halt`. The [README](../README.md#shell)
+describes each one.
 
 ## Test harness
 
@@ -676,16 +814,18 @@ system can be tested without a display:
 2. Type commands into the serial port through a FIFO, and wait for the `> ` prompt before
    each one. The kernel clears the UART FIFO when it sets up COM1, so nothing is typed before
    the first prompt.
-3. Run `help`, `echo`, `mem`, `vm`, `uptime`, a bad `color`, switches of the theme and the
-   accent, a bad `theme` and `accent`, an unknown command and `halt`, and wait for QEMU to
-   power off.
+3. Run `help`, `echo`, `mem`, `vm`, `heaptest`, `uptime`, a bad `color`, switches of the
+   theme and the accent, a bad `theme` and `accent`, an unknown command and `halt`, and wait
+   for QEMU to power off.
 4. Check the serial log for the version, the init and graphics messages, each command's
    output, about 3 GiB of usable RAM (the test expects `-m 3G`) and the memory map entry at
    1 MiB, and that there was no kernel panic. The `Page frames:` line must report a passed
    allocator self-test and a frame total within 1 MiB of the usable RAM that `mem` reports,
-   with between 1 MiB and 64 MiB of it in use at boot. `vm` must report `CR0.PG = 1` and
-   the expected map: the first page unmapped, RAM up to `0xc0000000`, nothing up to the
-   framebuffer, and the framebuffer's 4 MiB.
+   with between 512 KiB and 64 MiB of it in use at boot. The heap must report a passed
+   self-test at `0xc0000000`. `vm` must report `CR0.PG = 1` and the expected map: the first
+   page unmapped, RAM up to `0xc0000000`, the heap's pages from there, nothing up to the
+   framebuffer, the framebuffer's 4 MiB, and nothing above it. `heaptest` must print
+   `heaptest: passed`.
 5. Boot a second time with a 64 KiB Multiboot module (`-initrd`). The allocator's self-test
    must pass with it, and the free frames must drop by the module's 16 frames (up to 2 more
    for its list entry and command line). Then run `crash` and check for the divide-by-zero
@@ -698,6 +838,13 @@ system can be tested without a display:
 8. Boot a fifth time and run `crash null`. It must end in the page-fault panic with
    `Address 0x00000000: page not present, read, kernel mode` and `cr2=00000000`. If the
    first page were mapped, the command would say so and return, and the checks would fail.
+9. Boot a sixth time and run `crash heap`, which frees a block twice. It must end in the
+   panic `Kernel heap: double free` with the `kfree(...)` line naming the block and the
+   caller's address. If the heap missed it, the command would say so and return.
+10. Boot a seventh time with `-m 16M` and run `heaptest oom`. The heap must start at
+    `0x01000000`, right above RAM, and the out-of-memory test must pass: failed
+    allocations give their frames back, and filling and freeing the heap leaves it as it
+    was.
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs the same test on

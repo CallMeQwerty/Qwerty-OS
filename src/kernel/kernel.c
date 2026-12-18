@@ -7,6 +7,7 @@
 #include "drivers/timer.h"
 #include "gui/gui.h"
 #include "kernel/console.h"
+#include "kernel/heap.h"
 #include "kernel/memory.h"
 #include "kernel/multiboot.h"
 #include "kernel/panic.h"
@@ -39,6 +40,10 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
     const char *vmm_failure = vmm_self_test();
     if (vmm_failure)
         panic("Paging self-test failed\n%s.", vmm_failure);
+    heap_init();                                /* in the free window above the RAM map */
+    const char *heap_failure = heap_self_test();
+    if (heap_failure)
+        panic("Kernel heap self-test failed\n%s.", heap_failure);
     timer_init();
     keyboard_init();
     mouse_init();                               /* polls the PS/2 controller: before sti */
@@ -51,10 +56,15 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
     kprintf("%u MiB of usable memory.\n", memory_usable_mib(mbi));
     kprintf("Page frames: %u of %u free, self-test passed.\n", pmm_free_frames(),
             pmm_total_frames());
+    struct heap_stats heap;
+    heap_get_stats(&heap);
+    kprintf("Kernel heap at %p, self-test passed.\n", (void *)heap.start);
 
-    gui_run(mbi);                               /* only returns without a display adapter */
-
-    kprintf("No Bochs/QEMU display adapter found, staying in text mode.\n");
+    if (gui_run(mbi) == 0)                      /* returns only if the desktop cannot run */
+        kprintf("No Bochs/QEMU display adapter found, staying in text mode.\n");
+    else
+        kprintf("Display adapter found, but setting up graphics failed (framebuffer\n"
+                "mapping, back buffer or mode switch). Staying in text mode.\n");
     shell_init(mbi);
     for (;;)
         shell_input(console_getchar());

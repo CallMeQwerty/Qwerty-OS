@@ -471,7 +471,7 @@ int gui_run(const struct multiboot_info *mbi)
     vga_font_load(font);                        /* must happen while still in text mode */
     if (!gfx_init(SCREEN_W, SCREEN_H)) {
         console_use_vga();
-        return 0;
+        return -1;
     }
     gfx_set_font(font);
     apply_theme();
