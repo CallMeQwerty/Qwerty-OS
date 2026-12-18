@@ -46,6 +46,13 @@ struct heap_stats {
 
 void heap_get_stats(struct heap_stats *s);
 
+/* Unmaps the pages of a free block at the end of the heap, however few, apart from the
+ * page or two that its first 32 bytes (its header and free list links) sit in; kfree and
+ * krealloc do that only once 64 KiB can go. A free last block that starts on a page goes
+ * completely. Afterwards the heap's size depends only on where its last block in use
+ * ends, so a test can compare it before and after a run. */
+void heap_trim(void);
+
 /* Walks every block and the free list and checks headers, canaries, neighbours and the
  * counts. Panics on the first problem. */
 void heap_check(void);
