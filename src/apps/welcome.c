@@ -24,6 +24,7 @@ static void welcome_destroy(struct window *w)
 {
     (void)w;
     welcome_window = NULL;
+    widget_panel_init(&panel, NULL);            /* forget the window and the widgets */
 }
 
 static const struct window_class welcome_class = {

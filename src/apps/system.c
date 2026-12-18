@@ -81,6 +81,7 @@ static void system_destroy(struct window *w)
 {
     (void)w;
     sys_window = NULL;
+    widget_panel_init(&panel, NULL);            /* forget the window and the widgets */
 }
 
 static const struct window_class system_class = {

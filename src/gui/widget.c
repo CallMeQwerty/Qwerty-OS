@@ -54,9 +54,17 @@ static int round_up4(int v)
     return (v + 3) & ~3;
 }
 
-/* Can wd take the focus and input? Labels cannot. */
+static int has_parts(const struct widget *wd)
+{
+    return wd->kind == WIDGET_RADIO || wd->kind == WIDGET_SEGMENTED;
+}
+
+/* Can wd take the focus and input? Labels cannot, nor a radio group or segmented control
+ * without options. */
 static int interactive(const struct widget *wd)
 {
+    if (has_parts(wd) && wd->count <= 0)
+        return 0;
     return wd->kind != WIDGET_LABEL && wd->enabled && wd->visible;
 }
 
@@ -76,15 +84,23 @@ static struct rect part_rect(const struct widget *wd, int i)
         return rect_make(wd->r.x, wd->r.y + i * OPTION_STEP, BOX + BOX_GAP + text_w(wd->options[i]),
                          BOX);
     if (wd->kind == WIDGET_SEGMENTED) {
-        int w = wd->r.w / wd->count;
+        int w = wd->count > 0 ? wd->r.w / wd->count : 0;
         return rect_make(wd->r.x + i * w, wd->r.y, w, wd->r.h);
     }
     return wd->r;
 }
 
-static int has_parts(const struct widget *wd)
+/* (a * b + add) / c, rounded down, with a 64-bit product, so that a slider's range cannot
+ * overflow. The x86 div instruction divides a 64-bit number by a 32-bit one, which spares
+ * libgcc's 64-bit division. The quotient must fit in 32 bits: the callers keep it at most
+ * b. */
+static uint32_t mul_div(uint32_t a, uint32_t b, uint32_t add, uint32_t c)
 {
-    return wd->kind == WIDGET_RADIO || wd->kind == WIDGET_SEGMENTED;
+    uint64_t n = (uint64_t)a * b + add;
+    uint32_t q, r;
+    __asm__("divl %4" : "=a"(q), "=d"(r) : "a"((uint32_t)n), "d"((uint32_t)(n >> 32)), "rm"(c));
+    (void)r;
+    return q;
 }
 
 /* The slider's thumb is THUMB_W wide; its left edge goes from r.x at min to the right end
@@ -92,9 +108,11 @@ static int has_parts(const struct widget *wd)
 static int thumb_x(const struct widget *wd)
 {
     int span = wd->r.w - THUMB_W;
-    if (wd->max <= wd->min)
+    if (span <= 0 || wd->max <= wd->min)
         return wd->r.x;
-    return wd->r.x + span * (wd->value - wd->min) / (wd->max - wd->min);
+    uint32_t range = (uint32_t)wd->max - (uint32_t)wd->min;
+    return wd->r.x +
+           (int)mul_div((uint32_t)wd->value - (uint32_t)wd->min, (uint32_t)span, 0, range);
 }
 
 /* The value whose thumb is centered nearest to x. */
@@ -108,7 +126,9 @@ static int slider_value_at(const struct widget *wd, int x)
         pos = 0;
     if (pos > span)
         pos = span;
-    return wd->min + (pos * (wd->max - wd->min) + span / 2) / span;
+    uint32_t range = (uint32_t)wd->max - (uint32_t)wd->min;
+    return (int)((uint32_t)wd->min +
+                 mul_div((uint32_t)pos, range, (uint32_t)span / 2, (uint32_t)span));
 }
 
 /* value, kept in wd's range. */
@@ -121,7 +141,7 @@ static int clamped(const struct widget *wd, int value)
     case WIDGET_RADIO:
     case WIDGET_SEGMENTED:
         lo = 0;
-        hi = wd->count - 1;
+        hi = wd->count > 0 ? wd->count - 1 : 0;
         break;
     case WIDGET_SLIDER:
         lo = wd->min;
@@ -134,23 +154,30 @@ static int clamped(const struct widget *wd, int value)
 }
 
 /* The interactive widget at (x, y) and, in a radio group or a segmented control, the option
- * there in *part; -1 elsewhere. NULL if there is none. */
+ * there in *part; -1 elsewhere. NULL if there is none. Where widgets overlap, the one
+ * painted last. */
 static struct widget *widget_at(struct widget_panel *p, int x, int y, int *part)
 {
+    struct widget *found = NULL;
     *part = -1;
+    /* The last one wins, as it is painted last, on top. */
     for (struct widget *wd = p->first; wd; wd = wd->next) {
         if (!interactive(wd) || !rect_contains(wd->r, x, y))
             continue;
-        if (!has_parts(wd))
-            return wd;
+        if (!has_parts(wd)) {
+            found = wd;
+            *part = -1;
+            continue;
+        }
         for (int i = 0; i < wd->count; i++) {
             if (rect_contains(part_rect(wd, i), x, y)) {
+                found = wd;
                 *part = i;
-                return wd;
+                break;
             }
         }
     }
-    return NULL;
+    return found;
 }
 
 /* ---------- state ---------- */
@@ -264,10 +291,12 @@ static void focus_ring(struct rect r)
           theme_current()->surface_accent);
 }
 
-/* text in the middle of r. */
+/* text in the middle of r, cut off at its edges. */
 static void centered_text(struct rect r, const char *text, uint32_t color)
 {
+    struct rect saved = gfx_narrow_clip(r);
     gfx_text(r.x + (r.w - text_w(text)) / 2, r.y + (r.h - GFX_GLYPH_H) / 2, text, color, 0, 0);
+    gfx_set_clip(saved);
 }
 
 static void draw_label(const struct widget *wd)
@@ -446,8 +475,9 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
 
     switch (e->action) {
     case WM_MOUSE_DOWN:
-        /* A click hides the focus ring; on a widget it also moves the focus there. */
-        set_focus(p, wd ? wd : p->focus, 0);
+        /* A click moves the focus to the widget, or clears it between widgets, and hides
+         * the ring. */
+        set_focus(p, wd, 0);
         if (!wd)
             return;
         p->pressed = wd;
@@ -521,11 +551,11 @@ static struct widget *prev_focusable(struct widget_panel *p, struct widget *from
     return before ? before : last;
 }
 
-/* The enabled primary button, which Enter runs, or NULL. */
+/* The visible primary button, which Enter runs, enabled or not, or NULL. */
 static struct widget *primary_button(struct widget_panel *p)
 {
     for (struct widget *wd = p->first; wd; wd = wd->next)
-        if (wd->kind == WIDGET_BUTTON && wd->style == WIDGET_PRIMARY && interactive(wd))
+        if (wd->kind == WIDGET_BUTTON && wd->style == WIDGET_PRIMARY && wd->visible)
             return wd;
     return NULL;
 }
@@ -587,7 +617,8 @@ int widget_panel_key(struct widget_panel *p, int c)
         return 1;
 
     case '\n':
-        /* The focused button, else the window's default action, else the focused widget. */
+        /* The focused button, else the window's default action, else the focused widget.
+         * A disabled default action takes Enter and does nothing. */
         target = f && f->kind == WIDGET_BUTTON ? f : primary_button(p);
         if (!target)
             target = f;
@@ -595,7 +626,8 @@ int widget_panel_key(struct widget_panel *p, int c)
             return 0;
         if (f)
             set_focus(p, f, 1);
-        activate(target, target->value);
+        if (interactive(target))
+            activate(target, target->value);
         return 1;
 
     case KEY_UP:
@@ -709,7 +741,7 @@ void widget_slider(struct widget_panel *p, struct widget *wd, int x, int y, int 
 {
     add(p, wd, WIDGET_SLIDER, x, y, w, SLIDER_H);
     wd->min = min;
-    wd->max = max;
+    wd->max = max > min ? max : min;            /* a slider with one value cannot move */
     wd->value = clamped(wd, value);
     repaint(wd);
 }

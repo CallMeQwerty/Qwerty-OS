@@ -307,8 +307,8 @@ Disabled controls are exempt, as above. Three fills do not reach 3:1 against the
 do not need to, because something else shows the control and its state:
 
 - `control` against `surface` (1.18:1 light, 1.27:1 dark): a secondary button and an
-  unchosen segment are shown by their text, and the slider's value by its thumb and fill,
-  not by the rest of its track.
+  unchosen segment are shown by their text. The slider's value is shown by its thumb and
+  fill, and as text next to it (see [Slider](#slider)), not by the rest of its track.
 - `accent` against the dark `surface` (2.46:1): a primary button is shown by its text.
 - The hover and pressed fills against the rest fill (`control-hover` against `control`:
   1.13:1 light, 1.17:1 dark): they follow the mouse and add to what the text shows. Each
@@ -509,7 +509,8 @@ Shared rules:
   4 px free around every focusable control. Text fields and lists show focus with
   their border instead. The ring shows once the keyboard has been used in the window
   (Tab, Space, Enter, an arrow) and while the window has the focus. A click moves the
-  focus to the control but hides the ring until the next key.
+  focus to the control but hides the ring until the next key; a click between controls
+  leaves none focused.
 - **Disabled.** `control` background where the control has one, `text-disabled` text and
   marks, no hover, press or focus.
 - **Spacing.** 4 px between a label and the control below it, 8 px between related
@@ -518,7 +519,8 @@ Shared rules:
   the app added them, and round to the first; Shift+Tab goes back. Labels and disabled or
   hidden controls are skipped. Space clicks the focused button or toggles the focused
   checkbox. Enter clicks the focused button; anywhere else it clicks the window's primary
-  button, its default action, and in a window without one it acts like Space. The arrows,
+  button, its default action, and in a window without one it acts like Space. While the
+  primary button is disabled, Enter outside other buttons does nothing. The arrows,
   Home and End change the focused radio group, segmented control or slider.
 
 ### Label
@@ -600,6 +602,9 @@ Shared rules:
   around the thumb. Disabled: fill and thumb in `text-disabled`.
 - **Keyboard.** Left and Down step down by one, Right and Up step up, Home and End jump
   to the ends.
+- **Value.** A slider always shows its value as text, in a label next to it. The track
+  is only 1.18:1 (light) and 1.27:1 (dark) against the panel, so where the value sits in
+  the range must not depend on seeing the track's far end.
 
 ### Text field (planned for #8)
 

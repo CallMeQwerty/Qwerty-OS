@@ -37,7 +37,7 @@ enum widget_kind {
 };
 
 /* WIDGET_PRIMARY marks the window's default action, which Enter runs: at most one button
- * per window. */
+ * per window. While it is disabled, Enter does nothing outside other buttons. */
 enum widget_style {
     WIDGET_NORMAL,
     WIDGET_HEADING,                             /* label in surface-accent */
@@ -91,7 +91,8 @@ struct widget_panel {
 /* ---------- panels ---------- */
 
 /* Empties p and ties it to win, whose content area it fills. Call it again to reuse p for
- * another window. */
+ * another window, and with NULL from the window's destroy callback, so that nothing repaints
+ * through the freed window. */
 void widget_panel_init(struct widget_panel *p, struct window *win);
 /* Paints the widgets that overlap damage, in content coordinates: for a window's draw. */
 void widget_panel_draw(struct widget_panel *p, struct rect damage);
@@ -119,13 +120,17 @@ void widget_button(struct widget_panel *p, struct widget *wd, int x, int y, int 
 /* A 16 x 16 box with its text 8 px to the right; checked is 1 or 0. */
 void widget_checkbox(struct widget_panel *p, struct widget *wd, int x, int y, const char *text,
                      int checked);
-/* count options in a column, 24 px apart, with selected checked. */
+/* count options in a column, 24 px apart, with selected checked. With no options (count 0
+ * or less) the group takes no input. */
 void widget_radio(struct widget_panel *p, struct widget *wd, int x, int y,
                   const char *const *options, int count, int selected);
-/* count options side by side, as wide as the widest, 24 px high, with selected checked. */
+/* count options side by side, as wide as the widest, 24 px high, with selected checked.
+ * With no options it takes no input. */
 void widget_segmented(struct widget_panel *p, struct widget *wd, int x, int y,
                       const char *const *options, int count, int selected);
-/* A slider w px wide, 16 px high, for whole numbers from min to max. */
+/* A slider w px wide, 16 px high, for whole numbers from min to max; any int range works.
+ * A max below min is taken as min: a slider that cannot move. Show its value next to it in
+ * a label: the guidelines ask for it. */
 void widget_slider(struct widget_panel *p, struct widget *wd, int x, int y, int w, int min, int max,
                    int value);
 

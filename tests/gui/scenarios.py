@@ -136,9 +136,11 @@ SCENARIOS = {
         drag(300, 52, 337, 75),                 # Terminal's title bar, 37 right, 23 down
         check("wallpaper-blueprint-dragged",
               [TASKBAR_CLOCK, *SYSTEM, TERMINAL_FREE_FRAMES.moved(37, 23)]),
-    # The Widgets window, driven with the mouse: every kind of widget changed, a button held
-    # down and let go of elsewhere, which is not a click, and everything disabled, in the
-    # light theme and then the dark one.
+    ],
+    # The Widgets window, driven with the mouse: every kind of widget changed, a click that
+    # changes nothing, a button held down and let go of elsewhere, which is not a click, and
+    # everything disabled, where clicks and drags do nothing, in the light theme and then the
+    # dark one.
     "widgets-mouse": [
         serial("widgets"),
         check("widgets"),                       # the window as it opens
@@ -147,7 +149,9 @@ SCENARIOS = {
         click(194, 324),                        # Show seconds: off, on its box
         click(260, 348),                        # Snap to edges: on, on its text
         drag(502, 424, 590, 424),               # the slider's thumb from 4 to 9
-        check("widgets-mouse"),
+        click(622, 368),                        # the chosen segment again: no change
+        move(590, 424),                         # back to where the drag left the pointer
+        check("widgets-mouse"),                 # the status line still shows the slider
         press(226, 268),                        # OK, held down
         check("widgets-pressed"),
         move(226, 300),                         # off the button, still held
@@ -155,7 +159,12 @@ SCENARIOS = {
         check("widgets-released-outside"),      # no click: the status line stays
         click(194, 372),                        # Disable controls
         check("widgets-disabled"),
-        serial("theme dark"),
+        click(430, 264),                        # disabled: Small
+        click(226, 268),                        # disabled: OK
+        drag(590, 424, 450, 424),               # disabled: the slider
+        click(194, 324),                        # disabled: Show seconds
+        move(194, 372),                         # back on Disable controls, as before
+        serial("theme dark"),                   # nothing above may have changed
         check("widgets-disabled-dark"),
         click(194, 372),                        # Disable controls again
         press(314, 268),                        # Cancel, held down

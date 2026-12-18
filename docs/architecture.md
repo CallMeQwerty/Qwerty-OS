@@ -619,10 +619,10 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
   through the `0xD4` prefix. The IRQ handler assembles 3-byte packets, resynchronizes on bit
   3 of the first byte, drops packets with an overflow bit, sign-extends the 9-bit deltas and
   flips Y so that +Y points down the screen.
-- **Input queues.** The keyboard fills a 128-byte ring buffer of characters and key codes, the mouse a
-  64-entry ring of events. Each has one producer and one consumer: the IRQ handler only
-  moves `head`, the reader only moves `tail`, so neither needs a lock. When a queue is full,
-  new input is dropped.
+- **Input queues.** The keyboard fills a 128-byte ring buffer of characters and key codes,
+  the mouse a 64-entry ring of events. Each has one producer and one consumer: the IRQ
+  handler only moves `head`, the reader only moves `tail`, so neither needs a lock. When a
+  queue is full, new input is dropped.
 - **RTC.** Waits for the update-in-progress flag to clear and reads seconds, minutes and
   hours until two reads in a row agree. Converts from BCD and from 12-hour format when
   status register B says so. QEMU keeps the RTC in UTC unless it runs with
@@ -971,11 +971,16 @@ looks; this section describes how they work.
 - **Panels.** A window's widgets live in a `struct widget_panel`, a list in the order they
   were added, which is also the order Tab moves the focus in. The app owns the memory of the
   panel and the widgets, usually as static variables, so the toolkit allocates nothing.
-  `widget_panel_init(p, win)` empties a panel and ties it to its window, after `wm_create`.
+  `widget_panel_init(p, win)` empties a panel and ties it to its window, after `wm_create`;
+  the window's `destroy` callback calls it with `NULL`, so that nothing repaints through
+  the freed window. Where widgets overlap, the one added last is painted on top and takes
+  the mouse.
 - **Constructors.** Each fills in a `struct widget` and adds it to the end of the panel,
   enabled, visible and without callbacks. Positions are content coordinates. A width of 0
   or less fits the text; the other sizes come from the design guidelines, as constants in
-  `widget.c`. Texts and option arrays are not copied.
+  `widget.c`. Texts and option arrays are not copied. A radio group or segmented control
+  without options takes no input, and a slider takes any `int` range: its arithmetic uses
+  a 64-bit product and the CPU's 64-by-32-bit `div`, as there is no libgcc.
 - **Window callbacks.** A window whose `data` is its panel uses `widget_window_draw`,
   `widget_window_mouse` and `widget_window_key` as its class's callbacks. A window that
   draws more than its widgets, or has its own keys, calls `widget_panel_draw`,
@@ -1032,7 +1037,7 @@ void settings_open(void)
   from the theme, so a theme switch needs nothing from the apps.
 - **Mouse.** The panel tracks the widget under the pointer and the widget that got the
   press, each with its option in a radio group or a segmented control. A press moves the
-  focus to the widget and shows it pressed; a slider's thumb jumps under the pointer and
+  focus to the widget, or clears it on empty space, and shows the widget pressed; a slider's thumb jumps under the pointer and
   follows it from then on. While the button is held, the widget looks pressed only while
   the pointer is over it, over the same option. The release is a click, toggle or choice
   only over the widget and option that got the press. `WM_MOUSE_CANCEL` ends the press
@@ -1044,12 +1049,13 @@ void settings_open(void)
 - **Keyboard.** `widget_panel_key` takes the keys from the [keyboard driver](#drivers):
   Tab and Shift+Tab move the focus round the widgets that can take it; Space clicks the
   focused button or toggles the focused checkbox; Enter clicks the focused button, else
-  the primary button, else acts like Space; the arrows, Home and End change the focused
+  the primary button (a disabled one takes Enter and does nothing), else acts like Space; the arrows, Home and End change the focused
   radio group, segmented control or slider. The design guidelines'
   [shared rules](design/README.md#components) list them by widget.
 - **Focus ring.** Each panel has one focused widget. Its ring shows once a key has been
   used and while the window has the focus: `draw` checks `wm_focused()`, and a focus change
-  repaints the whole window. A click moves the focus but hides the ring until the next key.
+  repaints the whole window. A click moves the focus but hides the ring until the next key;
+  a click between widgets leaves none focused.
 
 The System and Welcome windows are columns of labels. The Widgets window
 (`apps/widgets.c`), which the shell's `widgets` command opens, shows every widget; its
