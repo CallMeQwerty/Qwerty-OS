@@ -20,9 +20,9 @@ repository. A Multiboot boot loader (GRUB, or QEMU's `-kernel` option) starts it
 brings up a 1024x768 desktop with a mouse, draggable windows, a taskbar and a terminal that
 runs its own shell.
 
-It is small and emulator-first. Everything runs in kernel mode, and there is no kernel
-heap, file system or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a
-time. See [Limits](#limits) before you try it outside QEMU.
+It is small and emulator-first. Everything runs in kernel mode, and there is no file system
+or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
+[Limits](#limits) before you try it outside QEMU.
 
 ![The Qwerty OS desktop in QEMU: the Terminal window after the help command, the System and Welcome windows, and the taskbar with a clock](docs/assets/desktop.png)
 
@@ -38,7 +38,10 @@ time. See [Limits](#limits) before you try it outside QEMU.
 - Usable RAM and the memory map from the boot loader
 - Physical page frame allocator: a bitmap of 4 KiB frames, checked by a self-test at boot
 - Paging: RAM identity-mapped with 4 MiB pages, the first page unmapped so a null pointer
-  faults, and nothing mapped outside RAM and the framebuffer
+  faults, and nothing mapped outside RAM, the heap and the framebuffer
+- Kernel heap: `kmalloc`, `kzalloc`, `krealloc` and `kfree` with 16-byte alignment, growing
+  and shrinking with use; it panics on a double free or a damaged block, and a self-test
+  runs at boot
 - Text console with `kprintf`, mirrored to the serial port
 
 ### Drivers
@@ -75,11 +78,12 @@ time. See [Limits](#limits) before you try it outside QEMU.
 | `uptime` | Time since boot |
 | `mem` | Memory reported by the boot loader, with the memory map |
 | `vm` | Whether paging is on, and which addresses are mapped where |
+| `heaptest [n]` | Stress-test the kernel heap with n random calls, 20,000 by default |
 | `color <fg> [bg]` | Set the text colors, 0-15 |
 | `theme light\|dark` | Switch the desktop to the light or dark theme |
 | `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |
 | `sleep <ms>` | Wait, at most 60 seconds |
-| `crash [null]` | Divide by zero, or with `null` read address 0, to show the panic screen |
+| `crash [null\|heap]` | Divide by zero, with `null` read address 0, or with `heap` free a block twice, to show the panic screen |
 | `reboot` | Restart the machine |
 | `halt` | Power off (QEMU and Bochs) or stop the CPU |
 
@@ -126,7 +130,7 @@ troubleshooting.
 | --- | --- |
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O, reboot and power-off |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA |
-| `src/kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator, paging and the panic screen |
+| `src/kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
 | `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), and the window manager, taskbar and event loop (`gui`) |
 | `src/shell/` | Line editor and the built-in commands |
 | `src/lib/` | Freestanding helpers: string functions and the `printf` engine |

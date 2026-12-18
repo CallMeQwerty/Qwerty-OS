@@ -8,8 +8,9 @@
  * gfx_present() copies a rectangle to the screen. The mouse cursor lives only
  * on the screen, on top of whatever was presented. */
 
-#define GFX_MAX_W 1024
-#define GFX_MAX_H 768
+/* The back buffer comes from the kernel heap, sized to the mode. This only keeps its
+ * size sane: 4096 x 4096 pixels, 64 MiB. */
+#define GFX_MAX_PIXELS (4096u * 4096u)
 
 /* The VGA ROM font: one byte per row, 16 rows per glyph. */
 #define GFX_GLYPH_W 8

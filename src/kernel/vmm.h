@@ -49,6 +49,13 @@ void vmm_flush_tlb(void);
  * range would overlap something mapped another way. */
 uintptr_t vmm_map_device(uint32_t phys, uint32_t size);
 
+/* The free window of the address space: from the first 4 MiB boundary above the RAM
+ * map up to the first device mapping above it, or up to the last 4 MiB, which stay
+ * free. vmm_map() can map pages anywhere in it; the kernel heap lives there. The end
+ * moves down when a device is mapped inside the window, so ask again before mapping
+ * more. Returns 0 and sets [*start, *end), or -1 if the window is empty. */
+int vmm_free_window(uintptr_t *start, uintptr_t *end);
+
 /* Prints whether paging is on and the address space as ranges mapped alike. */
 void vmm_print_map(void);
 

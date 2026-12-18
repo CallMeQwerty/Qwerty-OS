@@ -143,8 +143,8 @@ check() {
 # The page frame allocator must count the same usable RAM as 'mem', in frames of
 # 4 KiB (256 per MiB). It may come out up to 1 MiB lower, because a frame that a
 # memory map entry covers only in part is not RAM to the allocator. The frames in
-# use at boot are low memory, the kernel image and the Multiboot data: more than
-# 1 MiB, far less than 64 MiB.
+# use at boot are low memory (159 frames with QEMU), the kernel image, the Multiboot
+# data and the heap's first page: more than 512 KiB, far less than 64 MiB.
 check_page_frames() {
     usable_mib=$(tr -d '\r' < "$LOG" |
         sed -n 's/^Usable RAM: *\([0-9][0-9]*\) MiB$/\1/p' | head -n 1)
@@ -160,8 +160,8 @@ check_page_frames() {
     if [ $((total_frames / 256)) -gt "$usable_mib" ] ||
         [ $((total_frames / 256 + 1)) -lt "$usable_mib" ]; then
         error "$total_frames page frames do not match $usable_mib MiB of usable RAM"
-    elif [ "$used_frames" -lt 256 ] || [ "$used_frames" -gt 16384 ]; then
-        error "$used_frames page frames in use at boot, expected 1 MiB to 64 MiB"
+    elif [ "$used_frames" -lt 128 ] || [ "$used_frames" -gt 16384 ]; then
+        error "$used_frames page frames in use at boot, expected 512 KiB to 64 MiB"
     else
         echo "ok    $free_frames of $total_frames page frames free, $usable_mib MiB of usable RAM"
     fi
@@ -180,6 +180,7 @@ wait_for_shell &&
     run 'echo hello from Qwerty OS' &&
     run 'mem' &&
     run 'vm' &&
+    run 'heaptest' &&
     run 'uptime' &&
     run 'color 0015' &&
     run 'theme dark' &&
@@ -195,19 +196,27 @@ stop_qemu
 check "Qwerty OS $VERSION"
 check "GDT, IDT, PIC, paging, timer, keyboard and mouse ready."
 check "^Page frames: [0-9]* of [0-9]* free, self-test passed\."
+# The heap starts at the first 4 MiB boundary above RAM; its self-test runs at boot.
+check "^Kernel heap at 0xc0000000, self-test passed\."
 # 'vm' reads CR0 and CR4 when it runs and walks the page tables. With -m 3G, RAM ends
-# just below 0xc0000000; QEMU's framebuffer is at 0xfd000000 and mapped uncached. The
+# just below 0xc0000000. The heap's pages follow, the desktop's back buffer among them,
+# then nothing up to QEMU's framebuffer at 0xfd000000, which is mapped uncached. The
 # last 4 MiB must be free again after the paging self-test, which borrows them.
 check "^Paging: on (CR0.PG = 1, CR4.PSE = 1)"
 check "^  00000000-00000fff  not mapped"
 check "^  00001000-003fffff -> 00001000  4 KiB pages, read/write"
 check "^  00400000-bfffffff -> 00400000  4 MiB pages, read/write"
-check "^  c0000000-fcffffff  not mapped"
+check "^  c0000000-c0[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
+check "^  c0[0-9a-f]*-fcffffff  not mapped"
 check "^  fd000000-fd3fffff -> fd000000  4 MiB pages, read/write, uncached"
 check "^  fd400000-ffffffff  not mapped"
 check "Graphics: 1024x768, 32-bit"
 check "Type 'help' for a list of commands."
-check "uptime  - time since boot"
+check "^  uptime  *- time since boot"
+# The heap stress test checks every byte it writes and the whole heap as it goes, and
+# prints "passed" only if the heap is back to where it started.
+check "^heaptest: [0-9]* operations"
+check "^heaptest: passed"
 check "^hello from Qwerty OS"
 check "Upper memory:"
 check "Usable RAM:   30[67][0-9] MiB"
@@ -304,6 +313,22 @@ check "^Address 0x00000000: page not present, read, kernel mode"
 check "cr2=00000000"
 check "^System halted."
 [ "$boot_failed" -eq 0 ] || dump_log "fifth boot"
+
+# Sixth boot: 'crash heap' frees a block twice. The heap must panic with the double free
+# and the block. If it missed it, the command says so and returns to the prompt.
+double_free_done() {
+    seen "System halted." || seen "without a panic" || prompts_at_least 2
+}
+boot double-free
+wait_for_shell &&
+    type_line 'crash heap' &&
+    wait_until "the panic screen" double_free_done
+stop_qemu
+
+check "KERNEL PANIC: Kernel heap: double free"
+check "^kfree(0xc0[0-9a-f]*): block at 0xc0[0-9a-f]*, magic f4eeb10c"
+check "^System halted."
+[ "$boot_failed" -eq 0 ] || dump_log "sixth boot"
 
 [ "$failed" -eq 0 ] || exit 1
 echo "All checks passed."

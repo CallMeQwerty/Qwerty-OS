@@ -24,6 +24,8 @@
 static uint32_t page_directory[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
 /* The first 4 MiB in 4 KiB pages, so that the first page can stay unmapped. */
 static uint32_t low_table[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
+/* Page directory entries of the RAM map, page 0's table included. */
+static uint32_t ram_pdes;
 
 /* These two are the only places in this file that turn a physical address into a
  * pointer or back. RAM and the kernel image are identity-mapped, so both are casts.
@@ -76,7 +78,7 @@ void vmm_init(void)
      * tables, later the heap) and the Multiboot data stay reachable through the same
      * addresses as before. 1024 frames make 4 MiB. Firmware areas at the end of RAM
      * that share a 4 MiB page with it are mapped too; everything above is not. */
-    uint32_t ram_pdes = (pmm_ram_end_frame() + ENTRIES - 1) / ENTRIES;
+    ram_pdes = (pmm_ram_end_frame() + ENTRIES - 1) / ENTRIES;
     for (uint32_t i = 1; i < ram_pdes; i++)
         page_directory[i] = (i * LARGE_PAGE_SIZE) | PG_PRESENT | PG_WRITE | PG_LARGE;
 
@@ -172,6 +174,25 @@ uintptr_t vmm_map_device(uint32_t phys, uint32_t size)
         invlpg(i * LARGE_PAGE_SIZE);
     }
     return phys;
+}
+
+int vmm_free_window(uintptr_t *start, uintptr_t *end)
+{
+    /* From the end of the RAM map up to the first device mapping. The last 4 MiB are
+     * left out: the self-test borrows them, and they are a place for temporary mappings
+     * later. Page tables (4 KiB pages, such as the heap's) do not end the window. */
+    uint32_t first = ram_pdes, stop = ENTRIES - 1;
+    for (uint32_t i = first; i < stop; i++) {
+        if (is_large(page_directory[i])) {
+            stop = i;
+            break;
+        }
+    }
+    if (first >= stop)
+        return -1;
+    *start = first * LARGE_PAGE_SIZE;
+    *end = stop * LARGE_PAGE_SIZE;
+    return 0;
 }
 
 /* ---------- self-test ---------- */

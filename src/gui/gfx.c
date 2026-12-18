@@ -1,12 +1,13 @@
 #include "gui/gfx.h"
 #include "drivers/bga.h"
+#include "kernel/heap.h"
 #include "kernel/vmm.h"
 
 #include <stdint.h>
 
 /* ---------- state ---------- */
 
-static uint32_t backbuf[GFX_MAX_W * GFX_MAX_H];
+static uint32_t *backbuf;                       /* width * height pixels, from the heap */
 static uint8_t *lfb;
 static uint32_t pitch;                          /* bytes per screen row */
 static int width, height;
@@ -33,14 +34,21 @@ int gfx_detect(void)
 
 int gfx_init(int w, int h)
 {
-    if (!gfx_detect() || w > GFX_MAX_W || h > GFX_MAX_H)
+    if (!gfx_detect() || w <= 0 || h <= 0 || (uint64_t)w * (uint64_t)h > GFX_MAX_PIXELS)
         return 0;
-    /* Map the framebuffer first, so that a failure leaves the card in text mode. The
-     * adapter's virtual width is the width we set, so a row is w * 4 bytes. */
-    uintptr_t fb = vmm_map_device(bga_framebuffer(), (uint32_t)w * (uint32_t)h * 4);
-    if (!fb || !bga_set_mode(w, h, 32))
+    /* Map the framebuffer and get the back buffer first, so that a failure leaves the
+     * card in text mode. The adapter's virtual width is the width we set, so a row is
+     * w * 4 bytes. */
+    uint32_t bytes = (uint32_t)w * (uint32_t)h * 4;
+    uintptr_t fb = vmm_map_device(bga_framebuffer(), bytes);
+    uint32_t *buf = fb ? kmalloc(bytes) : NULL;
+    if (!buf || !bga_set_mode(w, h, 32)) {
+        kfree(buf);
         return 0;
+    }
 
+    kfree(backbuf);                             /* from an earlier mode, if any */
+    backbuf = buf;
     width  = w;
     height = h;
     pitch  = (uint32_t)bga_virtual_width() * 4;

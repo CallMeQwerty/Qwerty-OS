@@ -1,0 +1,64 @@
+#ifndef QWERTY_KERNEL_HEAP_H
+#define QWERTY_KERNEL_HEAP_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* The kernel heap: a first-fit free-list allocator in the free window of the address
+ * space above the RAM map (vmm_free_window). It grows by mapping new frames from the
+ * page frame allocator and gives pages at its end back when enough of them are free.
+ *
+ * Every block starts with a 16-byte header and every pointer handed out is 16-byte
+ * aligned. The heap checks itself as it goes: a header magic tells blocks in use from
+ * free ones, a canary after each allocation catches writes past its end, and kfree and
+ * krealloc check a block's neighbours before they touch it. Anything wrong (a double
+ * free, a pointer the heap did not hand out, an overwritten header or canary) panics
+ * with what was wrong and where.
+ *
+ * There is no lock: interrupt handlers must not use the heap. */
+
+#define HEAP_ALIGN 16
+
+/* Finds the heap's place in the address space. Call once, after vmm_init(). Panics if
+ * the address space has no free window. The heap maps nothing until it is used. */
+void heap_init(void);
+
+/* Returns size bytes, 16-byte aligned and not cleared, or NULL if size is 0 or no
+ * memory or address space is left. */
+void *kmalloc(size_t size);
+/* kmalloc, with the bytes cleared. */
+void *kzalloc(size_t size);
+/* Resizes the allocation at p, in place if it can, and returns where it is now. The
+ * first min(old size, size) bytes stay as they were. krealloc(NULL, size) is
+ * kmalloc(size); krealloc(p, 0) frees p and returns NULL. If memory runs out it returns
+ * NULL and p stays allocated. */
+void *krealloc(void *p, size_t size);
+/* Gives back an allocation. kfree(NULL) does nothing. */
+void kfree(void *p);
+
+struct heap_stats {
+    uintptr_t start;                            /* first address of the heap */
+    uint32_t size;                              /* bytes mapped: used_bytes + free_bytes */
+    uint32_t used_bytes;                        /* in blocks in use, headers included */
+    uint32_t free_bytes;                        /* in free blocks inside the heap */
+    uint32_t allocations;                       /* blocks in use */
+};
+
+void heap_get_stats(struct heap_stats *s);
+
+/* Walks every block and the free list and checks headers, canaries, neighbours and the
+ * counts. Panics on the first problem. */
+void heap_check(void);
+
+/* A quick check of the heap at boot: allocates, resizes and frees a few blocks, checks
+ * that a damaged canary and a double free are detected, and that the heap ends up as it
+ * started. Returns NULL if every check passed, else what failed. */
+const char *heap_self_test(void);
+
+/* The long test behind the shell's heaptest command (kernel/heap_stress.c): the given
+ * number of random kmalloc, kzalloc, krealloc and kfree calls of 1 byte to 64 KiB,
+ * every byte checked against a pattern and the whole heap checked as it goes. Prints
+ * what it did and "heaptest: passed", or what failed. Returns 0 if it passed. */
+int heap_stress_test(uint32_t operations);
+
+#endif
