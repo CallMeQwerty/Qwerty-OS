@@ -36,9 +36,10 @@ new window, widget or interaction also adds a scenario to `tests/gui/scenarios.p
   The PR title is the commit on `main`: a Conventional Commit, at most 72 characters, with
   a lower-case subject. The body follows the PR template and closes its issue. The PR gets
   the issue's `area:` label and milestone.
-- GitHub closes an issue when a merged commit says "close", "fix" or "resolve" (in any
-  form) right before its number. Write `Closes #N` once, at the end of the body, for the
-  issue the PR closes, and `Refs #N` or other wording for every other issue.
+- GitHub closes an issue when a PR description or a merged commit says "close", "fix" or
+  "resolve" in any form right before its number (`fixes #12`, `Closes: #12`,
+  `owner/repo#12`). Write `Closes #N` once, at the end of the body, for the issue the PR
+  closes; each issue needs its own keyword. Use `Refs #N` or other wording for the rest.
 - Small PRs: one issue per PR.
 - Stage files by name, not with `git add -A`: `.claude/` holds local reports and agent
   worktrees.
