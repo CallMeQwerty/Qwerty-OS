@@ -67,7 +67,9 @@ void irq_install(int irq, irq_handler_t handler)
 #define PF_WRITE      (1u << 1)
 #define PF_USER       (1u << 2)
 #define PF_RESERVED   (1u << 3)                 /* a reserved bit was set in a page entry */
-#define PF_FETCH      (1u << 4)                 /* instruction fetch */
+/* Instruction fetch. 32-bit paging sets it only with SMEP, or PAE with NX, and neither
+ * is on, so today a fetch from an unmapped page reports a read. */
+#define PF_FETCH      (1u << 4)
 
 #define VECTOR_PAGE_FAULT 14
 

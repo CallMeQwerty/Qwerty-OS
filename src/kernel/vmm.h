@@ -7,8 +7,9 @@
  *
  * vmm_init() identity-maps all usable RAM below 4 GiB (the virtual address is the
  * physical address), except the first 4 KiB page, which stays unmapped so that a
- * null pointer faults. Devices get mapped with vmm_map_device(). Everything else is
- * not present, and an access there is a page fault.
+ * null pointer faults; vmm_map() refuses to map it. Devices get mapped with
+ * vmm_map_device(). Everything else is not present, and an access there is a page
+ * fault.
  *
  * Virtual addresses are uintptr_t, physical addresses uint32_t. Today they are equal
  * for everything vmm_init() and vmm_map_device() map, but code should not rely on
@@ -26,8 +27,9 @@ void vmm_init(void);
 
 /* Maps the 4 KiB page at virt to the frame at phys. Both must be 4 KiB aligned. A
  * page table for virt's 4 MiB comes from pmm_alloc_frame() when there is none yet.
- * Returns 0, or -1 if an address is unaligned, virt is mapped already or lies in a
- * 4 MiB page (such as the RAM map), or no frame is left for the page table. */
+ * Returns 0, or -1 if an address is unaligned, virt is in the first page (the null
+ * guard), is mapped already or lies in a 4 MiB page (such as the RAM map), or no
+ * frame is left for the page table. */
 int vmm_map(uintptr_t virt, uint32_t phys, uint32_t flags);
 
 /* Unmaps the 4 KiB page at virt (4 KiB aligned). The frame behind it is the
@@ -42,9 +44,9 @@ int vmm_translate(uintptr_t virt, uint32_t *phys);
  * this is for changes made some other way. */
 void vmm_flush_tlb(void);
 
-/* Maps size bytes of device memory at phys, such as a framebuffer, read/write in
- * 4 MiB pages, and returns the virtual address of phys. Returns 0 if the range would
- * overlap something mapped another way. */
+/* Maps size bytes of device memory at phys, such as a framebuffer, read/write and
+ * uncached in 4 MiB pages, and returns the virtual address of phys. Returns 0 if the
+ * range would overlap something mapped another way. */
 uintptr_t vmm_map_device(uint32_t phys, uint32_t size);
 
 /* Prints whether paging is on and the address space as ranges mapped alike. */

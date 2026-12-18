@@ -11,6 +11,8 @@
 /* Page directory and page table entries, 32-bit paging (Intel SDM vol. 3, 4.3). */
 #define PG_PRESENT    (1u << 0)
 #define PG_WRITE      (1u << 1)                 /* the same bit as VMM_WRITE */
+#define PG_PWT        (1u << 3)                 /* write-through */
+#define PG_PCD        (1u << 4)                 /* cache disabled; with PWT: UC (default PAT) */
 #define PG_ACCESSED   (1u << 5)                 /* set by the CPU */
 #define PG_DIRTY      (1u << 6)                 /* set by the CPU, in pages only */
 #define PG_LARGE      (1u << 7)                 /* PDE only: a 4 MiB page, no page table */
@@ -24,9 +26,10 @@ static uint32_t page_directory[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
 /* The first 4 MiB in 4 KiB pages, so that the first page can stay unmapped. */
 static uint32_t low_table[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
 
-/* These two are the only places that turn a physical address into a pointer or back.
- * RAM and the kernel image are identity-mapped, so both are casts; after the move to
- * 0xC0000000 they add or subtract the offset. */
+/* These two are the only places in this file that turn a physical address into a
+ * pointer or back. RAM and the kernel image are identity-mapped, so both are casts.
+ * After the move to 0xC0000000, kernel_phys subtracts the offset, but table_at needs
+ * another way to reach page tables: the kernel's 1 GiB cannot map all of RAM. */
 static uint32_t *table_at(uint32_t phys)
 {
     return (uint32_t *)(uintptr_t)phys;
@@ -59,9 +62,12 @@ void vmm_init(void)
     if (!(edx & CPUID_EDX_PSE))
         panic("This CPU has no 4 MiB pages (PSE), which paging needs");
 
-    /* The first 4 MiB in 4 KiB pages: low memory with the VGA memory and the BIOS
-     * data, and the start of the kernel. Page 0 holds only the real-mode IVT, which
-     * nothing reads, so it stays unmapped and a null pointer faults. */
+    /* The first 4 MiB in 4 KiB pages: low memory with the EBDA, the VGA memory and the
+     * ROMs, and the start of the kernel. Page 0 holds the real-mode IVT and the BIOS
+     * data area (0x400-0x4FF). Nothing reads them after boot, so the page stays
+     * unmapped and a null pointer faults. Code that needs the BIOS data area, such as
+     * an ACPI table search reading the EBDA segment at 0x40E, must map frame 0 at
+     * another address for as long as it reads it. */
     low_table[0] = 0;
     for (uint32_t i = 1; i < ENTRIES; i++)
         low_table[i] = (i * VMM_PAGE_SIZE) | PG_PRESENT | PG_WRITE;
@@ -82,7 +88,8 @@ void vmm_init(void)
 
 int vmm_map(uintptr_t virt, uint32_t phys, uint32_t flags)
 {
-    if (virt % VMM_PAGE_SIZE || phys % VMM_PAGE_SIZE)
+    /* Page 0 stays unmapped: mapping it would turn off the null pointer check. */
+    if (virt < VMM_PAGE_SIZE || virt % VMM_PAGE_SIZE || phys % VMM_PAGE_SIZE)
         return -1;
 
     uint32_t *pde = &page_directory[pde_index(virt)];
@@ -149,16 +156,19 @@ uintptr_t vmm_map_device(uint32_t phys, uint32_t size)
     if (last >= ENTRIES)
         return 0;
 
-    /* Identity-mapped, like everything else for now. A 4 MiB page that maps the same
-     * addresses already is fine; anything else in the way is not. */
+    /* Identity-mapped, like everything else for now, and uncached: PCD and PWT select
+     * UC with the default PAT, whatever the MTRRs say, so every read and write reaches
+     * the device in order. A 4 MiB page that maps the same addresses the same way
+     * already is fine; anything else in the way is not. */
+    const uint32_t flags = PG_PRESENT | PG_WRITE | PG_PWT | PG_PCD | PG_LARGE;
     for (uint32_t i = first; i <= last; i++) {
-        uint32_t want = (i * LARGE_PAGE_SIZE) | PG_PRESENT | PG_WRITE | PG_LARGE;
+        uint32_t want = (i * LARGE_PAGE_SIZE) | flags;
         uint32_t have = page_directory[i] & ~(PG_ACCESSED | PG_DIRTY);
         if ((have & PG_PRESENT) && have != want)
             return 0;
     }
     for (uint32_t i = first; i <= last; i++) {
-        page_directory[i] = (i * LARGE_PAGE_SIZE) | PG_PRESENT | PG_WRITE | PG_LARGE;
+        page_directory[i] = (i * LARGE_PAGE_SIZE) | flags;
         invlpg(i * LARGE_PAGE_SIZE);
     }
     return phys;
@@ -177,6 +187,10 @@ static const char *map_test(uint32_t pde_slot, uint32_t frame)
 
     if (vmm_translate(virt, &phys) == 0)
         return "an address in an empty 4 MiB is mapped";
+    if (vmm_map(0, frame, VMM_WRITE) == 0) {
+        vmm_unmap(0);
+        return "page 0 was mapped";
+    }
     /* While virt is free, so that only the alignment checks can refuse these. */
     if (vmm_map(virt + 1, frame, VMM_WRITE) == 0 || vmm_map(virt, frame + 1, VMM_WRITE) == 0)
         return "an unaligned address was mapped";
@@ -238,12 +252,13 @@ const char *vmm_self_test(void)
 /* ---------- vmm_print_map ---------- */
 
 /* A range of virtual addresses mapped alike: all unmapped, or all mapped with the
- * same page size and access to consecutive physical addresses. */
+ * same page size, access and caching to consecutive physical addresses. */
 struct run {
     uint32_t start, last;                       /* virtual, inclusive */
     uint32_t phys;                              /* behind start, if mapped */
     uint32_t page_size;                         /* 0: not mapped */
     uint32_t write;
+    uint32_t uncached;
 };
 
 static void print_run(const struct run *r)
@@ -251,23 +266,25 @@ static void print_run(const struct run *r)
     if (r->page_size == 0)
         kprintf("  %08x-%08x  not mapped\n", r->start, r->last);
     else
-        kprintf("  %08x-%08x -> %08x  %s pages, %s\n", r->start, r->last, r->phys,
+        kprintf("  %08x-%08x -> %08x  %s pages, %s%s\n", r->start, r->last, r->phys,
                 r->page_size == LARGE_PAGE_SIZE ? "4 MiB" : "4 KiB",
-                r->write ? "read/write" : "read-only");
+                r->write ? "read/write" : "read-only", r->uncached ? ", uncached" : "");
 }
 
 /* Adds the page at virt to the current run, or prints the run and starts a new one. */
 static void add_page(struct run *r, int *have_run, uint32_t virt, uint32_t entry,
                      uint32_t page_size)
 {
-    struct run page = { virt, virt + (page_size - 1), 0, 0, 0 };
+    struct run page = { .start = virt, .last = virt + (page_size - 1) };
     if (entry & PG_PRESENT) {
         page.phys = entry & (page_size == LARGE_PAGE_SIZE ? PG_LARGE_ADDR : PG_ADDR);
         page.page_size = page_size;
         page.write = entry & PG_WRITE;
+        page.uncached = entry & PG_PCD;
     }
 
     if (*have_run && r->page_size == page.page_size && r->write == page.write &&
+        r->uncached == page.uncached &&
         (page.page_size == 0 || r->phys + (virt - r->start) == page.phys)) {
         r->last = page.last;
         return;

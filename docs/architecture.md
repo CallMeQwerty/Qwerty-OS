@@ -118,7 +118,7 @@ and everything above the framebuffer. [Paging](#paging) has the details.
 
 | Address | What is there |
 | --- | --- |
-| `0x00000000` | Real-mode IVT. Not mapped: a null pointer faults |
+| `0x00000000` | Real-mode IVT, and the BIOS data area at `0x400`-`0x4FF`. Not mapped: a null pointer faults |
 | `0x000A0000` | VGA plane memory window. Read once at boot to copy the font |
 | `0x000B8000` | VGA text buffer: 80x25 cells of character and attribute |
 | `0x00100000` (1 MiB) | Kernel `.text`, with the Multiboot header first |
@@ -127,7 +127,7 @@ and everything above the framebuffer. [Paging](#paging) has the details.
 | next 4 KiB boundary | `.bss`: the 16 KiB boot stack, the IDT, the 3 MiB back buffer, the two 128 KiB page frame bitmaps, the page directory and the first page table, the terminal cells, the font, driver queues |
 | `kernel_end` | End of the image, `.bss` included; `linker.ld` defines it and `kernel_start` (1 MiB) |
 | end of RAM | With `-m 3G`, `0xBFFE0000`; mapped up to the next 4 MiB boundary, `0xC0000000` |
-| PCI BAR 0 of the display adapter | Linear framebuffer, `0xFD000000` in QEMU; the 4 MiB from there are mapped |
+| PCI BAR 0 of the display adapter | Linear framebuffer, `0xFD000000` in QEMU; the 4 MiB from there are mapped, uncached |
 | wherever the boot loader put it | Multiboot information, memory map, command line and boot loader name, read in place. QEMU puts the first two below 1 MiB and the strings in the frame after `kernel_end` |
 
 `linker.ld` aligns every section to 4 KiB and discards `.comment`, `.note` and `.eh_frame`.
@@ -212,40 +212,47 @@ where it can. Virtual addresses are `uintptr_t`, physical addresses `uint32_t`.
 | `0x00001000`-`0x003FFFFF` | The same physical addresses: low memory and the start of the kernel | 4 KiB pages in `low_table`, a page table in `.bss` |
 | `0x00400000` to the end of RAM, rounded up to 4 MiB | The same physical addresses: the rest of the kernel and all RAM | 4 MiB pages, one page directory entry each and no page tables |
 | From there up to the framebuffer | Not mapped | |
-| The framebuffer, rounded out to 4 MiB | The same physical addresses | 4 MiB pages, mapped by `gfx_init` through `vmm_map_device` |
+| The framebuffer, rounded out to 4 MiB | The same physical addresses | 4 MiB pages, uncached, mapped by `gfx_init` through `vmm_map_device` |
 | Above the framebuffer | Not mapped | |
 
 With `-m 3G`, RAM is mapped up to `0xC0000000` and the framebuffer from `0xFD000000` to
-`0xFD3FFFFF`. Everything is mapped read/write, for ring 0 only.
+`0xFD3FFFFF`. Everything is mapped read/write, for ring 0 only. RAM is cached as usual;
+device memory is not.
 
 - **Why all RAM.** Every frame that `pmm_alloc_frame` hands out keeps its own address as
   its virtual address, so the page tables that `vmm_map` takes from it can be written
   directly, and so can the Multiboot strings that QEMU puts right after the kernel. With
   4 MiB pages that costs no page tables: 3 GiB take 767 page directory entries.
-- **Null guard.** The first page holds only the real-mode IVT, and nothing reads it after
-  boot, so it is left out. `crash null` reads address 0 to show the result.
+- **Null guard.** The first page holds the real-mode IVT and the BIOS data area
+  (`0x400`-`0x4FF`). Nothing reads them after boot, so the page is left out, and `vmm_map`
+  refuses to map it. `crash null` reads address 0 to show the result. Code that needs the
+  BIOS data area must map frame 0 at another address with `vmm_map` while it reads it. The
+  first will be an ACPI table search on real hardware: it finds the EBDA through the
+  segment stored at `0x40E`.
 - **`vmm_init()`** checks CPUID for 4 MiB pages and panics without them, fills `low_table`
   and the page directory, sets `CR4.PSE`, loads `CR3` and sets `CR0.PG` and `CR0.WP`.
   `CR0.WP` makes read-only pages read-only for ring 0 too; no page is read-only yet. The
   code keeps running after `CR0.PG` because it is identity-mapped.
 - **Mapping pages.** `vmm_map(virt, phys, flags)` maps one 4 KiB page, read-only unless
   `flags` has `VMM_WRITE`. When the page's 4 MiB has no page table yet, it takes one from
-  `pmm_alloc_frame`; page tables are never given back. It refuses unaligned addresses, a
-  page that is mapped already and an address inside a 4 MiB page, such as the RAM map.
-  `vmm_unmap(virt)` removes a 4 KiB page; freeing the frame behind it is the caller's job.
-  Both flush their page from the TLB with `invlpg`; `vmm_flush_tlb()` flushes it all.
-  `vmm_translate(virt, &phys)` looks an address up. The kernel heap can map its pages with
-  these anywhere outside the RAM map and the devices, for example from the first 4 MiB
-  boundary above the end of RAM.
+  `pmm_alloc_frame`; page tables are never given back. It refuses unaligned addresses, the
+  first page, a page that is mapped already and an address inside a 4 MiB page, such as the
+  RAM map. `vmm_unmap(virt)` removes a 4 KiB page; freeing the frame behind it is the
+  caller's job. Both flush their page from the TLB with `invlpg`; `vmm_flush_tlb()` flushes
+  it all. `vmm_translate(virt, &phys)` looks an address up. The kernel heap can map its
+  pages with these anywhere outside the RAM map and the devices, for example from the first
+  4 MiB boundary above the end of RAM.
 - **Devices.** `vmm_map_device(phys, size)` maps device memory in 4 MiB pages and returns
   the virtual address to use. Today that is `phys`; callers use what it returns, so that
-  devices can move when the kernel does.
+  devices can move when the kernel does. The pages are uncached: `PCD` and `PWT` are set,
+  which with the default PAT means UC whatever the MTRRs say, so every read and write
+  reaches the device, in order.
 - **Self-test.** `vmm_self_test()` runs right after `vmm_init`. In the highest 4 MiB that
   has nothing mapped, it maps a frame at a second address and checks that both addresses
-  reach the same memory, that `vmm_translate` finds it, and that unaligned addresses, a
-  second mapping of the page and an address in the RAM map are refused. Then it unmaps the
-  page, checks that it is gone, and gives back the frame and the page table. A failure
-  panics.
+  reach the same memory, that `vmm_translate` finds it, and that the first page, unaligned
+  addresses, a second mapping of the page and an address in the RAM map are refused. Then
+  it unmaps the page, checks that it is gone, and gives back the frame and the page table.
+  A failure panics.
 - **`vm`** prints whether paging is on, read from `CR0` and `CR4` when it runs, and walks the
   page tables, printing each range of addresses that is mapped alike:
 
@@ -255,7 +262,7 @@ With `-m 3G`, RAM is mapped up to `0xC0000000` and the framebuffer from `0xFD000
     00001000-003fffff -> 00001000  4 KiB pages, read/write
     00400000-bfffffff -> 00400000  4 MiB pages, read/write
     c0000000-fcffffff  not mapped
-    fd000000-fd3fffff -> fd000000  4 MiB pages, read/write
+    fd000000-fd3fffff -> fd000000  4 MiB pages, read/write, uncached
     fd400000-ffffffff  not mapped
   ```
 
@@ -272,13 +279,33 @@ With `-m 3G`, RAM is mapped up to `0xC0000000` and the framebuffer from `0xFD000
   ```
 
   The words come from the error code: bit 0 gives `page not present` or
-  `protection violation`, bit 1 `read` or `write`, bit 4 `instruction fetch` instead of
-  either, bit 2 `kernel mode` or `user mode`, and bit 3 adds `reserved bit set`.
+  `protection violation`, bit 1 `read` or `write`, bit 2 `kernel mode` or `user mode`, and
+  bit 3 adds `reserved bit set`. Bit 4 would say `instruction fetch` instead of `read` or
+  `write`, but with 32-bit paging the CPU sets it only when SMEP, or PAE with NX, is on.
+  Neither is on here, so a jump or call to an unmapped address, such as a null function
+  pointer, reports `read`. Such a fault has `EIP` at the address in `CR2`, or just below it
+  when the instruction starts on the page before.
 
-When the kernel moves to `0xC0000000` in v0.5.0, two helpers in `vmm.c` change: `table_at`,
-which turns a page table's physical address into a pointer, and `kernel_phys`, which turns a
-pointer into the kernel image into a physical address. They are the only places that assume
-the identity map.
+**The identity map and the move to the higher half.** When the kernel moves to `0xC0000000`
+in v0.5.0 (#64), the identity map goes, and more code than paging assumes it:
+
+- In `vmm.c`, two helpers: `table_at`, which turns a page table's physical address into a
+  pointer, and `kernel_phys`, which turns a pointer into the kernel image into a physical
+  address. They are the only places in `vmm.c` that assume it.
+- The page frame allocator reads the Multiboot information, the memory map, the module
+  list and the strings through their physical addresses, and takes `kernel_start` and
+  `kernel_end` as physical addresses.
+- `kernel/memory.c` walks the Multiboot memory map in place.
+- The console writes to the VGA text buffer at `0xB8000`, and `vga_font_load` reads the
+  font at `0xA0000`.
+- The shell (`about`) and the System window read the command line and the boot loader name
+  through their physical addresses.
+
+`kernel_phys` can then subtract the offset, but `table_at` cannot simply add it. Once user
+space takes the lower 3 GiB, the kernel's 1 GiB cannot map all of RAM, so a page table that
+`pmm_alloc_frame` hands out may have no kernel address. The move needs another way to reach
+page tables, such as a page directory entry that points at the page directory itself, or a
+slot where one page table at a time is mapped while it is changed.
 
 ## CPU setup
 
@@ -374,8 +401,14 @@ Step by step:
      print, in white on red, `*** KERNEL PANIC: <first line of the message> ***` and the
      rest of the message. `panic_regs` adds the error code, `EIP`, `CS`, `EFLAGS`, the
      general registers and `CR2`. Then they print `System halted.`, call `console_flush()`
-     so the desktop shows it, and halt. A panic during that flush skips the flush, so it
-     cannot loop.
+     so the desktop shows it, and halt.
+
+     A fault while the panic prints or paints, for example in the console's cells or in a
+     bad `%s` argument, panics again. That nested panic prints the same text to the serial
+     port only and leaves the console and the screen alone, so it does not fault in the
+     same place again. A fault in the nested panic halts at once without printing.
+     Without these limits each level would fault again until the stack overflowed and the
+     CPU reset, with nothing printed.
    - 32-47, an IRQ: `pic_spurious` filters spurious IRQ 7 and 15 by reading the PIC's
      in-service register. A spurious IRQ 7 gets no EOI; a spurious IRQ 15 gets an EOI on the
      master only, which did see the cascade. Otherwise the registered handler runs, if any,

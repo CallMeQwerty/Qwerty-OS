@@ -196,13 +196,15 @@ check "Qwerty OS $VERSION"
 check "GDT, IDT, PIC, paging, timer, keyboard and mouse ready."
 check "^Page frames: [0-9]* of [0-9]* free, self-test passed\."
 # 'vm' reads CR0 and CR4 when it runs and walks the page tables. With -m 3G, RAM ends
-# just below 0xc0000000; QEMU's framebuffer is at 0xfd000000.
+# just below 0xc0000000; QEMU's framebuffer is at 0xfd000000 and mapped uncached. The
+# last 4 MiB must be free again after the paging self-test, which borrows them.
 check "^Paging: on (CR0.PG = 1, CR4.PSE = 1)"
 check "^  00000000-00000fff  not mapped"
 check "^  00001000-003fffff -> 00001000  4 KiB pages, read/write"
 check "^  00400000-bfffffff -> 00400000  4 MiB pages, read/write"
 check "^  c0000000-fcffffff  not mapped"
-check "^  fd000000-fd3fffff -> fd000000  4 MiB pages, read/write"
+check "^  fd000000-fd3fffff -> fd000000  4 MiB pages, read/write, uncached"
+check "^  fd400000-ffffffff  not mapped"
 check "Graphics: 1024x768, 32-bit"
 check "Type 'help' for a list of commands."
 check "uptime  - time since boot"
