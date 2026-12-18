@@ -78,7 +78,7 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 | `uptime` | Time since boot |
 | `mem` | Memory reported by the boot loader, with the memory map |
 | `vm` | Whether paging is on, and which addresses are mapped where |
-| `heaptest [n]` | Stress-test the kernel heap with n random calls, 20,000 by default |
+| `heaptest [n\|oom]` | Stress-test the kernel heap with n random calls, 20,000 by default, or with `oom` run it out of memory |
 | `color <fg> [bg]` | Set the text colors, 0-15 |
 | `theme light\|dark` | Switch the desktop to the light or dark theme |
 | `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |

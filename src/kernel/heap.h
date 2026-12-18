@@ -61,4 +61,11 @@ const char *heap_self_test(void);
  * what it did and "heaptest: passed", or what failed. Returns 0 if it passed. */
 int heap_stress_test(uint32_t operations);
 
+/* heaptest oom: runs the heap out of memory. A kmalloc and a krealloc larger than the
+ * free RAM must return NULL and give back every frame they mapped, apart from page
+ * tables; then 64 KiB blocks fill the heap until kmalloc returns NULL, and freeing them
+ * must leave the heap and the free frames as they were. Meant for a small -m: with
+ * plenty of RAM the address space runs out first. Returns 0 if it passed. */
+int heap_oom_test(void);
+
 #endif

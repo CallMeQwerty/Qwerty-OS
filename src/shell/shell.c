@@ -171,9 +171,12 @@ static void cmd_vm(const char *args)
 static void cmd_heaptest(const char *args)
 {
     unsigned operations = HEAPTEST_DEFAULT;
-    if (*args && (parse_uint(args, &operations) || operations == 0 ||
-                  operations > HEAPTEST_MAX)) {
-        kprintf("usage: heaptest [operations, 1 to %u]\n", HEAPTEST_MAX);
+    if (strcmp(args, "oom") == 0) {
+        heap_oom_test();
+        return;
+    }
+    if (*args && (parse_uint(args, &operations) || operations == 0 || operations > HEAPTEST_MAX)) {
+        kprintf("usage: heaptest [operations, 1 to %u] or heaptest oom\n", HEAPTEST_MAX);
         return;
     }
     heap_stress_test(operations);
@@ -228,23 +231,25 @@ struct command {
     void (*fn)(const char *args);
 };
 
+/* clang-format off */
 static const struct command commands[] = {
-    { "help",   "list commands",                     cmd_help   },
-    { "about",  "what this is and who booted it",    cmd_about  },
-    { "clear",  "clear the screen (also Ctrl+L)",    cmd_clear  },
-    { "echo",   "print the text after it",           cmd_echo   },
-    { "uptime", "time since boot",                   cmd_uptime },
-    { "mem",    "memory reported by the boot loader", cmd_mem   },
-    { "vm",     "paging state and the page map",     cmd_vm     },
-    { "heaptest", "heaptest [n] - stress-test the kernel heap", cmd_heaptest },
-    { "color",  "color <fg> [bg] - set text colors", cmd_color  },
-    { "theme",  "theme light|dark - set the desktop theme", cmd_theme },
-    { "accent", "accent <name> - set the accent color", cmd_accent },
-    { "sleep",  "sleep <ms> - wait",                 cmd_sleep  },
-    { "crash",  "crash [null|heap] - divide by zero, read address 0 or free twice", cmd_crash },
-    { "reboot", "restart the machine",               cmd_reboot },
-    { "halt",   "power off (QEMU/Bochs) or stop",    cmd_halt   },
+    { "help",     "list commands",                                                 cmd_help     },
+    { "about",    "what this is and who booted it",                                cmd_about    },
+    { "clear",    "clear the screen (also Ctrl+L)",                                cmd_clear    },
+    { "echo",     "print the text after it",                                       cmd_echo     },
+    { "uptime",   "time since boot",                                               cmd_uptime   },
+    { "mem",      "memory reported by the boot loader",                            cmd_mem      },
+    { "vm",       "paging state and the page map",                                 cmd_vm       },
+    { "heaptest", "heaptest [n|oom] - stress-test the kernel heap",                cmd_heaptest },
+    { "color",    "color <fg> [bg] - set text colors",                             cmd_color    },
+    { "theme",    "theme light|dark - set the desktop theme",                      cmd_theme    },
+    { "accent",   "accent <name> - set the accent color",                          cmd_accent   },
+    { "sleep",    "sleep <ms> - wait",                                             cmd_sleep    },
+    { "crash",    "crash [null|heap] - divide by 0, read address 0 or free twice", cmd_crash    },
+    { "reboot",   "restart the machine",                                           cmd_reboot   },
+    { "halt",     "power off (QEMU/Bochs) or stop",                                cmd_halt     },
 };
+/* clang-format on */
 
 #define NUM_COMMANDS (sizeof(commands) / sizeof(commands[0]))
 
@@ -252,8 +257,8 @@ static void cmd_help(const char *args)
 {
     (void)args;
     for (unsigned i = 0; i < NUM_COMMANDS; i++)
-        kprintf("  %s%s- %s\n", commands[i].name,
-                "         " + strlen(commands[i].name), commands[i].help);
+        kprintf("  %s%s- %s\n", commands[i].name, "         " + strlen(commands[i].name),
+                commands[i].help);
 }
 
 /* ---------- line editing ---------- */

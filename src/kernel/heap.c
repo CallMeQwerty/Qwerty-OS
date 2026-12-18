@@ -33,7 +33,8 @@ _Static_assert(sizeof(struct block) == HEAP_ALIGN, "the header keeps the payload
 #define PAGE        VMM_PAGE_SIZE
 #define GROW_MIN    (16u * PAGE)                /* map at least 64 KiB at a time */
 #define TRIM_MIN    (16u * PAGE)                /* unmap the end once 64 KiB of it are free */
-#define MAX_REQUEST 0x40000000u                 /* 1 GiB: more than the window can hold */
+#define MAX_REQUEST 0x40000000u                 /* 1 GiB: larger requests fail at once, so the
+                                                 * size arithmetic cannot overflow */
 
 static const char DOUBLE_FREE[] = "double free: the block is free already";
 
@@ -42,6 +43,10 @@ static struct block *last;                      /* the highest block; NULL while
 static struct block *free_list;
 static uint32_t free_count;                     /* blocks on the free list */
 static uint32_t used_bytes, free_bytes, allocations;
+/* Where the current kmalloc, kzalloc, krealloc, kfree or heap_check was called from,
+ * for the panic message. The heap is never entered twice at once: no interrupt handler
+ * uses it, and there is one CPU. */
+static const void *caller;
 
 /* ---------- blocks ---------- */
 
@@ -169,9 +174,20 @@ static __attribute__((noreturn)) void heap_panic(const char *what, const char *f
     const struct block *b = (const struct block *)p - 1;
     if (header_in_heap(b))
         panic("Kernel heap: %s\n%s(%p): block at %p, magic %08x, size %u, requested %u\n"
-              "Problem at %p.",
-              what, fn, p, (const void *)b, b->magic, b->size, b->requested, at);
-    panic("Kernel heap: %s\n%s(%p)", what, fn, p);
+              "Problem at %p, called from %p.",
+              what, fn, p, (const void *)b, b->magic, b->size, b->requested, at, caller);
+    panic("Kernel heap: %s\n%s(%p), called from %p", what, fn, p, caller);
+}
+
+/* Checks a free block before kmalloc, kfree or krealloc merge, split or take it: its
+ * size must be sane and its neighbours must agree, or the heap would write outside its
+ * blocks. */
+static void check_free(const struct block *b, const char *fn)
+{
+    const void *at;
+    const char *what = check_block(b, &at);
+    if (what)
+        heap_panic(what, fn, b + 1, at);
 }
 
 /* ---------- the free list ---------- */
@@ -213,8 +229,10 @@ static struct block *find_fit(uint32_t size)
                        payload(b), b);
         if (++seen > free_count)
             heap_panic("the free list loops", "kmalloc", payload(b), b);
-        if (b->size >= size)
+        if (b->size >= size) {
+            check_free(b, "kmalloc");
             return b;
+        }
     }
     return NULL;
 }
@@ -252,6 +270,7 @@ static void release(struct block *b, const char *fn)
     b->requested = 0;
     struct block *n = next_block(b);
     if (n && n->magic == BLOCK_FREE) {
+        check_free(n, fn);
         list_remove(n, fn);
         b->size += n->size;
     }
@@ -279,27 +298,40 @@ static void unmap_range(uintptr_t virt, uint32_t bytes)
     }
 }
 
-/* Maps enough pages at the end of the heap for a free block of size bytes there, and
- * returns that block, or NULL if no frame or no address space is left. */
-static struct block *grow(uint32_t size)
+/* Maps bytes of new pages at virt, each backed by a free frame. If a frame or a page
+ * table runs out, gives back what it mapped and returns -1. */
+static int map_pages(uintptr_t virt, uint32_t bytes)
 {
-    uint32_t have = last && last->magic == BLOCK_FREE ? last->size : 0;
-    uint32_t bytes = align_up(size - have, PAGE);
-    uintptr_t window_start, window_end;
-    if (vmm_free_window(&window_start, &window_end) != 0 || heap_end >= window_end ||
-        bytes > window_end - heap_end)
-        return NULL;
-    if (bytes < GROW_MIN && GROW_MIN <= window_end - heap_end)
-        bytes = GROW_MIN;
-
     for (uint32_t off = 0; off < bytes; off += PAGE) {
         uint32_t frame = pmm_alloc_frame();
-        if (!frame || vmm_map(heap_end + off, frame, VMM_WRITE) != 0) {
+        if (!frame || vmm_map(virt + off, frame, VMM_WRITE) != 0) {
             if (frame)
                 pmm_free_frame(frame);
-            unmap_range(heap_end, off);
-            return NULL;
+            unmap_range(virt, off);
+            return -1;
         }
+    }
+    return 0;
+}
+
+/* Maps enough pages at the end of the heap for a free block of size bytes there, and
+ * returns that block, or NULL if no frame or no address space is left. It maps at least
+ * GROW_MIN, or just what it needs when that much is not to be had. */
+static struct block *grow(uint32_t size)
+{
+    if (last && last->magic == BLOCK_FREE)
+        check_free(last, "kmalloc");
+    uint32_t have = last && last->magic == BLOCK_FREE ? last->size : 0;
+    uint32_t need = align_up(size - have, PAGE);
+    uintptr_t window_start, window_end;
+    if (vmm_free_window(&window_start, &window_end) != 0 || heap_end >= window_end ||
+        need > window_end - heap_end)
+        return NULL;
+    uint32_t bytes = need < GROW_MIN && GROW_MIN <= window_end - heap_end ? GROW_MIN : need;
+    if (map_pages(heap_end, bytes) != 0) {
+        if (bytes == need || map_pages(heap_end, need) != 0)
+            return NULL;
+        bytes = need;
     }
 
     struct block *b = (struct block *)heap_end;
@@ -344,7 +376,8 @@ void heap_init(void)
     heap_start = heap_end = start;
 }
 
-void *kmalloc(size_t size)
+/* kmalloc without setting caller, for the heap's own use. */
+static void *alloc(size_t size)
 {
     uint32_t need = block_size_for(size);
     if (!need)
@@ -367,9 +400,32 @@ void *kmalloc(size_t size)
     return payload(b);
 }
 
+/* kfree without setting caller; fn names the public function for the panic message. */
+static void free_pointer(void *p, const char *fn)
+{
+    const void *at;
+    const char *what = check_pointer(p, &at);
+    if (what)
+        heap_panic(what, fn, p, at);
+
+    struct block *b = (struct block *)p - 1;
+    used_bytes -= b->size;
+    free_bytes += b->size;
+    allocations--;
+    release(b, fn);
+    trim();
+}
+
+void *kmalloc(size_t size)
+{
+    caller = __builtin_return_address(0);
+    return alloc(size);
+}
+
 void *kzalloc(size_t size)
 {
-    void *p = kmalloc(size);
+    caller = __builtin_return_address(0);
+    void *p = alloc(size);
     if (p)
         memset(p, 0, size);
     return p;
@@ -377,31 +433,22 @@ void *kzalloc(size_t size)
 
 void kfree(void *p)
 {
-    if (!p)
-        return;
-    const void *at;
-    const char *what = check_pointer(p, &at);
-    if (what)
-        heap_panic(what, "kfree", p, at);
-
-    struct block *b = (struct block *)p - 1;
-    used_bytes -= b->size;
-    free_bytes += b->size;
-    allocations--;
-    release(b, "kfree");
-    trim();
+    caller = __builtin_return_address(0);
+    if (p)
+        free_pointer(p, "kfree");
 }
 
 void *krealloc(void *p, size_t size)
 {
+    caller = __builtin_return_address(0);
     if (!p)
-        return kmalloc(size);
+        return alloc(size);
     const void *at;
     const char *what = check_pointer(p, &at);
     if (what)
         heap_panic(what, "krealloc", p, at);
     if (size == 0) {
-        kfree(p);
+        free_pointer(p, "krealloc");
         return NULL;
     }
     uint32_t need = block_size_for(size);
@@ -411,6 +458,8 @@ void *krealloc(void *p, size_t size)
     /* Grow in place into a free block after it, if that is enough. */
     struct block *b = (struct block *)p - 1;
     struct block *n = next_block(b);
+    if (b->size < need && n && n->magic == BLOCK_FREE)
+        check_free(n, "krealloc");
     if (b->size < need && n && n->magic == BLOCK_FREE && b->size + n->size >= need) {
         list_remove(n, "krealloc");
         free_bytes -= n->size;
@@ -436,11 +485,11 @@ void *krealloc(void *p, size_t size)
         return p;
     }
 
-    void *q = kmalloc(size);
+    void *q = alloc(size);
     if (!q)
         return NULL;
     memcpy(q, p, b->requested);                 /* fewer than size: it grew */
-    kfree(p);
+    free_pointer(p, "krealloc");
     return q;
 }
 
@@ -490,6 +539,11 @@ static const char *walk(const struct block **bad, const void **at)
             return "the free list leads to a block that is not free";
         if (++listed > frees)
             return "the free list loops or holds a block twice";
+        /* A stale header inside a merged block still says free; its neighbours give it
+         * away. */
+        const char *what = check_block(b, at);
+        if (what)
+            return what;
         if (links(b)->prev != lp) {
             *at = links(b);
             return "free list links overwritten: a write to freed memory?";
@@ -508,6 +562,7 @@ static const char *walk(const struct block **bad, const void **at)
 
 void heap_check(void)
 {
+    caller = __builtin_return_address(0);
     const struct block *bad;
     const void *at;
     const char *what = walk(&bad, &at);
@@ -552,7 +607,7 @@ const char *heap_self_test(void)
     heap_get_stats(&peak);
 
     /* The checks must catch damage: a byte written past the end of a, a wrong link
-     * between c and d, and a double free of b. */
+     * between c and d, a double free of b, and a wrong size in b's free header. */
     a[1] ^= 0xFF;
     what = check_pointer(a, &at);
     a[1] ^= 0xFF;
@@ -567,6 +622,12 @@ const char *heap_self_test(void)
     kfree(b);
     if (check_pointer(b, &at) != DOUBLE_FREE)
         return "a double free went unnoticed";
+    struct block *bh = (struct block *)b - 1;   /* free now, between a and c */
+    bh->size += 4 * PAGE;
+    what = check_block(bh, &at);
+    bh->size -= 4 * PAGE;
+    if (!what)
+        return "an overwritten size of a free block went unnoticed";
 
     /* krealloc keeps the contents: shrinking in place, growing into the free block
      * that b left, and moving. */

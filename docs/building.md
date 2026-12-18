@@ -216,6 +216,10 @@ The serial log or the screen says `No Bochs/QEMU display adapter found, staying 
 mode.` QEMU's default display adapter (`-vga std`) is the Bochs-compatible one. Remove any
 other `-vga` or `-device` display option from `QEMUFLAGS`.
 
+If it says `Display adapter found, but setting up graphics failed` instead, the adapter is
+there but the kernel could not map its framebuffer, get the 3 MiB back buffer from the
+heap, or switch the mode. `vm` shows what is mapped.
+
 ### The clock shows the wrong time
 
 QEMU keeps the virtual clock in UTC unless it gets `-rtc base=localtime`. The default

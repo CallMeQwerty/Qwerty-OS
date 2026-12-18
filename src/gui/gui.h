@@ -3,8 +3,10 @@
 
 #include "kernel/multiboot.h"
 
-/* Switches to 1024x768 graphics and runs the desktop forever.
- * Returns 0 only if there is no usable display adapter (still in text mode then). */
+/* Switches to 1024x768 graphics and runs the desktop forever. Returns, still in text
+ * mode, only if it cannot: 0 if there is no display adapter, -1 if there is one but
+ * gfx_init failed (the framebuffer could not be mapped, the heap had no back buffer, or
+ * the mode switch failed). */
 int gui_run(const struct multiboot_info *mbi);
 
 #endif

@@ -104,8 +104,8 @@ flowchart TD
    | 14 | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |
    | 15 | `sti` | Interrupts on |
    | 16 | `kprintf` | Prints the version, `GDT, IDT, PIC, paging, timer, keyboard and mouse ready.`, the usable memory, `Page frames: <free> of <total> free, self-test passed.` and `Kernel heap at <address>, self-test passed.` |
-   | 17 | `gui_run(mbi)` | Starts the desktop; returns only if there is no usable display adapter |
-   | 18 | fallback | Prints that it stays in text mode, starts the shell and feeds it `console_getchar()` forever |
+   | 17 | `gui_run(mbi)` | Starts the desktop; returns only if the desktop cannot run |
+   | 18 | fallback | Prints that it stays in text mode, and why: no display adapter, or an adapter whose framebuffer, back buffer or mode switch failed. Then starts the shell and feeds it `console_getchar()` forever |
 
 5. **`gui_run`** (`gui/gui.c`) checks for the Bochs display adapter. If there is one, it moves
    the console into a RAM buffer (keeping the boot messages), copies the 8x16 font out of VGA
@@ -254,12 +254,14 @@ and the heap are cached as usual; device memory is not.
   RAM map. `vmm_unmap(virt)` removes a 4 KiB page; freeing the frame behind it is the
   caller's job. Both flush their page from the TLB with `invlpg`; `vmm_flush_tlb()` flushes
   it all. `vmm_translate(virt, &phys)` looks an address up.
-- **Free window.** `vmm_free_window(&start, &end)` returns the part of the address space
-  that `vmm_map` can use: from the first 4 MiB boundary above the RAM map up to the first
-  device mapping above it, or up to the last 4 MiB, which stay free for the self-test and
-  for temporary mappings later. Page tables do not end the window, so the heap's own pages
-  do not shrink it. The end moves down when a device is mapped inside the window, so the
-  heap asks again each time it grows. With `-m 3G` and the desktop running, the window is
+- **Free window.** `vmm_free_window(&start, &end)` returns the kernel heap's part of the
+  address space: from the first 4 MiB boundary above the RAM map up to the first device
+  mapping above it, or up to the last 4 MiB, which stay free for the self-test and for
+  temporary mappings later. Page tables do not end the window, so the heap's own pages do
+  not shrink it, but neither would anyone else's: other code that maps 4 KiB pages must put
+  them in the last 4 MiB, or the heap would stop growing at them without a message. The end
+  moves down when a device is mapped inside the window, so the heap asks again each time it
+  grows. With `-m 3G` and the desktop running, the window is
   `0xC0000000`-`0xFCFFFFFF`, 976 MiB; with `-m 3400M` it starts at `0xD4800000`.
 - **Devices.** `vmm_map_device(phys, size)` maps device memory in 4 MiB pages and returns
   the virtual address to use. Today that is `phys`; callers use what it returns, so that
@@ -358,9 +360,10 @@ space above RAM ([Paging](#paging)).
   requests over 1 GiB return `NULL`.
 - **Growing.** When no free block fits, the heap asks `vmm_free_window` for the current end
   of the window, takes frames from `pmm_alloc_frame` and maps them with `vmm_map` at its
-  end, at least 64 KiB at a time. A free last block grows; otherwise the new pages become
-  a new free block. If frames or address space run out, `kmalloc` returns `NULL` and the
-  pages mapped so far are given back. The heap's frames need not be contiguous: each page
+  end, at least 64 KiB at a time, or just what it needs when 64 KiB of frames are not to be
+  had. A free last block grows; otherwise the new pages become a new free block. If frames
+  or address space run out, `kmalloc` returns `NULL` and the pages mapped so far are given
+  back; only page tables that `vmm_map` took for them stay. The heap's frames need not be contiguous: each page
   maps whatever frame the allocator hands out.
 - **Freeing.** `kfree` checks the block (below), marks it free and merges it with a free
   block before or after it, so two free blocks are never side by side. When the last block
@@ -383,32 +386,43 @@ space above RAM ([Paging](#paging)).
   | The block after has a valid magic and points back | `the block after does not lead back here` |
   | The bytes asked for fit the block | `requested size overwritten` |
   | Every canary byte is still `0xCB` | `canary overwritten` |
+  | A free block that is about to be taken, split, merged or grown passes the checks above too: its size and both neighbours | the message of the check that failed |
 
-  Taking a block off the free list also checks that its neighbours on the list link back
-  to it, which catches writes to freed memory. Any failure panics with the message, the
-  function and pointer, the block's header, and the address where the damage shows:
+  The last row runs in `kmalloc` (on the block it found, and on a free last block before
+  growing it), in `kfree` (on a free block after the one being freed, before merging) and
+  in `krealloc` (on a free block after the one being grown). Without it, a damaged size in
+  a free header would make the heap write outside its blocks. Taking a block off the free
+  list also checks that its neighbours on the list link back to it. That catches a write
+  to freed memory only if it hits the 8 bytes of links right after the header; writes to
+  the rest of a free block go unnoticed until the block is handed out again. Any failure
+  panics with the message, the function and pointer, the block's header, the address where
+  the damage shows and the caller's return address:
 
   ```text
   *** KERNEL PANIC: Kernel heap: double free: the block is free already ***
   kfree(0xc0300030): block at 0xc0300020, magic f4eeb10c, size 4064, requested 0
-  Problem at 0xc0300030.
+  Problem at 0xc0300030, called from 0x0010828c.
   ```
 
-  A block merged into the one before it keeps its free magic, so freeing it again is still
-  a double free. A block that was freed and then handed out again at the same address is
-  not: the second `kfree` frees the new owner's block. `heap_check()` walks every block and
-  the free list and also checks that no two free blocks are side by side, that the free
-  list holds every free block once, and that the counts match.
+  `addr2line -f -e build/kernel.elf 0x0010828c` names the caller, here `cmd_crash` at the
+  second `kfree`. A block merged into the one before it keeps its free magic, so freeing it
+  again is still a double free. A block that was freed and then handed out again at the
+  same address is not: the second `kfree` frees the new owner's block. `heap_check()` walks
+  every block and the free list. It runs the block checks on every block in the heap and
+  on every block on the free list, so a list entry that points at a stale header inside a
+  merged block shows up too. It also checks that no two free blocks are side by side, that
+  the free list holds every free block once, and that the counts match.
 - **Counts.** `heap_get_stats` returns the heap's start, its size (mapped bytes), the bytes
   in blocks in use (headers and canaries included), the bytes in free blocks and the
   number of blocks in use. The size is always used plus free. The `free` command and the
   System window will show them (#6).
 - **Self-test.** `heap_self_test()` runs at boot. It allocates four blocks of 1 B to
   100 KiB, checks their alignment and that `kzalloc` cleared its block, then damages a
-  canary, a neighbour's header and frees a block twice, and checks that each is detected
-  without panicking. Then it shrinks a block in place, grows one into the free block after
-  it and moves a third, checking the contents each time. Finally it frees everything and
-  checks that the heap is consistent, back to its counts, and has unmapped its free end.
+  canary and a neighbour's header, frees a block twice and damages the size in that free
+  block's header, and checks that each is detected without panicking. Then it shrinks a
+  block in place, grows one into the free block after it and moves a third, checking the
+  contents each time. Finally it frees everything and checks that the heap is consistent,
+  back to its counts, and has unmapped its free end.
 - **Stress test.** `heaptest [n]` in the shell (`kernel/heap_stress.c`) makes `n` random
   calls, 20,000 by default, on 128 slots: `kmalloc` or `kzalloc` of 1 B to 64 KiB into an
   empty slot, or `krealloc` or `kfree` of a full one. Every byte of every block holds a
@@ -418,6 +432,14 @@ space above RAM ([Paging](#paging)).
   and bytes in use and have unmapped the pages it grew by. It prints its counts and
   `heaptest: passed`, or what failed. 20,000 calls write and check about 60 MiB and take
   about a second under QEMU without KVM.
+- **Out of memory.** `heaptest oom` runs the heap out of memory. A `kmalloc` larger than
+  the free RAM must return `NULL` and give back every frame it mapped, apart from the page
+  tables it took (at most one per 4 MiB); a second try, with the page tables in place, must
+  give back every frame. A `krealloc` that large must return `NULL` and leave its block as
+  it was. Then 64 KiB blocks fill the heap until `kmalloc` returns `NULL`, and freeing them
+  must leave the heap's size and counts as they were and the free frames down by at most
+  the page tables. It is meant for a small `-m`, where frames run out before the window:
+  the smoke test runs it with `-m 16M`.
 
 There is no lock: interrupt handlers must not allocate, and there is one CPU. The heap's
 page tables, like all of `vmm_map`'s, are never given back.
@@ -817,8 +839,12 @@ system can be tested without a display:
    `Address 0x00000000: page not present, read, kernel mode` and `cr2=00000000`. If the
    first page were mapped, the command would say so and return, and the checks would fail.
 9. Boot a sixth time and run `crash heap`, which frees a block twice. It must end in the
-   panic `Kernel heap: double free` with the `kfree(...)` line naming the block. If the heap
-   missed it, the command would say so and return.
+   panic `Kernel heap: double free` with the `kfree(...)` line naming the block and the
+   caller's address. If the heap missed it, the command would say so and return.
+10. Boot a seventh time with `-m 16M` and run `heaptest oom`. The heap must start at
+    `0x01000000`, right above RAM, and the out-of-memory test must pass: failed
+    allocations give their frames back, and filling and freeing the heap leaves it as it
+    was.
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs the same test on

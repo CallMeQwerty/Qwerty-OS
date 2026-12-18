@@ -60,9 +60,11 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
     heap_get_stats(&heap);
     kprintf("Kernel heap at %p, self-test passed.\n", (void *)heap.start);
 
-    gui_run(mbi);                               /* only returns without a display adapter */
-
-    kprintf("No Bochs/QEMU display adapter found, staying in text mode.\n");
+    if (gui_run(mbi) == 0)                      /* returns only if the desktop cannot run */
+        kprintf("No Bochs/QEMU display adapter found, staying in text mode.\n");
+    else
+        kprintf("Display adapter found, but setting up graphics failed (framebuffer\n"
+                "mapping, back buffer or mode switch). Staying in text mode.\n");
     shell_init(mbi);
     for (;;)
         shell_input(console_getchar());

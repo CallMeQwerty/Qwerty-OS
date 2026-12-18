@@ -1,19 +1,33 @@
 #include "kernel/heap.h"
 #include "kernel/console.h"
+#include "kernel/pmm.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
-/* The heap stress test behind the shell's heaptest command: random kmalloc, kzalloc,
- * krealloc and kfree calls of mixed sizes on a table of slots. Every byte of every
- * block holds a pattern made from the block's seed and the byte's offset, and is
- * checked before the block is resized or freed, so a block that overlaps another, loses
- * bytes in krealloc or is written by the heap itself shows up. heap_check() walks the
- * whole heap every CHECK_EVERY operations. */
+/* The heap tests behind the shell's heaptest command.
+ *
+ * heap_stress_test: random kmalloc, kzalloc, krealloc and kfree calls of mixed sizes on a
+ * table of slots. Every byte of every block holds a pattern made from the block's seed
+ * and the byte's offset, and is checked before the block is resized or freed, so a block
+ * that overlaps another, loses bytes in krealloc or is written by the heap itself shows
+ * up. heap_check() walks the whole heap every CHECK_EVERY operations.
+ *
+ * heap_oom_test: runs the heap out of memory and checks that it fails cleanly and gives
+ * every frame back. */
 
 #define SLOTS       128u
 #define CHECK_EVERY 64
 #define SEED        0x51574552u                 /* "QWER": the same run every time */
+#define FILL_BLOCK  (64u * 1024)
+#define TABLE_SPAN  (4u * 1024 * 1024)          /* address space one page table maps */
+
+/* Prints why a test failed and leaves through its clean-up. */
+#define FAIL(...)                                                                          \
+    do {                                                                                   \
+        kprintf("heaptest: FAILED: " __VA_ARGS__);                                         \
+        goto out;                                                                          \
+    } while (0)
 
 struct slot {
     uint8_t *p;
@@ -22,7 +36,7 @@ struct slot {
 };
 
 static uint32_t rng_state;
-static uint32_t bytes_checked;
+static uint64_t bytes_checked;
 
 /* xorshift32 (Marsaglia, "Xorshift RNGs", 2003). */
 static uint32_t rng(void)
@@ -74,16 +88,15 @@ int heap_stress_test(uint32_t operations)
     struct heap_stats start, now;
     uint32_t mallocs = 0, zallocs = 0, reallocs = 0, frees = 0, peak = 0;
     int32_t bad;
+    int result = -1;
 
     heap_check();
     heap_get_stats(&start);
     rng_state = SEED;
     bytes_checked = 0;
     struct slot *slots = kzalloc(SLOTS * sizeof(*slots));
-    if (!slots) {
-        kprintf("heaptest: FAILED: no memory for the slot table\n");
-        return -1;
-    }
+    if (!slots)
+        FAIL("no memory for the slot table\n");
     kprintf("heaptest: %u operations on %u slots, blocks of 1 B to 64 KiB\n", operations, SLOTS);
 
     for (uint32_t op = 0; op < operations; op++) {
@@ -92,33 +105,24 @@ int heap_stress_test(uint32_t operations)
             uint32_t size = random_size();
             int zeroed = rng() % 4 == 0;
             s->p = zeroed ? kzalloc(size) : kmalloc(size);
-            if (!s->p) {
-                kprintf("heaptest: FAILED: kmalloc(%u) returned NULL\n", size);
-                return -1;
-            }
+            if (!s->p)
+                FAIL("kmalloc(%u) returned NULL\n", size);
             if (zeroed)
                 zallocs++;
             else
                 mallocs++;
-            if ((uintptr_t)s->p % HEAP_ALIGN) {
-                kprintf("heaptest: FAILED: %p is not 16-byte aligned\n", (void *)s->p);
-                return -1;
-            }
-            for (uint32_t i = 0; zeroed && i < size; i++) {
-                if (s->p[i]) {
-                    kprintf("heaptest: FAILED: kzalloc(%u) left byte %u set\n", size, i);
-                    return -1;
-                }
-            }
             s->size = size;
+            if ((uintptr_t)s->p % HEAP_ALIGN)
+                FAIL("%p is not 16-byte aligned\n", (void *)s->p);
+            for (uint32_t i = 0; zeroed && i < size; i++)
+                if (s->p[i])
+                    FAIL("kzalloc(%u) left byte %u set\n", size, i);
             s->seed = rng();
             fill(s, 0, size);
         } else {
-            if ((bad = verify(s, 0, s->size)) >= 0) {
-                kprintf("heaptest: FAILED: byte %d of the %u-byte block at %p changed\n", bad,
-                        s->size, (void *)s->p);
-                return -1;
-            }
+            if ((bad = verify(s, 0, s->size)) >= 0)
+                FAIL("byte %d of the %u-byte block at %p changed\n", bad, s->size,
+                     (void *)s->p);
             if (rng() % 2) {
                 kfree(s->p);
                 s->p = NULL;
@@ -126,21 +130,14 @@ int heap_stress_test(uint32_t operations)
             } else {
                 uint32_t size = random_size();
                 uint8_t *q = krealloc(s->p, size);
-                if (!q) {
-                    kprintf("heaptest: FAILED: krealloc(%p, %u) returned NULL\n", (void *)s->p,
-                            size);
-                    return -1;
-                }
+                if (!q)
+                    FAIL("krealloc(%p, %u) returned NULL\n", (void *)s->p, size);
                 reallocs++;
                 s->p = q;
                 uint32_t kept = size < s->size ? size : s->size;
-                if ((uintptr_t)q % HEAP_ALIGN || (bad = verify(s, 0, kept)) >= 0) {
-                    kprintf("heaptest: FAILED: krealloc to %u bytes at %p lost byte %d\n", size,
-                            (void *)q, bad);
-                    return -1;
-                }
-                if (size > s->size)
-                    fill(s, s->size, size);
+                if ((uintptr_t)q % HEAP_ALIGN || (bad = verify(s, 0, kept)) >= 0)
+                    FAIL("krealloc to %u bytes at %p lost byte %d\n", size, (void *)q, bad);
+                fill(s, kept, size);
                 s->size = size;
             }
         }
@@ -153,31 +150,125 @@ int heap_stress_test(uint32_t operations)
 
     for (uint32_t i = 0; i < SLOTS; i++) {
         struct slot *s = &slots[i];
-        if (s->p && (bad = verify(s, 0, s->size)) >= 0) {
-            kprintf("heaptest: FAILED: byte %d of the %u-byte block at %p changed\n", bad,
-                    s->size, (void *)s->p);
-            return -1;
-        }
+        if (s->p && (bad = verify(s, 0, s->size)) >= 0)
+            FAIL("byte %d of the %u-byte block at %p changed\n", bad, s->size, (void *)s->p);
         kfree(s->p);
+        s->p = NULL;
     }
     kfree(slots);
+    slots = NULL;
     heap_check();
     heap_get_stats(&now);
 
     kprintf("heaptest: %u kmalloc, %u kzalloc, %u krealloc, %u kfree\n", mallocs, zallocs,
             reallocs, frees);
-    kprintf("heaptest: %u KiB written and checked\n", bytes_checked / 1024);
+    kprintf("heaptest: %u KiB written and checked\n", (uint32_t)(bytes_checked >> 10));
     kprintf("heaptest: heap grew from %u KiB to %u KiB and is %u KiB again\n", start.size / 1024,
             peak / 1024, now.size / 1024);
-    if (now.allocations != start.allocations || now.used_bytes != start.used_bytes) {
-        kprintf("heaptest: FAILED: %u blocks with %u bytes in use afterwards, %u and %u before\n",
-                now.allocations, now.used_bytes, start.allocations, start.used_bytes);
-        return -1;
-    }
-    if (peak > start.size && now.size >= peak) {
-        kprintf("heaptest: FAILED: the heap did not unmap its free end\n");
-        return -1;
-    }
+    if (now.allocations != start.allocations || now.used_bytes != start.used_bytes)
+        FAIL("%u blocks with %u bytes in use afterwards, %u and %u before\n", now.allocations,
+             now.used_bytes, start.allocations, start.used_bytes);
+    if (peak > start.size && now.size >= peak)
+        FAIL("the heap did not unmap its free end\n");
     kprintf("heaptest: passed\n");
-    return 0;
+    result = 0;
+
+out:
+    if (slots) {
+        for (uint32_t i = 0; i < SLOTS; i++)
+            kfree(slots[i].p);
+        kfree(slots);
+    }
+    return result;
+}
+
+int heap_oom_test(void)
+{
+    struct heap_stats start, now;
+    uint8_t *chain = NULL;                      /* fill blocks, each pointing at the one before */
+    uint8_t *p = NULL;
+    int result = -1;
+
+    heap_check();
+    heap_get_stats(&start);
+    uint32_t free0 = pmm_free_frames();
+    uint64_t more = ((uint64_t)free0 + 256) * PMM_FRAME_SIZE;
+    uint32_t want = more > 0x3FFFF000u ? 0x3FFFF000u : (uint32_t)more;
+    kprintf("heaptest: out of memory, with %u KiB of RAM free\n", free0 * 4);
+
+    /* More than there is: the heap maps pages until frames run out, then must give every
+     * one back. Only the page tables it took stay, one per 4 MiB. */
+    if ((p = kmalloc(want)))
+        FAIL("kmalloc(%u KiB) succeeded\n", want / 1024);
+    uint32_t free1 = pmm_free_frames();
+    uint32_t tables = want / TABLE_SPAN + 2;
+    if (free1 > free0 || free0 - free1 > tables)
+        FAIL("a failed kmalloc kept %d frames, more than %u page tables\n", (int)(free0 - free1),
+             tables);
+    heap_get_stats(&now);
+    if (now.size != start.size)
+        FAIL("a failed kmalloc left the heap at %u KiB, it was %u KiB\n", now.size / 1024,
+             start.size / 1024);
+    /* Again: the page tables are there now, so every frame must come back. */
+    if ((p = kmalloc(want)) || pmm_free_frames() != free1)
+        FAIL("a second failed kmalloc kept %d frames\n", (int)(free1 - pmm_free_frames()));
+    kprintf("heaptest: kmalloc(%u KiB) -> NULL, frames back, %u kept as page tables\n", want / 1024,
+            free0 - free1);
+
+    /* krealloc to more than there is fails and leaves the block as it was. */
+    if (!(p = kmalloc(1000)))
+        FAIL("kmalloc(1000) returned NULL\n");
+    for (uint32_t i = 0; i < 1000; i++)
+        p[i] = (uint8_t)i;
+    uint8_t *q = krealloc(p, want);
+    if (q) {
+        p = q;
+        FAIL("krealloc to %u KiB succeeded\n", want / 1024);
+    }
+    for (uint32_t i = 0; i < 1000; i++)
+        if (p[i] != (uint8_t)i)
+            FAIL("a failed krealloc changed byte %u of the block\n", i);
+    kfree(p);
+    p = NULL;
+    kprintf("heaptest: krealloc to %u KiB -> NULL, the block kept its contents\n", want / 1024);
+
+    /* Fill the heap until kmalloc says no, then free it all. */
+    uint32_t blocks = 0;
+    for (uint8_t *b; (b = kmalloc(FILL_BLOCK)); blocks++) {
+        *(uint8_t **)b = chain;
+        chain = b;
+    }
+    heap_check();
+    kprintf("heaptest: %u blocks of 64 KiB filled the heap before kmalloc returned NULL\n",
+            blocks);
+    while (chain) {
+        uint8_t *prev = *(uint8_t **)chain;
+        kfree(chain);
+        chain = prev;
+    }
+    heap_check();
+    heap_get_stats(&now);
+    if (now.size != start.size || now.used_bytes != start.used_bytes ||
+        now.allocations != start.allocations)
+        FAIL("the heap has %u KiB and %u blocks, it had %u KiB and %u\n", now.size / 1024,
+             now.allocations, start.size / 1024, start.allocations);
+    /* The fill may have needed page tables beyond the first test's. */
+    uint32_t free2 = pmm_free_frames();
+    tables = blocks / (TABLE_SPAN / FILL_BLOCK) + 2;
+    if (free2 > free1 || free1 - free2 > tables)
+        FAIL("filling and freeing the heap kept %d frames, more than %u page tables\n",
+             (int)(free1 - free2), tables);
+    kprintf("heaptest: all freed, heap as before, frames back, %u kept as page tables\n",
+            free0 - free2);
+    kprintf("heaptest: passed\n");
+    result = 0;
+
+out:
+    kfree(p);
+    while (chain) {
+        uint8_t *prev = *(uint8_t **)chain;
+        kfree(chain);
+        chain = prev;
+    }
+    return result;
 }

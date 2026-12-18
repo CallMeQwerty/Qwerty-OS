@@ -327,8 +327,28 @@ stop_qemu
 
 check "KERNEL PANIC: Kernel heap: double free"
 check "^kfree(0xc0[0-9a-f]*): block at 0xc0[0-9a-f]*, magic f4eeb10c"
+check "^Problem at 0xc0[0-9a-f]*, called from 0x00[0-9a-f]*\."
 check "^System halted."
 [ "$boot_failed" -eq 0 ] || dump_log "sixth boot"
+
+# Seventh boot: with 16 MiB of RAM, so that frames run out long before the address space.
+# The heap starts right above the RAM map. 'heaptest oom' makes kmalloc and krealloc fail
+# for want of frames, which must give back every frame they mapped apart from page tables,
+# then fills the heap until kmalloc returns NULL and frees it all again.
+boot oom -m 16M
+wait_for_shell &&
+    run 'heaptest oom'
+stop_qemu
+
+check "^Kernel heap at 0x01000000, self-test passed\."
+check "^heaptest: kmalloc([0-9]* KiB) -> NULL, frames back"
+check "^heaptest: krealloc to [0-9]* KiB -> NULL, the block kept its contents"
+check "^heaptest: [0-9]* blocks of 64 KiB filled the heap"
+check "^heaptest: passed"
+if seen "KERNEL PANIC"; then
+    error "kernel panicked"
+fi
+[ "$boot_failed" -eq 0 ] || dump_log "seventh boot"
 
 [ "$failed" -eq 0 ] || exit 1
 echo "All checks passed."
