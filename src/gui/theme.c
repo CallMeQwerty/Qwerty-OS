@@ -112,7 +112,7 @@ static const struct theme theme_dark = {
     .surface_text          = 0xE6E6EC,
 
     .taskbar               = 0x121218,
-    .taskbar_edge          = 0x34343F,
+    .taskbar_edge          = 0x34343E,
     .taskbar_text          = 0xFFFFFF,
     .taskbar_text_dim      = 0x8C8C96,
     .taskbar_accent        = 0x7FB2FF,
