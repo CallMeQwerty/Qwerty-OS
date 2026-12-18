@@ -94,6 +94,27 @@ SCENARIOS = {
         serial("accent orange"),
         check("accent-orange"),
     ],
+    # The wallpapers other than the default horizon, in the light theme and then the dark.
+    "wallpaper": [
+        serial("wallpaper dusk"),
+        check("wallpaper-dusk"),
+        serial("wallpaper lagoon"),
+        check("wallpaper-lagoon"),
+        serial("wallpaper blueprint"),
+        check("wallpaper-blueprint"),
+        serial("theme dark"),
+        check("wallpaper-blueprint-dark"),
+        serial("wallpaper pegboard"),
+        check("wallpaper-pegboard-dark"),
+        serial("wallpaper slate"),
+        check("wallpaper-slate-dark"),
+        # A pattern repainted in parts: the strips a dragged window uncovers must line
+        # up with the rest of the desktop.
+        serial("wallpaper blueprint"),
+        drag(300, 52, 337, 75),                 # Terminal's title bar, 37 right, 23 down
+        check("wallpaper-blueprint-dragged",
+              [TASKBAR_CLOCK, *SYSTEM, TERMINAL_FREE_FRAMES.moved(37, 23)]),
+    ],
     # The page-fault panic screen.
     "panic": [
         serial("crash null"),

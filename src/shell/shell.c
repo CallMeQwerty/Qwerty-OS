@@ -3,6 +3,7 @@
 #include "arch/x86/power.h"
 #include "drivers/timer.h"
 #include "gui/theme.h"
+#include "gui/wallpaper.h"
 #include "kernel/console.h"
 #include "kernel/heap.h"
 #include "kernel/memory.h"
@@ -204,6 +205,24 @@ static void cmd_accent(const char *args)
     kprintf("\n");
 }
 
+/* Until UI Settings (#11) exists, this command chooses the desktop wallpaper. */
+static void cmd_wallpaper(const char *args)
+{
+    for (int i = 0; i < WALLPAPER_COUNT; i++) {
+        if (strcmp(args, wallpapers[i].name) == 0) {
+            wallpaper_set(&wallpapers[i]);
+            kprintf("Wallpaper: %s\n", wallpaper_get()->name);
+            if (!wallpaper_is_shown())
+                kprintf("The wallpaper applies to the desktop only, which is not running.\n");
+            return;
+        }
+    }
+    kprintf("usage: wallpaper ");
+    for (int i = 0; i < WALLPAPER_COUNT; i++)
+        kprintf("%s%s", i > 0 ? "|" : "", wallpapers[i].name);
+    kprintf("\n");
+}
+
 /* Blocks the shell and, in GUI mode, the whole desktop until the scheduler arrives
  * (roadmap v0.5.0), so the wait is capped at one minute. */
 #define SLEEP_MAX_MS 60000u
@@ -292,22 +311,23 @@ struct command {
 
 /* clang-format off */
 static const struct command commands[] = {
-    { "help",     "list commands",                                                 cmd_help     },
-    { "about",    "what this is and who booted it",                                cmd_about    },
-    { "clear",    "clear the screen (also Ctrl+L)",                                cmd_clear    },
-    { "echo",     "print the text after it",                                       cmd_echo     },
-    { "uptime",   "time since boot",                                               cmd_uptime   },
-    { "mem",      "memory reported by the boot loader",                            cmd_mem      },
-    { "free",     "used and free memory, and the kernel heap",                     cmd_free     },
-    { "vm",       "paging state and the page map",                                 cmd_vm       },
-    { "heaptest", "heaptest [n|oom] - stress-test the kernel heap",                cmd_heaptest },
-    { "color",    "color <fg> [bg] - set text colors",                             cmd_color    },
-    { "theme",    "theme light|dark - set the desktop theme",                      cmd_theme    },
-    { "accent",   "accent <name> - set the accent color",                          cmd_accent   },
-    { "sleep",    "sleep <ms> - wait",                                             cmd_sleep    },
-    { "crash",    "crash [null|heap] - divide by 0, read address 0 or free twice", cmd_crash    },
-    { "reboot",   "restart the machine",                                           cmd_reboot   },
-    { "halt",     "power off (QEMU/Bochs) or stop",                                cmd_halt     },
+    { "help",      "list commands",                                                 cmd_help      },
+    { "about",     "what this is and who booted it",                                cmd_about     },
+    { "clear",     "clear the screen (also Ctrl+L)",                                cmd_clear     },
+    { "echo",      "print the text after it",                                       cmd_echo      },
+    { "uptime",    "time since boot",                                               cmd_uptime    },
+    { "mem",       "memory reported by the boot loader",                            cmd_mem       },
+    { "free",      "used and free memory, and the kernel heap",                     cmd_free      },
+    { "vm",        "paging state and the page map",                                 cmd_vm        },
+    { "heaptest",  "heaptest [n|oom] - stress-test the kernel heap",                cmd_heaptest  },
+    { "color",     "color <fg> [bg] - set text colors",                             cmd_color     },
+    { "theme",     "theme light|dark - set the desktop theme",                      cmd_theme     },
+    { "accent",    "accent <name> - set the accent color",                          cmd_accent    },
+    { "wallpaper", "wallpaper <name> - set the desktop wallpaper",                  cmd_wallpaper },
+    { "sleep",     "sleep <ms> - wait",                                             cmd_sleep     },
+    { "crash",     "crash [null|heap] - divide by 0, read address 0 or free twice", cmd_crash     },
+    { "reboot",    "restart the machine",                                           cmd_reboot    },
+    { "halt",      "power off (QEMU/Bochs) or stop",                                cmd_halt      },
 };
 /* clang-format on */
 
@@ -317,7 +337,7 @@ static void cmd_help(const char *args)
 {
     (void)args;
     for (unsigned i = 0; i < NUM_COMMANDS; i++)
-        kprintf("  %s%s- %s\n", commands[i].name, "         " + strlen(commands[i].name),
+        kprintf("  %s%s- %s\n", commands[i].name, "          " + strlen(commands[i].name),
                 commands[i].help);
 }
 

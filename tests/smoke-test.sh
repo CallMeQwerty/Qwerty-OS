@@ -341,6 +341,8 @@ wait_for_shell &&
     run 'theme light' &&
     run 'theme sepia' &&
     run 'accent red' &&
+    run 'wallpaper blueprint' &&
+    run 'wallpaper sky' &&
     run 'nosuchcommand' &&
     type_line 'halt' &&
     wait_until "QEMU to power off after 'halt'" qemu_stopped
@@ -388,6 +390,11 @@ check "^Theme: dark, accent teal"
 check "^Theme: light, accent teal"
 check "^usage: theme light|dark"
 check "^usage: accent blue|teal|green|purple|orange|pink"
+check "^Wallpaper: blueprint"
+check "^usage: wallpaper horizon|dusk|lagoon|blueprint|pegboard|slate"
+if seen "^The wallpaper applies to the desktop only"; then
+    error "the wallpaper command said there is no desktop while the desktop ran"
+fi
 check "ticks)"
 check "nosuchcommand: command not found"
 check "Powering off."
@@ -529,12 +536,13 @@ fi
 # give back the frames it took for it, and start the shell in text mode. Nothing there takes
 # the free block that the heap's self-test leaves at 4 MiB, so 'heaptest oom' starts with a
 # free end shorter than the 64 KiB that kfree unmaps (#81) and must still find the heap as
-# it was.
+# it was. Without a desktop, 'wallpaper' must say that it applies to the desktop only.
 boot small -m 4M
 wait_for_shell &&
     run 'vm' &&
     run 'free' &&
-    run 'heaptest oom'
+    run 'heaptest oom' &&
+    run 'wallpaper dusk'
 stop_qemu
 
 check "^Kernel heap at 0x00400000, self-test passed\."
@@ -544,6 +552,8 @@ check "^  00001000-003fffff -> 00001000  4 KiB pages, read/write"
 check "^  00400000-004[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
 check "^heaptest: all freed, heap as before"
 check "^heaptest: passed"
+check "^Wallpaper: dusk"
+check "^The wallpaper applies to the desktop only, which is not running\."
 if seen "KERNEL PANIC" || seen "^Graphics:"; then
     error "kernel panicked or started the desktop with 4 MiB of RAM"
 fi

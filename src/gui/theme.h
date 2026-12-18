@@ -9,10 +9,8 @@
  * theme_current() instead of using literal values, so that switching the theme
  * or the accent changes the whole desktop without touching the drawing code. */
 struct theme {
-    /* desktop */
-    uint32_t wallpaper_top;
-    uint32_t wallpaper_bottom;          /* reached at the top edge of the taskbar */
-    uint32_t desktop_text;
+    /* desktop; the wallpapers have their own colors (gui/wallpaper.h) */
+    uint32_t desktop_text;              /* the version label on the wallpaper */
 
     /* windows */
     uint32_t frame;

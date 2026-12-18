@@ -11,6 +11,7 @@
 #include "gui/gfx.h"
 #include "gui/taskbar.h"
 #include "gui/theme.h"
+#include "gui/wallpaper.h"
 #include "gui/wm.h"
 #include "kernel/console.h"
 #include "kernel/multiboot.h"
@@ -129,6 +130,7 @@ int gui_run(const struct multiboot_info *mbi)
     wm_set_pointer(mouse_x, mouse_y);
     apply_theme();
     theme_set_change_hook(apply_theme);         /* the shell's theme and accent commands */
+    wallpaper_set_change_hook(apply_theme);     /* and its wallpaper command: repaint all */
     open_windows(mbi);
     console_set_flush_hook(panic_repaint);
 

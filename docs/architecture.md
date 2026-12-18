@@ -24,6 +24,7 @@ space above RAM. The
 - [Console](#console)
 - [Graphics](#graphics)
 - [Theme](#theme)
+- [Wallpaper](#wallpaper)
 - [Window manager and event loop](#window-manager-and-event-loop)
 - [Shell](#shell)
 - [Test harness](#test-harness)
@@ -36,16 +37,18 @@ space above RAM. The
 | `drivers/` | One `.c`/`.h` pair per device | `arch/x86/` |
 | `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine | nothing |
 | `kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator (`pmm`), paging (`vmm`), the kernel heap (`heap`, with its stress test in `heap_stress.c`), `panic` | `arch/x86/`, `drivers/`, `lib/`; `kernel.c` starts every subsystem |
-| `gui/` | `gfx` (drawing), `theme` (colors and sizes), `wm` (window manager), `desktop` (background), `taskbar`, and `gui` (start-up and event loop) | `drivers/`, `kernel/`, `lib/`, `shell/`; `gui.c` also `apps/` |
+| `gui/` | `gfx` (drawing), `theme` (colors and sizes), `wm` (window manager), `desktop` (background) and `wallpaper` (its wallpapers), `taskbar`, and `gui` (start-up and event loop) | `drivers/`, `kernel/`, `lib/`, `shell/`; `gui.c` also `apps/` |
 | `apps/` | The desktop's windows, one `.c`/`.h` pair each: Terminal, System, Welcome | `drivers/`, `gui/`, `kernel/`, `lib/`, `shell/` |
-| `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `gui/theme`, `kernel/`, `lib/` |
+| `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `gui/theme`, `gui/wallpaper`, `kernel/`, `lib/` |
 
 Dependencies point one way: `lib/` at the bottom, then `arch/x86/` and `drivers/`, then the
 console, then `gui/` and `shell/`, then `apps/` on top, with `kernel_main` starting
 everything. There are two back edges. The exception handler in `arch/x86/idt.c` stops the
 kernel through `panic_regs` in `kernel/panic.c`. `gui/gui.c` opens the apps' windows at boot,
 and calls `terminal_sync` from the event loop and `terminal_window` from the panic hook. The
-shell's `theme` and `accent` commands use `gui/theme`, which depends on nothing.
+shell's `theme` and `accent` commands use `gui/theme`, which depends on nothing, and its
+`wallpaper` command uses `gui/wallpaper`, which draws through `gfx` but in text mode only
+records the choice.
 Headers are included by their path from `src/`, for example `#include "drivers/pci.h"`.
 
 ## Boot flow
@@ -719,10 +722,11 @@ the theme or the accent changes the whole desktop without touching the drawing c
 
 - **`struct theme`** (`gui/theme.h`) holds the color tokens of the
   [design guidelines](design/README.md), with the token names in snake case (the token
-  `surface-text` is the field `surface_text`): the wallpaper gradient and desktop label,
-  frames, active and inactive title bars, the focused window's close button, the panel
-  surface and its text, the accent and its hover and pressed shades, the taskbar and its
-  buttons, the cursor, and the terminal's 16 text and 16 background colors. It also holds
+  `surface-text` is the field `surface_text`): the desktop label (the wallpapers have
+  their own colors, see [Wallpaper](#wallpaper)), frames, active and inactive title bars,
+  the focused window's close button, the panel surface and its text, the accent and its
+  hover and pressed shades, the taskbar and its buttons, the cursor, and the terminal's 16
+  text and 16 background colors. It also holds
   the metrics: border, title bar height, paddings, close button size, line height, and the
   taskbar's sizes. Colors are `0xRRGGBB`, sizes are pixels.
 - **Light and dark.** `gui/theme.c` holds both themes as `static const` structs, written
@@ -749,6 +753,43 @@ the theme or the accent changes the whole desktop without touching the drawing c
 - **Drawing and layout code** in `gui/` and `apps/` reads its colors and its window and
   taskbar metrics from `theme_current()`; there are no color literals left in it. The screen
   size and the glyph size are not part of the theme.
+
+## Wallpaper
+
+`gui/wallpaper.c` draws the desktop behind the windows. It holds the table of built-in
+wallpapers from the [design guidelines](design/README.md#wallpapers): three gradients
+(horizon, dusk, lagoon), two patterns (blueprint, pegboard) and a solid color (slate),
+which is a gradient between equal colors. Horizon, the first, is the default.
+
+- **`struct wallpaper`** (`gui/wallpaper.h`) has a name, a kind, and two colors for each
+  theme: `base` and `detail`. A gradient blends from `base` at the top to `detail` at the
+  bottom; a pattern fills with `base` and draws its marks in `detail`. A pattern also has
+  a tile size and its marks: the rectangles of the tile in the detail color, each inside
+  the tile. The theme picks the light or the dark colors; the wallpaper reads
+  `theme_get_mode()` each time it draws, so a theme switch needs nothing from it.
+- **Drawing.** `wallpaper_draw(w, area, r)` draws the part of wallpaper `w` that lies inside
+  both `area` and `r`, anchored to `area`. `desktop_draw(r)` in `gui/desktop.c` passes the
+  current wallpaper, `desktop_rect()` and the damaged rect. `wm_compose` calls
+  `desktop_draw` for every damaged rect, also for each step of a window drag, so the
+  wallpaper uses fills only (`rep stosl`):
+  - a gradient fills each row of the rect with that row's blend, `base + (detail - base) *
+    y / height` per channel, truncated toward zero as the original gradient did;
+  - a pattern fills the rect with `base`, then fills each mark of every tile the rect
+    touches, clipped to the rect. The tiles are counted from `area`'s corner, so the strips
+    that a dragged window uncovers line up with the rest of the desktop.
+
+  In QEMU without KVM, a full-screen repaint of the desktop takes 2.4 ms with a gradient,
+  as before there were wallpapers, and 1.1 to 1.3 times as long with a pattern. A whole
+  drag step, with the windows, costs the same on every wallpaper. A version that rendered
+  patterns into a buffer once and copied rows from it measured slower, and a table of
+  precomputed gradient rows gained nothing measurable, so neither is used. Images (v0.7.0)
+  will have to be scaled once into a buffer and copied from it. Because `w` and `area` are
+  parameters, UI Settings (#11) can draw a preview of any wallpaper into a small area.
+- **Switching.** `wallpaper_set()` changes the wallpaper and calls a change hook. The GUI
+  sets it to the same hook as the theme's (`apply_theme` in `gui/gui.c`), which repaints
+  the whole screen. Until UI Settings (#11) exists, the shell's `wallpaper` command calls
+  it. In text mode no hook is set (`wallpaper_is_shown()` is 0), and the command says that
+  the wallpaper applies to the desktop only.
 
 ## Window manager and event loop
 
@@ -835,7 +876,7 @@ at most one window and returns it if it is open already. `gui_run` opens all thr
   invalidates its old and new frame; a focus change invalidates the frames of the window that
   had the focus and the one that has it now, and the taskbar.
 - **Desktop background.** `desktop_draw(rect)` in `gui/desktop.c` is the one place that
-  paints the background: the theme's wallpaper gradient and the version label. The window
+  paints the background: the [wallpaper](#wallpaper) and the version label. The window
   manager calls it first in every repaint, with the clip set to the damaged area.
   `desktop_rect()` is the area above the taskbar, where the background shows and where
   windows are kept.
@@ -914,7 +955,7 @@ screen, which runs the windows' `draw` callbacks and nothing else of theirs.
   v0.5.0.
 
 Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `heaptest`,
-`color`, `theme`, `accent`, `sleep`, `crash`, `reboot`, `halt`. The
+`color`, `theme`, `accent`, `wallpaper`, `sleep`, `crash`, `reboot`, `halt`. The
 [README](../README.md#shell) describes each one.
 
 ### Memory statistics
@@ -975,8 +1016,9 @@ system can be tested without a display:
    each one. The kernel clears the UART FIFO when it sets up COM1, so nothing is typed before
    the first prompt.
 3. Run `help`, `echo`, `mem`, `vm`, `free`, `heaptest`, `free` again, `uptime`, a bad
-   `color`, switches of the theme and the accent, a bad `theme` and `accent`, an unknown
-   command and `halt`, and wait for QEMU to power off.
+   `color`, switches of the theme and the accent, a bad `theme` and `accent`, a switch of
+   the wallpaper, a bad `wallpaper`, an unknown command and `halt`, and wait for QEMU to
+   power off.
 4. Check the serial log for the version, the init and graphics messages, each command's
    output, about 3 GiB of usable RAM below 4 GiB and none above (the test expects
    `-m 3G`) and the memory map entry at 1 MiB, and that there was no kernel panic. The
@@ -997,6 +1039,7 @@ system can be tested without a display:
    and its free bytes lower by just what was trimmed. It may keep allocated frames only as
    page tables, one for each 4 MiB span the heap grew into (the heap starts on a 4 MiB
    boundary), and free must drop by just as much, after the trimmed pages came back.
+   `wallpaper` must not say that the desktop is missing.
 5. Boot a second time with a 64 KiB Multiboot module (`-initrd`). The allocator's self-test
    must pass with it, and the free frames must drop by the module's 16 frames (up to 2 more
    for its list entry and command line). Then run `crash` and check for the divide-by-zero
@@ -1021,14 +1064,15 @@ system can be tested without a display:
     allocations give their frames back, and filling and freeing the heap leaves it as it
     was.
 11. Boot an eighth time with `-m 4M`, where the RAM map has no 4 MiB page, and run `vm`,
-    `free` and `heaptest oom`. The paging self-test must pass and the heap must start at
-    `0x00400000`. The back buffer does not fit, so the kernel must say that setting up
-    graphics failed and start the shell in text mode. `vm` must show 4 KiB pages right
-    above the first 4 MiB, where the heap is, not a 4 MiB page of RAM. `free` must show as
-    much free as the `Page frames:` line did, so the failed back buffer gave back every
-    frame it took. Then `heaptest oom` must pass. The heap still has the short free end
+    `free`, `heaptest oom` and `wallpaper dusk`. The paging self-test must pass and the
+    heap must start at `0x00400000`. The back buffer does not fit, so the kernel must say
+    that setting up graphics failed and start the shell in text mode. `vm` must show 4 KiB
+    pages right above the first 4 MiB, where the heap is, not a 4 MiB page of RAM. `free`
+    must show as much free as the `Page frames:` line did, so the failed back buffer gave
+    back every frame it took. Then `heaptest oom` must pass. The heap still has the short free end
     that its self-test leaves, so this checks that the test trims the heap before it
-    compares the heap (#81).
+    compares the heap (#81). Last, `wallpaper` must say that the wallpaper applies to the
+    desktop only.
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs the same test on
@@ -1038,8 +1082,8 @@ every pull request, after building with `-Werror`; see [Building and running](bu
 
 `make guitest` runs `tests/gui/guitest.py` (Python 3, standard library only). It checks the
 desktop as a user sees it: it boots the kernel in QEMU without a display, drives it with real
-input and compares screenshots pixel by pixel with the PNGs in `tests/gui/reference/`. The 8
-checks take about 13 seconds, plus the build of their kernel.
+input and compares screenshots pixel by pixel with the PNGs in `tests/gui/reference/`. The 15
+checks take about 23 seconds, plus the build of their kernel.
 
 - **Kernel.** The tests boot their own kernel, `build/guitest/kernel.elf`, built with the
   version `0.0.0`: the version is on the desktop, and a release must not change the
@@ -1084,6 +1128,7 @@ Each scenario in `tests/gui/scenarios.py` boots the kernel once and runs its ste
 | `windows` | `desktop` after boot, `system-focused` after a click on System's title bar, `welcome-closed` after Welcome's x button, `welcome-reopened` after Welcome's taskbar button, `terminal-dragged` after dragging the Terminal 100 pixels right and 150 down |
 | `dark` | `theme-dark`, after typing `theme dark` on the keyboard |
 | `accent` | `accent-orange`, after typing `accent orange` into the serial port |
+| `wallpaper` | `wallpaper-dusk`, `wallpaper-lagoon` and `wallpaper-blueprint` after choosing each with `wallpaper` over the serial port; then, after `theme dark`, `wallpaper-blueprint-dark`, `wallpaper-pegboard-dark` and `wallpaper-slate-dark`; last `wallpaper-blueprint-dragged`, after dragging the Terminal 37 pixels right and 23 down over blueprint, so the uncovered strips are repainted in parts and must line up with the grid |
 | `panic` | `panic-page-fault`, the panic screen after `crash null` |
 
 **Updating the references.** A change that is meant to look different runs
