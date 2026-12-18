@@ -53,6 +53,14 @@ def click(x, y):
     return lambda desktop: desktop.click(x, y)
 
 
+def double_click(x, y):
+    """Two clicks at (x, y), about 0.1 s apart: well inside the kernel's half second."""
+    def steps(desktop):
+        desktop.click(x, y)
+        desktop.click(x, y)
+    return steps
+
+
 def drag(x0, y0, x1, y1):
     """Presses the left button at (x0, y0), moves to (x1, y1) and lets go."""
     return lambda desktop: desktop.drag(x0, y0, x1, y1)
@@ -64,8 +72,9 @@ def press(x, y):
 
 
 def move(x, y):
-    """Moves the mouse pointer to (x, y). So far the window manager passes a move on to a
-    window only while the window holds the mouse, after a press in it."""
+    """Moves the mouse pointer to (x, y) without a click. The window whose content area is
+    under the pointer gets the moves (hover), and a WM_MOUSE_LEAVE when the pointer leaves
+    it; a window that holds the mouse after a press gets every move."""
     return lambda desktop: desktop.move(x, y)
 
 
@@ -93,23 +102,86 @@ def serial(line, until=None):
 
 # ---- scenarios ----
 
+# Where the title-bar buttons are at boot (16x16 squares, 4 px apart, y 44 to 59 on the
+# top windows, 234 to 249 on Welcome). The Terminal cannot be resized, so it has no
+# maximize button.
+TERMINAL_MINIMIZE, TERMINAL_CLOSE = (640, 52), (660, 52)
+SYSTEM_MINIMIZE, SYSTEM_MAXIMIZE, SYSTEM_CLOSE = (950, 52), (970, 52), (990, 52)
+WELCOME_MAXIMIZE, WELCOME_CLOSE = (974, 242), (994, 242)
+# A maximized window fills the 1024x736 desktop; its restore button is at the top right.
+MAXIMIZED_RESTORE = (990, 12)
+# Taskbar buttons, left to right: Terminal, System, Welcome.
+TERMINAL_BUTTON, SYSTEM_BUTTON, WELCOME_BUTTON = (170, 752), (300, 752), (430, 752)
+
 SCENARIOS = {
     # The window manager: focus, close, reopen and move.
     "windows": [
         check("desktop"),                       # the desktop after boot
         click(800, 52),                         # System's title bar
         check("system-focused"),
-        click(994, 242),                        # Welcome's x button
+        click(*WELCOME_CLOSE),                  # destroys Welcome; its button stays
         check("welcome-closed"),
-        click(430, 752),                        # Welcome's taskbar button
+        click(*WELCOME_BUTTON),                 # opens it again
         check("welcome-reopened"),
         drag(300, 52, 400, 202),                # Terminal's title bar, 100 right, 150 down
         check("terminal-dragged", [TASKBAR_CLOCK, *SYSTEM, TERMINAL_FREE_FRAMES.moved(100, 150)]),
+    ],
+    # Minimize to the taskbar and back.
+    "minimize": [
+        click(*SYSTEM_MINIMIZE),
+        check("system-minimized"),
+        click(*SYSTEM_BUTTON),
+        check("system-unminimized"),
+    ],
+    # Maximize and restore, with the buttons and by double-clicking the title bar.
+    "maximize": [
+        click(*WELCOME_MAXIMIZE),
+        check("welcome-maximized"),
+        click(*MAXIMIZED_RESTORE),
+        check("welcome-unmaximized"),
+        double_click(800, 242),                 # Welcome's title bar
+        check("welcome-maximized-by-double-click"),
+        double_click(500, 12),                  # the maximized title bar
+        check("welcome-unmaximized-by-double-click"),
+    ],
+    # Resizing from a corner and from an edge, and the minimum size.
+    "resize": [
+        drag(1001, 211, 1017, 259),             # System's bottom right corner, 16 by 48
+        check("system-resized-corner"),
+        drag(681, 330, 601, 330),               # Welcome's left edge, 80 to the left
+        check("welcome-resized-edge"),
+        drag(1005, 383, 700, 260),              # Welcome's bottom right corner, too far
+        check("welcome-min-size"),              # 160x64 content: the smallest size
+        drag(701, 150, 1010, 150),              # System's left edge, far to the right
+        check("system-min-width-left-edge",     # 160 wide: System moved 156 to the right
+              [TASKBAR_CLOCK, *(m.moved(156, 0) for m in SYSTEM), TERMINAL_FREE_FRAMES]),
+    ],
+    # Title-bar buttons under the mouse and held down. The action runs on the release,
+    # and only over the button.
+    "title-buttons": [
+        move(*SYSTEM_CLOSE),                    # close of a window without the focus
+        check("close-hover"),
+        move(*TERMINAL_MINIMIZE),               # minimize of the focused window
+        check("minimize-hover"),
+        press(*SYSTEM_MAXIMIZE),                # raises System, holds maximize down
+        check("maximize-pressed"),
+        move(900, 120),
+        release(),                              # let go elsewhere: nothing happens
+        check("maximize-released-elsewhere"),
+    ],
+    # The Terminal's close button only hides it: the shell keeps running in it.
+    "terminal-close": [
+        click(*TERMINAL_CLOSE),
+        check("terminal-closed"),
+        click(*TERMINAL_BUTTON),
+        check("terminal-reopened"),
     ],
     # The dark theme, typed into the Terminal, which has the focus after boot.
     "dark": [
         keys("theme dark\n"),
         check("theme-dark"),
+        move(*SYSTEM_MINIMIZE),                 # a hovered button in the dark theme
+        check("theme-dark-hover"),
     ],
     # A non-blue accent.
     "accent": [

@@ -1,4 +1,5 @@
 #include "gui/wm.h"
+#include "drivers/timer.h"
 #include "gui/desktop.h"
 #include "gui/gfx.h"
 #include "gui/taskbar.h"
@@ -6,10 +7,39 @@
 #include "kernel/heap.h"
 
 #include <stddef.h>
+#include <stdint.h>
 
 /* How much of a window's frame stays on the screen, in pixels, sideways: enough of the
  * title bar to grab the window again. */
 #define GRAB_MIN 60
+
+/* A press this close to a resizable window's outer edge resizes it, and one this close
+ * to a corner, along either edge, resizes both edges of the corner. The band is the
+ * 2-pixel border and 2 pixels inside it. */
+#define RESIZE_EDGE   4
+#define RESIZE_CORNER 12
+
+/* Two presses on the same title bar at most this far apart, in time and in pixels, are a
+ * double click. Half a second is the usual default. */
+#define DOUBLE_CLICK_TICKS (TIMER_HZ / 2)
+#define DOUBLE_CLICK_SLOP  4
+
+/* The damage is up to this many rectangles; more get merged. */
+#define DAMAGE_MAX 8
+
+/* The title-bar buttons, left to right. */
+enum title_button { BUTTON_NONE, BUTTON_MINIMIZE, BUTTON_MAXIMIZE, BUTTON_CLOSE };
+
+enum { EDGE_LEFT = 1, EDGE_RIGHT = 2, EDGE_TOP = 4, EDGE_BOTTOM = 8 };
+
+/* What a left-button press holds until the release. */
+enum grab_kind {
+    GRAB_NONE,
+    GRAB_MOVE,                                  /* dragging a window by its title bar */
+    GRAB_RESIZE,                                /* dragging edges or a corner */
+    GRAB_BUTTON,                                /* a pressed title-bar button */
+    GRAB_CONTENT,                               /* the window's mouse callback holds it */
+};
 
 /* ---------- state ---------- */
 
@@ -17,24 +47,49 @@
 static struct window *oldest, *newest;
 static struct window *bottom, *top;
 
-/* One bounding rectangle of everything that needs repainting, in screen coordinates. */
-static struct rect dirty;
+/* Everything that needs repainting, in screen coordinates: rectangles that do not
+ * overlap. */
+static struct rect damage[DAMAGE_MAX];
+static int num_damage;
 
 /* The pointer and the buttons after the last mouse packet. */
 static int mouse_x, mouse_y, mouse_buttons;
-/* The window dragged by its title bar, and where in its frame it was grabbed. */
-static struct window *drag_win;
-static int drag_dx, drag_dy;
-/* The window that got the last press in its content area, until the button goes up. */
-static struct window *mouse_win;
+
+static struct {
+    enum grab_kind kind;
+    struct window *win;
+    int dx, dy;                                 /* move: where in the frame it was grabbed */
+    int edges;                                  /* resize: EDGE_* */
+    struct rect frame;                          /* resize: the frame at the press */
+    int x, y;                                   /* resize: the pointer at the press */
+    enum title_button button;                   /* the pressed title-bar button */
+} grab;
+
+/* The window whose content area the pointer is over, which gets the hover moves. */
+static struct window *hover_win;
+/* The title-bar button under the pointer, drawn hovered, or pressed while it is held. */
+static struct window *hot_win;
+static enum title_button hot_button;
+
+/* The last press on a title bar, to tell a double click. */
+static struct window *click_win;
+static uint32_t click_tick;
+static int click_x, click_y;
 
 static void end_grab(enum wm_mouse_action action);
+static void send_mouse(struct window *w, enum wm_mouse_action action, int x, int y);
 
 /* ---------- geometry ---------- */
 
 static struct rect screen_rect(void)
 {
     return rect_make(0, 0, gfx_width(), gfx_height());
+}
+
+static int rect_covers(struct rect outer, struct rect inner)
+{
+    return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w &&
+           inner.y + inner.h <= outer.y + outer.h;
 }
 
 struct rect wm_frame_rect(const struct window *w)
@@ -50,20 +105,80 @@ struct rect wm_content_rect(const struct window *w)
     return rect_make(w->x + t->border, w->y + t->title_h, w->content_w, w->content_h);
 }
 
-static struct rect close_rect(const struct window *w)
+/* Where title-bar button b of w is: close-size squares, close-margin apart, from the
+ * right. Empty if w has no such button: a window that is not resizable has no maximize
+ * button. */
+static struct rect button_rect(const struct window *w, enum title_button b)
 {
     const struct theme *t = theme_current();
+    int slot;                                   /* counted from the right, close is 0 */
+    if (b == BUTTON_CLOSE)
+        slot = 0;
+    else if (b == BUTTON_MAXIMIZE && w->resizable)
+        slot = 1;
+    else if (b == BUTTON_MINIMIZE)
+        slot = w->resizable ? 2 : 1;
+    else
+        return rect_make(0, 0, 0, 0);
     struct rect f = wm_frame_rect(w);
-    return rect_make(f.x + f.w - t->border - t->close_margin - t->close_size,
+    int x = f.x + f.w - t->border - t->close_margin - t->close_size;
+    return rect_make(x - slot * (t->close_size + t->close_margin),
                      f.y + (t->title_h - t->close_size) / 2, t->close_size, t->close_size);
 }
 
-/* Keeps a frame at (*x, *y) where part of its title bar is on the desktop, above the
- * taskbar, so the window can always be grabbed. */
-static void clamp_position(const struct window *w, int *x, int *y)
+static enum title_button button_at(const struct window *w, int x, int y)
+{
+    for (int b = BUTTON_MINIMIZE; b <= BUTTON_CLOSE; b++)
+        if (rect_contains(button_rect(w, (enum title_button)b), x, y))
+            return (enum title_button)b;
+    return BUTTON_NONE;
+}
+
+/* Which edges a press at (x, y), inside w's frame, resizes: EDGE_* bits, 0 for none. */
+static int resize_edges(const struct window *w, int x, int y)
+{
+    if (!w->resizable || w->maximized)
+        return 0;
+    struct rect f = wm_frame_rect(w);
+    int to_left = x - f.x, to_right = f.x + f.w - 1 - x;
+    int to_top = y - f.y, to_bottom = f.y + f.h - 1 - y;
+    int edges = 0;
+    if (to_left < RESIZE_EDGE)
+        edges |= EDGE_LEFT;
+    else if (to_right < RESIZE_EDGE)
+        edges |= EDGE_RIGHT;
+    if (to_top < RESIZE_EDGE)
+        edges |= EDGE_TOP;
+    else if (to_bottom < RESIZE_EDGE)
+        edges |= EDGE_BOTTOM;
+    /* Near a corner, the band along one edge takes the other edge too. */
+    if (edges & (EDGE_LEFT | EDGE_RIGHT)) {
+        if (to_top < RESIZE_CORNER)
+            edges |= EDGE_TOP;
+        else if (to_bottom < RESIZE_CORNER)
+            edges |= EDGE_BOTTOM;
+    }
+    if (edges & (EDGE_TOP | EDGE_BOTTOM)) {
+        if (to_left < RESIZE_CORNER)
+            edges |= EDGE_LEFT;
+        else if (to_right < RESIZE_CORNER)
+            edges |= EDGE_RIGHT;
+    }
+    return edges;
+}
+
+/* Is (x, y) in w's content area, outside the resize band? */
+static int in_content(const struct window *w, int x, int y)
+{
+    return rect_contains(wm_content_rect(w), x, y) && !resize_edges(w, x, y);
+}
+
+/* Keeps a frame at (*x, *y), around a content area content_w wide, where part of its
+ * title bar is on the desktop, above the taskbar, so the window can always be grabbed. */
+static void clamp_position(int content_w, int *x, int *y)
 {
     struct rect d = desktop_rect();
-    int frame_w = wm_frame_rect(w).w;
+    int frame_w = content_w + 2 * theme_current()->border;
     int max_y = d.y + d.h - theme_current()->title_h;
     if (*x < d.x + GRAB_MIN - frame_w)
         *x = d.x + GRAB_MIN - frame_w;
@@ -119,11 +234,51 @@ struct window *wm_focused(void)
     return NULL;
 }
 
+/* The top window shown at (x, y), or NULL. The taskbar lies above every window. */
+static struct window *window_at(int x, int y)
+{
+    if (rect_contains(taskbar_rect(), x, y))
+        return NULL;
+    for (struct window *w = top; w; w = w->below)
+        if (w->visible && rect_contains(wm_frame_rect(w), x, y))
+            return w;
+    return NULL;
+}
+
 /* ---------- damage ---------- */
+
+static int area(struct rect r)
+{
+    return r.w * r.h;
+}
 
 void wm_invalidate(struct rect r)
 {
-    dirty = rect_union(dirty, rect_intersect(r, screen_rect()));
+    r = rect_intersect(r, screen_rect());
+    if (rect_empty(r))
+        return;
+    for (;;) {
+        /* Take in every rectangle that r overlaps; the union can overlap more. */
+        int i = 0;
+        while (i < num_damage && rect_empty(rect_intersect(damage[i], r)))
+            i++;
+        if (i == num_damage) {
+            if (num_damage < DAMAGE_MAX)
+                break;
+            /* Full: take in the rectangle whose union with r adds the least area. */
+            int growth = 0;
+            for (int j = 0; j < num_damage; j++) {
+                int g = area(rect_union(damage[j], r)) - area(damage[j]);
+                if (j == 0 || g < growth) {
+                    growth = g;
+                    i = j;
+                }
+            }
+        }
+        r = rect_union(r, damage[i]);
+        damage[i] = damage[--num_damage];
+    }
+    damage[num_damage++] = r;
 }
 
 void wm_invalidate_content(struct window *w, struct rect r)
@@ -132,6 +287,12 @@ void wm_invalidate_content(struct window *w, struct rect r)
         return;
     struct rect cr = wm_content_rect(w);
     wm_invalidate(rect_intersect(rect_make(cr.x + r.x, cr.y + r.y, r.w, r.h), cr));
+}
+
+static void invalidate_button(const struct window *w, enum title_button b)
+{
+    if (w && w->visible)
+        wm_invalidate(button_rect(w, b));
 }
 
 /* Focus changes recolor title bars and taskbar buttons, so repaint the window that had
@@ -158,9 +319,13 @@ struct window *wm_create(const struct window_class *cls, const char *title, int 
     w->cls = cls;
     w->title = title;
     w->data = data;
-    w->content_w = content_w;
-    w->content_h = content_h;
-    clamp_position(w, &x, &y);
+    w->resizable = 1;
+    w->min_w = WM_MIN_W;
+    w->min_h = WM_MIN_H;
+    /* Smaller, the title-bar buttons would not fit in the frame. */
+    w->content_w = content_w > WM_MIN_W ? content_w : WM_MIN_W;
+    w->content_h = content_h > WM_MIN_H ? content_h : WM_MIN_H;
+    clamp_position(w->content_w, &x, &y);
     w->x = x;
     w->y = y;
     w->visible = 1;
@@ -179,8 +344,15 @@ struct window *wm_create(const struct window_class *cls, const char *title, int 
 void wm_destroy(struct window *w)
 {
     struct window *old = wm_focused();
-    if (w == drag_win || w == mouse_win)
+    if (grab.win == w)
         end_grab(WM_MOUSE_CANCEL);              /* first, while the window is whole */
+    if (hover_win == w)
+        hover_win = NULL;
+    if (hot_win == w)
+        hot_win = NULL;
+    if (click_win == w)
+        click_win = NULL;
+    taskbar_forget(w);
     if (w->cls->destroy)
         w->cls->destroy(w);
     if (w->visible)
@@ -196,7 +368,15 @@ void wm_destroy(struct window *w)
         newest = w->prev;
     unstack(w);
     kfree(w);
-    focus_changed(old == w ? NULL : old);       /* the taskbar loses a button either way */
+    focus_changed(old == w ? NULL : old);       /* the taskbar changes either way */
+}
+
+void wm_close(struct window *w)
+{
+    if (w->cls->close)
+        w->cls->close(w);
+    else
+        wm_destroy(w);
 }
 
 void wm_raise(struct window *w)
@@ -211,27 +391,137 @@ void wm_raise(struct window *w)
 void wm_hide(struct window *w)
 {
     struct window *old = wm_focused();
+    int leave = hover_win == w;
+    if (leave)
+        hover_win = NULL;
+    if (hot_win == w)
+        hot_win = NULL;
     w->visible = 0;
     wm_invalidate(wm_frame_rect(w));
     focus_changed(old);
-    if (w == drag_win || w == mouse_win)
-        end_grab(WM_MOUSE_CANCEL);              /* last: the window may act on it */
+    /* Last, as the window may act on them. */
+    if (grab.win == w)
+        end_grab(WM_MOUSE_CANCEL);
+    if (leave)
+        send_mouse(w, WM_MOUSE_LEAVE, mouse_x, mouse_y);
 }
 
-void wm_move(struct window *w, int x, int y)
+/* Puts w's frame at (x, y) with a content area of content_w x content_h, repaints the
+ * old and the new place, and tells the window if its size changed. */
+static void set_geometry(struct window *w, int x, int y, int content_w, int content_h)
 {
-    clamp_position(w, &x, &y);
-    if (x == w->x && y == w->y)
+    int resized = content_w != w->content_w || content_h != w->content_h;
+    if (x == w->x && y == w->y && !resized)
         return;
     if (w->visible)
         wm_invalidate(wm_frame_rect(w));
     w->x = x;
     w->y = y;
+    w->content_w = content_w;
+    w->content_h = content_h;
     if (w->visible)
         wm_invalidate(wm_frame_rect(w));
+    if (resized && w->cls->resize)
+        w->cls->resize(w);
+}
+
+void wm_move(struct window *w, int x, int y)
+{
+    if (w->maximized) {                         /* for when it is restored */
+        clamp_position(w->normal.w, &x, &y);
+        w->normal.x = x;
+        w->normal.y = y;
+        return;
+    }
+    clamp_position(w->content_w, &x, &y);
+    set_geometry(w, x, y, w->content_w, w->content_h);
+}
+
+void wm_resize(struct window *w, int content_w, int content_h)
+{
+    if (content_w < w->min_w)
+        content_w = w->min_w;
+    if (content_h < w->min_h)
+        content_h = w->min_h;
+    if (w->maximized) {                         /* for when it is restored */
+        w->normal.w = content_w;
+        w->normal.h = content_h;
+        clamp_position(content_w, &w->normal.x, &w->normal.y);
+        return;
+    }
+    int x = w->x, y = w->y;                     /* a narrower window may need to move in */
+    clamp_position(content_w, &x, &y);
+    set_geometry(w, x, y, content_w, content_h);
+}
+
+void wm_maximize(struct window *w)
+{
+    const struct theme *t = theme_current();
+    if (w->maximized || !w->resizable)
+        return;
+    if (grab.win == w && (grab.kind == GRAB_MOVE || grab.kind == GRAB_RESIZE)) {
+        grab.kind = GRAB_NONE;                  /* the drag ends where the window was */
+        grab.win = NULL;
+    }
+    w->normal = rect_make(w->x, w->y, w->content_w, w->content_h);
+    w->maximized = 1;
+    struct rect d = desktop_rect();
+    set_geometry(w, d.x, d.y, d.w - 2 * t->border, d.h - t->title_h - t->border);
+}
+
+void wm_restore(struct window *w)
+{
+    if (!w->maximized)
+        return;
+    w->maximized = 0;
+    int x = w->normal.x, y = w->normal.y;
+    clamp_position(w->normal.w, &x, &y);
+    set_geometry(w, x, y, w->normal.w, w->normal.h);
 }
 
 /* ---------- painting ---------- */
+
+/* A box with a 2-pixel top, like a title bar, and 1-pixel sides and bottom. */
+static void draw_box(int x, int y, int w, int h, uint32_t color)
+{
+    gfx_fill(x, y, w, 2, color);
+    gfx_fill(x, y + 2, 1, h - 2, color);
+    gfx_fill(x + w - 1, y + 2, 1, h - 2, color);
+    gfx_fill(x, y + h - 1, w, 1, color);
+}
+
+/* A title-bar button. At rest only the focused window's close button has a fill; the
+ * other glyphs sit on the title bar. Under the mouse, close fills with danger and the
+ * others with accent_hover; held down, with danger_pressed and accent_pressed. */
+static void draw_button(const struct window *w, enum title_button b, int active)
+{
+    const struct theme *t = theme_current();
+    struct rect r = button_rect(w, b);
+    int hot = hot_win == w && hot_button == b;
+    int pressed = hot && grab.kind == GRAB_BUTTON && grab.win == w && grab.button == b;
+    uint32_t bg = active ? t->title_active : t->title_inactive;
+    uint32_t fg = t->title_text;
+    if (b == BUTTON_CLOSE)
+        bg = pressed ? t->danger_pressed : hot || active ? t->danger : bg;
+    else
+        bg = pressed ? t->accent_pressed : hot ? t->accent_hover : bg;
+    gfx_fill(r.x, r.y, r.w, r.h, bg);
+
+    /* The minimize and maximize glyphs fit an 8x8 box in the middle of the button, the
+     * size of the font's 'x'. */
+    int x = r.x + (r.w - 8) / 2, y = r.y + (r.h - 8) / 2;
+    if (b == BUTTON_CLOSE) {
+        gfx_char(r.x + (r.w - GFX_GLYPH_W) / 2, r.y + (r.h - GFX_GLYPH_H) / 2, 'x', fg, 0, 0);
+    } else if (b == BUTTON_MINIMIZE) {
+        gfx_fill(x, y + 6, 8, 2, fg);           /* a bar along the bottom */
+    } else if (!w->maximized) {
+        draw_box(x, y, 8, 8, fg);               /* maximize: a window */
+    } else {
+        draw_box(x + 2, y, 6, 6, fg);           /* restore: one window over another */
+        gfx_fill(x, y + 2, 6, 6, bg);
+        draw_box(x, y + 2, 6, 6, fg);
+    }
+}
 
 static void draw_window(struct window *w, int active)
 {
@@ -241,20 +531,21 @@ static void draw_window(struct window *w, int active)
     gfx_fill(f.x, f.y, f.w, f.h, t->frame);
     gfx_fill(f.x + t->border, f.y + t->border, f.w - 2 * t->border, t->title_h - t->border,
              active ? t->title_active : t->title_inactive);
-    gfx_text(f.x + t->border + t->title_pad, f.y + (t->title_h - GFX_GLYPH_H) / 2, w->title,
-             t->title_text, 0, 0);
 
-    /* Only the focused window fills its close button. On the others the glyph sits on
-     * the title bar, which keeps it readable. */
-    struct rect cb = close_rect(w);
-    if (active)
-        gfx_fill(cb.x, cb.y, cb.w, cb.h, t->danger);
-    gfx_char(cb.x + (cb.w - GFX_GLYPH_W) / 2, cb.y + (cb.h - GFX_GLYPH_H) / 2, 'x', t->title_text,
-             0, 0);
+    /* The title stops close-margin before the first button. */
+    int title_x = f.x + t->border + t->title_pad;
+    int title_end = button_rect(w, BUTTON_MINIMIZE).x - t->close_margin;
+    struct rect saved = gfx_narrow_clip(rect_make(title_x, f.y, title_end - title_x, t->title_h));
+    gfx_text(title_x, f.y + (t->title_h - GFX_GLYPH_H) / 2, w->title, t->title_text, 0, 0);
+    gfx_set_clip(saved);
+
+    for (int b = BUTTON_MINIMIZE; b <= BUTTON_CLOSE; b++)
+        if (!rect_empty(button_rect(w, (enum title_button)b)))
+            draw_button(w, (enum title_button)b, active);
 
     /* The content, in the window's own coordinates, clipped to the damage inside it. */
     struct rect cr = wm_content_rect(w);
-    struct rect saved = gfx_narrow_clip(cr);
+    saved = gfx_narrow_clip(cr);
     if (!rect_empty(gfx_get_clip())) {
         gfx_fill(cr.x, cr.y, cr.w, cr.h, t->surface);
         gfx_set_origin(cr.x, cr.y);
@@ -264,32 +555,48 @@ static void draw_window(struct window *w, int active)
     gfx_set_clip(saved);
 }
 
+/* Repaints r: from the top window that covers all of it, which hides everything below,
+ * or else from the desktop; then the windows above that overlap r, and the taskbar. */
+static void compose_rect(struct rect r, struct window *focus)
+{
+    gfx_set_clip(r);
+    struct window *start = NULL;
+    for (struct window *w = top; w && !start; w = w->below)
+        if (w->visible && rect_covers(wm_frame_rect(w), r))
+            start = w;
+    if (!start) {
+        desktop_draw(r);
+        start = bottom;
+    }
+    for (struct window *w = start; w; w = w->above)
+        if (w->visible && !rect_empty(rect_intersect(wm_frame_rect(w), r)))
+            draw_window(w, w == focus);
+    if (!rect_empty(rect_intersect(taskbar_rect(), r)))
+        taskbar_draw();
+}
+
 void wm_compose(void)
 {
-    if (rect_empty(dirty))
+    if (num_damage == 0)
         return;
+    /* Take the damage first: whatever is invalidated while this pass paints waits for
+     * the next one. */
+    struct rect todo[DAMAGE_MAX];
+    int n = num_damage;
+    for (int i = 0; i < n; i++)
+        todo[i] = damage[i];
+    num_damage = 0;
+
     gfx_set_origin(0, 0);                       /* a panic inside a draw leaves it moved */
-    gfx_set_clip(dirty);
-    desktop_draw(dirty);
     struct window *focus = wm_focused();
-    for (struct window *w = bottom; w; w = w->above)
-        if (w->visible)
-            draw_window(w, w == focus);
-    taskbar_draw();
+    for (int i = 0; i < n; i++)
+        compose_rect(todo[i], focus);
     gfx_set_clip(screen_rect());
-    gfx_present(dirty);
-    dirty = rect_make(0, 0, 0, 0);
+    for (int i = 0; i < n; i++)
+        gfx_present(todo[i]);
 }
 
 /* ---------- input ---------- */
-
-static struct window *window_at(int x, int y)
-{
-    for (struct window *w = top; w; w = w->below)
-        if (w->visible && rect_contains(wm_frame_rect(w), x, y))
-            return w;
-    return NULL;
-}
 
 /* Passes the pointer at (x, y) on the screen to w's mouse callback. */
 static void send_mouse(struct window *w, enum wm_mouse_action action, int x, int y)
@@ -299,15 +606,86 @@ static void send_mouse(struct window *w, enum wm_mouse_action action, int x, int
     w->cls->mouse(w, &e);
 }
 
-/* Ends a drag and a window's hold on the mouse. The window that held it gets action at
- * the pointer: WM_MOUSE_UP for a release, WM_MOUSE_CANCEL otherwise. */
+/* Ends what the left button held. A window that held the mouse gets action at the
+ * pointer: WM_MOUSE_UP for a release, WM_MOUSE_CANCEL otherwise. */
 static void end_grab(enum wm_mouse_action action)
 {
-    struct window *w = mouse_win;
-    drag_win = NULL;
-    mouse_win = NULL;
-    if (w)
+    struct window *w = grab.win;
+    enum grab_kind kind = grab.kind;
+    grab.kind = GRAB_NONE;
+    grab.win = NULL;
+    if (kind == GRAB_BUTTON)
+        invalidate_button(w, grab.button);      /* no longer drawn pressed */
+    else if (kind == GRAB_CONTENT)
         send_mouse(w, action, mouse_x, mouse_y);
+}
+
+/* Makes button b of w the one under the pointer (w NULL for none). */
+static void set_hot(struct window *w, enum title_button b)
+{
+    if (w == hot_win && b == hot_button)
+        return;
+    invalidate_button(hot_win, hot_button);
+    hot_win = w;
+    hot_button = w ? b : BUTTON_NONE;
+    invalidate_button(hot_win, hot_button);
+}
+
+/* After every mouse packet, and after a release: which title-bar button is under the
+ * pointer, and which window gets the hover moves and leaves. */
+static void track_pointer(int x, int y, int moved)
+{
+    struct window *w = window_at(x, y);
+    enum title_button b = w ? button_at(w, x, y) : BUTTON_NONE;
+    if (grab.kind == GRAB_BUTTON) {             /* only the pressed button can be hot */
+        if (w != grab.win || b != grab.button)
+            b = BUTTON_NONE;
+    } else if (grab.kind != GRAB_NONE) {
+        b = BUTTON_NONE;
+    }
+    set_hot(b != BUTTON_NONE ? w : NULL, b);
+
+    if (grab.kind == GRAB_CONTENT)              /* its LEAVE waits for the release */
+        return;
+    struct window *h = NULL;
+    if (grab.kind == GRAB_NONE && w && w->cls->mouse && in_content(w, x, y))
+        h = w;
+    if (h != hover_win) {
+        struct window *old = hover_win;
+        hover_win = h;
+        if (old)
+            send_mouse(old, WM_MOUSE_LEAVE, x, y);
+        moved = 1;                              /* the new window learns where it is */
+    }
+    if (h && h == hover_win && moved)
+        send_mouse(h, WM_MOUSE_MOVE, x, y);
+}
+
+/* A press on w's title bar, away from the buttons: the second press of a double click
+ * maximizes or restores w; any other starts a drag, unless w is maximized. */
+static void press_title(struct window *w, int x, int y)
+{
+    uint32_t now = timer_ticks();
+    int dx = x - click_x, dy = y - click_y;
+    if (w == click_win && w->resizable && now - click_tick <= DOUBLE_CLICK_TICKS &&
+        dx * dx + dy * dy <= DOUBLE_CLICK_SLOP * DOUBLE_CLICK_SLOP) {
+        click_win = NULL;                       /* a third press starts over */
+        if (w->maximized)
+            wm_restore(w);
+        else
+            wm_maximize(w);
+        return;
+    }
+    click_win = w;
+    click_tick = now;
+    click_x = x;
+    click_y = y;
+    if (w->maximized)
+        return;
+    grab.kind = GRAB_MOVE;
+    grab.win = w;
+    grab.dx = x - w->x;
+    grab.dy = y - w->y;
 }
 
 static void press(int x, int y)
@@ -322,16 +700,93 @@ static void press(int x, int y)
         return;
     if (wm_focused() != w)
         wm_raise(w);
-    if (rect_contains(close_rect(w), x, y)) {
-        wm_hide(w);
+    enum title_button b = button_at(w, x, y);
+    int edges = resize_edges(w, x, y);
+    if (b != BUTTON_NONE) {
+        grab.kind = GRAB_BUTTON;
+        grab.win = w;
+        grab.button = b;
+        set_hot(w, b);
+        invalidate_button(w, b);                /* drawn pressed */
+    } else if (edges) {
+        grab.kind = GRAB_RESIZE;
+        grab.win = w;
+        grab.edges = edges;
+        grab.frame = wm_frame_rect(w);
+        grab.x = x;
+        grab.y = y;
     } else if (y < w->y + theme_current()->title_h) {
-        drag_win = w;
-        drag_dx = x - w->x;
-        drag_dy = y - w->y;
-    } else if (w->cls->mouse && rect_contains(wm_content_rect(w), x, y)) {
-        mouse_win = w;
+        press_title(w, x, y);
+    } else if (w->cls->mouse && in_content(w, x, y)) {
+        grab.kind = GRAB_CONTENT;
+        grab.win = w;
         send_mouse(w, WM_MOUSE_DOWN, x, y);
     }
+}
+
+/* Drags the grabbed edges to follow the pointer at (x, y), keeping the minimum size and
+ * enough of the title bar on the desktop to grab it (as clamp_position). */
+static void resize_to(int x, int y)
+{
+    const struct theme *t = theme_current();
+    struct window *w = grab.win;
+    struct rect f = grab.frame;
+    struct rect d = desktop_rect();
+    int dx = x - grab.x, dy = y - grab.y;
+    int min_w = w->min_w + 2 * t->border, min_h = w->min_h + t->title_h + t->border;
+    int x0 = f.x, y0 = f.y, x1 = f.x + f.w, y1 = f.y + f.h;
+
+    if (grab.edges & EDGE_LEFT) {
+        x0 += dx;
+        if (x0 > x1 - min_w)
+            x0 = x1 - min_w;
+        if (x0 > d.x + d.w - GRAB_MIN)
+            x0 = d.x + d.w - GRAB_MIN;
+    } else if (grab.edges & EDGE_RIGHT) {
+        x1 += dx;
+        if (x1 < x0 + min_w)
+            x1 = x0 + min_w;
+        if (x1 < d.x + GRAB_MIN)
+            x1 = d.x + GRAB_MIN;
+    }
+    if (grab.edges & EDGE_TOP) {
+        y0 += dy;
+        if (y0 > y1 - min_h)
+            y0 = y1 - min_h;
+        if (y0 > d.y + d.h - t->title_h)
+            y0 = d.y + d.h - t->title_h;
+        if (y0 < d.y)
+            y0 = d.y;
+    } else if (grab.edges & EDGE_BOTTOM) {
+        y1 += dy;
+        if (y1 < y0 + min_h)
+            y1 = y0 + min_h;
+    }
+    set_geometry(w, x0, y0, x1 - x0 - 2 * t->border, y1 - y0 - t->title_h - t->border);
+}
+
+/* The left button went up at (x, y). A title-bar button acts if the pointer is still
+ * over it. */
+static void release(int x, int y)
+{
+    if (grab.kind != GRAB_BUTTON) {
+        end_grab(WM_MOUSE_UP);
+        return;
+    }
+    struct window *w = grab.win;
+    enum title_button b = grab.button;
+    int over = window_at(x, y) == w && button_at(w, x, y) == b;
+    end_grab(WM_MOUSE_UP);
+    if (!over)
+        return;
+    if (b == BUTTON_MINIMIZE)
+        wm_hide(w);
+    else if (b == BUTTON_MAXIMIZE && w->maximized)
+        wm_restore(w);
+    else if (b == BUTTON_MAXIMIZE)
+        wm_maximize(w);
+    else
+        wm_close(w);
 }
 
 void wm_set_pointer(int x, int y)
@@ -349,21 +804,29 @@ void wm_mouse(int x, int y, int buttons)
     mouse_buttons = buttons;
 
     if (moved) {
-        if (drag_win)
-            wm_move(drag_win, x - drag_dx, y - drag_dy);
-        else if (mouse_win)
-            send_mouse(mouse_win, WM_MOUSE_MOVE, x, y);
+        if (grab.kind == GRAB_MOVE)
+            wm_move(grab.win, x - grab.dx, y - grab.dy);
+        else if (grab.kind == GRAB_RESIZE)
+            resize_to(x, y);
+        else if (grab.kind == GRAB_CONTENT)
+            send_mouse(grab.win, WM_MOUSE_MOVE, x, y);
     }
-    if ((buttons & 1) && !(was & 1))
+    track_pointer(x, y, moved);
+    if ((buttons & 1) && !(was & 1)) {
         press(x, y);
-    if (!(buttons & 1))
-        end_grab(WM_MOUSE_UP);
+    } else if (!(buttons & 1) && grab.kind != GRAB_NONE) {
+        release(x, y);
+        track_pointer(x, y, 0);
+    }
 }
 
 void wm_cancel_mouse(void)
 {
-    drag_win = NULL;
-    mouse_win = NULL;
+    grab.kind = GRAB_NONE;
+    grab.win = NULL;
+    hover_win = NULL;
+    hot_win = NULL;
+    click_win = NULL;
 }
 
 void wm_key(int c)

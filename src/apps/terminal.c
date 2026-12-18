@@ -64,16 +64,29 @@ static void terminal_destroy(struct window *w)
     term_window = NULL;
 }
 
+/* The close button hides the Terminal instead of destroying it. The shell runs whether
+ * the window is open or not, so destroying it would free little, and the panic screen
+ * needs the window to show in without allocating one. */
+static void terminal_close(struct window *w)
+{
+    wm_hide(w);
+}
+
 static const struct window_class terminal_class = {
     .draw = terminal_draw,
     .key = terminal_key,
     .destroy = terminal_destroy,
+    .close = terminal_close,
 };
 
 struct window *terminal_open(void)
 {
-    if (!term_window)
+    if (!term_window) {
         term_window = wm_create(&terminal_class, "Terminal", 30, 40, TERM_W, TERM_H, NULL);
+        /* The console is a fixed grid of 80x25 cells, so the window keeps its size. */
+        if (term_window)
+            term_window->resizable = 0;
+    }
     return term_window;
 }
 
