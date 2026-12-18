@@ -110,25 +110,30 @@ contrast of the text color on the default background.
 
 ### Tokens for widgets (#8)
 
-`accent`, `accent-hover` and `accent-pressed` are theme fields since the theme engine
-(#7), set from the accent (see [Accent](#accent)); the widgets use them in #8. The other
-tokens here are planned and come with #8.
+These are theme fields. `accent`, `accent-hover` and `accent-pressed` are set from the
+accent (see [Accent](#accent)) since the theme engine (#7); the others came with the widget
+toolkit (#8) and are the same for every accent. `danger-pressed` and `taskbar-button-hover`
+are still planned: they belong to the title bar and taskbar buttons of #9 and #10.
 
 | Token | Light | Dark | Used for |
 |---|---|---|---|
-| `accent` | `#2D5FA8` | `#2D5FA8` | Primary button, selection, checked state |
+| `accent` | `#2D5FA8` | `#2D5FA8` | Primary button; planned: selected list row, selected text |
 | `accent-hover` | `#3C6EB4` | `#3C6EB4` | Primary button under the mouse |
 | `accent-pressed` | `#244C86` | `#244C86` | Primary button held down |
 | `accent-text` | `#FFFFFF` | `#FFFFFF` | Text on any accent fill |
-| `danger-pressed` | `#9D3025` | `#9D3025` | Close button held down |
-| `control` | `#DCDCE4` | `#34343F` | Secondary button; slider and scrollbar track |
-| `control-hover` | `#CFCFD9` | `#3E3E4A` | Secondary button under the mouse; list row under the mouse |
-| `control-pressed` | `#C2C2CE` | `#484856` | Secondary button held down |
-| `control-border` | `#767680` | `#8C8C96` | Border of text fields, checkboxes and lists; scrollbar thumb |
-| `field` | `#FFFFFF` | `#1A1A22` | Background of text fields, checkboxes and lists |
-| `surface-text-muted` | `#5A5A66` | `#A0A0AC` | Hints, placeholders, hovered scrollbar thumb |
-| `text-disabled` | `#8C8C96` | `#6E6E7A` | Labels of disabled controls |
-| `taskbar-button-hover` | `#4E4E5C` | `#3A3A46` | Taskbar button or start button under the mouse |
+| `danger-pressed` | `#9D3025` | `#9D3025` | Planned: close button held down |
+| `control` | `#DCDCE4` | `#34343F` | Secondary button, segment; slider and scrollbar track; inside disabled boxes |
+| `control-hover` | `#CFCFD9` | `#3E3E4A` | Secondary button or segment under the mouse; list row under the mouse |
+| `control-pressed` | `#C2C2CE` | `#484856` | Secondary button or segment held down |
+| `control-border` | `#767680` | `#8C8C96` | Border of text fields, checkboxes, radio buttons and lists; scrollbar thumb |
+| `field` | `#FFFFFF` | `#1A1A22` | Inside text fields, checkboxes, radio buttons and lists; check mark; text of the chosen segment |
+| `surface-text-muted` | `#5A5A66` | `#A0A0AC` | Muted labels: hints, placeholders; hovered scrollbar thumb |
+| `text-disabled` | `#8C8C96` | `#6E6E7A` | Text and marks of disabled controls |
+| `taskbar-button-hover` | `#4E4E5C` | `#3A3A46` | Planned: taskbar button or start button under the mouse |
+
+The checked, chosen and focused marks use `surface-accent`: the accent in the light theme
+and the lighter accent in the dark one, where the accent itself is too dark against the
+dark surface and controls.
 
 ### Accent
 
@@ -244,16 +249,12 @@ so 4.5:1 applies to all text. Ratios use the WCAG relative luminance formula.
 | Terminal: white on red (panic screen) | 7.75:1 | 7.75:1 |
 | Terminal: any text color but black, on black | 4.57:1 or more | 4.57:1 or more |
 | Planned: `taskbar-text` on `taskbar-button-hover` (any hovered taskbar button, closed ones and the start button included) | 8.18:1 | 11.21:1 |
-| Planned: `accent-text` on `accent` | 6.34:1 | 6.34:1 |
-| Planned: `accent-text` on `accent-hover` | 5.15:1 | 5.15:1 |
-| Planned: `accent-text` on `accent-pressed` | 8.56:1 | 8.56:1 |
 | Planned: `title-text` on `danger-pressed` | 7.28:1 | 7.28:1 |
-| Planned: `surface-text` on `control` | 12.16:1 | 9.89:1 |
-| Planned: `surface-text` on `control-hover` | 10.72:1 | 8.48:1 |
-| Planned: `surface-text` on `control-pressed` | 9.40:1 | 7.23:1 |
 | Planned: `surface-text` on `field` | 16.58:1 | 13.91:1 |
-| Planned: `surface-text-muted` on `surface` | 5.87:1 | 6.02:1 |
 | Planned: `surface-text-muted` on `field` | 6.80:1 | 6.68:1 |
+
+The widgets' own pairs are in [Widgets](#widgets) below; the text field and the list
+(`surface-text` and `surface-text-muted` on `field`) are still planned.
 
 `text-disabled` is below 4.5:1 on purpose (2.88:1 on light `surface`). WCAG exempts
 disabled controls, and the low contrast is what marks them as disabled.
@@ -267,6 +268,51 @@ and pressed fills:
 - The start button's label is `taskbar-accent` only at rest. On
   `taskbar-button-active` it would be 2.38:1, so it switches to `taskbar-text` while
   hovered, pressed or open.
+
+### Widgets
+
+Every text and state pair of the widgets (#8), as they draw them. Text needs 4.5:1, the
+border of a box and every mark that shows a state (checked, chosen, focused, the slider's
+value) 3:1.
+
+| Widget and state | Pair | Light | Dark |
+|---|---|---|---|
+| Label | `surface-text` on `surface` | 14.33:1 | 12.53:1 |
+| Heading label | `surface-accent` on `surface` | 5.48:1 | 6.96:1 |
+| Muted label | `surface-text-muted` on `surface` | 5.87:1 | 6.02:1 |
+| Primary button at rest | `accent-text` on `accent` | 6.34:1 | 6.34:1 |
+| Primary button hovered | `accent-text` on `accent-hover` | 5.15:1 | 5.15:1 |
+| Primary button pressed | `accent-text` on `accent-pressed` | 8.56:1 | 8.56:1 |
+| Secondary button, segment at rest | `surface-text` on `control` | 12.16:1 | 9.89:1 |
+| Secondary button, segment hovered | `surface-text` on `control-hover` | 10.72:1 | 8.48:1 |
+| Secondary button, segment pressed | `surface-text` on `control-pressed` | 9.40:1 | 7.23:1 |
+| Chosen segment | `field` on `surface-accent` | 6.34:1 | 7.72:1 |
+| Chosen segment against the others | `surface-accent` against `control` | 4.65:1 | 5.49:1 |
+| Checkbox, radio button at rest: border | `control-border` against `field` / `surface` | 4.49:1 / 3.88:1 | 5.19:1 / 4.68:1 |
+| Hovered or pressed box, chosen radio button: border | `surface-accent` against `field` / `surface` | 6.34:1 / 5.48:1 | 7.72:1 / 6.96:1 |
+| Checked box | `surface-accent` against `surface` | 5.48:1 | 6.96:1 |
+| Check mark | `field` on `surface-accent` | 6.34:1 | 7.72:1 |
+| Radio dot | `surface-accent` on `field` | 6.34:1 | 7.72:1 |
+| Slider thumb and fill | `surface-accent` against `surface` | 5.48:1 | 6.96:1 |
+| Slider fill on its track | `surface-accent` on `control` | 4.65:1 | 5.49:1 |
+| Focus ring | `surface-accent` against `surface` | 5.48:1 | 6.96:1 |
+| Any disabled text or mark | `text-disabled` on `surface` / `control` | 2.88:1 / 2.44:1 | 3.10:1 / 2.44:1 |
+
+The chosen segment was planned as `accent` with `accent-text`. In the dark theme `accent`
+stands out from the other segments (`control`) only 1.94:1, so it uses `surface-accent`
+with `field` text instead, like a checked box. In the light theme the two are the same
+colors: the accent with white text.
+
+Disabled controls are exempt, as above. Three fills do not reach 3:1 against the panel and
+do not need to, because something else shows the control and its state:
+
+- `control` against `surface` (1.18:1 light, 1.27:1 dark): a secondary button and an
+  unchosen segment are shown by their text. The slider's value is shown by its thumb and
+  fill, and as text next to it (see [Slider](#slider)), not by the rest of its track.
+- `accent` against the dark `surface` (2.46:1): a primary button is shown by its text.
+- The hover and pressed fills against the rest fill (`control-hover` against `control`:
+  1.13:1 light, 1.17:1 dark): they follow the mouse and add to what the text shows. Each
+  keeps its text above 4.5:1.
 
 ### Borders and indicators
 
@@ -340,8 +386,9 @@ themes.
   in `src/gui/gfx.c`: each pixel is on or off, and an icon with several colors is one
   bitmap per color. Colors come from tokens. No vector shapes, smooth diagonals or
   anti-aliasing.
-- **Drawing.** `gfx` only draws fills and 8x16 glyphs today. #8 adds a small helper that
-  draws a 1-bit bitmap in one color; the cursor can use it too.
+- **Drawing.** `gfx_bitmap` draws a 1-bit bitmap in one color (#8); the check mark uses
+  it. The cursor is drawn straight onto the screen, not into the back buffer, so it keeps
+  its own drawing code.
 - **Keycap** (start button). 16 x 16: a `title-active` square, a 12 x 11
   `accent-hover` top face at (2, 1), and a 6 x 7 white Q at (5, 3).
 - **Check mark** (checkbox, selected swatch). 10 x 7 with 2 px strokes, drawn at (3, 4)
@@ -427,54 +474,139 @@ time.
 With the start menu (#10), closed apps leave the taskbar and open from the menu
 instead.
 
-### Hover and pressed (planned for #8)
+### Hover and pressed
 
 | Element | Hover | Pressed |
 |---|---|---|
 | Primary button | `accent-hover` | `accent-pressed` |
 | Secondary button | `control-hover` | `control-pressed` |
-| Close button | `danger`, also on inactive windows | `danger-pressed` |
-| Taskbar button (open or closed) | `taskbar-button-hover`, label `taskbar-text` | `taskbar-button-active`, label `taskbar-text` |
-| Start button | `taskbar-button-hover`, label `taskbar-text` | `taskbar-button-active`, label `taskbar-text` |
-| List row | `control-hover` | Selects the row |
+| Segment, not the chosen one | `control-hover` | `control-pressed` |
+| Checkbox, radio button | Border `surface-accent` | Border `surface-accent` |
+| Close button (planned for #9) | `danger`, also on inactive windows | `danger-pressed` |
+| Taskbar button, open or closed (planned for #9) | `taskbar-button-hover`, label `taskbar-text` | `taskbar-button-active`, label `taskbar-text` |
+| Start button (planned for #10) | `taskbar-button-hover`, label `taskbar-text` | `taskbar-button-active`, label `taskbar-text` |
+| List row (planned for #8) | `control-hover` | Selects the row |
 
 - States change color only, never size or position.
-- Pressed lasts while the button is held. The action runs on release, and only if the
-  mouse is still over the control.
+- Pressed lasts while the button is held and the pointer is over the control; moved off,
+  it shows the control at rest. The action runs on release, and only if the pointer is
+  still over the control (for a radio group or a segmented control, over the same
+  option).
 - Disabled controls ignore hover and press.
+- Hover needs the window manager to report moves while no button is held, which comes
+  with #9. Until then the widgets show no hover, only the pressed look while held.
 
-## Components (planned for #8)
+## Components
+
+The widget toolkit (#8) has the label, button, checkbox, radio group, segmented control
+and slider. The text field, list and scrollbar are planned for the rest of #8. The shell's
+`widgets` command opens a window with every widget, and its "Disable controls" checkbox
+shows them disabled. [Architecture](../architecture.md#widget-toolkit) describes the API.
 
 Shared rules:
 
 - **Focus ring.** 2 px of `surface-accent`, 2 px outside the control's bounds. Leave
   4 px free around every focusable control. Text fields and lists show focus with
-  their border instead.
-- **Disabled.** `control` background where the control has one, `text-disabled` text,
-  no hover or press.
+  their border instead. The ring shows once the keyboard has been used in the window
+  (Tab, Space, Enter, an arrow) and while the window has the focus. A click moves the
+  focus to the control but hides the ring until the next key; a click between controls
+  leaves none focused.
+- **Disabled.** `control` background where the control has one, `text-disabled` text and
+  marks, no hover, press or focus.
 - **Spacing.** 4 px between a label and the control below it, 8 px between related
   controls, 16 px between groups, 12 px from the panel edge.
+- **Keyboard.** Tab moves the focus to the next control that can take it, in the order
+  the app added them, and round to the first; Shift+Tab goes back. Labels and disabled or
+  hidden controls are skipped. Space clicks the focused button or toggles the focused
+  checkbox. Enter clicks the focused button; anywhere else it clicks the window's primary
+  button, its default action, and in a window without one it acts like Space. While the
+  primary button is disabled, Enter outside other buttons does nothing. The arrows,
+  Home and End change the focused radio group, segmented control or slider.
+
+### Label
+
+- **Use.** A line of text in a panel: a heading, a value that changes, a hint.
+- **Size.** 16 px high. As wide as its text, or as wide as the app says, which a label
+  whose text changes needs so that a longer old text is repainted.
+- **Styles.** Normal `surface-text`; heading `surface-accent`; muted
+  `surface-text-muted`; disabled `text-disabled`.
+- **Keyboard.** None: a label never takes the focus.
 
 ### Button
 
-- **Size.** 24 px high, at least 80 px wide, width a multiple of 4.
+- **Size.** 24 px high, at least 80 px wide, width a multiple of 4. Without a width it
+  is its text plus 12 px on each side, rounded up to 4 px, and at least 80 px.
 - **Padding.** 12 px left and right; the label is centered.
 - **Variants.** Primary: `accent` with `accent-text`, for the default action (Enter);
   at most one per window. Secondary: `control` with `surface-text`.
-- **States.** As in [Hover and pressed](#hover-and-pressed-planned-for-8); focused
-  adds the focus ring.
+- **States.** As in [Hover and pressed](#hover-and-pressed); focused adds the focus ring
+  around the button. Disabled: `control` with `text-disabled`, for both variants.
+- **Keyboard.** Space and Enter click it.
+
+### Checkbox
+
+- **Size.** 16 x 16 box. The label starts 8 px to the right, on the same top line.
+  Stacked checkboxes are 24 px apart. The box and the label both take the click.
+- **Unchecked.** `field` with a 1 px `control-border`.
+- **Checked.** `surface-accent` fill with the 2 px check mark in `field`.
+- **Hover and pressed.** The border of an unchecked box turns `surface-accent`. The
+  click toggles the box on release.
+- **Focused.** The focus ring goes around the box and the label.
+- **Disabled.** Unchecked: `control` with a 1 px `text-disabled` border. Checked:
+  `text-disabled` fill with the check mark in `field`.
+- **Keyboard.** Space toggles it.
+
+### Radio group
+
+- **Use.** One choice out of a few options, in a column, when the choice needs more room
+  than a segmented control or reads better as a list.
+- **Size.** Each option is a 16 x 16 box with its label 8 px to the right; options are
+  24 px apart. The box is square, like every shape here: no circles.
+- **Colors.** Box `field` with a 1 px `control-border`. The chosen option has a
+  `surface-accent` border and an 8 x 8 `surface-accent` dot in the middle.
+- **Hover and pressed.** The border of the option under the pointer turns
+  `surface-accent`. The option is chosen on release.
+- **Focused.** One focus ring, around the chosen option's box and label.
+- **Disabled.** Boxes `control` with a `text-disabled` border; the dot `text-disabled`.
+- **Keyboard.** Up and Left choose the option above, Down and Right the one below, Home
+  and End the first and the last. The choice stops at the ends.
 
 ### Segmented control
 
 - **Use.** A choice of two to four options that applies at once, such as the theme. It
-  selects; it does not run an action, so it does not count as a primary button.
-- **Size.** 24 px high. Segments are at least 80 px wide and touch, with no gap.
-- **Colors.** Selected segment `accent` with `accent-text`; the others `control` with
-  `surface-text`. An unselected segment under the mouse is `control-hover`.
-- **Keyboard.** One focus ring around the whole control. Left and Right move the
-  selection.
+  chooses; it does not run an action, so it does not count as a primary button.
+- **Size.** 24 px high. Segments are as wide as the widest label plus 12 px on each side,
+  rounded up to 4 px, at least 80 px, all the same width, and touch, with no gap.
+- **Colors.** The chosen segment `surface-accent` with `field` text: the accent with
+  white text in the light theme, and the lighter accent with dark text in the dark theme
+  (see [Widgets](#widgets) for why). The others `control` with `surface-text`.
+- **Hover and pressed.** An unchosen segment under the mouse is `control-hover`, and
+  `control-pressed` while held; it is chosen on release. The chosen segment does not
+  change.
+- **Focused.** One focus ring around the whole control.
+- **Disabled.** `control` with `text-disabled`; the chosen segment `text-disabled` with
+  `field` text.
+- **Keyboard.** Left and Right move the choice, Home and End go to the first and the
+  last. Up and Down are left to the window.
 
-### Text field
+### Slider
+
+- **Size.** 16 px high, at least 96 px wide. The track is 4 px high, at y + 6.
+  The thumb is 8 x 16; its left edge goes from the slider's left edge at the lowest value
+  to 8 px before its right edge at the highest.
+- **Colors.** Track `control`; the filled part left of the thumb and the thumb itself
+  in `surface-accent`.
+- **States.** No hover color: the thumb is already the strongest color in the control.
+  A press on the track moves the thumb's middle under the pointer, and the thumb follows
+  the pointer until the button goes up, also beyond the ends. Focused adds the focus ring
+  around the thumb. Disabled: fill and thumb in `text-disabled`.
+- **Keyboard.** Left and Down step down by one, Right and Up step up, Home and End jump
+  to the ends.
+- **Value.** A slider always shows its value as text, in a label next to it. The track
+  is only 1.18:1 (light) and 1.27:1 (dark) against the panel, so where the value sits in
+  the range must not depend on seeing the track's far end.
+
+### Text field (planned for #8)
 
 - **Size.** 24 px high; the width comes from the layout.
 - **Padding.** Text 8 px from the left edge and 4 px from the top.
@@ -484,26 +616,7 @@ Shared rules:
   does not move. The caret is a 1 x 16 px bar in `surface-text`.
 - **Selection.** `accent` background with `accent-text`.
 
-### Checkbox
-
-- **Size.** 16 x 16 box. The label starts 8 px to the right, on the same top line.
-  Stacked checkboxes are 24 px apart.
-- **Unchecked.** `field` with a 1 px `control-border`.
-- **Checked.** `surface-accent` fill with a 2 px check mark in `field`.
-- **Hover.** The border turns `surface-accent`. Clicking the label also toggles the
-  box.
-
-### Slider
-
-- **Size.** 16 px high, at least 96 px wide. The track is 4 px high, at y + 6.
-  The thumb is 8 x 16.
-- **Colors.** Track `control`; the filled part left of the thumb and the thumb itself
-  in `surface-accent`.
-- **States.** No hover color: the thumb is already the strongest color in the control.
-  Focused adds the focus ring around the thumb. Left and Right step, Home and End
-  jump to the ends.
-
-### List
+### List (planned for #8)
 
 - **Size.** Rows are 20 px high. Text starts 8 px in and 2 px below the row top.
 - **Colors.** `field` background, 1 px `control-border`, `surface-text`.
@@ -512,7 +625,7 @@ Shared rules:
   selection.
 - **Overflow.** A list taller than its box gets a scrollbar inside the right border.
 
-### Scrollbar
+### Scrollbar (planned for #8)
 
 - **Size.** 12 px wide inside the scrolled box. The thumb is 8 px wide (2 px inset)
   and at least 24 px long. No arrow buttons.

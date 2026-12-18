@@ -27,6 +27,16 @@ struct theme {
     uint32_t accent_hover;              /* 8 % toward white */
     uint32_t accent_pressed;            /* 20 % toward black */
 
+    /* widgets (#8); the same in every accent */
+    uint32_t accent_text;               /* text on any accent fill */
+    uint32_t control;                   /* secondary button, segment, slider track */
+    uint32_t control_hover;             /* ... under the mouse */
+    uint32_t control_pressed;           /* ... held down */
+    uint32_t control_border;            /* border of checkboxes and radio buttons */
+    uint32_t field;                     /* inside checkboxes and radio buttons; check mark */
+    uint32_t surface_text_muted;        /* secondary text in panels */
+    uint32_t text_disabled;             /* text and marks of disabled controls */
+
     /* taskbar */
     uint32_t taskbar;
     uint32_t taskbar_edge;

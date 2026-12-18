@@ -236,14 +236,34 @@ class Desktop:
         self.move(x1, y1)
         self.monitor("mouse_button 0")
 
+    def press(self, x, y):
+        """Moves to (x, y) and holds the left button down."""
+        self.move(x, y)
+        self.monitor("mouse_button 1")
+
+    def release(self):
+        self.monitor("mouse_button 0")
+
     def keys(self, text):
         for ch in text:
             self.monitor(f"sendkey {key_name(ch)}")
 
-    def serial(self, line):
+    def sendkeys(self, names):
+        """Presses keys by their sendkey names, such as tab, shift-tab or left."""
+        for name in names:
+            self.monitor(f"sendkey {name}")
+
+    def serial(self, line, until=None):
+        """Types line and Enter into the serial port. With until, waits until the serial
+        output has that text once more than before, so that input after it comes after the
+        command has run: keys sent at once could reach the window that had the focus
+        before the command opened another."""
         self._check_running("typing into the serial port")
+        seen = self.log_text().count(until) if until else 0
         self.proc.stdin.write(line.encode() + b"\r")
         self.proc.stdin.flush()
+        if until:
+            self._wait(repr(until), lambda: self.log_text().count(until) > seen)
 
     def check(self, name, masks):
         self.tester.check(self, name, masks)

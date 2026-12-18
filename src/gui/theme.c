@@ -92,6 +92,16 @@ static const struct theme theme_light = {
     .cursor_outline        = 0x000000,
     .cursor_fill           = 0xFFFFFF,
 
+    /* widgets (#8) */
+    .accent_text           = 0xFFFFFF,
+    .control               = 0xDCDCE4,
+    .control_hover         = 0xCFCFD9,
+    .control_pressed       = 0xC2C2CE,
+    .control_border        = 0x767680,
+    .field                 = 0xFFFFFF,
+    .surface_text_muted    = 0x5A5A66,
+    .text_disabled         = 0x8C8C96,
+
     THEME_SHARED
 };
 
@@ -117,6 +127,16 @@ static const struct theme theme_dark = {
 
     .cursor_outline        = 0x000000,
     .cursor_fill           = 0xFFFFFF,
+
+    /* widgets (#8) */
+    .accent_text           = 0xFFFFFF,
+    .control               = 0x34343F,
+    .control_hover         = 0x3E3E4A,
+    .control_pressed       = 0x484856,
+    .control_border        = 0x8C8C96,
+    .field                 = 0x1A1A22,
+    .surface_text_muted    = 0xA0A0AC,
+    .text_disabled         = 0x6E6E7A,
 
     THEME_SHARED
 };

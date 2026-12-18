@@ -26,6 +26,7 @@ space above RAM. The
 - [Theme](#theme)
 - [Wallpaper](#wallpaper)
 - [Window manager and event loop](#window-manager-and-event-loop)
+- [Widget toolkit](#widget-toolkit)
 - [Shell](#shell)
 - [Test harness](#test-harness)
 
@@ -37,16 +38,17 @@ space above RAM. The
 | `drivers/` | One `.c`/`.h` pair per device | `arch/x86/` |
 | `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine | nothing |
 | `kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator (`pmm`), paging (`vmm`), the kernel heap (`heap`, with its stress test in `heap_stress.c`), `panic` | `arch/x86/`, `drivers/`, `lib/`; `kernel.c` starts every subsystem |
-| `gui/` | `gfx` (drawing), `theme` (colors and sizes), `wm` (window manager), `desktop` (background) and `wallpaper` (its wallpapers), `taskbar`, and `gui` (start-up and event loop) | `drivers/`, `kernel/`, `lib/`, `shell/`; `gui.c` also `apps/` |
-| `apps/` | The desktop's windows, one `.c`/`.h` pair each: Terminal, System, Welcome | `drivers/`, `gui/`, `kernel/`, `lib/`, `shell/` |
-| `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `gui/theme`, `gui/wallpaper`, `kernel/`, `lib/` |
+| `gui/` | `gfx` (drawing), `theme` (colors and sizes), `wm` (window manager), `widget` (widget toolkit), `desktop` (background) and `wallpaper` (its wallpapers), `taskbar`, and `gui` (start-up and event loop) | `drivers/`, `kernel/`, `lib/`, `shell/`; `gui.c` also `apps/` |
+| `apps/` | The desktop's windows, one `.c`/`.h` pair each: Terminal, System, Welcome, Widgets | `drivers/`, `gui/`, `kernel/`, `lib/`, `shell/` |
+| `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `gui/theme`, `gui/wallpaper`, `kernel/`, `lib/`; `apps/widgets` |
 
 Dependencies point one way: `lib/` at the bottom, then `arch/x86/` and `drivers/`, then the
 console, then `gui/` and `shell/`, then `apps/` on top, with `kernel_main` starting
-everything. There are two back edges. The exception handler in `arch/x86/idt.c` stops the
+everything. There are three back edges. The exception handler in `arch/x86/idt.c` stops the
 kernel through `panic_regs` in `kernel/panic.c`. `gui/gui.c` opens the apps' windows at boot,
 and calls `terminal_sync` from the event loop and `terminal_window` from the panic hook. The
-shell's `theme` and `accent` commands use `gui/theme`, which depends on nothing, and its
+shell's `widgets` command opens the Widgets window through `apps/widgets`. The shell's
+`theme` and `accent` commands use `gui/theme`, which depends on nothing, and its
 `wallpaper` command uses `gui/wallpaper`, which draws through `gfx` but in text mode only
 records the choice.
 Headers are included by their path from `src/`, for example `#include "drivers/pci.h"`.
@@ -605,17 +607,22 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
   second and increments `ticks`. `timer_sleep_ms` rounds up to whole 10 ms ticks and halts
   between them.
 - **Keyboard.** Scan code set 1, US layout. Tracks Shift, Ctrl and Caps Lock; Ctrl plus a
-  letter arrives as 1-26. Keys with the `0xE0` prefix (arrows, right Ctrl, keypad `/`) are
-  ignored. The IRQ handler skips bytes that the controller marks as mouse data.
+  letter arrives as 1-26. Keys that are not characters arrive as codes above `0x7F`, which
+  the shell ignores as it ignores every non-ASCII byte: the arrows (`KEY_UP`, `KEY_DOWN`,
+  `KEY_LEFT`, `KEY_RIGHT`), `KEY_HOME` and `KEY_END`, which come with the `0xE0` prefix, and
+  Shift+Tab as `KEY_BACKTAB`. The other keys with the prefix (right Ctrl, keypad `/` and
+  Enter, and the fake Shift presses that keyboards send around the arrows while Num Lock is
+  on) and every key release after it are ignored. The IRQ handler skips bytes that the
+  controller marks as mouse data.
 - **Mouse.** `mouse_init` enables the aux port, turns on IRQ 12 in the controller
   configuration byte, and sends "set defaults" (`0xF6`) and "enable streaming" (`0xF4`)
   through the `0xD4` prefix. The IRQ handler assembles 3-byte packets, resynchronizes on bit
   3 of the first byte, drops packets with an overflow bit, sign-extends the 9-bit deltas and
   flips Y so that +Y points down the screen.
-- **Input queues.** The keyboard fills a 128-byte ring buffer of characters, the mouse a
-  64-entry ring of events. Each has one producer and one consumer: the IRQ handler only
-  moves `head`, the reader only moves `tail`, so neither needs a lock. When a queue is full,
-  new input is dropped.
+- **Input queues.** The keyboard fills a 128-byte ring buffer of characters and key codes,
+  the mouse a 64-entry ring of events. Each has one producer and one consumer: the IRQ
+  handler only moves `head`, the reader only moves `tail`, so neither needs a lock. When a
+  queue is full, new input is dropped.
 - **RTC.** Waits for the update-in-progress flag to clear and reads seconds, minutes and
   hours until two reads in a row agree. Converts from BCD and from 12-hour format when
   status register B says so. QEMU keeps the RTC in UTC unless it runs with
@@ -712,6 +719,9 @@ boot messages appear in the Terminal window. `console_use_vga` switches back.
    The arrow's outline and fill colors come from the theme through `gfx_set_cursor_colors`,
    so `gfx` keeps no colors of its own.
 
+`gfx_bitmap` draws the set pixels of a 1-bit bitmap in one color, for small icons such as the
+widgets' check mark: each row is `(w + 7) / 8` bytes, the leftmost pixel in the top bit.
+
 `gfx.h` also names the glyph size, `GFX_GLYPH_W` by `GFX_GLYPH_H` (8x16), which the window
 manager uses for text layout.
 
@@ -725,8 +735,10 @@ the theme or the accent changes the whole desktop without touching the drawing c
   `surface-text` is the field `surface_text`): the desktop label (the wallpapers have
   their own colors, see [Wallpaper](#wallpaper)), frames, active and inactive title bars,
   the focused window's close button, the panel surface and its text, the accent and its
-  hover and pressed shades, the taskbar and its buttons, the cursor, and the terminal's 16
-  text and 16 background colors. It also holds
+  hover and pressed shades, the widgets' colors (`accent_text`, `control` and its hover
+  and pressed shades, `control_border`, `field`, `surface_text_muted`, `text_disabled`),
+  the taskbar and its buttons, the cursor, and the terminal's 16 text and 16 background
+  colors. It also holds
   the metrics: border, title bar height, paddings, close button size, line height, and the
   taskbar's sizes. Colors are `0xRRGGBB`, sizes are pixels.
 - **Light and dark.** `gui/theme.c` holds both themes as `static const` structs, written
@@ -801,7 +813,8 @@ The desktop is split by job:
 | `gui/wm.c` | The window manager: window objects, stacking order and focus, damage and repainting, and where mouse and keyboard input goes |
 | `gui/desktop.c` | The desktop background, painted by `desktop_draw` |
 | `gui/taskbar.c` | The taskbar: a button for each window, and the clock |
-| `apps/terminal.c`, `apps/system.c`, `apps/welcome.c` | The three windows: what they show and what they do with input |
+| `gui/widget.c` | The [widget toolkit](#widget-toolkit): controls that windows are built from |
+| `apps/terminal.c`, `apps/system.c`, `apps/welcome.c`, `apps/widgets.c` | The windows: what they show and what they do with input |
 
 ### Windows
 
@@ -841,14 +854,17 @@ the same metrics, so a theme with other sizes lays the windows out correctly. In
 a frame is a 2-pixel border, a 24-pixel title bar (top border included) with a 16x16 close
 button, and the content area. The taskbar is the bottom 32 pixels of the screen.
 
-Each app opens its window with `terminal_open`, `system_open` or `welcome_open`. An app keeps
-at most one window and returns it if it is open already. `gui_run` opens all three at boot:
+Each app opens its window with `terminal_open`, `system_open`, `welcome_open` or
+`widgets_open`. An app keeps at most one window and returns it if it is open already;
+`widgets_open` also raises it. `gui_run` opens the first three at boot, and the shell's
+`widgets` command opens the fourth:
 
 | Window | Content size | Content |
 | --- | --- | --- |
 | Terminal | 640x400 (80x25 cells of 8x16) | The console grid, in the theme's terminal colors (the VGA palette, six text colors tuned for contrast) |
-| System | 300x148 | Usable memory, used and free memory, screen mode, uptime, clock, boot loader name |
-| Welcome | 324x130 | Short usage notes |
+| System | 300x148 | Labels: usable memory, used and free memory, screen mode, uptime, clock, boot loader name |
+| Welcome | 324x130 | Labels: short usage notes |
+| Widgets | 500x276 | Every kind of widget, a status line that shows the last change, and a checkbox that disables the rest |
 
 ### Window manager
 
@@ -903,14 +919,14 @@ at most one window and returns it if it is open already. `gui_run` opens all thr
   invalidates and composes the taskbar clock first, on its own (`taskbar_every_second`):
   `dirty` is one rectangle, and around the clock and the System window together it would
   take in most of the right half of the screen. Then `wm_every_second` calls the windows'
-  `every_second` callbacks. The System window's invalidates its uptime and clock lines,
-  which read the tick count and the RTC when they are drawn. It also samples
-  `pmm_used_frames()`: if a frame was allocated or freed since the last second, it
-  invalidates the window's used and free lines too. The window draws the sampled count
-  (`shown_used_frames`), not a fresh one, so every repaint until the next sample shows the
-  same numbers. The sample goes on while the window is hidden, so a window that is shown
-  again shows the last one, at most a second old. The memory lines round the way `free`
-  does, so both show the same MiB, and Used plus Free is always Memory.
+  `every_second` callbacks. The System window's formats its lines from the tick count, the
+  RTC and `pmm_used_frames()`, and gives a new text only to the labels whose text changed:
+  the uptime and the clock every second, the used and free memory when a frame was
+  allocated or freed, so only those labels are repainted. A label shows the text it was
+  given, so every repaint until the next second shows the same numbers. The lines are
+  formatted while the window is hidden too, so a window that is shown again shows them at
+  most a second old. The memory lines round the way `free` does, so both show the same
+  MiB, and Used plus Free is always Memory.
 
 ### Event loop
 
@@ -936,6 +952,116 @@ window's hold on the mouse with `wm_cancel_mouse`, which calls no window back: t
 have come from that window's code. Then it raises the Terminal and repaints the whole
 screen, which runs the windows' `draw` callbacks and nothing else of theirs.
 
+## Widget toolkit
+
+`gui/widget.c` draws controls in the theme's colors and handles their mouse and keyboard
+input, so an app builds a window from widgets instead of drawing it by hand.
+[Components](design/README.md#components) in the design guidelines describes how each widget
+looks; this section describes how they work.
+
+| Widget | Constructor | `value` |
+| --- | --- | --- |
+| Label | `widget_label(p, wd, x, y, w, text)` | - |
+| Button | `widget_button(p, wd, x, y, w, text)` | - |
+| Checkbox | `widget_checkbox(p, wd, x, y, text, checked)` | 1 checked, 0 not |
+| Radio group | `widget_radio(p, wd, x, y, options, count, selected)` | Index of the chosen option |
+| Segmented control | `widget_segmented(p, wd, x, y, options, count, selected)` | Index of the chosen option |
+| Slider | `widget_slider(p, wd, x, y, w, min, max, value)` | `min` to `max` |
+
+- **Panels.** A window's widgets live in a `struct widget_panel`, a list in the order they
+  were added, which is also the order Tab moves the focus in. The app owns the memory of the
+  panel and the widgets, usually as static variables, so the toolkit allocates nothing.
+  `widget_panel_init(p, win)` empties a panel and ties it to its window, after `wm_create`;
+  the window's `destroy` callback calls it with `NULL`, so that nothing repaints through
+  the freed window. Where widgets overlap, the one added last is painted on top and takes
+  the mouse.
+- **Constructors.** Each fills in a `struct widget` and adds it to the end of the panel,
+  enabled, visible and without callbacks. Positions are content coordinates. A width of 0
+  or less fits the text; the other sizes come from the design guidelines, as constants in
+  `widget.c`. Texts and option arrays are not copied. A radio group or segmented control
+  without options takes no input, and a slider takes any `int` range: its arithmetic uses
+  a 64-bit product and the CPU's 64-by-32-bit `div`, as there is no libgcc.
+- **Window callbacks.** A window whose `data` is its panel uses `widget_window_draw`,
+  `widget_window_mouse` and `widget_window_key` as its class's callbacks. A window that
+  draws more than its widgets, or has its own keys, calls `widget_panel_draw`,
+  `widget_panel_mouse` and `widget_panel_key` from its own callbacks instead;
+  `widget_panel_key` returns 0 for a key that no widget used.
+
+```c
+static struct widget_panel panel;
+static struct widget title, dark, apply;
+
+static void apply_clicked(struct widget *wd, void *user)
+{
+    (void)wd;
+    (void)user;
+    theme_set_mode(dark.value ? THEME_DARK : THEME_LIGHT);
+}
+
+static const struct window_class settings_class = {
+    .draw = widget_window_draw,
+    .mouse = widget_window_mouse,
+    .key = widget_window_key,
+};
+
+void settings_open(void)
+{
+    struct window *w = wm_create(&settings_class, "Settings", 100, 100, 240, 100, &panel);
+    if (!w)
+        return;
+    widget_panel_init(&panel, w);
+    widget_label(&panel, &title, 12, 12, 0, "Appearance");
+    widget_set_style(&title, WIDGET_HEADING);
+    widget_checkbox(&panel, &dark, 12, 36, "Dark theme", 0);
+    widget_button(&panel, &apply, 148, 64, 80, "Apply");
+    widget_set_style(&apply, WIDGET_PRIMARY);
+    widget_on_click(&apply, apply_clicked, NULL);
+}
+```
+
+- **Callbacks.** `widget_on_click(wd, fn, user)` sets what a button runs when it is
+  clicked, with the mouse, Space or Enter. `widget_on_change(wd, fn, user)` sets what runs
+  after the user changed a checkbox, radio group, segmented control or slider, with
+  `wd->value` already the new value. Both get the widget and the `user` pointer given with
+  them. A callback is the last thing an input path does, so it may change widgets and hide
+  or destroy its window.
+- **Changes from the app.** `widget_set_text`, `widget_set_style` (`WIDGET_HEADING` and
+  `WIDGET_MUTED` for labels, `WIDGET_PRIMARY` for the one default button),
+  `widget_set_value` (kept in range, without `on_change`), `widget_set_enabled`,
+  `widget_set_visible` and `widget_focus`. A disabled or hidden widget loses the focus, the
+  hover and a press, and Tab and the mouse skip it.
+- **Repainting.** Every change, from the app or from input, repaints only the widget that
+  changed: `wm_invalidate_content` on its bounds, 4 pixels wider on each side for a widget
+  that can show the focus ring. `widget_panel_draw(p, damage)` draws the visible widgets
+  that overlap the damage, each with the clip narrowed to that area, and reads their colors
+  from the theme, so a theme switch needs nothing from the apps.
+- **Mouse.** The panel tracks the widget under the pointer and the widget that got the
+  press, each with its option in a radio group or a segmented control. A press moves the
+  focus to the widget, or clears it on empty space, and shows the widget pressed; a slider's thumb jumps under the pointer and
+  follows it from then on. While the button is held, the widget looks pressed only while
+  the pointer is over it, over the same option. The release is a click, toggle or choice
+  only over the widget and option that got the press. `WM_MOUSE_CANCEL` ends the press
+  without one.
+- **Hover.** A move without a button, which the window manager sends from #9 on, makes the
+  widget under the pointer hovered. Until the first such move, nothing could end a hover,
+  so the toolkit drops it when the button goes up. Any mouse action other than down, move
+  and up, such as a pointer leaving the window, ends the hover and any press.
+- **Keyboard.** `widget_panel_key` takes the keys from the [keyboard driver](#drivers):
+  Tab and Shift+Tab move the focus round the widgets that can take it; Space clicks the
+  focused button or toggles the focused checkbox; Enter clicks the focused button, else
+  the primary button (a disabled one takes Enter and does nothing), else acts like Space; the arrows, Home and End change the focused
+  radio group, segmented control or slider. The design guidelines'
+  [shared rules](design/README.md#components) list them by widget.
+- **Focus ring.** Each panel has one focused widget. Its ring shows once a key has been
+  used and while the window has the focus: `draw` checks `wm_focused()`, and a focus change
+  repaints the whole window. A click moves the focus but hides the ring until the next key;
+  a click between widgets leaves none focused.
+
+The System and Welcome windows are columns of labels. The Widgets window
+(`apps/widgets.c`), which the shell's `widgets` command opens, shows every widget; its
+status line shows the last change, and its "Disable controls" checkbox disables the rest.
+The [GUI tests](#gui-tests) drive it.
+
 ## Shell
 
 `shell/shell.c` is a kernel-mode command interpreter. It does not read input itself:
@@ -955,7 +1081,7 @@ screen, which runs the windows' `draw` callbacks and nothing else of theirs.
   v0.5.0.
 
 Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `heaptest`,
-`color`, `theme`, `accent`, `wallpaper`, `sleep`, `crash`, `reboot`, `halt`. The
+`color`, `theme`, `accent`, `wallpaper`, `widgets`, `sleep`, `crash`, `reboot`, `halt`. The
 [README](../README.md#shell) describes each one.
 
 ### Memory statistics
@@ -1017,8 +1143,8 @@ system can be tested without a display:
    the first prompt.
 3. Run `help`, `echo`, `mem`, `vm`, `free`, `heaptest`, `free` again, `uptime`, a bad
    `color`, switches of the theme and the accent, a bad `theme` and `accent`, a switch of
-   the wallpaper, a bad `wallpaper`, an unknown command and `halt`, and wait for QEMU to
-   power off.
+   the wallpaper, a bad `wallpaper`, `widgets`, an unknown command and `halt`, and wait
+   for QEMU to power off.
 4. Check the serial log for the version, the init and graphics messages, each command's
    output, about 3 GiB of usable RAM below 4 GiB and none above (the test expects
    `-m 3G`) and the memory map entry at 1 MiB, and that there was no kernel panic. The
@@ -1072,7 +1198,7 @@ system can be tested without a display:
     back every frame it took. Then `heaptest oom` must pass. The heap still has the short free end
     that its self-test leaves, so this checks that the test trims the heap before it
     compares the heap (#81). Last, `wallpaper` must say that the wallpaper applies to the
-    desktop only.
+    desktop only, and `widgets` that the desktop is not running.
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs the same test on
@@ -1082,8 +1208,8 @@ every pull request, after building with `-Werror`; see [Building and running](bu
 
 `make guitest` runs `tests/gui/guitest.py` (Python 3, standard library only). It checks the
 desktop as a user sees it: it boots the kernel in QEMU without a display, drives it with real
-input and compares screenshots pixel by pixel with the PNGs in `tests/gui/reference/`. The 15
-checks take about 23 seconds, plus the build of their kernel.
+input and compares screenshots pixel by pixel with the PNGs in `tests/gui/reference/`. The 28
+checks take about 42 seconds, plus the build of their kernel.
 
 - **Kernel.** The tests boot their own kernel, `build/guitest/kernel.elf`, built with the
   version `0.0.0`: the version is on the desktop, and a release must not change the
@@ -1120,8 +1246,13 @@ checks take about 23 seconds, plus the build of their kernel.
   it uploads these images as an artifact.
 
 Each scenario in `tests/gui/scenarios.py` boots the kernel once and runs its steps: `click`,
-`drag`, `keys` (`sendkey`), `serial`, and `check("name")`, which compares the screen with
-`reference/name.png`.
+`drag`, `press` and `release` (the left button held down and let go), `move`, `keys` (text,
+through `sendkey`), `key` (keys by their `sendkey` names, such as `tab`, `shift-tab` or
+`left`), `serial`, and `check("name")`, which compares the screen with `reference/name.png`.
+`serial(line, until=text)` waits for the command's output before the next step, so that keys
+sent next reach the window the command opened, not the one that had the focus before. So
+far the window manager passes a `move` on to a window only while the window holds the
+mouse, so hover states cannot be checked yet.
 
 | Scenario | Checks |
 | --- | --- |
@@ -1129,6 +1260,8 @@ Each scenario in `tests/gui/scenarios.py` boots the kernel once and runs its ste
 | `dark` | `theme-dark`, after typing `theme dark` on the keyboard |
 | `accent` | `accent-orange`, after typing `accent orange` into the serial port |
 | `wallpaper` | `wallpaper-dusk`, `wallpaper-lagoon` and `wallpaper-blueprint` after choosing each with `wallpaper` over the serial port; then, after `theme dark`, `wallpaper-blueprint-dark`, `wallpaper-pegboard-dark` and `wallpaper-slate-dark`; last `wallpaper-blueprint-dragged`, after dragging the Terminal 37 pixels right and 23 down over blueprint, so the uncovered strips are repainted in parts and must line up with the grid |
+| `widgets-mouse` | `widgets`, the Widgets window as the `widgets` command opens it; `widgets-mouse` after a click on a radio option, a segment, a checkbox's box and another's text, and a drag of the slider; `widgets-pressed` with OK held down; `widgets-released-outside` after moving off OK and letting go, which is not a click; `widgets-disabled` after "Disable controls"; `widgets-disabled-dark` in the dark theme; `widgets-pressed-dark` with Cancel held down, after enabling the controls again; `widgets-clicked-dark` after letting go of it |
+| `widgets-keys` | `widgets-focus-ok` after Tab; `widgets-focus-slider` after Shift+Tab, which goes round to the last widget, Right twice and End; `widgets-keys` after Shift+Tab and an arrow on the segmented control and on the radio group, and Space on a checkbox; `widgets-enter` after Enter on that checkbox, which clicks OK, the primary button; `widgets-keys-dark` in the dark theme |
 | `panic` | `panic-page-fault`, the panic screen after `crash null` |
 
 **Updating the references.** A change that is meant to look different runs

@@ -66,6 +66,9 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
   screen, uptime, clock, boot loader) and Welcome
 - Drag windows by the title bar, click to bring one to the front, close it with the x button
 - Taskbar with a button per window and a clock
+- Widget toolkit: labels, buttons, checkboxes, radio groups, segmented controls and sliders,
+  used with the mouse or the keyboard (Tab, Shift+Tab, Enter, Space, arrows); the `widgets`
+  command opens a window with all of them
 
 ### Shell
 
@@ -84,6 +87,7 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 | `theme light\|dark` | Switch the desktop to the light or dark theme |
 | `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |
 | `wallpaper <name>` | Set the desktop's wallpaper: horizon, dusk, lagoon, blueprint, pegboard or slate |
+| `widgets` | Open the Widgets window, which shows every kind of widget |
 | `sleep <ms>` | Wait, at most 60 seconds |
 | `crash [null\|heap]` | Divide by zero, with `null` read address 0, or with `heap` free a block twice, to show the panic screen |
 | `reboot` | Restart the machine |
@@ -134,8 +138,8 @@ troubleshooting.
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O, reboot and power-off |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA |
 | `src/kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
-| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), the window manager (`wm`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`), and start-up and the event loop (`gui`) |
-| `src/apps/` | The desktop's windows: Terminal, System and Welcome |
+| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`), and start-up and the event loop (`gui`) |
+| `src/apps/` | The desktop's windows: Terminal, System, Welcome and Widgets |
 | `src/shell/` | Line editor and the built-in commands |
 | `src/lib/` | Freestanding helpers: string functions and the `printf` engine |
 | `tests/` | The smoke test behind `make test`, and the GUI tests and their reference screenshots behind `make guitest` |
