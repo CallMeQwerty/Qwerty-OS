@@ -1,0 +1,89 @@
+#include "apps/terminal.h"
+#include "gui/gfx.h"
+#include "gui/theme.h"
+#include "gui/wm.h"
+#include "kernel/console.h"
+#include "shell/shell.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* The content area holds the grid exactly: 80x25 cells of 8x16 pixels. */
+#define TERM_W (CONSOLE_COLS * GFX_GLYPH_W)
+#define TERM_H (CONSOLE_ROWS * GFX_GLYPH_H)
+
+/* The VGA text cursor covers scan lines 13 and 14 of a 16-line character cell. */
+#define TERM_CURSOR_Y 13
+#define TERM_CURSOR_H 2
+
+static struct window *term_window;
+
+static void terminal_draw(struct window *w, struct rect damage)
+{
+    (void)w;
+    const struct theme *t = theme_current();
+    int c0 = damage.x / GFX_GLYPH_W, c1 = (damage.x + damage.w - 1) / GFX_GLYPH_W;
+    int r0 = damage.y / GFX_GLYPH_H, r1 = (damage.y + damage.h - 1) / GFX_GLYPH_H;
+    if (c0 < 0) c0 = 0;
+    if (r0 < 0) r0 = 0;
+    if (c1 > CONSOLE_COLS - 1) c1 = CONSOLE_COLS - 1;
+    if (r1 > CONSOLE_ROWS - 1) r1 = CONSOLE_ROWS - 1;
+
+    const volatile uint16_t *cells = console_cells();
+    for (int r = r0; r <= r1; r++) {
+        for (int c = c0; c <= c1; c++) {
+            uint16_t v = cells[r * CONSOLE_COLS + c];
+            uint8_t attr = (uint8_t)(v >> 8);
+            gfx_char(c * GFX_GLYPH_W, r * GFX_GLYPH_H, (unsigned char)(v & 0xFF),
+                     t->terminal_text[attr & 0x0F], t->terminal_bg[attr >> 4], 1);
+        }
+    }
+
+    int cr, cc;
+    console_cursor(&cr, &cc);
+    if (cr >= r0 && cr <= r1 && cc < CONSOLE_COLS) {
+        uint8_t attr = (uint8_t)(cells[cr * CONSOLE_COLS + cc] >> 8);
+        gfx_fill(cc * GFX_GLYPH_W, cr * GFX_GLYPH_H + TERM_CURSOR_Y, GFX_GLYPH_W, TERM_CURSOR_H,
+                 t->terminal_text[attr & 0x0F]);
+    }
+}
+
+static void terminal_key(struct window *w, int c)
+{
+    (void)w;
+    shell_input((char)c);
+}
+
+static void terminal_destroy(struct window *w)
+{
+    (void)w;
+    term_window = NULL;
+}
+
+static const struct window_class terminal_class = {
+    .draw = terminal_draw,
+    .key = terminal_key,
+    .destroy = terminal_destroy,
+};
+
+struct window *terminal_open(void)
+{
+    if (!term_window)
+        term_window = wm_create(&terminal_class, "Terminal", 30, 40, TERM_W, TERM_H, NULL);
+    return term_window;
+}
+
+struct window *terminal_window(void)
+{
+    return term_window;
+}
+
+void terminal_sync(void)
+{
+    int first, last;
+    /* Take the rows even while there is no window, so they do not pile up. */
+    if (!console_take_dirty(&first, &last) || !term_window)
+        return;
+    wm_invalidate_content(term_window, rect_make(0, first * GFX_GLYPH_H, TERM_W,
+                                                 (last - first + 1) * GFX_GLYPH_H));
+}
