@@ -43,8 +43,9 @@ space above RAM. The
 Dependencies point one way: `lib/` at the bottom, then `arch/x86/` and `drivers/`, then the
 console, then `gui/` and `shell/`, then `apps/` on top, with `kernel_main` starting
 everything. There are two back edges. The exception handler in `arch/x86/idt.c` stops the
-kernel through `panic_regs` in `kernel/panic.c`, and `gui/gui.c` opens the apps' windows at
-boot. The shell's `theme` and `accent` commands use `gui/theme`, which depends on nothing.
+kernel through `panic_regs` in `kernel/panic.c`. `gui/gui.c` opens the apps' windows at boot,
+and calls `terminal_sync` from the event loop and `terminal_window` from the panic hook. The
+shell's `theme` and `accent` commands use `gui/theme`, which depends on nothing.
 Headers are included by their path from `src/`, for example `#include "drivers/pci.h"`.
 
 ## Boot flow
@@ -691,11 +692,14 @@ boot messages appear in the Terminal window. `console_use_vga` switches back.
    background color.
 3. **Clipping and origin.** Every drawing call is clipped to the current clip rectangle,
    which `gfx_set_clip` keeps inside the screen. Drawing calls and the clip are relative to
-   an origin, the screen's top left corner unless `gfx_set_origin` moves it. The window
-   manager sets the clip to the damaged area while it repaints. While a window draws its
-   content, it narrows the clip to the damage inside the content area and moves the origin
-   to the content area's corner, so the window draws in its own coordinates. `gfx_present`
-   and the cursor always take screen coordinates.
+   an origin, the screen's top left corner unless `gfx_set_origin` moves it;
+   `gfx_get_origin` reads it, so code that moves it can put it back. `gfx_narrow_clip(rect)`
+   narrows the clip to its overlap with a rectangle and returns the old clip to restore, so
+   nested drawing never paints outside the area it was given. The window manager sets the
+   clip to the damaged area while it repaints. While a window draws its content, it narrows
+   the clip to the content area and moves the origin to the content area's corner, so the
+   window draws in its own coordinates. `gfx_present` and the cursor always take screen
+   coordinates.
 4. **Present.** `gfx_present(rect)` copies the rows of a rectangle from the back buffer to
    the framebuffer with `rep movsl`.
 5. **Cursor.** The 12x19 arrow is drawn straight onto the framebuffer and never into the back
@@ -769,10 +773,26 @@ and its class: a `struct window_class` of callbacks that the window manager call
 | Callback | When |
 | --- | --- |
 | `draw(w, damage)` | To paint `damage`, the part of the content area to repaint. `damage`, the clip and the gfx origin are in content coordinates, where (0, 0) is the content area's top left corner, and the area is filled with `surface` already |
-| `mouse(w, e)` | A left-button press in the content area, then every move and the release that follow it, wherever the pointer goes: the window holds the mouse until the button goes up. Coordinates are content coordinates |
+| `mouse(w, e)` | A left-button press in the content area (`WM_MOUSE_DOWN`), then every move (`WM_MOUSE_MOVE`) and the release (`WM_MOUSE_UP`) that follow it, wherever the pointer goes: the window holds the mouse until the button goes up. The event has the pointer in content coordinates and the buttons |
 | `key(w, c)` | A key typed on the keyboard while the window has the focus |
 | `every_second(w)` | Once a second, for every window, hidden ones too |
 | `destroy(w)` | In `wm_destroy`, just before the window is freed |
+
+The callbacks run one at a time, inside the event loop, and follow a few rules:
+
+- `draw` only paints. It does not create, destroy, raise, hide or move windows, and it does
+  not invalidate: `wm_compose` clears the damage after it presents, so the invalidation
+  would be lost. A focus change repaints the whole window, content included, so `draw` may
+  look at `wm_focused() == w`, for example for a focus ring.
+- `mouse` and `key` may hide or destroy their own window, as long as they do not touch it
+  afterwards.
+- A window that is hidden or destroyed while it holds the mouse, by its own callbacks too,
+  gets `WM_MOUSE_CANCEL` instead of the release, so a button under the pointer does not
+  take it for a click. It must not destroy itself in reply.
+- `every_second` does not create or destroy windows.
+
+For now a window gets moves only while it holds the mouse. Moves without a button, for hover
+states, and a `WM_MOUSE_LEAVE` when the pointer leaves the window come with the rest of #9.
 
 The frame around the content comes from the theme: `wm_frame_rect` adds the border and the
 title bar to the content size, and `wm_content_rect` and the close button are computed from
@@ -795,6 +815,9 @@ at most one window and returns it if it is open already. `gui_run` opens all thr
   first, which is the taskbar's order (`wm_first`, `wm_next`), and the stacking order from
   bottom to top. A new window goes on top. At boot the Terminal is raised once the others
   are open, so it starts on top.
+- **Taskbar.** `wm.c` and `taskbar.c` call each other: the window manager paints the
+  taskbar and passes presses on it to `taskbar_click`, and the taskbar reads the list of
+  windows and raises and hides them.
 - **Z-order and focus.** The topmost visible window has the focus (`wm_focused`): its title
   bar, close button and taskbar button use the theme's active colors (`title_active`,
   `danger`, `taskbar_button_active`). Other windows draw their close button flat, with the
@@ -803,8 +826,9 @@ at most one window and returns it if it is open already. `gui_run` opens all thr
 - **Damage.** `wm_invalidate(rect)` grows `dirty`, one bounding rectangle, in screen
   coordinates, of everything that needs repainting. `wm_invalidate_content(w, rect)` does the
   same for a rectangle in a window's content coordinates, and nothing while the window is
-  hidden. `wm_compose` sets the clip to `dirty` and repaints it into the back buffer, back
-  to front: `desktop_draw(dirty)`, the visible windows from bottom to top, then
+  hidden. `wm_compose` puts the gfx origin back at the screen's corner, in case a panic
+  inside a `draw` left it moved, sets the clip to `dirty` and repaints it into the back
+  buffer, back to front: `desktop_draw(dirty)`, the visible windows from bottom to top, then
   `taskbar_draw()`. For each window it draws the frame, then narrows the clip to the damage
   inside the content area, fills it with `surface`, moves the gfx origin to the content
   area's corner and calls `draw`. Then it presents `dirty` and clears it. Moving a window
@@ -813,9 +837,13 @@ at most one window and returns it if it is open already. `gui_run` opens all thr
 - **Desktop background.** `desktop_draw(rect)` in `gui/desktop.c` is the one place that
   paints the background: the theme's wallpaper gradient and the version label. The window
   manager calls it first in every repaint, with the clip set to the damaged area.
-- **Mouse.** `handle_mouse` in `gui/gui.c` drains the mouse queue, adds the deltas to the
-  pointer position and clamps it to the screen. After every packet it passes the position
-  and the buttons to `wm_mouse`, and at the end it moves the cursor. A left-button press:
+  `desktop_rect()` is the area above the taskbar, where the background shows and where
+  windows are kept.
+- **Mouse.** The pointer starts in the middle of the screen; `gui_run` tells the window
+  manager with `wm_set_pointer`. `handle_mouse` in `gui/gui.c` drains the mouse queue, adds
+  the deltas to the pointer position and clamps it to the screen. After every packet it
+  passes the position and the buttons to `wm_mouse`, and at the end it moves the cursor. A
+  left-button press:
   - on the taskbar goes to `taskbar_click`. A window's button shows and raises that window,
     or hides it if it has the focus already;
   - on a window raises it, then hides it if the press is on the close button, starts a drag
@@ -823,7 +851,7 @@ at most one window and returns it if it is open already. `gui_run` opens all thr
     content area.
 
   While a drag is active, every movement moves the window (`wm_move`), clamped so that part
-  of its title bar stays on the screen, above the taskbar. Releasing the button ends the
+  of its title bar stays on the desktop, above the taskbar. Releasing the button ends the
   drag.
 - **Keyboard.** `wm_key` passes keys from the keyboard to the focused window's `key`
   callback; the Terminal's passes them to the shell. Serial input always goes to the shell;
@@ -862,8 +890,10 @@ The idle step uses the same `cli`, check, `sti; hlt` sequence as `console_getcha
 CPU sleeps until the next interrupt without missing input. The timer wakes it at least 100
 times a second, which also polls the serial port and updates the clock.
 
-Before a panic halts the CPU, the flush hook (`panic_repaint`) ends any drag
-(`wm_release_mouse`), raises the Terminal and repaints the whole screen.
+Before a panic halts the CPU, the flush hook (`panic_repaint`) forgets any drag and any
+window's hold on the mouse with `wm_cancel_mouse`, which calls no window back: the panic may
+have come from that window's code. Then it raises the Terminal and repaints the whole
+screen, which runs the windows' `draw` callbacks and nothing else of theirs.
 
 ## Shell
 
