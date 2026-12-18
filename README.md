@@ -24,7 +24,7 @@ It is small and emulator-first. Everything runs in kernel mode, and there is no 
 or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 [Limits](#limits) before you try it outside QEMU.
 
-![The Qwerty OS desktop in QEMU: the Terminal window after the help command, the System and Welcome windows, and the taskbar with a clock](docs/assets/desktop.png)
+![The Qwerty OS desktop in QEMU right after boot: the Terminal window with the boot messages, the System window with memory, screen, uptime and clock, the Welcome window, and the taskbar with a clock](docs/assets/desktop.png)
 
 ## Features
 
@@ -62,8 +62,8 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 - 1024x768 graphics with a back buffer; only the areas that change are repainted
 - Gradient background and a mouse cursor
 - Light and dark themes with six accent colors
-- Three windows: Terminal (the shell), System (used and free memory, updated live, screen,
-  uptime, clock, boot loader) and Welcome
+- Three windows: Terminal (the shell), System (usable, used and free memory, updated live;
+  screen, uptime, clock, boot loader) and Welcome
 - Drag windows by the title bar, click to bring one to the front, close it with the x button
 - Taskbar with a button per window and a clock
 

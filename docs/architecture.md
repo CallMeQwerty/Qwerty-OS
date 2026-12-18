@@ -163,7 +163,9 @@ Things to keep in mind:
   below 4 GiB. With QEMU's `-m 3G` that is 3,145,215 KiB (3071.4 MiB) and nothing above;
   with `-m 4G` the same below and 1 GiB above. `memory_mib_tenths` turns KiB into tenths of
   a MiB, rounded down; the boot line, `mem`, `free` and the System window all show MiB
-  through it, so the same amount reads the same everywhere.
+  through it, so the same amount reads the same everywhere. Where MiB values have to add
+  up (used and free to the total), the free part is the total's tenths minus the used
+  part's, not rounded on its own.
 
 ## Physical memory
 
@@ -771,8 +773,9 @@ screen.
   `pmm_used_frames()`: if a frame was allocated or freed since the last second, it
   invalidates the window's used and free lines too. The window draws the sampled count
   (`shown_used_frames`), not a fresh one, so every repaint until the next sample shows the
-  same numbers, and a window that is closed shows the current ones when it opens again.
-  The memory lines use the same rounding as `free`, so both show the same MiB.
+  same numbers. The sample goes on while the window is closed, so a window that opens again
+  shows the last one, at most a second old. The memory lines round the way `free` does, so
+  both show the same MiB, and Used plus Free is always Memory.
 
 The event loop never returns:
 
@@ -825,9 +828,12 @@ Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `heap
   without PAE), and the memory map.
 - **`free`** is the kernel's view, from the page frame allocator: the total, the used
   frames split into those reserved at boot and those allocated since, and the free ones.
-  Each is in KiB, which is exact because frames are 4 KiB, and in MiB. Then the kernel heap:
-  its mapped size, the bytes in use in how many allocations, and the bytes free inside it.
-  The heap's pages are allocated frames already, so its free bytes are not free RAM.
+  Each is in KiB, which is exact because frames are 4 KiB, and in MiB. The MiB of total,
+  used and reserved are rounded down, and those of free and allocated are what is left, so
+  the MiB column adds up the way the KiB column does. Then the kernel heap, in bytes: its
+  mapped size, the bytes in use in how many allocations, and the bytes free inside it,
+  which add up to the mapped size. The heap's pages are allocated frames already, so its
+  free bytes are not free RAM.
 
 With `-m 4G`:
 
@@ -846,7 +852,7 @@ RAM below 4 GiB, in page frames:
     reserved       992 KiB     0.9 MiB  at boot
     allocated     3080 KiB     3.0 MiB  since boot
   free         3141140 KiB  3067.5 MiB
-Kernel heap: 3076 KiB mapped, part of the allocated frames
+Kernel heap (counted in allocated): 3149824 bytes mapped
   3145760 bytes in use in 1 allocation, 4064 bytes free
 ```
 
@@ -877,12 +883,15 @@ system can be tested without a display:
    use at boot. The heap must report a passed self-test at `0xc0000000`. `vm` must report
    `CR0.PG = 1` and the expected map: the first page unmapped, RAM up to `0xc0000000`, the
    heap's pages from there, nothing up to the framebuffer, the framebuffer's 4 MiB, and
-   nothing above it. `heaptest` must print `heaptest: passed`. `free` must agree with the
-   boot line: the same total, reserved and allocated adding up to used and used and free to
-   the total, reserved at most 128 KiB below what was in use at boot, free 2 to 16 MiB below
-   what was free then (the desktop's back buffer), and the heap's bytes in use and free
-   adding up to its mapped size, which must fit in the allocated memory. `heaptest` must
-   leave `free` exactly as it was, page tables included.
+   nothing above it. `heaptest` must print `heaptest: passed`. Both `free` outputs must
+   agree with the boot line: the same total, reserved and allocated adding up to used and
+   used and free to the total, in KiB and in MiB, reserved at most 128 KiB below what was
+   in use at boot, free 2 to 16 MiB below what was free then (the desktop's back buffer),
+   and the heap's bytes in use and free adding up to its mapped size in whole pages, which
+   must fit in the allocated memory. `heaptest` must leave the heap's lines and the
+   reserved memory exactly as they were. It may keep allocated frames only as page
+   tables, one for each 4 MiB span the heap grew into (`heaptest: heap grew from A KiB to
+   B KiB`; the heap starts on a 4 MiB boundary), and free must drop by just as much.
 5. Boot a second time with a 64 KiB Multiboot module (`-initrd`). The allocator's self-test
    must pass with it, and the free frames must drop by the module's 16 frames (up to 2 more
    for its list entry and command line). Then run `crash` and check for the divide-by-zero
