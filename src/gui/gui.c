@@ -18,17 +18,19 @@
 
 #include <stdint.h>
 
-#define SCREEN_W 1024
-#define SCREEN_H 768
+/* The mode gui_run asks for. Everything after gfx_init reads gfx_width() and
+ * gfx_height() instead. */
+#define MODE_W 1024
+#define MODE_H 768
 
 static uint16_t term_cells[CONSOLE_COLS * CONSOLE_ROWS];
 static uint8_t font[256 * 16];
 
-static int mouse_x = SCREEN_W / 2, mouse_y = SCREEN_H / 2;
+static int mouse_x, mouse_y;                    /* the pointer; starts in the middle */
 
 static struct rect screen_rect(void)
 {
-    return rect_make(0, 0, SCREEN_W, SCREEN_H);
+    return rect_make(0, 0, gfx_width(), gfx_height());
 }
 
 /* A theme switch changes colors only, because both themes share their sizes, so a full
@@ -64,8 +66,8 @@ static void handle_mouse(void)
             mouse_y += e.dy;
             if (mouse_x < 0) mouse_x = 0;
             if (mouse_y < 0) mouse_y = 0;
-            if (mouse_x > SCREEN_W - 1) mouse_x = SCREEN_W - 1;
-            if (mouse_y > SCREEN_H - 1) mouse_y = SCREEN_H - 1;
+            if (mouse_x > gfx_width() - 1) mouse_x = gfx_width() - 1;
+            if (mouse_y > gfx_height() - 1) mouse_y = gfx_height() - 1;
             moved = 1;
         }
         wm_mouse(mouse_x, mouse_y, e.buttons);
@@ -98,10 +100,11 @@ static void second_passed(void)
     wm_compose();
 }
 
-/* Before a kernel panic halts the CPU: bring the terminal up and paint everything. */
+/* Before a kernel panic halts the CPU: bring the terminal up and paint everything. The
+ * panic may have come from an app, so no app code runs here apart from draw. */
 static void panic_repaint(void)
 {
-    wm_release_mouse();
+    wm_cancel_mouse();
     struct window *terminal = terminal_window();
     if (terminal)
         wm_raise(terminal);
@@ -116,18 +119,21 @@ int gui_run(const struct multiboot_info *mbi)
 
     console_use_buffer(term_cells);             /* keep the boot messages */
     vga_font_load(font);                        /* must happen while still in text mode */
-    if (!gfx_init(SCREEN_W, SCREEN_H)) {
+    if (!gfx_init(MODE_W, MODE_H)) {
         console_use_vga();
         return -1;
     }
     gfx_set_font(font);
+    mouse_x = gfx_width() / 2;
+    mouse_y = gfx_height() / 2;
+    wm_set_pointer(mouse_x, mouse_y);
     apply_theme();
     theme_set_change_hook(apply_theme);         /* the shell's theme and accent commands */
     open_windows(mbi);
     console_set_flush_hook(panic_repaint);
 
-    kprintf("Graphics: %dx%d, 32-bit, framebuffer at %p\n",
-            SCREEN_W, SCREEN_H, (void *)(uintptr_t)gfx_framebuffer());
+    kprintf("Graphics: %dx%d, 32-bit, framebuffer at %p\n", gfx_width(), gfx_height(),
+            (void *)(uintptr_t)gfx_framebuffer());
     shell_init(mbi);
 
     wm_invalidate(screen_rect());

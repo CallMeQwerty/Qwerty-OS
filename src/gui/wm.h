@@ -20,23 +20,35 @@ struct window;
 
 enum wm_mouse_action {
     WM_MOUSE_DOWN,                              /* the left button went down */
-    WM_MOUSE_MOVE,                              /* the pointer moved, the button still down */
+    WM_MOUSE_MOVE,                              /* the pointer moved */
     WM_MOUSE_UP,                                /* the left button went up */
+    /* The window lost the mouse without an UP, because it is hidden or destroyed: not a
+     * click. */
+    WM_MOUSE_CANCEL,
 };
 
 struct wm_mouse_event {
     enum wm_mouse_action action;
     int x, y;                                   /* the pointer, in content coordinates */
+    int buttons;                                /* after the event; bit 0 is the left one */
 };
 
+/* The callbacks run inside the event loop, one at a time. */
 struct window_class {
     /* Paints the part damage of the content area. damage, the clip and the gfx origin
      * are in content coordinates: (0, 0) is the content area's top left corner. The
-     * area is filled with the theme's surface color already. Required. */
+     * area is filled with the theme's surface color already. A focus change repaints the
+     * whole window, so draw may look at wm_focused() == w. It must only paint: no
+     * windows created, destroyed, raised, hidden or moved, and no wm_invalidate, which
+     * would be lost when wm_compose clears the damage. Required. */
     void (*draw)(struct window *w, struct rect damage);
     /* A left-button press in the content area, then every move until the button goes
-     * up and the release, wherever the pointer is: the window keeps the mouse until
-     * then. Coordinates may lie outside the content area. NULL ignores the mouse. */
+     * up and the release, wherever the pointer is: the window holds the mouse until
+     * then. Coordinates may lie outside the content area. If the window is hidden or
+     * destroyed while it holds the mouse, by its own callbacks too, it gets
+     * WM_MOUSE_CANCEL instead of the release, and must not destroy itself in reply. So
+     * far moves come only while the window holds the mouse; moves without a button and
+     * leaving the window are to come with the rest of #9. NULL ignores the mouse. */
     void (*mouse)(struct window *w, const struct wm_mouse_event *e);
     /* A key typed on the keyboard while the window has the focus. NULL ignores it. */
     void (*key)(struct window *w, int c);
@@ -48,6 +60,8 @@ struct window_class {
      * w. NULL if there is nothing to do. */
     void (*destroy)(struct window *w);
 };
+/* mouse and key may hide or destroy their own window, as long as they do not touch it
+ * afterwards. */
 
 struct window {
     const struct window_class *cls;
@@ -96,9 +110,13 @@ void wm_invalidate(struct rect r);
 /* The same for r in w's content coordinates. Does nothing while w is hidden: wm_raise
  * repaints the whole window when it shows it again. */
 void wm_invalidate_content(struct window *w, struct rect r);
-/* Repaints what was invalidated since the last call and presents it on the screen. */
+/* Repaints what was invalidated since the last call and presents it on the screen. It
+ * starts from the screen's corner whatever the gfx origin is, so the panic hook can
+ * repaint after a panic in a draw callback. */
 void wm_compose(void);
 
+/* Where the pointer starts, in screen coordinates, before the first wm_mouse. */
+void wm_set_pointer(int x, int y);
 /* Takes the pointer position, in screen coordinates, and the buttons (bit 0 left) after
  * each mouse packet. A left-button press raises the window under the pointer and, by
  * where it lands, closes it, starts a drag on the title bar or goes to the window's
@@ -108,7 +126,8 @@ void wm_mouse(int x, int y, int buttons);
 void wm_key(int c);
 /* Once a second: calls every window's every_second callback. */
 void wm_every_second(void);
-/* Ends a drag, and a window's hold on the mouse as if the button went up. */
-void wm_release_mouse(void);
+/* Forgets a drag and a window's hold on the mouse without calling the window: for the
+ * panic hook, which must not run app code. */
+void wm_cancel_mouse(void);
 
 #endif

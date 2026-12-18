@@ -28,6 +28,8 @@ static int drag_dx, drag_dy;
 /* The window that got the last press in its content area, until the button goes up. */
 static struct window *mouse_win;
 
+static void end_grab(enum wm_mouse_action action);
+
 /* ---------- geometry ---------- */
 
 static struct rect screen_rect(void)
@@ -56,19 +58,19 @@ static struct rect close_rect(const struct window *w)
                      f.y + (t->title_h - t->close_size) / 2, t->close_size, t->close_size);
 }
 
-/* Keeps a frame at (*x, *y) where part of its title bar is on the screen, above the
+/* Keeps a frame at (*x, *y) where part of its title bar is on the desktop, above the
  * taskbar, so the window can always be grabbed. */
 static void clamp_position(const struct window *w, int *x, int *y)
 {
-    const struct theme *t = theme_current();
+    struct rect d = desktop_rect();
     int frame_w = wm_frame_rect(w).w;
-    int max_y = taskbar_rect().y - t->title_h;
-    if (*x < GRAB_MIN - frame_w)
-        *x = GRAB_MIN - frame_w;
-    if (*x > gfx_width() - GRAB_MIN)
-        *x = gfx_width() - GRAB_MIN;
-    if (*y < 0)
-        *y = 0;
+    int max_y = d.y + d.h - theme_current()->title_h;
+    if (*x < d.x + GRAB_MIN - frame_w)
+        *x = d.x + GRAB_MIN - frame_w;
+    if (*x > d.x + d.w - GRAB_MIN)
+        *x = d.x + d.w - GRAB_MIN;
+    if (*y < d.y)
+        *y = d.y;
     if (*y > max_y)
         *y = max_y;
 }
@@ -178,7 +180,7 @@ void wm_destroy(struct window *w)
 {
     struct window *old = wm_focused();
     if (w == drag_win || w == mouse_win)
-        wm_release_mouse();
+        end_grab(WM_MOUSE_CANCEL);              /* first, while the window is whole */
     if (w->cls->destroy)
         w->cls->destroy(w);
     if (w->visible)
@@ -209,11 +211,11 @@ void wm_raise(struct window *w)
 void wm_hide(struct window *w)
 {
     struct window *old = wm_focused();
-    if (w == drag_win || w == mouse_win)
-        wm_release_mouse();
     w->visible = 0;
     wm_invalidate(wm_frame_rect(w));
     focus_changed(old);
+    if (w == drag_win || w == mouse_win)
+        end_grab(WM_MOUSE_CANCEL);              /* last: the window may act on it */
 }
 
 void wm_move(struct window *w, int x, int y)
@@ -252,22 +254,21 @@ static void draw_window(struct window *w, int active)
 
     /* The content, in the window's own coordinates, clipped to the damage inside it. */
     struct rect cr = wm_content_rect(w);
-    struct rect saved = gfx_get_clip();
-    struct rect inner = rect_intersect(saved, cr);
-    if (!rect_empty(inner)) {
-        gfx_set_clip(inner);
+    struct rect saved = gfx_narrow_clip(cr);
+    if (!rect_empty(gfx_get_clip())) {
         gfx_fill(cr.x, cr.y, cr.w, cr.h, t->surface);
         gfx_set_origin(cr.x, cr.y);
         w->cls->draw(w, gfx_get_clip());
         gfx_set_origin(0, 0);
-        gfx_set_clip(saved);
     }
+    gfx_set_clip(saved);
 }
 
 void wm_compose(void)
 {
     if (rect_empty(dirty))
         return;
+    gfx_set_origin(0, 0);                       /* a panic inside a draw leaves it moved */
     gfx_set_clip(dirty);
     desktop_draw(dirty);
     struct window *focus = wm_focused();
@@ -294,8 +295,19 @@ static struct window *window_at(int x, int y)
 static void send_mouse(struct window *w, enum wm_mouse_action action, int x, int y)
 {
     struct rect cr = wm_content_rect(w);
-    struct wm_mouse_event e = { action, x - cr.x, y - cr.y };
+    struct wm_mouse_event e = { action, x - cr.x, y - cr.y, mouse_buttons };
     w->cls->mouse(w, &e);
+}
+
+/* Ends a drag and a window's hold on the mouse. The window that held it gets action at
+ * the pointer: WM_MOUSE_UP for a release, WM_MOUSE_CANCEL otherwise. */
+static void end_grab(enum wm_mouse_action action)
+{
+    struct window *w = mouse_win;
+    drag_win = NULL;
+    mouse_win = NULL;
+    if (w)
+        send_mouse(w, action, mouse_x, mouse_y);
 }
 
 static void press(int x, int y)
@@ -322,6 +334,12 @@ static void press(int x, int y)
     }
 }
 
+void wm_set_pointer(int x, int y)
+{
+    mouse_x = x;
+    mouse_y = y;
+}
+
 void wm_mouse(int x, int y, int buttons)
 {
     int was = mouse_buttons;
@@ -339,16 +357,13 @@ void wm_mouse(int x, int y, int buttons)
     if ((buttons & 1) && !(was & 1))
         press(x, y);
     if (!(buttons & 1))
-        wm_release_mouse();
+        end_grab(WM_MOUSE_UP);
 }
 
-void wm_release_mouse(void)
+void wm_cancel_mouse(void)
 {
-    struct window *w = mouse_win;
     drag_win = NULL;
     mouse_win = NULL;
-    if (w)
-        send_mouse(w, WM_MOUSE_UP, mouse_x, mouse_y);
 }
 
 void wm_key(int c)
@@ -360,7 +375,10 @@ void wm_key(int c)
 
 void wm_every_second(void)
 {
-    for (struct window *w = oldest; w; w = w->next)
+    struct window *next;
+    for (struct window *w = oldest; w; w = next) {
+        next = w->next;                         /* a window that destroys itself is safe */
         if (w->cls->every_second)
             w->cls->every_second(w);
+    }
 }

@@ -79,9 +79,22 @@ void gfx_set_clip(struct rect r)
                           rect_make(0, 0, width, height));
 }
 
+void gfx_get_origin(int *x, int *y)
+{
+    *x = origin_x;
+    *y = origin_y;
+}
+
 struct rect gfx_get_clip(void)
 {
     return rect_make(clip.x - origin_x, clip.y - origin_y, clip.w, clip.h);
+}
+
+struct rect gfx_narrow_clip(struct rect r)
+{
+    struct rect old = gfx_get_clip();
+    gfx_set_clip(rect_intersect(old, r));
+    return old;
 }
 
 /* ---------- drawing into the back buffer ---------- */
