@@ -18,10 +18,6 @@ class Image:
         self.height = height
         self.rgb = bytes(rgb)
 
-    def row(self, y):
-        stride = self.width * 3
-        return self.rgb[y * stride:(y + 1) * stride]
-
 
 class Rect:
     """A rectangle of pixels: x, y of its top left corner, width and height."""
@@ -43,14 +39,16 @@ def read_ppm(path):
     fields = []
     pos = 0
     while len(fields) < 4:
-        while data[pos:pos + 1].isspace():
+        while pos < len(data) and data[pos:pos + 1].isspace():
             pos += 1
         if data[pos:pos + 1] == b"#":                  # a comment runs to the end of the line
-            pos = data.index(b"\n", pos) + 1
+            pos = data.find(b"\n", pos) + 1 or len(data)
             continue
         start = pos
-        while not data[pos:pos + 1].isspace():
+        while pos < len(data) and not data[pos:pos + 1].isspace():
             pos += 1
+        if pos == len(data):                            # the header never ended
+            raise ValueError(f"{path}: truncated PPM header")
         fields.append(data[start:pos])
     magic, width, height, maxval = fields[0], int(fields[1]), int(fields[2]), int(fields[3])
     if magic != b"P6" or maxval != 255:
@@ -195,9 +193,9 @@ class Difference:
         return Rect(min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
 
     def image(self):
-        """The expected screenshot at a third of its brightness, masks in grey, changed
-        pixels in magenta, and a yellow frame 2 pixels outside the bounding box, so that
-        even a single changed pixel is easy to find."""
+        """The expected screenshot at a third of its brightness, masks hatched in blue,
+        changed pixels in magenta, and a yellow frame 2 pixels outside the bounding box, so
+        that even a single changed pixel is easy to find."""
         w, h = self.expected.width, self.expected.height
         rgb = bytearray(self.expected.rgb.translate(bytes(v // 3 for v in range(256))))
 
@@ -208,7 +206,7 @@ class Difference:
         for m in self.masks:
             for y in range(m.y, m.y + m.h):
                 for x in range(m.x, m.x + m.w):
-                    put(x, y, b"\x50\x50\x50")
+                    put(x, y, b"\x30\x60\xff" if (x + y) // 3 % 2 else b"\x10\x20\x60")
         box = self.bounding_box()
         x0, y0, x1, y1 = box.x - 3, box.y - 3, box.x + box.w + 2, box.y + box.h + 2
         for x in range(x0, x1 + 1):

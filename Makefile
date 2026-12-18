@@ -82,11 +82,11 @@ test: $(KERNEL)
 # Boots headless, drives the desktop with the mouse and keyboard and compares screenshots
 # with tests/gui/reference/. guitest-update writes the screenshots as the new references.
 guitest: guitest-kernel
-	python3 -B tests/gui/guitest.py --qemu $(QEMU) --kernel $(GUITEST_KERNEL) \
+	python3 tests/gui/guitest.py --qemu $(QEMU) --kernel $(GUITEST_KERNEL) \
 	    --out $(GUITEST_DIR)/images $(SCENARIOS)
 
 guitest-update: guitest-kernel
-	python3 -B tests/gui/guitest.py --qemu $(QEMU) --kernel $(GUITEST_KERNEL) \
+	python3 tests/gui/guitest.py --qemu $(QEMU) --kernel $(GUITEST_KERNEL) \
 	    --out $(GUITEST_DIR)/images --update $(SCENARIOS)
 
 guitest-kernel:

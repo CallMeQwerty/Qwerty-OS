@@ -977,7 +977,7 @@ checks take about 13 seconds, plus the build of their kernel.
 - **Determinism.** QEMU runs with `-m 3G -rtc base=2026-01-01T12:00:00,clock=vm`, so the clock
   starts at 12:00:00 in every run. Masks hide the text that still differs from run to run, or
   with the size of the kernel image; every other pixel must match exactly. They are listed
-  in `tests/gui/scenarios.py`:
+  in `tests/gui/scenarios.py`, those in a window from the corner where the kernel opens it:
 
   | Mask | Covers |
   | --- | --- |
@@ -989,9 +989,9 @@ checks take about 13 seconds, plus the build of their kernel.
 
 - **Failures.** For each failed check the runner prints how many pixels differ and their
   bounding box, and writes `NAME.expected.png`, `NAME.actual.png` and `NAME.diff.png` to
-  `build/guitest/images/`. The diff shows the expected screen dimmed, the masks in grey, the
-  changed pixels in magenta and a yellow frame around them. When the CI job fails, it uploads
-  these images as an artifact.
+  `build/guitest/images/`. The diff shows the expected screen dimmed, the masks hatched in
+  blue, the changed pixels in magenta and a yellow frame around them. When the CI job fails,
+  it uploads these images as an artifact.
 
 Each scenario in `tests/gui/scenarios.py` boots the kernel once and runs its steps: `click`,
 `drag`, `keys` (`sendkey`), `serial`, and `check("name")`, which compares the screen with
@@ -1005,14 +1005,21 @@ Each scenario in `tests/gui/scenarios.py` boots the kernel once and runs its ste
 | `panic` | `panic-page-fault`, the panic screen after `crash null` |
 
 **Updating the references.** A change that is meant to look different runs
-`make guitest-update`. It writes every screenshot that differs from its reference outside the
-masks as the new reference, and copies with the masks in red to
+`make guitest-update`. Each check waits until the screen has stayed the same for 1.5 seconds,
+longer than a check holds its match. A screenshot that differs from its reference outside the
+masks becomes the new reference: the runner prints how many pixels changed, and where, and
+writes `NAME.diff.png`. A new reference is compared with the scenario's check before it, so a
+screen the input did not change stands out. Copies with the masks in red go to
 `build/guitest/images/NAME.masks.png`. Look at the new PNGs, check that the masks still cover
 the right text, and commit the PNGs with the change; the pull request shows them as changed
 images. A reference that no check uses fails `make guitest`, and `make guitest-update`
-deletes it.
+deletes it; other files in `reference/` stay.
 
 **Adding a scenario.** Add an entry to `SCENARIOS` in `tests/gui/scenarios.py`, run
 `make guitest-update SCENARIOS=<name>` and commit its references. `SCENARIOS` also limits
-`make guitest` to the scenarios it names. If a window moves the text under a mask, pass the
-mask moved with it, as `terminal-dragged` does with `TERMINAL_FREE_FRAMES.moved(100, 150)`.
+`make guitest` to the scenarios it names. Check names are lower case: `a-z`, `0-9` and `-`.
+If a window opens elsewhere, change its corner (`TERMINAL_AT`, `SYSTEM_AT`), and its masks
+move with it. If a step moves a window, pass its masks moved with it, as `terminal-dragged`
+does with `TERMINAL_FREE_FRAMES.moved(100, 150)`. The runner moves the mouse in PS/2 counts
+and assumes that the pointer moves 1:1, so a pointer speed setting must stay at 1:1 in the
+tests.

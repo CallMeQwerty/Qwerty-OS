@@ -3,7 +3,8 @@
 Each scenario boots the kernel once (light theme, blue accent, windows where the kernel
 puts them, the mouse pointer in the middle of the screen) and runs its steps in order.
 check("name") compares the screen with tests/gui/reference/name.png; the other steps are
-input. Coordinates are screen pixels, 1024x768, from the top left corner.
+input. Coordinates are screen pixels, 1024x768, from the top left corner. Check names are
+lower case: a-z, 0-9 and -.
 
 To add a scenario, add an entry to SCENARIOS, run
 `make guitest-update SCENARIOS=<its name>`, look at the new PNGs and commit them.
@@ -13,16 +14,27 @@ from images import Rect
 
 # ---- masks ----
 # Text that differs from run to run (the clock and the uptime) or with the size of the
-# kernel image (memory figures, registers), for windows where the kernel puts them at
-# boot. Each covers only the characters that change; a glyph is 8x16 pixels. Everything
-# outside a mask must match exactly.
+# kernel image (memory figures, registers). Each covers only the characters that change; a
+# glyph is 8x16 pixels. Everything outside a mask must match exactly.
 
-TASKBAR_CLOCK = Rect(970, 744, 40, 16)          # taskbar clock, minutes and seconds
-SYSTEM_MEMORY = Rect(784, 92, 80, 34)           # System window, Used and Free figures
-SYSTEM_UPTIME = Rect(800, 146, 40, 16)          # System window, Uptime minutes and seconds
-SYSTEM_CLOCK = Rect(808, 164, 40, 16)           # System window, Clock minutes and seconds
-TERMINAL_FREE_FRAMES = Rect(136, 112, 48, 16)   # Terminal, free page frames at boot
-PANIC_REGISTERS = Rect(32, 256, 432, 48)       # Terminal, the registers on a panic screen
+# Where the kernel opens the windows: the top left corner of the frame, as in the windows
+# table in src/gui/gui.c. A mask in a window is given from that corner, so a window that
+# opens elsewhere moves only its line here.
+TERMINAL_AT = (30, 40)
+SYSTEM_AT = (700, 40)
+
+
+def inside(window_at, x, y, w, h):
+    """A w x h mask at (x, y) from the top left corner of a window's frame."""
+    return Rect(window_at[0] + x, window_at[1] + y, w, h)
+
+
+TASKBAR_CLOCK = Rect(970, 744, 40, 16)                       # minutes and seconds
+SYSTEM_MEMORY = inside(SYSTEM_AT, 84, 52, 80, 34)            # Used and Free figures
+SYSTEM_UPTIME = inside(SYSTEM_AT, 100, 106, 40, 16)          # Uptime minutes and seconds
+SYSTEM_CLOCK = inside(SYSTEM_AT, 108, 124, 40, 16)           # Clock minutes and seconds
+TERMINAL_FREE_FRAMES = inside(TERMINAL_AT, 106, 72, 48, 16)  # free page frames at boot
+PANIC_REGISTERS = inside(TERMINAL_AT, 2, 216, 432, 48)       # registers on a panic screen
 
 SYSTEM = [SYSTEM_MEMORY, SYSTEM_UPTIME, SYSTEM_CLOCK]
 DESKTOP = [TASKBAR_CLOCK, *SYSTEM, TERMINAL_FREE_FRAMES]
@@ -31,7 +43,8 @@ DESKTOP = [TASKBAR_CLOCK, *SYSTEM, TERMINAL_FREE_FRAMES]
 # ---- steps ----
 
 def check(name, masks=DESKTOP):
-    """Waits until the screen matches reference/<name>.png outside the masks."""
+    """Waits until the screen has matched reference/<name>.png outside the masks for
+    a little longer than a second (guitest.HOLD)."""
     return lambda desktop: desktop.check(name, masks)
 
 

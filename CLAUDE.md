@@ -27,7 +27,8 @@ Windows instead. To check the screen without a window, boot headless with a moni
 `screendump shot.ppm` at the `(qemu)` prompt, and convert the PPM to PNG with Python.
 
 A change that adds a shell command or kernel behavior also extends `tests/smoke-test.sh`.
-A visual change updates the GUI test references (`make guitest-update`) in the same PR.
+A visual change updates the GUI test references (`make guitest-update`) in the same PR, and a
+new window, widget or interaction also adds a scenario to `tests/gui/scenarios.py`.
 
 ## How changes land
 
