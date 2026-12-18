@@ -190,14 +190,23 @@ free_row() {
     printf '%s\n' "$1" | sed -n "s/^ *$2 *\([0-9][0-9]*\) KiB *[0-9]*\.[0-9] MiB.*/\1/p"
 }
 
+# free_row_tenths TEXT NAME: prints the MiB in row NAME of the 'free' output TEXT, in
+# tenths of a MiB (3071.4 MiB is 30714), or nothing.
+free_row_tenths() {
+    printf '%s\n' "$1" |
+        sed -n "s/^ *$2 *[0-9][0-9]* KiB *\([0-9][0-9]*\)\.\([0-9]\) MiB.*/\1 \2/p" |
+        { read -r mib tenth && echo $((mib * 10 + tenth)); }
+}
+
 # check_free N: the N-th 'free' must agree with the boot line 'Page frames:', and so
 # with the usable RAM below 4 GiB of 'mem' (check_page_frames). Its total is the
 # allocator's total in KiB; reserved and allocated add up to used, used and free to the
-# total. The reserved frames are those in use at boot apart from the few the heap's
-# self-test left mapped and their page table: at most 128 KiB less. The desktop
-# allocates its 3 MiB back buffer after the boot line, partly in heap pages that were
-# mapped already, so free is 2 to 16 MiB lower than then. The heap's bytes in use and
-# free add up to the mapped size, which is part of the allocated frames.
+# total, in KiB and in MiB. The reserved frames are those in use at boot apart from the
+# few the heap's self-test left mapped and their page table: at most 128 KiB less. The
+# desktop allocates its 3 MiB back buffer after the boot line, partly in heap pages that
+# were mapped already, so free is 2 to 16 MiB lower than then. The heap's mapped bytes
+# are whole pages, its bytes in use and free add up to them, and they are part of the
+# allocated frames.
 check_free() {
     out=$(free_output "$1")
     counts=$(page_frame_counts)
@@ -206,11 +215,19 @@ check_free() {
     reserved=$(free_row "$out" reserved)
     allocated=$(free_row "$out" allocated)
     free=$(free_row "$out" free)
-    heap=$(printf '%s\n' "$out" | sed -n 's/^Kernel heap: \([0-9][0-9]*\) KiB mapped.*/\1/p')
+    total_tenths=$(free_row_tenths "$out" total)
+    used_tenths=$(free_row_tenths "$out" used)
+    reserved_tenths=$(free_row_tenths "$out" reserved)
+    allocated_tenths=$(free_row_tenths "$out" allocated)
+    free_tenths=$(free_row_tenths "$out" free)
+    heap=$(printf '%s\n' "$out" |
+        sed -n 's/^Kernel heap (counted in allocated): \([0-9][0-9]*\) bytes mapped$/\1/p')
     heap_bytes=$(printf '%s\n' "$out" |
         sed -n 's/^  \([0-9][0-9]*\) bytes in use in .*, \([0-9][0-9]*\) bytes free$/\1 \2/p')
     if [ -z "$counts" ] || [ -z "$total" ] || [ -z "$used" ] || [ -z "$reserved" ] ||
-        [ -z "$allocated" ] || [ -z "$free" ] || [ -z "$heap" ] || [ -z "$heap_bytes" ]; then
+        [ -z "$allocated" ] || [ -z "$free" ] || [ -z "$total_tenths" ] ||
+        [ -z "$used_tenths" ] || [ -z "$reserved_tenths" ] || [ -z "$allocated_tenths" ] ||
+        [ -z "$free_tenths" ] || [ -z "$heap" ] || [ -z "$heap_bytes" ]; then
         error "'free' output $1 or the 'Page frames:' line is missing or malformed"
         return
     fi
@@ -224,17 +241,52 @@ check_free() {
     elif [ $((reserved + allocated)) -ne "$used" ] || [ $((used + free)) -ne "$total" ]; then
         error "'free' does not add up: $reserved + $allocated KiB used of $used," \
             "$free free of $total"
+    elif [ $((reserved_tenths + allocated_tenths)) -ne "$used_tenths" ] ||
+        [ $((used_tenths + free_tenths)) -ne "$total_tenths" ]; then
+        error "the MiB of 'free' do not add up, in tenths: $reserved_tenths +" \
+            "$allocated_tenths used of $used_tenths, $free_tenths free of $total_tenths"
     elif [ "$reserved" -gt "$boot_used" ] || [ $((boot_used - reserved)) -gt 128 ]; then
         error "'free' reports $reserved KiB reserved, $boot_used KiB were in use at boot"
     elif [ $((boot_free - free)) -lt 2048 ] || [ $((boot_free - free)) -gt 16384 ]; then
         error "'free' reports $free KiB free, $boot_free KiB were free at boot"
-    elif [ $((heap_used + heap_free)) -ne $((heap * 1024)) ] ||
-        [ "$heap" -gt "$allocated" ]; then
-        error "the heap's $heap_used + $heap_free bytes are not its $heap KiB mapped," \
-            "or that is more than the $allocated KiB allocated"
+    elif [ $((heap % 4096)) -ne 0 ] || [ $((heap_used + heap_free)) -ne "$heap" ] ||
+        [ "$heap" -gt $((allocated * 1024)) ]; then
+        error "the heap's $heap_used + $heap_free bytes are not its $heap bytes mapped in" \
+            "whole pages, or that is more than the $allocated KiB allocated"
     else
         echo "ok    'free' $1: $used of $total KiB used ($reserved reserved," \
-            "$allocated allocated), $free free, heap $heap KiB"
+            "$allocated allocated), $free free, heap $heap bytes"
+    fi
+}
+
+# check_free_after_heaptest: the stress test frees everything it allocated and unmaps the
+# heap's end again, so the heap's lines in 'free' must not change and no reserved frame
+# either. The only frames it may keep are page tables for the 4 MiB spans the heap grew
+# into ('heaptest: heap grew from A KiB to B KiB'; the heap starts on a 4 MiB boundary),
+# which stay mapped. With -m 3G it grows from 3076 to 4072 KiB, inside the first span.
+check_free_after_heaptest() {
+    before=$(free_output 1)
+    after=$(free_output 2)
+    grew=$(tr -d '\r' < "$LOG" |
+        sed -n 's/^heaptest: heap grew from \([0-9]*\) KiB to \([0-9]*\) KiB.*/\1 \2/p' |
+        head -n 1)
+    if [ -z "$(free_row "$before" allocated)" ] || [ -z "$(free_row "$after" allocated)" ] ||
+        [ -z "$grew" ]; then
+        error "'free' or the heap's growth is missing around 'heaptest'"
+        return
+    fi
+    tables=$(((${grew#* } + 4095) / 4096 - (${grew% *} + 4095) / 4096))
+    kept=$(($(free_row "$after" allocated) - $(free_row "$before" allocated)))
+    if [ "$(printf '%s\n' "$before" | sed -n '/^Kernel heap/,$p')" != \
+        "$(printf '%s\n' "$after" | sed -n '/^Kernel heap/,$p')" ]; then
+        error "the heap's lines in 'free' changed after 'heaptest'"
+    elif [ "$(free_row "$after" reserved)" -ne "$(free_row "$before" reserved)" ] ||
+        [ $(($(free_row "$after" free) + kept)) -ne "$(free_row "$before" free)" ] ||
+        [ "$kept" -lt 0 ] || [ "$kept" -gt $((tables * 4)) ]; then
+        error "'heaptest' kept $kept KiB of frames, at most $tables page tables" \
+            "($((tables * 4)) KiB) expected"
+    else
+        echo "ok    'free' after 'heaptest': $kept KiB kept, at most $tables page tables"
     fi
 }
 
@@ -300,15 +352,8 @@ if seen "above 4 GiB" || seen "^Above 4 GiB"; then
 fi
 check_page_frames
 check_free 1
-# The stress test frees everything it allocated and unmaps the heap's end again. With the
-# back buffer, the heap peaks just below 4 MiB ('heaptest: heap grew from ... to ...'),
-# inside the page table it already has, so not even a page table is added: 'free' must
-# not change at all.
-if [ -n "$(free_output 1)" ] && [ "$(free_output 1)" = "$(free_output 2)" ]; then
-    echo "ok    'free' is the same after 'heaptest'"
-else
-    error "'free' changed after 'heaptest', or is missing"
-fi
+check_free 2
+check_free_after_heaptest
 check "^usage: color"
 check "^Theme: dark, accent blue"
 check "^Theme: dark, accent teal"

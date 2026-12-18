@@ -103,30 +103,40 @@ static void cmd_mem(const char *args)
     }
 }
 
-/* One row of 'free': label, frames in KiB and in MiB, then note. */
-static void print_frames(const char *label, uint32_t frames, const char *note)
+static uint32_t frames_kib(uint32_t frames)
 {
-    uint32_t kib = frames * (PMM_FRAME_SIZE / 1024);
-    uint32_t tenths = memory_mib_tenths(kib);
-    kprintf("%s%9u KiB %5u.%u MiB%s\n", label, kib, tenths / 10, tenths % 10, note);
+    return frames * (PMM_FRAME_SIZE / 1024);
+}
+
+/* One row of 'free': label, frames in KiB, tenths of a MiB, then note. */
+static void print_frames(const char *label, uint32_t frames, uint32_t tenths, const char *note)
+{
+    kprintf("%s%9u KiB %5u.%u MiB%s\n", label, frames_kib(frames), tenths / 10, tenths % 10,
+            note);
 }
 
 /* The page frame allocator's counts, which cover usable RAM below 4 GiB only, and the
- * heap's. The heap's pages are allocated frames, so its free bytes are not free RAM. */
+ * heap's. The heap's pages are allocated frames, so its free bytes are not free RAM.
+ * The KiB are exact. The MiB of total, used and reserved are rounded down, and those of
+ * free and allocated are what is left, so the MiB add up the way the KiB do. */
 static void cmd_free(const char *args)
 {
     (void)args;
-    uint32_t used = pmm_used_frames(), reserved = pmm_reserved_frames();
+    uint32_t total = pmm_total_frames(), used = pmm_used_frames();
+    uint32_t reserved = pmm_reserved_frames();
+    uint32_t total_tenths = memory_mib_tenths(frames_kib(total));
+    uint32_t used_tenths = memory_mib_tenths(frames_kib(used));
+    uint32_t reserved_tenths = memory_mib_tenths(frames_kib(reserved));
     struct heap_stats heap;
     heap_get_stats(&heap);
 
     kprintf("RAM below 4 GiB, in page frames:\n");
-    print_frames("  total      ", pmm_total_frames(), "");
-    print_frames("  used       ", used, "");
-    print_frames("    reserved ", reserved, "  at boot");
-    print_frames("    allocated", used - reserved, "  since boot");
-    print_frames("  free       ", pmm_free_frames(), "");
-    kprintf("Kernel heap: %u KiB mapped, part of the allocated frames\n", heap.size / 1024);
+    print_frames("  total      ", total, total_tenths, "");
+    print_frames("  used       ", used, used_tenths, "");
+    print_frames("    reserved ", reserved, reserved_tenths, "  at boot");
+    print_frames("    allocated", used - reserved, used_tenths - reserved_tenths, "  since boot");
+    print_frames("  free       ", total - used, total_tenths - used_tenths, "");
+    kprintf("Kernel heap (counted in allocated): %u bytes mapped\n", heap.size);
     kprintf("  %u bytes in use in %u allocation%s, %u bytes free\n", heap.used_bytes,
             heap.allocations, heap.allocations == 1 ? "" : "s", heap.free_bytes);
 }

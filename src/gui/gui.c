@@ -342,12 +342,15 @@ static void draw_terminal(int ox, int oy)
     }
 }
 
-/* Writes "<label><frames in MiB, one decimal> MiB<note>" into buf, the way 'free' and
- * 'mem' round. */
-static void format_frames(char *buf, size_t size, const char *label, uint32_t frames,
-                          const char *note)
+static uint32_t frames_tenths(uint32_t frames)
 {
-    uint32_t tenths = memory_mib_tenths(frames * (PMM_FRAME_SIZE / 1024));
+    return memory_mib_tenths(frames * (PMM_FRAME_SIZE / 1024));
+}
+
+/* Writes "<label><tenths as MiB with one decimal> MiB<note>" into buf. */
+static void format_mib(char *buf, size_t size, const char *label, uint32_t tenths,
+                       const char *note)
+{
     ksnprintf(buf, size, "%s%u.%u MiB%s", label, tenths / 10, tenths % 10, note);
 }
 
@@ -355,16 +358,19 @@ static void draw_system(int ox, int oy)
 {
     const struct theme *t = theme_current();
     char lines[SYS_LINES][48];
-    uint32_t total = pmm_total_frames();
+    /* Rounded down like 'free', and free is what is left, so used and free add up to
+     * the total here too. */
+    uint32_t total = frames_tenths(pmm_total_frames());
+    uint32_t used = frames_tenths(shown_used_frames);
     uint32_t secs = timer_ticks() / TIMER_HZ;
     int h, m, s;
     rtc_time(&h, &m, &s);
     const char *loader = (boot_info->flags & MB_INFO_LOADER_NAME)
                          ? (const char *)(uintptr_t)boot_info->boot_loader_name : "unknown";
 
-    format_frames(lines[SYS_TOTAL], sizeof(lines[0]), "Memory:  ", total, " usable");
-    format_frames(lines[SYS_USED], sizeof(lines[0]), "Used:    ", shown_used_frames, "");
-    format_frames(lines[SYS_FREE], sizeof(lines[0]), "Free:    ", total - shown_used_frames, "");
+    format_mib(lines[SYS_TOTAL], sizeof(lines[0]), "Memory:  ", total, " usable");
+    format_mib(lines[SYS_USED], sizeof(lines[0]), "Used:    ", used, "");
+    format_mib(lines[SYS_FREE], sizeof(lines[0]), "Free:    ", total - used, "");
     ksnprintf(lines[SYS_SCREEN], sizeof(lines[0]), "Screen:  %dx%d, 32-bit", SCREEN_W, SCREEN_H);
     ksnprintf(lines[SYS_UPTIME], sizeof(lines[0]), "Uptime:  %u:%02u:%02u", secs / 3600,
               (secs / 60) % 60, secs % 60);
