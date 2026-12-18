@@ -244,9 +244,10 @@ device memory is not.
   4 MiB boundary above the end of RAM.
 - **Devices.** `vmm_map_device(phys, size)` maps device memory in 4 MiB pages and returns
   the virtual address to use. Today that is `phys`; callers use what it returns, so that
-  devices can move when the kernel does. The pages are uncached: `PCD` and `PWT` are set,
-  which with the default PAT means UC whatever the MTRRs say, so every read and write
-  reaches the device, in order.
+  devices can move when the kernel does. The pages are uncached: `PCD` is set and `PWT`
+  clear, which with the default PAT means UC-. Reads and writes go straight to the device,
+  but an MTRR can still make the range write-combining, as firmware may do for a
+  framebuffer on real hardware. `vm` marks these ranges `uncached`.
 - **Self-test.** `vmm_self_test()` runs right after `vmm_init`. In the highest 4 MiB that
   has nothing mapped, it maps a frame at a second address and checks that both addresses
   reach the same memory, that `vmm_translate` finds it, and that the first page, unaligned

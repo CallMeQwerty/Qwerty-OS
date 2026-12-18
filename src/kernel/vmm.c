@@ -11,8 +11,7 @@
 /* Page directory and page table entries, 32-bit paging (Intel SDM vol. 3, 4.3). */
 #define PG_PRESENT    (1u << 0)
 #define PG_WRITE      (1u << 1)                 /* the same bit as VMM_WRITE */
-#define PG_PWT        (1u << 3)                 /* write-through */
-#define PG_PCD        (1u << 4)                 /* cache disabled; with PWT: UC (default PAT) */
+#define PG_PCD        (1u << 4)                 /* cache disabled: UC- with the default PAT */
 #define PG_ACCESSED   (1u << 5)                 /* set by the CPU */
 #define PG_DIRTY      (1u << 6)                 /* set by the CPU, in pages only */
 #define PG_LARGE      (1u << 7)                 /* PDE only: a 4 MiB page, no page table */
@@ -156,11 +155,12 @@ uintptr_t vmm_map_device(uint32_t phys, uint32_t size)
     if (last >= ENTRIES)
         return 0;
 
-    /* Identity-mapped, like everything else for now, and uncached: PCD and PWT select
-     * UC with the default PAT, whatever the MTRRs say, so every read and write reaches
-     * the device in order. A 4 MiB page that maps the same addresses the same way
-     * already is fine; anything else in the way is not. */
-    const uint32_t flags = PG_PRESENT | PG_WRITE | PG_PWT | PG_PCD | PG_LARGE;
+    /* Identity-mapped, like everything else for now, and uncached: PCD with PWT clear
+     * selects UC- with the default PAT. Reads and writes go straight to the device, but
+     * an MTRR can still make the range write-combining, as firmware may do for a
+     * framebuffer. A 4 MiB page that maps the same addresses the same way already is
+     * fine; anything else in the way is not. */
+    const uint32_t flags = PG_PRESENT | PG_WRITE | PG_PCD | PG_LARGE;
     for (uint32_t i = first; i <= last; i++) {
         uint32_t want = (i * LARGE_PAGE_SIZE) | flags;
         uint32_t have = page_directory[i] & ~(PG_ACCESSED | PG_DIRTY);
