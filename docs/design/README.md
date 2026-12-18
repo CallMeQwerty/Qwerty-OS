@@ -11,7 +11,8 @@ The visual direction is modern and flat.
 ## Principles
 
 - **Flat fills.** Solid rectangles only: no gradients, shadows, bevels or rounded
-  corners. The wallpaper gradient is the one exception.
+  corners. The wallpaper is the one exception: it may be a gradient (see
+  [Wallpapers](#wallpapers)).
 - **One accent color.** The accent marks the focused window, the selection and the
   default action. Everything else is a neutral grey.
 - **Clear focus.** The focused window has an accent title bar and a red close button.
@@ -29,7 +30,8 @@ The visual direction is modern and flat.
 - **Readable.** Text has at least 4.5:1 contrast against its background. Borders and
   state indicators have at least 3:1 (see [Contrast](#contrast)).
 - **Colors come from the theme.** Drawing code reads tokens; it never uses a literal
-  color.
+  color. The wallpapers keep their colors in their own table (see
+  [Wallpapers](#wallpapers)).
 
 ## Color tokens
 
@@ -38,16 +40,14 @@ Tokens use kebab-case here and snake_case in code: `surface-text` is
 
 "Light" is the default theme and "Dark" the dark theme; `src/gui/theme.c` builds both
 from these columns. Until UI Settings (#11) exists, the shell switches them:
-`theme light|dark`, and `accent <name>` with a name from the [accent options](#accent) in
-lower case.
+`theme light|dark`, `accent <name>` with a name from the [accent options](#accent) in
+lower case, and `wallpaper <name>` with a name from the [wallpapers](#wallpapers).
 
 ### Desktop and windows
 
 | Token | Light | Dark | Used for |
 |---|---|---|---|
-| `wallpaper-top` | `#102850` | `#0B1730` | Wallpaper gradient, top row |
-| `wallpaper-bottom` | `#3C6EA0` | `#1F3D63` | Wallpaper gradient, reached at the taskbar |
-| `desktop-text` | `#FFFFFF` | `#C8D6E8` | Version label on the wallpaper |
+| `desktop-text` | `#FFFFFF` | `#C8D6E8` | Version label on the wallpaper; the [wallpapers](#wallpapers) have their own colors |
 | `frame` | `#181820` | `#8C8C96` | Window border; in the dark theme it outlines windows against the wallpaper |
 | `title-active` | `#2D5FA8` | `#2D5FA8` | Title bar of the focused window |
 | `title-inactive` | `#696973` | `#3C3C48` | Title bar of other windows |
@@ -159,6 +159,65 @@ option keeps white text at 4.6:1 or more on `accent` and `accent-hover`.
 | Orange | `#B04E12` | `#B65C25` | `#8D3E0E` | `#D8A688` | 5.32:1 | 4.60:1 |
 | Pink | `#A8336E` | `#AF437A` | `#862958` | `#D499B6` | 6.24:1 | 5.40:1 |
 
+### Wallpapers
+
+The wallpaper fills the desktop above the taskbar. There are six, and the shell's
+`wallpaper <name>` command chooses one until UI Settings (#11) can. Horizon, the first, is
+the default: the desktop's original gradient. Images come with BMP and JPEG decoding in
+v0.7.0.
+
+Each wallpaper has a light and a dark version, and the theme picks one, as it does for
+every other color. Fixed colors could not serve both themes: the dark theme's light grey
+`frame` outlines the windows only on a wallpaper with a relative luminance of at most
+0.055, while the light versions reach 0.15 so that the light theme does not look dim.
+
+| Name | Kind | Light | Dark |
+|---|---|---|---|
+| Horizon | Gradient | `#102850` to `#3C6EA0` | `#0B1730` to `#1F3D63` |
+| Dusk | Gradient | `#1E1A3C` to `#844E74` | `#110E22` to `#3A2338` |
+| Lagoon | Gradient | `#0A2A2E` to `#2A6E68` | `#06191B` to `#163C3A` |
+| Blueprint | Pattern: 1 px lines every 32 px | `#1F4A7A`, lines `#3A6698` | `#0E1E33`, lines `#1C3556` |
+| Pegboard | Pattern: 2 x 2 px dots every 16 px on brown | `#4E3D2C`, dots `#6E5840` | `#221A12`, dots `#3E3124` |
+| Slate | Solid | `#3E4A5C` | `#1A2029` |
+
+- **Gradients** are vertical. Each row is a linear blend from the top color to the
+  bottom one, which is reached at the top edge of the taskbar. A solid wallpaper is a
+  gradient between two equal colors.
+- **Patterns** are flat: a background, and a tile of solid rectangles in a detail color
+  that repeats from the top left corner of the screen. Tiles are on the 4 px grid and
+  strokes are 1 or 2 px, and every rectangle lies inside its tile. Blueprint's 32 x 32
+  tile has a line through its middle each way, so the grid is centered, with margins of
+  16 and 15 px on every side. Pegboard's 16 x 16 tile has a dot in its middle, at (7, 7).
+- **Varied.** No two wallpapers share both a hue and a kind: the two blues are a gradient
+  (Horizon) and a grid (Blueprint); Dusk is purple, Lagoon teal, Pegboard brown and Slate
+  grey.
+- **Calm.** The detail color is a small step from the background, 1.35:1 to 1.54:1, so
+  the pattern stays quiet behind the windows. It is decoration and has no contrast
+  minimum.
+- **Dark enough.** In the light theme the limit is a relative luminance of 0.18, so that
+  `desktop-text` keeps 4.5:1 and the light `surface` 3:1; the lightest color used is
+  0.15. In the dark theme the limit is 0.055, so that the `frame` keeps 3:1; the lightest
+  color used is 0.045.
+
+Contrast on every wallpaper. The label column is `desktop-text` against every wallpaper
+color in the label's rows (y 710 to 725, and at the target `desktop-label-bottom` of
+28 px, y 708 to 723), across the whole width, so it holds for a version string of any
+length. The outline column is the window's outline against both wallpaper colors: the
+`surface` in the light theme and the `frame` in the dark theme (see
+[Borders and indicators](#borders-and-indicators)).
+
+| Wallpaper | Label, light | Label, dark | Outline, light (`surface`) | Outline, dark (`frame`) |
+|---|---|---|---|---|
+| Horizon | 5.49:1 | 7.58:1 | 4.62:1 | 3.31:1 |
+| Dusk | 6.45:1 | 9.77:1 | 5.46:1 | 4.27:1 |
+| Lagoon | 6.11:1 | 8.30:1 | 5.14:1 | 3.62:1 |
+| Blueprint | 5.94:1 | 8.41:1 | 5.14:1 | 3.73:1 |
+| Pegboard | 6.70:1 | 8.53:1 | 5.79:1 | 3.78:1 |
+| Slate | 8.98:1 | 11.10:1 | 7.76:1 | 4.92:1 |
+
+Every pair passes, so the label stays `desktop-text` on every wallpaper. A new wallpaper
+that cannot stay dark enough would need its own label color.
+
 ## Contrast
 
 Targets follow WCAG 2.2 level AA: 4.5:1 for text (success criterion 1.4.3) and 3:1
@@ -174,7 +233,7 @@ so 4.5:1 applies to all text. Ratios use the WCAG relative luminance formula.
 | `title-text` on `danger` (close glyph) | 5.21:1 | 5.21:1 |
 | `surface-text` on `surface` | 14.33:1 | 12.53:1 |
 | `surface-accent` on `surface` | 5.48:1 | 6.96:1 |
-| `desktop-text` on the wallpaper behind it (worst row) | 5.49:1 | 7.58:1 |
+| `desktop-text` on the wallpaper behind it (worst row of the worst [wallpaper](#wallpapers), Horizon) | 5.49:1 | 7.58:1 |
 | `taskbar-accent` on `taskbar` (label; start button at rest) | 7.81:1 | 8.63:1 |
 | `taskbar-text` on `taskbar` (clock) | 16.89:1 | 18.66:1 |
 | `taskbar-text` on `taskbar-button-active` (focused window; any taskbar button while pressed; start button with the menu open) | 5.15:1 | 5.15:1 |
@@ -220,12 +279,12 @@ and pressed fills:
 | Focus ring, checked box, slider (`surface-accent`) against `surface` | 5.48:1 | 6.96:1 |
 | Slider fill (`surface-accent`) on its track (`control`) | 4.65:1 | 5.49:1 |
 | Check mark (`field`) on `surface-accent` | 6.34:1 | 7.72:1 |
-| Window outline against the wallpaper, top / bottom row | 12.59:1 / 4.62:1 (`surface`) | 5.35:1 / 3.31:1 (`frame`) |
+| Window outline against Horizon, top / bottom color; the other [wallpapers](#wallpapers) keep more | 12.59:1 / 4.62:1 (`surface`) | 5.35:1 / 3.31:1 (`frame`) |
 
-In the light theme the dark frame blends into the top of the wallpaper (1.21:1), but
-the light surface carries the window's shape. The dark surface does not (1.14:1 against
-`wallpaper-top`), so the dark theme uses a light grey frame. A darker grey such as
-`#5A5A66` would fall to 1.62:1 against `wallpaper-bottom`.
+In the light theme the dark frame blends into the top of Horizon (1.21:1), but the light
+surface carries the window's shape. The dark surface does not (1.14:1 against Horizon's
+top color), so the dark theme uses a light grey frame. A darker grey such as `#5A5A66`
+would fall to 1.62:1 against Horizon's bottom color.
 
 ### Pairs fixed in #58
 
@@ -324,8 +383,7 @@ A window is `content width + 2 x border` wide and
 | `desktop-label-margin` | 12 px | Version label inset from the right edge |
 | `desktop-label-bottom` | 26 px | Version label top, measured up from the taskbar |
 
-The wallpaper fills the 736 px above the taskbar. Each row is a linear blend from
-`wallpaper-top` to `wallpaper-bottom`.
+The wallpaper fills the 736 px above the taskbar; see [Wallpapers](#wallpapers).
 
 The cursor is a 12 x 19 arrow with its hot spot at the tip (0, 0). It is drawn
 straight onto the screen, above everything else.

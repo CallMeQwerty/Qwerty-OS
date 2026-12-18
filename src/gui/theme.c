@@ -72,8 +72,6 @@ _Static_assert(sizeof(theme_accents) / sizeof(theme_accents[0]) == THEME_NUM_ACC
 
 /* The light theme: the desktop's original look, with the contrast fixes of #58. */
 static const struct theme theme_light = {
-    .wallpaper_top         = 0x102850,
-    .wallpaper_bottom      = 0x3C6EA0,
     .desktop_text          = 0xFFFFFF,
 
     .frame                 = 0x181820,
@@ -100,8 +98,6 @@ static const struct theme theme_light = {
 /* The dark theme. Its light grey frame outlines the windows against the dark
  * wallpaper, which the dark surface alone does not. */
 static const struct theme theme_dark = {
-    .wallpaper_top         = 0x0B1730,
-    .wallpaper_bottom      = 0x1F3D63,
     .desktop_text          = 0xC8D6E8,
 
     .frame                 = 0x8C8C96,

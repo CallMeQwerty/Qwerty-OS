@@ -60,7 +60,7 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 ### Desktop
 
 - 1024x768 graphics with a back buffer; only the areas that change are repainted
-- Gradient background and a mouse cursor
+- Six wallpapers, gradients and patterns, and a mouse cursor
 - Light and dark themes with six accent colors
 - Three windows: Terminal (the shell), System (usable, used and free memory, updated live;
   screen, uptime, clock, boot loader) and Welcome
@@ -83,6 +83,7 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 | `color <fg> [bg]` | Set the text colors, 0-15 |
 | `theme light\|dark` | Switch the desktop to the light or dark theme |
 | `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |
+| `wallpaper <name>` | Set the desktop's wallpaper: horizon, dusk, lagoon, blueprint, pegboard or slate |
 | `sleep <ms>` | Wait, at most 60 seconds |
 | `crash [null\|heap]` | Divide by zero, with `null` read address 0, or with `heap` free a block twice, to show the panic screen |
 | `reboot` | Restart the machine |
@@ -133,7 +134,7 @@ troubleshooting.
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O, reboot and power-off |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA |
 | `src/kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
-| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), the window manager (`wm`), the desktop background (`desktop`), the taskbar (`taskbar`), and start-up and the event loop (`gui`) |
+| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), the window manager (`wm`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`), and start-up and the event loop (`gui`) |
 | `src/apps/` | The desktop's windows: Terminal, System and Welcome |
 | `src/shell/` | Line editor and the built-in commands |
 | `src/lib/` | Freestanding helpers: string functions and the `printf` engine |
