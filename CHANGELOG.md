@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.3.0](https://github.com/CallMeQwerty/Qwerty-OS/compare/v0.2.0...v0.3.0) (2026-12-18)
+
+
+### Features
+
+* **gui:** add a widget toolkit and rebuild System and Welcome with it ([#93](https://github.com/CallMeQwerty/Qwerty-OS/issues/93)) ([8b582b0](https://github.com/CallMeQwerty/Qwerty-OS/commit/8b582b00719d234f2104e88f7985a68a0baa8bf7bf6d6dbf6f37ce07154d256f)), refs [#8](https://github.com/CallMeQwerty/Qwerty-OS/issues/8)
+* **gui:** add desktop wallpapers ([#91](https://github.com/CallMeQwerty/Qwerty-OS/issues/91)) ([35be925](https://github.com/CallMeQwerty/Qwerty-OS/commit/35be92520642edbc3646015e9aafb2abcb621d10b9dcf36caa57a804436cbb61)), refs [#12](https://github.com/CallMeQwerty/Qwerty-OS/issues/12)
+
+
+### Bug Fixes
+
+* **kernel:** let the paging self-test pass with 4 MiB of RAM ([#86](https://github.com/CallMeQwerty/Qwerty-OS/issues/86)) ([70620a7](https://github.com/CallMeQwerty/Qwerty-OS/commit/70620a724b9b41dd1b9e692aa98f162e5ce258e5ae4905c96f34d8b6cc359e15)), refs [#79](https://github.com/CallMeQwerty/Qwerty-OS/issues/79)
+* **kernel:** trim the heap before heaptest compares its size ([#87](https://github.com/CallMeQwerty/Qwerty-OS/issues/87)) ([2630e16](https://github.com/CallMeQwerty/Qwerty-OS/commit/2630e16c3a241e6b26f63dd33e9ea34be44fa49aa21dfd48e79e26f8d51a682e)), refs [#81](https://github.com/CallMeQwerty/Qwerty-OS/issues/81)
+
+
+### Documentation
+
+* record the decisions after v0.2.0 ([#83](https://github.com/CallMeQwerty/Qwerty-OS/issues/83)) ([56ac353](https://github.com/CallMeQwerty/Qwerty-OS/commit/56ac3535fd340699f655084a34b7e3efbc41d4f5ccfd011230ab6d4a548226c6))
+* warn about GitHub closing keywords in CLAUDE.md ([#89](https://github.com/CallMeQwerty/Qwerty-OS/issues/89)) ([04275d5](https://github.com/CallMeQwerty/Qwerty-OS/commit/04275d5d17ef4dbba91bbfdf8858df8b3542c62fa0b959cc33014dc19ad884a9))
+
+
+### Code Refactoring
+
+* **gui:** split the desktop into window manager, taskbar and apps ([#90](https://github.com/CallMeQwerty/Qwerty-OS/issues/90)) ([f4f7e57](https://github.com/CallMeQwerty/Qwerty-OS/commit/f4f7e5751c025fb7b9b58442ae781c320b07bcd7a315c37140f423f6523fec79))
+
 ## [0.2.0](https://github.com/CallMeQwerty/Qwerty-OS/compare/v0.1.0...v0.2.0) (2026-12-18)
 
 
