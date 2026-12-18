@@ -101,6 +101,7 @@ cd Qwerty-OS
 make          # builds build/kernel.elf
 make run      # boots the desktop in a QEMU window
 make test     # boots without a display and checks the shell over the serial port
+make guitest  # drives the desktop and compares screenshots with the references
 ```
 
 `make run-term` runs the shell in your terminal instead of a window. Quit with Ctrl+A,
@@ -135,7 +136,7 @@ troubleshooting.
 | `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), and the window manager, taskbar and event loop (`gui`) |
 | `src/shell/` | Line editor and the built-in commands |
 | `src/lib/` | Freestanding helpers: string functions and the `printf` engine |
-| `tests/` | The smoke test behind `make test` |
+| `tests/` | The smoke test behind `make test`, and the GUI tests and their reference screenshots behind `make guitest` |
 | `docs/` | Documentation and images |
 | `.github/` | CI and release workflows, issue and pull request templates |
 | `.githooks/` | Commit message check for Conventional Commits |

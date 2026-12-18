@@ -1,0 +1,500 @@
+#!/usr/bin/env python3
+"""GUI tests: boots the kernel in QEMU without a display, drives the desktop with real
+mouse and keyboard input through the QEMU monitor (and with typing over the serial port),
+and compares screenshots pixel by pixel with the PNGs in tests/gui/reference/. Regions
+that change from run to run, such as the clock, are masked; scenarios.py lists the
+scenarios and the masks.
+
+    guitest.py --kernel K [--qemu Q] [--out DIR] [--update] [SCENARIO ...]
+
+Without --update, a check passes once the screen has matched its reference outside the
+masks for HOLD seconds, across a tick of the clock. It fails once the screen has stopped
+changing without a match, or after GUITEST_TIMEOUT seconds (default 30). For each failure
+it writes NAME.expected.png, NAME.actual.png and NAME.diff.png to the --out directory, which
+must be inside build/, and prints how many pixels differ and where. With --update, every
+check waits until the screen stops changing and writes it as the new reference, unless it
+matches the old one outside the masks, and prints and draws what changed.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+sys.dont_write_bytecode = True                          # no __pycache__ in tests/gui/
+
+import images  # noqa: E402
+import scenarios  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REFERENCE_DIR = os.path.join(HERE, "reference")
+BUILD_DIR = os.path.normpath(os.path.join(HERE, "..", "..", "build"))
+CHECK_NAME = re.compile(r"[a-z0-9-]+")                  # also the reference file's name
+OUT_SUFFIXES = (".expected.png", ".actual.png", ".diff.png", ".masks.png")
+
+# The clock starts at 12:00:00 and runs with the virtual machine, so it reads 12:0x:xx in
+# every run; the masks hide its minutes and seconds. -m 3G as in `make run` and `make test`.
+QEMU_OPTIONS = ["-m", "3G", "-rtc", "base=2026-01-01T12:00:00,clock=vm",
+                "-display", "none", "-no-reboot"]
+
+SCREEN_W, SCREEN_H = 1024, 768
+# QEMU's PS/2 mouse sends at most 127 pixels per packet and keeps the rest of a larger
+# move until its 16-byte queue has room, so a move goes in steps of up to 100 pixels with a
+# pause after each, in which the kernel reads the packet. The runner assumes that the
+# kernel moves the pointer 1:1 with the PS/2 counts, without acceleration: a pointer speed
+# setting must stay at 1:1 in the tests.
+MOUSE_STEP = 100
+INPUT_PAUSE = 0.02
+
+POLL = 0.05             # seconds between screenshots while waiting
+HOLD = 1.2              # a check passes once the screen has matched this long: across a
+                        # clock tick, so a repaint once a second cannot undo the match
+SETTLE = 1.5            # --update: how long the screen must stay the same; >= HOLD
+GIVE_UP = 3.0           # a check fails once the screen has stayed the same this long
+TIMEOUT = float(os.environ.get("GUITEST_TIMEOUT", "30"))
+
+# sendkey names for the characters keys() can type; letters and digits are their own.
+KEY_NAMES = {" ": "spc", "\n": "ret", "-": "minus", "=": "equal", ".": "dot", ",": "comma",
+             "/": "slash", ";": "semicolon", "'": "apostrophe", "_": "shift-minus",
+             "|": "shift-backslash", "\\": "backslash"}
+
+
+class TestError(Exception):
+    """The scenario cannot go on, for example because QEMU exited."""
+
+
+def key_name(ch):
+    if ch in KEY_NAMES:
+        return KEY_NAMES[ch]
+    if ch.isascii() and (ch.islower() or ch.isdigit()):
+        return ch
+    if ch.isascii() and ch.isupper():
+        return "shift-" + ch.lower()
+    raise ValueError(f"keys() cannot type {ch!r}; add it to KEY_NAMES")
+
+
+class Desktop:
+    """One boot of the kernel in QEMU. Input goes through QMP: the monitor commands
+    mouse_move, mouse_button and sendkey. Typed lines go to the serial port."""
+
+    def __init__(self, tester):
+        self.tester = tester
+        self.serial_log = b""
+        self.lock = threading.Lock()
+        self.mouse = None                               # unknown until the first move
+        self.last_check = None                          # (name, screenshot) of the last check
+        self.proc = None
+        self.qmp_sock = None
+        self.dir = tempfile.mkdtemp(prefix="guitest-")
+        self.shot_path = os.path.join(self.dir, "screen.ppm")
+        sock_path = os.path.join(self.dir, "qmp.sock")
+        try:
+            self.proc = subprocess.Popen(
+                [tester.qemu, "-kernel", tester.kernel, *QEMU_OPTIONS, "-serial", "stdio",
+                 "-qmp", f"unix:{sock_path},server=on,wait=off"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            threading.Thread(target=self._read_serial, daemon=True).start()
+            self._connect(sock_path)
+            # The kernel clears the UART FIFO when it sets up COM1, so nothing may be typed
+            # before the first prompt; the desktop is painted right after it.
+            self._wait("the shell prompt", lambda: re.search(r"(^|\n)> ", self.log_text()))
+        except BaseException:
+            self.close()
+            raise
+
+    # ---- QEMU ----
+
+    def _read_serial(self):
+        while True:
+            data = os.read(self.proc.stdout.fileno(), 4096)
+            if not data:
+                return
+            with self.lock:
+                self.serial_log += data
+
+    def log_text(self):
+        with self.lock:
+            return self.serial_log.decode("utf-8", "replace").replace("\r", "")
+
+    def _check_running(self, doing):
+        if self.proc.poll() is not None:
+            raise TestError(f"QEMU exited (status {self.proc.returncode}) while {doing}")
+
+    def _wait(self, what, condition):
+        deadline = time.monotonic() + TIMEOUT
+        while not condition():
+            self._check_running(f"waiting for {what}")
+            if time.monotonic() > deadline:
+                raise TestError(f"timed out after {TIMEOUT:.0f} s waiting for {what}")
+            time.sleep(POLL)
+
+    def _connect(self, sock_path):
+        deadline = time.monotonic() + TIMEOUT
+        while True:
+            self._check_running("connecting to the QEMU monitor")
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                sock.connect(sock_path)
+                break
+            except OSError:
+                sock.close()
+                if time.monotonic() > deadline:
+                    raise TestError("could not connect to the QEMU monitor")
+                time.sleep(POLL)
+        sock.settimeout(TIMEOUT)
+        self.qmp_sock = sock
+        self.qmp_file = sock.makefile("rw", encoding="utf-8", newline="\n")
+        if "QMP" not in json.loads(self.qmp_file.readline() or "{}"):
+            raise TestError("no QMP greeting from QEMU")
+        self.qmp("qmp_capabilities")
+
+    def qmp(self, command, **arguments):
+        message = {"execute": command}
+        if arguments:
+            message["arguments"] = arguments
+        try:
+            self.qmp_file.write(json.dumps(message) + "\n")
+            self.qmp_file.flush()
+        except OSError as e:
+            self._check_running(f"running {command}")
+            raise TestError(f"could not send {command} to QEMU: {e}") from e
+        while True:
+            try:
+                line = self.qmp_file.readline()
+            except OSError as e:                        # also the socket's timeout
+                self._check_running(f"running {command}")
+                raise TestError(f"no answer from QEMU to {command}: {e}") from e
+            if not line:
+                self._check_running(f"running {command}")
+                raise TestError(f"the QEMU monitor closed the connection during {command}")
+            reply = json.loads(line)
+            if "return" in reply:
+                return reply["return"]
+            if "error" in reply:
+                raise TestError(f"QEMU {command}: {reply['error'].get('desc')}")
+            # Anything else is an asynchronous event: skip it.
+
+    def monitor(self, command_line):
+        """Runs a human monitor command, such as mouse_move 10 -5."""
+        output = self.qmp("human-monitor-command", **{"command-line": command_line})
+        if output.strip():
+            raise TestError(f"QEMU {command_line}: {output.strip()}")
+        time.sleep(INPUT_PAUSE)
+
+    def close(self):
+        if self.proc:
+            if self.proc.poll() is None:
+                self.proc.kill()
+            self.proc.wait()
+        if self.qmp_sock:
+            self.qmp_sock.close()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    # ---- input, for the steps in scenarios.py ----
+
+    def _move_by(self, dx, dy):
+        while dx or dy:
+            step_x = max(-MOUSE_STEP, min(MOUSE_STEP, dx))
+            step_y = max(-MOUSE_STEP, min(MOUSE_STEP, dy))
+            self.monitor(f"mouse_move {step_x} {step_y}")
+            dx -= step_x
+            dy -= step_y
+
+    def move(self, x, y):
+        """Moves the mouse pointer to (x, y). The first move pushes it into the top left
+        corner, where the kernel stops it, so the tests do not depend on where it starts."""
+        if not (0 <= x < SCREEN_W and 0 <= y < SCREEN_H):
+            raise ValueError(f"({x}, {y}) is off the screen")
+        if self.mouse is None:
+            self._move_by(-SCREEN_W, -SCREEN_H)
+            self.mouse = (0, 0)
+        self._move_by(x - self.mouse[0], y - self.mouse[1])
+        self.mouse = (x, y)
+
+    def click(self, x, y):
+        self.move(x, y)
+        self.monitor("mouse_button 1")
+        self.monitor("mouse_button 0")
+
+    def drag(self, x0, y0, x1, y1):
+        self.move(x0, y0)
+        self.monitor("mouse_button 1")
+        self.move(x1, y1)
+        self.monitor("mouse_button 0")
+
+    def keys(self, text):
+        for ch in text:
+            self.monitor(f"sendkey {key_name(ch)}")
+
+    def serial(self, line):
+        self._check_running("typing into the serial port")
+        self.proc.stdin.write(line.encode() + b"\r")
+        self.proc.stdin.flush()
+
+    def check(self, name, masks):
+        self.tester.check(self, name, masks)
+
+    # ---- screenshots ----
+
+    def screenshot(self):
+        self._check_running("taking a screenshot")
+        self.qmp("screendump", filename=self.shot_path)
+        try:
+            return images.read_ppm(self.shot_path)
+        except ValueError as e:
+            raise TestError(f"QEMU wrote a bad screenshot: {e}") from e
+
+    def wait_for(self, want, masks):
+        """Takes screenshots until they have matched want (masked bytes) for HOLD seconds,
+        or the screen has stayed the same, without a match, for GIVE_UP seconds. Returns the
+        last screenshot and whether it matched."""
+        deadline = time.monotonic() + TIMEOUT
+        last, since, matched = None, time.monotonic(), None
+        while True:
+            shot = self.screenshot()
+            got = images.masked(shot, masks)
+            now = time.monotonic()
+            if got != last:
+                last, since = got, now
+            if got == want:
+                matched = matched or now
+                if now - matched >= HOLD:
+                    return shot, True
+            else:
+                matched = None
+                if now - since >= GIVE_UP:
+                    return shot, False
+            if now > deadline:
+                return shot, False
+            time.sleep(POLL)
+
+    def settle(self, masks):
+        """Takes screenshots until the screen stays the same for SETTLE seconds."""
+        deadline = time.monotonic() + TIMEOUT
+        last, since = None, time.monotonic()
+        while True:
+            shot = self.screenshot()
+            got = images.masked(shot, masks)
+            now = time.monotonic()
+            if got != last:
+                last, since = got, now
+            elif now - since >= SETTLE:
+                return shot
+            if now > deadline:
+                raise TestError(f"the screen kept changing for {TIMEOUT:.0f} s")
+            time.sleep(POLL)
+
+
+class Tester:
+    def __init__(self, args):
+        self.qemu = args.qemu
+        self.kernel = args.kernel
+        self.update = args.update
+        self.out = args.out
+        self.checked = set()
+        self.passed = 0
+        self.written = 0
+        self.failed = []
+
+    def fail(self, name, message):
+        print(f"  FAIL  {name}: {message}")
+        self.failed.append(name)
+
+    def save(self, name, kind, image):
+        os.makedirs(self.out, exist_ok=True)
+        path = os.path.join(self.out, f"{name}.{kind}.png")
+        images.write_png(path, image)
+        return os.path.relpath(path)
+
+    def describe(self, diff):
+        """The changed pixels as "N pixels differ in x a-b, y c-d (WxH)"."""
+        box = diff.bounding_box()
+        count = len(diff.pixels)
+        return (f"{count} pixel{' differs' if count == 1 else 's differ'} in {box} "
+                f"({box.w}x{box.h})")
+
+    def check(self, desktop, name, masks):
+        if not CHECK_NAME.fullmatch(name):
+            self.fail(name, "a check name has only a-z, 0-9 and -, as it names the reference")
+            return
+        if name in self.checked:
+            raise ValueError(f"two checks are named {name}")
+        self.checked.add(name)
+        path = os.path.join(REFERENCE_DIR, name + ".png")
+        expected = images.read_png(path) if os.path.exists(path) else None
+        if self.update:
+            self.write_reference(desktop, name, masks, path, expected)
+        else:
+            self.compare(desktop, name, masks, path, expected)
+
+    def write_reference(self, desktop, name, masks, path, expected):
+        """--update: writes the screen as the reference, and shows what changed: against
+        the old reference, or for a new one against the scenario's last check, so that
+        input the kernel missed stands out."""
+        actual = desktop.settle(masks)
+        previous = desktop.last_check
+        desktop.last_check = (name, actual)
+        self.save(name, "masks", images.with_masks(actual, masks))
+        if expected is not None:
+            diff = images.Difference(expected, actual, masks)
+            if not diff:
+                print(f"  same  {name}")
+                return
+            against = "the old reference"
+        elif previous:
+            diff = images.Difference(previous[1], actual, masks)
+            against = previous[0]
+        else:
+            diff, against = None, None
+        os.makedirs(REFERENCE_DIR, exist_ok=True)
+        images.write_png(path, actual)
+        self.written += 1
+        print(f"  {'wrote' if expected is not None else 'new  '} {os.path.relpath(path)}")
+        if diff and not diff.size_differs:
+            print(f"        {self.describe(diff)} from {against}")
+            print(f"        diff     {self.save(name, 'diff', diff.image())}")
+        elif diff is not None and not diff:
+            print(f"        the same as {against}: did the kernel miss the input?")
+
+    def compare(self, desktop, name, masks, path, expected):
+        if expected is None:
+            actual = desktop.settle(masks)
+            self.fail(name, f"no reference; run make guitest-update and check the new PNG "
+                      f"(the screen is in {self.save(name, 'actual', actual)})")
+            return
+        actual, matched = desktop.wait_for(images.masked(expected, masks), masks)
+        if matched:
+            print(f"  ok    {name}")
+            self.passed += 1
+            return
+        diff = images.Difference(expected, actual, masks)
+        if diff.size_differs:
+            self.fail(name, f"the screen is {actual.width}x{actual.height}, the reference "
+                      f"{expected.width}x{expected.height}")
+            self.save(name, "actual", actual)
+            return
+        self.fail(name, self.describe(diff))
+        print(f"        expected {os.path.relpath(path)}")
+        print(f"        actual   {self.save(name, 'actual', actual)}")
+        print(f"        diff     {self.save(name, 'diff', diff.image())}")
+        self.save(name, "expected", expected)
+
+    def run(self, name, steps):
+        print(f"{name}:")
+        try:
+            with Desktop(self) as desktop:
+                try:
+                    for step in steps:
+                        step(desktop)
+                except TestError:
+                    print("--- serial output ---")
+                    print(desktop.log_text().rstrip())
+                    print("--- end of serial output ---")
+                    raise
+        except TestError as e:
+            self.fail(name, str(e))
+
+    def unused_references(self):
+        """References that a check could have written but none did. Other files stay."""
+        if not os.path.isdir(REFERENCE_DIR):
+            return []
+        return sorted(f for f in os.listdir(REFERENCE_DIR)
+                      if f.endswith(".png") and CHECK_NAME.fullmatch(f[:-4])
+                      and f[:-4] not in self.checked)
+
+
+def clean_out(out):
+    """Deletes the images an earlier run left in out, and nothing else."""
+    if os.path.isdir(out):
+        for f in os.listdir(out):
+            if f.endswith(OUT_SUFFIXES):
+                os.remove(os.path.join(out, f))
+
+
+def stop(signum, frame):
+    """SIGTERM and SIGHUP end the runner like Ctrl+C: the with blocks stop QEMU and delete
+    its temporary directory on the way out."""
+    raise SystemExit(128 + signum)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--kernel", required=True, help="the kernel to boot")
+    parser.add_argument("--qemu", default="qemu-system-i386", help="the QEMU binary")
+    parser.add_argument("--out", default=os.path.join(BUILD_DIR, "guitest", "images"),
+                        help="where the images of failed checks go, and with --update the "
+                        "screenshots with their masks; must be inside build/")
+    parser.add_argument("--update", action="store_true",
+                        help="write the screenshots as the new references")
+    parser.add_argument("scenario", nargs="*", help="scenarios to run (default: all)")
+    args = parser.parse_args()
+
+    if not shutil.which(args.qemu):
+        parser.error(f"{args.qemu} not found; install QEMU (qemu-system-x86)")
+    if not os.path.isfile(args.kernel):
+        parser.error(f"no kernel at {args.kernel}")
+    if not os.path.realpath(args.out).startswith(os.path.realpath(BUILD_DIR) + os.sep):
+        parser.error(f"--out {args.out} is not inside {os.path.relpath(BUILD_DIR)}/")
+    unknown = [s for s in args.scenario if s not in scenarios.SCENARIOS]
+    if unknown:
+        parser.error(f"no scenario {', '.join(unknown)}; there are "
+                     f"{', '.join(scenarios.SCENARIOS)}")
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+    sys.stdout.reconfigure(line_buffering=True)        # progress shows up in CI logs
+    clean_out(args.out)
+    tester = Tester(args)
+    start = time.monotonic()
+    for name, steps in scenarios.SCENARIOS.items():
+        if not args.scenario or name in args.scenario:
+            tester.run(name, steps)
+
+    # A scenario that stopped early leaves its checks out, so only a full run that went
+    # through can tell which references no check uses.
+    if not args.scenario and not tester.failed:
+        for f in tester.unused_references():
+            path = os.path.join(REFERENCE_DIR, f)
+            if args.update:
+                os.remove(path)
+                print(f"removed {os.path.relpath(path)}: no check uses it")
+            else:
+                tester.fail(f, "no check uses this reference; delete it or run make guitest-update")
+
+    took = f"{time.monotonic() - start:.1f} s"
+    if tester.failed:
+        print(f"{len(tester.failed)} failed, {tester.passed} passed ({took}). Failed: "
+              f"{', '.join(tester.failed)}")
+        if not args.update:
+            print(f"Images of the failures are in {os.path.relpath(args.out)}/. If the change "
+                  "is intended, run make guitest-update and commit the new references.")
+        return 1
+    if args.update and tester.written:
+        print(f"Wrote {tester.written} of {len(tester.checked)} references ({took}). Look at "
+              f"them, and at the masks drawn in red in {os.path.relpath(args.out)}/*.masks.png.")
+    elif args.update:
+        print(f"All {len(tester.checked)} references are up to date ({took}).")
+    else:
+        print(f"All {len(tester.checked)} screenshots match ({took}).")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("guitest: interrupted")
+        sys.exit(130)

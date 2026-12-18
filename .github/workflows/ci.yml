@@ -52,6 +52,22 @@ jobs:
         # output instead of sleeping, which keeps it reliable at that speed.
         run: make test
 
+      - name: Run the GUI tests
+        # Boots the desktop, clicks and types through the QEMU monitor and compares
+        # screenshots with tests/gui/reference/. Needs only Python 3 from the runner.
+        run: make guitest
+
+      - name: Upload the GUI test failures
+        # Only when the job failed: the expected, actual and diff image of each failed
+        # check. Nothing is there if an earlier step failed.
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: guitest-failures-${{ github.event.pull_request.head.sha || github.sha }}
+          path: build/guitest/images/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Build the bootable ISO
         run: make iso
 

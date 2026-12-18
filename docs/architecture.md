@@ -880,6 +880,9 @@ ends at 639 KiB, and the allocator counts only the 159 whole frames in it. Both 
 
 ## Test harness
 
+There are two suites: the smoke test (`make test`) checks the shell's output over the serial
+port, and the [GUI tests](#gui-tests) (`make guitest`) check what is on the screen.
+
 `make test` runs `tests/smoke-test.sh` with the `QEMU` and `QEMUFLAGS` from the Makefile.
 Because the console is mirrored to COM1 and serial input always reaches the shell, the whole
 system can be tested without a display:
@@ -948,3 +951,75 @@ system can be tested without a display:
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs the same test on
 every pull request, after building with `-Werror`; see [Building and running](building.md).
+
+### GUI tests
+
+`make guitest` runs `tests/gui/guitest.py` (Python 3, standard library only). It checks the
+desktop as a user sees it: it boots the kernel in QEMU without a display, drives it with real
+input and compares screenshots pixel by pixel with the PNGs in `tests/gui/reference/`. The 8
+checks take about 13 seconds, plus the build of their kernel.
+
+- **Kernel.** The tests boot their own kernel, `build/guitest/kernel.elf`, built with the
+  version `0.0.0`: the version is on the desktop, and a release must not change the
+  screenshots.
+- **Input.** Over QMP, QEMU's monitor protocol on a Unix socket, the runner sends the monitor
+  commands `mouse_move`, `mouse_button` and `sendkey`, which reach the kernel as PS/2 input.
+  Mouse moves go in steps of at most 100 pixels, because QEMU puts at most 127 into a PS/2
+  packet and keeps the rest until its queue has room. The first move pushes the pointer into
+  the top left corner, where the kernel stops it, so the runner knows where it is. Lines
+  typed into the serial port reach the shell whichever window has the focus.
+- **Screenshots.** QMP's `screendump` writes the screen as a PPM file. A check takes one every
+  50 ms and passes once the screen has matched its reference outside the masks for 1.2
+  seconds (`HOLD`). That is longer than a tick of the clock, so a repaint that comes with the
+  next second, such as the System window's, cannot undo the match unseen. A check fails once
+  the screen has stayed the same for 3 seconds without a match, or after `GUITEST_TIMEOUT`
+  seconds (default 30).
+- **Determinism.** QEMU runs with `-m 3G -rtc base=2026-01-01T12:00:00,clock=vm`, so the clock
+  starts at 12:00:00 in every run. Masks hide the text that still differs from run to run, or
+  with the size of the kernel image; every other pixel must match exactly. They are listed
+  in `tests/gui/scenarios.py`, those in a window from the corner where the kernel opens it:
+
+  | Mask | Covers |
+  | --- | --- |
+  | `TASKBAR_CLOCK` | The minutes and seconds of the taskbar clock |
+  | `SYSTEM_UPTIME`, `SYSTEM_CLOCK` | The minutes and seconds of the System window's `Uptime` and `Clock` |
+  | `SYSTEM_MEMORY` | The System window's `Used` and `Free` figures |
+  | `TERMINAL_FREE_FRAMES` | The free frames on the boot log's `Page frames:` line |
+  | `PANIC_REGISTERS` | The three register lines of the panic screen |
+
+- **Failures.** For each failed check the runner prints how many pixels differ and their
+  bounding box, and writes `NAME.expected.png`, `NAME.actual.png` and `NAME.diff.png` to
+  `build/guitest/images/`. The diff shows the expected screen dimmed, the masks hatched in
+  blue, the changed pixels in magenta and a yellow frame around them. When the CI job fails,
+  it uploads these images as an artifact.
+
+Each scenario in `tests/gui/scenarios.py` boots the kernel once and runs its steps: `click`,
+`drag`, `keys` (`sendkey`), `serial`, and `check("name")`, which compares the screen with
+`reference/name.png`.
+
+| Scenario | Checks |
+| --- | --- |
+| `windows` | `desktop` after boot, `system-focused` after a click on System's title bar, `welcome-closed` after Welcome's x button, `welcome-reopened` after Welcome's taskbar button, `terminal-dragged` after dragging the Terminal 100 pixels right and 150 down |
+| `dark` | `theme-dark`, after typing `theme dark` on the keyboard |
+| `accent` | `accent-orange`, after typing `accent orange` into the serial port |
+| `panic` | `panic-page-fault`, the panic screen after `crash null` |
+
+**Updating the references.** A change that is meant to look different runs
+`make guitest-update`. Each check waits until the screen has stayed the same for 1.5 seconds,
+longer than a check holds its match. A screenshot that differs from its reference outside the
+masks becomes the new reference: the runner prints how many pixels changed, and where, and
+writes `NAME.diff.png`. A new reference is compared with the scenario's check before it, so a
+screen the input did not change stands out. Copies with the masks in red go to
+`build/guitest/images/NAME.masks.png`. Look at the new PNGs, check that the masks still cover
+the right text, and commit the PNGs with the change; the pull request shows them as changed
+images. A reference that no check uses fails `make guitest`, and `make guitest-update`
+deletes it; other files in `reference/` stay.
+
+**Adding a scenario.** Add an entry to `SCENARIOS` in `tests/gui/scenarios.py`, run
+`make guitest-update SCENARIOS=<name>` and commit its references. `SCENARIOS` also limits
+`make guitest` to the scenarios it names. Check names are lower case: `a-z`, `0-9` and `-`.
+If a window opens elsewhere, change its corner (`TERMINAL_AT`, `SYSTEM_AT`), and its masks
+move with it. If a step moves a window, pass its masks moved with it, as `terminal-dragged`
+does with `TERMINAL_FREE_FRAMES.moved(100, 150)`. The runner moves the mouse in PS/2 counts
+and assumes that the pointer moves 1:1, so a pointer speed setting must stay at 1:1 in the
+tests.
