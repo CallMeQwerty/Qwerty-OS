@@ -176,10 +176,10 @@ int heap_stress_test(uint32_t operations)
     if (peak > start.size && now.size >= peak)
         FAIL("the heap did not unmap its free end\n");
     heap_trim();
+    heap_check();
     heap_get_stats(&now);
     if (now.size != start.size)
-        FAIL("the heap has %u KiB, trimmed, it had %u KiB\n", now.size / 1024,
-             start.size / 1024);
+        FAIL("the heap has %u KiB, trimmed, it had %u KiB\n", now.size / 1024, start.size / 1024);
     kprintf("heaptest: passed\n");
     result = 0;
 
@@ -259,6 +259,7 @@ int heap_oom_test(void)
     }
     heap_check();
     heap_trim();
+    heap_check();
     heap_get_stats(&now);
     if (now.size != start.size || now.used_bytes != start.used_bytes ||
         now.allocations != start.allocations)

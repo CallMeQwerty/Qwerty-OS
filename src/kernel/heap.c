@@ -609,6 +609,55 @@ static int all_bytes(const uint8_t *p, uint8_t value, uint32_t n)
     return 1;
 }
 
+/* heap_trim on the empty heap at boot, along its three paths: a short free end after a
+ * block in use keeps the page that the free block's first bytes sit in; a free block that
+ * starts on a page goes completely, and the block in use before it ends the heap; when
+ * that free block is the only block, the heap is empty again. */
+static const char *trim_test(void)
+{
+    const struct block *bad;
+    const void *at;
+    const char *what;
+    if (last || heap_end != heap_start)
+        return "the heap is not empty at boot";
+
+    /* The heap grows by 64 KiB for this block and keeps the rest as its free end. */
+    uint8_t *e = kmalloc(1000);
+    if (!e)
+        return "kmalloc returned NULL";
+    const struct block *eh = (const struct block *)e - 1;
+    uintptr_t e_end = (uintptr_t)eh + eh->size;
+    heap_trim();
+    if ((what = walk(&bad, &at)))
+        return what;
+    if (heap_end != align_up(e_end + MIN_BLOCK, PAGE))
+        return "heap_trim did not unmap a short free end after a block in use";
+
+    /* f fills the rest of that page, so the heap's last block in use ends on a page. The
+     * heap grows by 64 KiB for g; freed, g leaves a free block that starts on a page. */
+    uint8_t *f = kmalloc(heap_end - e_end - HEADER - CANARY_MIN), *g = f ? kmalloc(100) : NULL;
+    if (!f || !g)
+        return "kmalloc returned NULL";
+    const struct block *fh = (const struct block *)f - 1;
+    if ((uintptr_t)fh + fh->size != (uintptr_t)g - HEADER)
+        return "a block did not fill the rest of a page";
+    kfree(g);
+    heap_trim();
+    if ((what = walk(&bad, &at)))
+        return what;
+    if (last != fh || heap_end != (uintptr_t)fh + fh->size)
+        return "heap_trim did not drop a free block that starts on a page";
+
+    kfree(f);
+    kfree(e);
+    heap_trim();
+    if ((what = walk(&bad, &at)))
+        return what;
+    if (last || heap_end != heap_start)
+        return "heap_trim did not drop the heap's only block, a free one";
+    return NULL;
+}
+
 const char *heap_self_test(void)
 {
     const struct block *bad;
@@ -616,6 +665,9 @@ const char *heap_self_test(void)
     struct heap_stats before, peak, after;
     heap_get_stats(&before);
 
+    const char *what = trim_test();
+    if (what)
+        return what;
     if (kmalloc(0) || kmalloc(0xFFFFFFF0u))
         return "kmalloc of 0 bytes or of almost 4 GiB did not return NULL";
     uint8_t *a = kmalloc(1), *b = kmalloc(100), *c = kzalloc(5000), *d = kmalloc(100000);
@@ -629,7 +681,7 @@ const char *heap_self_test(void)
     memset(b, 0x22, 100);
     memset(c, 0x33, 5000);
     memset(d, 0x44, 100000);
-    const char *what = walk(&bad, &at);
+    what = walk(&bad, &at);
     if (what)
         return what;
     heap_get_stats(&peak);

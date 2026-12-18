@@ -381,9 +381,10 @@ space above RAM ([Paging](#paging)).
   is free and at least 64 KiB of it lie in whole pages, those pages are unmapped and their
   frames given back; the block keeps its first page or so. So up to 64 KiB of free end can
   stay mapped, more or less of it depending on the order of the frees. `heap_trim()`
-  unmaps every whole page of a free last block however few there are, and the whole block
-  if it starts on a page. Afterwards the heap's size depends only on where its last block
-  in use ends, so `heaptest` trims before and after a run to compare it.
+  unmaps the pages of a free last block however few there are, apart from the page or two
+  that its first 32 bytes sit in, as `kfree` does, and the whole block if it starts on a
+  page. Afterwards the heap's size depends only on where its last block in use ends, so
+  `heaptest` trims before and after a run to compare it.
 - **Resizing.** `krealloc` shrinks a block in place, giving the rest back as a free block.
   To grow, it first takes in a free block right after it, and moves the block (`kmalloc`,
   copy, `kfree`) only if that is not enough. `krealloc(NULL, n)` is `kmalloc(n)`,
@@ -431,13 +432,17 @@ space above RAM ([Paging](#paging)).
   in blocks in use (headers and canaries included), the bytes in free blocks and the
   number of blocks in use. The size is always used plus free. The `free` command shows
   them. The heap's pages are allocated frames, so its free bytes are not free RAM.
-- **Self-test.** `heap_self_test()` runs at boot. It allocates four blocks of 1 B to
-  100 KiB, checks their alignment and that `kzalloc` cleared its block, then damages a
-  canary and a neighbour's header, frees a block twice and damages the size in that free
-  block's header, and checks that each is detected without panicking. Then it shrinks a
-  block in place, grows one into the free block after it and moves a third, checking the
-  contents each time. Finally it frees everything and checks that the heap is consistent,
-  back to its counts, and has unmapped its free end.
+- **Self-test.** `heap_self_test()` runs at boot. It starts with `heap_trim()` on the
+  empty heap: a short free end after a block in use must shrink to the page that its first
+  bytes sit in, a free block that starts on a page after a block in use must go
+  completely, and so must the heap's only block, a free one, which leaves the heap empty
+  again. Then it allocates four blocks of 1 B to 100 KiB, checks their alignment and that
+  `kzalloc` cleared its block, then damages a canary and a neighbour's header, frees a
+  block twice and damages the size in that free block's header, and checks that each is
+  detected without panicking. Then it shrinks a block in place, grows one into the free
+  block after it and moves a third, checking the contents each time. Finally it frees
+  everything and checks that the heap is consistent, back to its counts, and has unmapped
+  its free end.
 - **Stress test.** `heaptest [n]` in the shell (`kernel/heap_stress.c`) makes `n` random
   calls, 20,000 by default, on 128 slots: `kmalloc` or `kzalloc` of 1 B to 64 KiB into an
   empty slot, or `krealloc` or `kfree` of a full one. Every byte of every block holds a
@@ -900,10 +905,13 @@ system can be tested without a display:
    used and free to the total, in KiB and in MiB, reserved at most 128 KiB below what was
    in use at boot, free 2 to 16 MiB below what was free then (the desktop's back buffer),
    and the heap's bytes in use and free adding up to its mapped size in whole pages, which
-   must fit in the allocated memory. `heaptest` must leave the heap's lines and the
-   reserved memory exactly as they were. It may keep allocated frames only as page
-   tables, one for each 4 MiB span the heap grew into (`heaptest: heap grew from A KiB to
-   B KiB`; the heap starts on a 4 MiB boundary), and free must drop by just as much.
+   must fit in the allocated memory. `heaptest` must leave the reserved memory exactly as
+   it was, and the heap as it was apart from a short free end, less than 64 KiB, that it
+   may trim before it starts: the heap's size must be the one the run started from (A in
+   `heaptest: heap grew from A KiB to B KiB`), its bytes in use and allocations as before,
+   and its free bytes lower by just what was trimmed. It may keep allocated frames only as
+   page tables, one for each 4 MiB span the heap grew into (the heap starts on a 4 MiB
+   boundary), and free must drop by just as much, after the trimmed pages came back.
 5. Boot a second time with a 64 KiB Multiboot module (`-initrd`). The allocator's self-test
    must pass with it, and the free frames must drop by the module's 16 frames (up to 2 more
    for its list entry and command line). Then run `crash` and check for the divide-by-zero
@@ -927,12 +935,15 @@ system can be tested without a display:
     `0x01000000`, right above RAM, and the out-of-memory test must pass: failed
     allocations give their frames back, and filling and freeing the heap leaves it as it
     was.
-11. Boot an eighth time with `-m 4M`, where the RAM map has no 4 MiB page, and run `vm` and
-    `free`. The paging self-test must pass and the heap must start at `0x00400000`. The
-    back buffer does not fit, so the kernel must say that setting up graphics failed and
-    start the shell in text mode. `vm` must show 4 KiB pages right above the first 4 MiB,
-    where the heap is, not a 4 MiB page of RAM. `free` must show as much free as the
-    `Page frames:` line did, so the failed back buffer gave back every frame it took.
+11. Boot an eighth time with `-m 4M`, where the RAM map has no 4 MiB page, and run `vm`,
+    `free` and `heaptest oom`. The paging self-test must pass and the heap must start at
+    `0x00400000`. The back buffer does not fit, so the kernel must say that setting up
+    graphics failed and start the shell in text mode. `vm` must show 4 KiB pages right
+    above the first 4 MiB, where the heap is, not a 4 MiB page of RAM. `free` must show as
+    much free as the `Page frames:` line did, so the failed back buffer gave back every
+    frame it took. Then `heaptest oom` must pass. The heap still has the short free end
+    that its self-test leaves, so this checks that the test trims the heap before it
+    compares the heap (#81).
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs the same test on

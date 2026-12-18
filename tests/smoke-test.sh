@@ -259,34 +259,62 @@ check_free() {
     fi
 }
 
-# check_free_after_heaptest: the stress test frees everything it allocated and unmaps the
-# heap's end again, so the heap's lines in 'free' must not change and no reserved frame
-# either. The only frames it may keep are page tables for the 4 MiB spans the heap grew
-# into ('heaptest: heap grew from A KiB to B KiB'; the heap starts on a 4 MiB boundary),
-# which stay mapped. With -m 3G it grows from 3076 to 4072 KiB, inside the first span.
+# heap_numbers TEXT: prints "<mapped> <in use> <allocations> <free>", in bytes but for the
+# allocations, from the heap's lines of the 'free' output TEXT, or nothing.
+heap_numbers() {
+    number='\([0-9][0-9]*\)'
+    printf '%s\n' "$1" | sed -n \
+        -e "s/^Kernel heap (counted in allocated): $number bytes mapped\$/\\1/p" \
+        -e "s/^  $number bytes in use in $number allocations*, $number bytes free\$/\\1 \\2 \\3/p" |
+        tr '\n' ' ' | awk 'NF == 4 { print $1, $2, $3, $4 }'
+}
+
+# check_free_after_heaptest: the stress test trims the heap's free end all the way
+# (heap_trim) before it starts, frees everything it allocated, and trims again, so the heap
+# ends up at the size it had after that first trim: A in 'heaptest: heap grew from A KiB to
+# B KiB'. The first trim may unmap a short free end, less than the 64 KiB at which kfree
+# unmaps it; with -m 3G there is none. Nothing else may change: the heap's bytes in use and
+# allocations must be as before, and its free bytes lower by just the bytes unmapped. Their
+# frames go back, so free and allocated together must not change, and neither may the
+# reserved frames. Allocated frames may grow only by page tables for the 4 MiB spans the
+# heap grew into beyond its size before (the heap starts on a 4 MiB boundary), which stay
+# mapped. With -m 3G it grows from 3076 to 4072 KiB, inside the first span.
 check_free_after_heaptest() {
     before=$(free_output 1)
     after=$(free_output 2)
     grew=$(tr -d '\r' < "$LOG" |
         sed -n 's/^heaptest: heap grew from \([0-9]*\) KiB to \([0-9]*\) KiB.*/\1 \2/p' |
         head -n 1)
+    heap_before=$(heap_numbers "$before")
+    heap_after=$(heap_numbers "$after")
     if [ -z "$(free_row "$before" allocated)" ] || [ -z "$(free_row "$after" allocated)" ] ||
-        [ -z "$grew" ]; then
+        [ -z "$grew" ] || [ -z "$heap_before" ] || [ -z "$heap_after" ]; then
         error "'free' or the heap's growth is missing around 'heaptest'"
         return
     fi
-    tables=$(((${grew#* } + 4095) / 4096 - (${grew% *} + 4095) / 4096))
-    kept=$(($(free_row "$after" allocated) - $(free_row "$before" allocated)))
-    if [ "$(printf '%s\n' "$before" | sed -n '/^Kernel heap/,$p')" != \
-        "$(printf '%s\n' "$after" | sed -n '/^Kernel heap/,$p')" ]; then
-        error "the heap's lines in 'free' changed after 'heaptest'"
+    # shellcheck disable=SC2086 # split into the four numbers on purpose
+    set -- $heap_before $heap_after
+    start=$((${grew% *} * 1024))
+    trimmed=$(($1 - start))
+    tables=$(((${grew#* } + 4095) / 4096 - ($1 / 1024 + 4095) / 4096))
+    [ "$tables" -ge 0 ] || tables=0
+    kept=$(($(free_row "$after" allocated) - $(free_row "$before" allocated) + trimmed / 1024))
+    if [ "$trimmed" -lt 0 ] || [ "$trimmed" -ge 65536 ] || [ $((trimmed % 4096)) -ne 0 ]; then
+        error "'heaptest' trimmed $trimmed bytes of free end before it started ($1 bytes" \
+            "mapped before, $start after), expected whole pages, less than 64 KiB"
+    elif [ "$5" -ne "$start" ] || [ "$6" -ne "$2" ] || [ "$7" -ne "$3" ] ||
+        [ "$8" -ne $(($4 - trimmed)) ]; then
+        error "the heap's lines in 'free' changed after 'heaptest' by more than the" \
+            "$trimmed bytes of free end it trimmed: $heap_before before, $heap_after after"
     elif [ "$(free_row "$after" reserved)" -ne "$(free_row "$before" reserved)" ] ||
-        [ $(($(free_row "$after" free) + kept)) -ne "$(free_row "$before" free)" ] ||
+        [ $(($(free_row "$after" free) + $(free_row "$after" allocated))) -ne \
+            $(($(free_row "$before" free) + $(free_row "$before" allocated))) ] ||
         [ "$kept" -lt 0 ] || [ "$kept" -gt $((tables * 4)) ]; then
         error "'heaptest' kept $kept KiB of frames, at most $tables page tables" \
             "($((tables * 4)) KiB) expected"
     else
-        echo "ok    'free' after 'heaptest': $kept KiB kept, at most $tables page tables"
+        echo "ok    'free' after 'heaptest': $((trimmed / 1024)) KiB of free end trimmed," \
+            "$kept KiB kept, at most $tables page tables"
     fi
 }
 
@@ -498,11 +526,15 @@ fi
 # Eighth boot: with 4 MiB of RAM, which the first page table maps alone, so the RAM map has
 # no 4 MiB page. The paging self-test must pass without one, and the heap must start right
 # above RAM, at 4 MiB. The desktop's 3 MiB back buffer does not fit: the kernel must say so,
-# give back the frames it took for it, and start the shell in text mode.
+# give back the frames it took for it, and start the shell in text mode. Nothing there takes
+# the free block that the heap's self-test leaves at 4 MiB, so 'heaptest oom' starts with a
+# free end shorter than the 64 KiB that kfree unmaps (#81) and must still find the heap as
+# it was.
 boot small -m 4M
 wait_for_shell &&
     run 'vm' &&
-    run 'free'
+    run 'free' &&
+    run 'heaptest oom'
 stop_qemu
 
 check "^Kernel heap at 0x00400000, self-test passed\."
@@ -510,6 +542,8 @@ check "^Display adapter found, but setting up graphics failed"
 check "Staying in text mode\."
 check "^  00001000-003fffff -> 00001000  4 KiB pages, read/write"
 check "^  00400000-004[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
+check "^heaptest: all freed, heap as before"
+check "^heaptest: passed"
 if seen "KERNEL PANIC" || seen "^Graphics:"; then
     error "kernel panicked or started the desktop with 4 MiB of RAM"
 fi
