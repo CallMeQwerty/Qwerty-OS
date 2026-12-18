@@ -7,9 +7,9 @@ scenarios and the masks.
 
     guitest.py --kernel K [--qemu Q] [--out DIR] [--update] [SCENARIO ...]
 
-Without --update, every check waits until the screen matches its reference outside the
-masks. A check fails once the screen has stopped changing without a match, or after
-GUITEST_TIMEOUT seconds (default 30). For each failure it writes NAME.expected.png,
+Without --update, a check passes once the screen has matched its reference outside the
+masks for HOLD seconds, across a tick of the clock. It fails once the screen has stopped
+changing without a match, or after GUITEST_TIMEOUT seconds (default 30). For each failure it writes NAME.expected.png,
 NAME.actual.png and NAME.diff.png to the --out directory and prints how many pixels differ
 and where. With --update, every check waits until the screen stops changing and writes it
 as the new reference, unless it matches the old one outside the masks.
@@ -47,7 +47,9 @@ MOUSE_STEP = 100
 INPUT_PAUSE = 0.02
 
 POLL = 0.05             # seconds between screenshots while waiting
-SETTLE = 1.0            # --update: how long the screen must stay the same
+HOLD = 1.2              # a check passes once the screen has matched this long: across a
+                        # clock tick, so a repaint once a second cannot undo the match
+SETTLE = 1.5            # --update: how long the screen must stay the same; >= HOLD
 GIVE_UP = 3.0           # a check fails once the screen has stayed the same this long
 TIMEOUT = float(os.environ.get("GUITEST_TIMEOUT", "30"))
 
@@ -243,19 +245,26 @@ class Desktop:
         return images.read_ppm(self.shot_path)
 
     def wait_for(self, want, masks):
-        """Takes screenshots until one matches want (masked bytes) or the screen stays
-        the same for GIVE_UP seconds. Returns the last screenshot and whether it matched."""
+        """Takes screenshots until they have matched want (masked bytes) for HOLD seconds,
+        or the screen has stayed the same, without a match, for GIVE_UP seconds. Returns the
+        last screenshot and whether it matched."""
         deadline = time.monotonic() + TIMEOUT
-        last, since = None, time.monotonic()
+        last, since, matched = None, time.monotonic(), None
         while True:
             shot = self.screenshot()
             got = images.masked(shot, masks)
-            if got == want:
-                return shot, True
             now = time.monotonic()
             if got != last:
                 last, since = got, now
-            if now - since >= GIVE_UP or now > deadline:
+            if got == want:
+                matched = matched or now
+                if now - matched >= HOLD:
+                    return shot, True
+            else:
+                matched = None
+                if now - since >= GIVE_UP:
+                    return shot, False
+            if now > deadline:
                 return shot, False
             time.sleep(POLL)
 

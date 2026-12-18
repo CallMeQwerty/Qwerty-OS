@@ -957,7 +957,7 @@ every pull request, after building with `-Werror`; see [Building and running](bu
 `make guitest` runs `tests/gui/guitest.py` (Python 3, standard library only). It checks the
 desktop as a user sees it: it boots the kernel in QEMU without a display, drives it with real
 input and compares screenshots pixel by pixel with the PNGs in `tests/gui/reference/`. The 8
-checks take about 3 seconds, plus the build of their kernel.
+checks take about 13 seconds, plus the build of their kernel.
 
 - **Kernel.** The tests boot their own kernel, `build/guitest/kernel.elf`, built with the
   version `0.0.0`: the version is on the desktop, and a release must not change the
@@ -969,9 +969,11 @@ checks take about 3 seconds, plus the build of their kernel.
   the top left corner, where the kernel stops it, so the runner knows where it is. Lines
   typed into the serial port reach the shell whichever window has the focus.
 - **Screenshots.** QMP's `screendump` writes the screen as a PPM file. A check takes one every
-  50 ms until one matches its reference outside the masks, so it waits only as long as the
-  kernel needs. It fails once the screen has stayed the same for 3 seconds without a match,
-  or after `GUITEST_TIMEOUT` seconds (default 30).
+  50 ms and passes once the screen has matched its reference outside the masks for 1.2
+  seconds (`HOLD`). That is longer than a tick of the clock, so a repaint that comes with the
+  next second, such as the System window's, cannot undo the match unseen. A check fails once
+  the screen has stayed the same for 3 seconds without a match, or after `GUITEST_TIMEOUT`
+  seconds (default 30).
 - **Determinism.** QEMU runs with `-m 3G -rtc base=2026-01-01T12:00:00,clock=vm`, so the clock
   starts at 12:00:00 in every run. Masks hide the text that still differs from run to run, or
   with the size of the kernel image; every other pixel must match exactly. They are listed
