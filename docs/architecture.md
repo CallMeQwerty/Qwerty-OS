@@ -919,11 +919,12 @@ system can be tested without a display:
     `0x01000000`, right above RAM, and the out-of-memory test must pass: failed
     allocations give their frames back, and filling and freeing the heap leaves it as it
     was.
-11. Boot an eighth time with `-m 4M`, where the RAM map has no 4 MiB page, and run `vm`.
-    The paging self-test must pass and the heap must start at `0x00400000`. The back
-    buffer does not fit, so the kernel must say that setting up graphics failed and start
-    the shell in text mode. `vm` must show 4 KiB pages right above the first 4 MiB, where
-    the heap is, not a 4 MiB page of RAM.
+11. Boot an eighth time with `-m 4M`, where the RAM map has no 4 MiB page, and run `vm` and
+    `free`. The paging self-test must pass and the heap must start at `0x00400000`. The
+    back buffer does not fit, so the kernel must say that setting up graphics failed and
+    start the shell in text mode. `vm` must show 4 KiB pages right above the first 4 MiB,
+    where the heap is, not a 4 MiB page of RAM. `free` must show as much free as the
+    `Page frames:` line did, so the failed back buffer gave back every frame it took.
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs the same test on

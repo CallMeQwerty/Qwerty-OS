@@ -497,11 +497,12 @@ fi
 
 # Eighth boot: with 4 MiB of RAM, which the first page table maps alone, so the RAM map has
 # no 4 MiB page. The paging self-test must pass without one, and the heap must start right
-# above RAM, at 4 MiB. The desktop's 3 MiB back buffer does not fit: the kernel must say so
-# and start the shell in text mode.
+# above RAM, at 4 MiB. The desktop's 3 MiB back buffer does not fit: the kernel must say so,
+# give back the frames it took for it, and start the shell in text mode.
 boot small -m 4M
 wait_for_shell &&
-    run 'vm'
+    run 'vm' &&
+    run 'free'
 stop_qemu
 
 check "^Kernel heap at 0x00400000, self-test passed\."
@@ -511,6 +512,15 @@ check "^  00001000-003fffff -> 00001000  4 KiB pages, read/write"
 check "^  00400000-004[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
 if seen "KERNEL PANIC" || seen "^Graphics:"; then
     error "kernel panicked or started the desktop with 4 MiB of RAM"
+fi
+# The failed back buffer must have given back every frame it took: what 'free' shows
+# as free is what the boot line counted before the desktop tried to start.
+boot_free=$(free_page_frames)
+now_free=$(free_row "$(free_output 1)" free)
+if [ -z "$boot_free" ] || [ -z "$now_free" ] || [ "$now_free" -ne $((boot_free * 4)) ]; then
+    error "${now_free:-no} KiB free after the failed back buffer, ${boot_free:-no} frames at boot"
+else
+    echo "ok    the failed back buffer gave back its frames: $now_free KiB free, as at boot"
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "eighth boot"
 
