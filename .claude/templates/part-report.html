@@ -81,7 +81,7 @@
  },
  "questions": {
   "heading": "Decisions for the owner",
-  "lead": "My recommendation is preselected in each. Change what you disagree with, add notes, press Copy and paste the text to me in chat.",
+  "lead": "My recommendation is preselected in each. Change what you disagree with, add notes, then copy your answers at the bottom and paste them to me in chat.",
   "items": [
    {"title": "A question only the owner can decide?", "text": "Why it matters, what each option costs, and what happens if nothing changes.", "options": ["The recommended option", "The alternative"], "rec": 0}
   ]
@@ -216,7 +216,7 @@ textarea:focus-visible,.q label:focus-within,button:focus-visible{outline:3px so
 .copyrow{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:16px}
 button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 22px;border:0;background:var(--accent2);color:#fff;cursor:pointer}
 #status{color:var(--mute)}
-#out{display:none;margin-top:12px}
+#out{margin-top:8px;min-height:160px;font:14px/1.5 ui-monospace,Consolas,monospace}
 
 /* next */
 .plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px;margin-top:20px}
@@ -263,6 +263,8 @@ const md = s => esc(s).split(/(`[^`]*`)/).map((part, i) => i % 2 ? `<code>${part
   url ? `<a href="${url}">${text}</a>` : `${pre}<a href="${R}/issues/${n}">#${n}</a>`)).join('');
 const list = a => Array.isArray(a) ? a : [];
 
+// Declared out here, because the answers code after the try block reads it.
+let qs = [];
 try {
 document.title = `${D.project} part ${D.part} report`;
 
@@ -299,17 +301,18 @@ if (D.caught) {
   '<div class="cols">' + list(D.caught.columns).map(c => `<div><h3>${md(c.title)}</h3>` + list(c.items).map(([k, w, t]) =>
    `<div class="item"><span class="tag ${esc(k)}">${tags[k] || esc(k)}</span><b>${md(w)}</b><p>${md(t)}</p></div>`).join('') + '</div>').join('') + '</div>');
 }
-const qs = D.questions ? list(D.questions.items) : [];
+qs = D.questions ? list(D.questions.items) : [];
 if (D.questions) {
  section('questions', 'Questions', D.questions.heading || `${qs.length} decisions for you`,
-  D.questions.lead ?? 'My recommendation is preselected in each. Change what you disagree with, add notes, press Copy and paste the text to me in chat.',
+  D.questions.lead ?? 'My recommendation is preselected in each. Change what you disagree with, add notes, then copy your answers at the bottom and paste them to me in chat.',
   '<form id="qform" class="qs">' + qs.map((q, qi) => `<fieldset class="q"><legend><h3>${md(q.title)}</h3></legend>${q.text ? `<p>${md(q.text)}</p>` : ''}` +
    list(q.options).map((o, i) => `<label for="q${qi}-${i}"><input type="radio" name="q${qi}" id="q${qi}-${i}" value="${esc(o)}"${i === q.rec ? ' checked' : ''}>${md(o)}${i === q.rec ? '<span class="rec">Recommended</span>' : ''}</label>`).join('') +
    '</fieldset>').join('') + '</form>' +
   `<div class="q" style="margin-top:18px"><h3><label for="notes" style="all:unset">Notes, questions and decisions for later</label></h3>
    <textarea id="notes" placeholder="Anything else: priorities, ideas, things to avoid"></textarea>
-   <div class="copyrow"><button type="button" id="copy">Copy answers</button><span id="status" aria-live="polite"></span></div>
-   <textarea id="out" readonly aria-label="Answers to copy"></textarea></div>`);
+   <h3 style="margin-top:16px"><label for="out" style="all:unset">Your answers, to paste into the chat</label></h3>
+   <textarea id="out" readonly></textarea>
+   <div class="copyrow"><button type="button" id="copy">Copy answers</button><span id="status" aria-live="polite"></span></div></div>`);
 }
 if (D.next) {
  section('next', 'Next part', D.next.heading, D.next.lead,
@@ -346,8 +349,10 @@ page.innerHTML =
  throw e;
 }
 
-const copy = document.getElementById('copy');
-if (copy) copy.addEventListener('click', async () => {
+// The answers stay visible and up to date, so they can always be selected and copied by
+// hand: some viewers block the clipboard, and a blocked clipboard call may never return.
+const out = document.getElementById('out');
+const answers = () => {
  const lines = [`${D.project} part ${D.part} answers`];
  qs.forEach((q, i) => {
   const c = document.querySelector(`input[name="q${i}"]:checked`);
@@ -355,19 +360,42 @@ if (copy) copy.addEventListener('click', async () => {
  });
  const n = document.getElementById('notes').value.trim();
  if (n) lines.push('', 'Notes:', n);
- const text = lines.join('\n');
- const out = document.getElementById('out'), status = document.getElementById('status');
- try {
-  await navigator.clipboard.writeText(text);
-  status.textContent = 'Copied. Paste it into the chat.';
-  out.style.display = 'none';
- } catch (e) {
-  out.value = text;
-  out.style.display = 'block';
+ return lines.join('\n');
+};
+const refresh = () => {
+ out.value = answers();
+ out.rows = out.value.split('\n').length + 1;
+};
+if (out) {
+ refresh();
+ document.getElementById('qform').addEventListener('change', refresh);
+ document.getElementById('notes').addEventListener('input', refresh);
+ document.getElementById('copy').addEventListener('click', async () => {
+  refresh();
+  const status = document.getElementById('status');
+  status.textContent = '';
+  out.focus();
   out.select();
-  status.textContent = 'Copy is blocked here: the text is selected below, press Ctrl+C.';
- }
-});
+  let ok = false;
+  try {
+   ok = document.execCommand('copy');
+  } catch (e) {
+   ok = false;
+  }
+  if (!ok && navigator.clipboard) {
+   const timeout = new Promise((_, fail) => setTimeout(() => fail(new Error('timeout')), 1500));
+   try {
+    await Promise.race([navigator.clipboard.writeText(out.value), timeout]);
+    ok = true;
+   } catch (e) {
+    ok = false;
+   }
+  }
+  if (ok) document.getElementById('copy').focus();
+  status.textContent = ok ? 'Copied. Paste it into the chat.'
+   : 'Copying is blocked here. Your answers above are selected: press Ctrl+C, or select them and copy.';
+ });
+}
 }
 </script>
 </body>
