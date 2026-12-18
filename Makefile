@@ -9,6 +9,9 @@ QEMU   ?= qemu-system-i386
 VERSION := $(shell cat version.txt)
 # 3 GiB of RAM; clock in local time for the taskbar
 QEMUFLAGS ?= -m 3G -rtc base=localtime
+# Where objects and the kernel go. The GUI tests build their own kernel with
+# BUILD=build/guitest on the command line; := keeps an environment variable out.
+BUILD  := build
 
 # -Isrc: headers are included by their path from src/, e.g. "drivers/keyboard.h"
 CFLAGS := -m32 -std=gnu11 -O2 -g -Wall -Wextra \
@@ -26,13 +29,21 @@ SRC_C  := $(sort $(shell find src -name '*.c'))
 SRC_AS := $(sort $(shell find src -name '*.asm'))
 
 # The object tree mirrors src/: src/drivers/pci.c -> build/drivers/pci.o
-OBJ_C  := $(patsubst src/%.c,build/%.o,$(SRC_C))
-OBJ_AS := $(patsubst src/%.asm,build/%.asm.o,$(SRC_AS))
+OBJ_C  := $(patsubst src/%.c,$(BUILD)/%.o,$(SRC_C))
+OBJ_AS := $(patsubst src/%.asm,$(BUILD)/%.asm.o,$(SRC_AS))
 OBJ    := $(OBJ_AS) $(OBJ_C)
 DEP    := $(OBJ_C:.o=.d)
-KERNEL := build/kernel.elf
+KERNEL := $(BUILD)/kernel.elf
 
-.PHONY: all run run-term iso test clean
+# The GUI tests' kernel has a fixed version, because the version is on the desktop and a
+# release, which changes version.txt, must not change the screenshots.
+GUITEST_DIR     := build/guitest
+GUITEST_KERNEL  := $(GUITEST_DIR)/kernel.elf
+GUITEST_VERSION := 0.0.0
+# Scenarios to run, e.g. make guitest SCENARIOS="windows dark"; all when empty.
+SCENARIOS :=
+
+.PHONY: all run run-term iso test guitest guitest-update guitest-kernel clean
 
 all: $(KERNEL)
 
@@ -41,11 +52,11 @@ $(KERNEL): $(OBJ) linker.ld
 
 # Each object creates its own directory, so parallel builds (make -j) need no
 # separate directory targets. -MMD -MP writes the header dependencies next to it.
-build/%.o: src/%.c version.txt
+$(BUILD)/%.o: src/%.c version.txt
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
-build/%.asm.o: src/%.asm
+$(BUILD)/%.asm.o: src/%.asm
 	@mkdir -p $(@D)
 	$(AS) $(ASFLAGS) $< -o $@
 
@@ -67,6 +78,19 @@ iso: $(KERNEL)
 # Boots headless, types commands over serial and checks the answers.
 test: $(KERNEL)
 	QEMU=$(QEMU) QEMUFLAGS="$(QEMUFLAGS)" sh tests/smoke-test.sh $(KERNEL)
+
+# Boots headless, drives the desktop with the mouse and keyboard and compares screenshots
+# with tests/gui/reference/. guitest-update writes the screenshots as the new references.
+guitest: guitest-kernel
+	python3 -B tests/gui/guitest.py --qemu $(QEMU) --kernel $(GUITEST_KERNEL) \
+	    --out $(GUITEST_DIR)/images $(SCENARIOS)
+
+guitest-update: guitest-kernel
+	python3 -B tests/gui/guitest.py --qemu $(QEMU) --kernel $(GUITEST_KERNEL) \
+	    --out $(GUITEST_DIR)/images --update $(SCENARIOS)
+
+guitest-kernel:
+	@$(MAKE) --no-print-directory BUILD=$(GUITEST_DIR) VERSION=$(GUITEST_VERSION) $(GUITEST_KERNEL)
 
 clean:
 	rm -rf build

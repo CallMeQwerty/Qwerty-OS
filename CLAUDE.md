@@ -16,6 +16,7 @@ desktop, a shell and drivers, booted in QEMU. Start with these:
 | --- | --- |
 | `make CC="gcc -Werror"` | Builds `build/kernel.elf`; it must build without warnings |
 | `make test` | Boots headless, drives the shell over serial and checks the output |
+| `make guitest` | Boots headless, drives the desktop through the QEMU monitor and compares screenshots |
 | `make iso` | Builds the bootable GRUB image |
 
 On Windows, run them in WSL (Ubuntu 24.04). From Git Bash, turn off path conversion:
@@ -26,6 +27,7 @@ Windows instead. To check the screen without a window, boot headless with a moni
 `screendump shot.ppm` at the `(qemu)` prompt, and convert the PPM to PNG with Python.
 
 A change that adds a shell command or kernel behavior also extends `tests/smoke-test.sh`.
+A visual change updates the GUI test references (`make guitest-update`) in the same PR.
 
 ## How changes land
 

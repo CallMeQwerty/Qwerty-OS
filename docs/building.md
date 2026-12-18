@@ -27,7 +27,8 @@ sudo apt install build-essential nasm qemu-system-x86
 | --- | --- | --- |
 | `build-essential` | `gcc`, `ld` (binutils), `make` | Every build |
 | `nasm` | The assembler for `src/arch/x86/*.asm` | Every build |
-| `qemu-system-x86` | `qemu-system-i386` | `make run`, `make run-term`, `make test` |
+| `qemu-system-x86` | `qemu-system-i386` | `make run`, `make run-term`, `make test`, `make guitest` |
+| `python3` (installed with Ubuntu) | Python 3 | `make guitest` |
 | `grub-pc-bin`, `grub-common`, `xorriso`, `mtools` | `grub-mkrescue`, the BIOS GRUB modules, and `mformat` for hosts that also have EFI GRUB modules | `make iso` only |
 
 CI builds on Ubuntu 24.04 (GCC 13, NASM 2.16, QEMU 8.2) with the same packages.
@@ -55,6 +56,8 @@ This uses `i686-elf-gcc` and `i686-elf-ld`; NASM stays the same. The
 | `make run` | Boots the kernel in a QEMU window: the desktop |
 | `make run-term` | Boots without a window, with the shell on the serial port in your terminal. Quit with Ctrl+A, then X |
 | `make test` | Boots without a display, types shell commands over the serial port and checks the output |
+| `make guitest` | Boots without a display, clicks and types through the QEMU monitor and compares screenshots with `tests/gui/reference/` ([GUI tests](architecture.md#gui-tests)) |
+| `make guitest-update` | Like `make guitest`, but writes the screenshots that changed as the new references |
 | `make iso` | Builds a bootable GRUB CD image, `build/qwerty-os.iso` |
 | `make clean` | Removes `build/` |
 
@@ -72,8 +75,9 @@ Set variables on the command line, for example `make run QEMUFLAGS="-m 512M"`.
 | `CROSS` | empty | Prefix for `gcc` and `ld`, such as `i686-elf-` |
 | `CC` | `$(CROSS)gcc` | C compiler |
 | `LD` | `$(CROSS)ld` | Linker |
-| `QEMU` | `qemu-system-i386` | QEMU binary for `run`, `run-term` and `test` |
+| `QEMU` | `qemu-system-i386` | QEMU binary for `run`, `run-term`, `test` and `guitest` |
 | `QEMUFLAGS` | `-m 3G -rtc base=localtime` | QEMU options for `run`, `run-term` and `test`: 3 GiB of RAM and the clock in local time |
+| `SCENARIOS` | empty | The GUI test scenarios that `guitest` and `guitest-update` run, such as `"windows dark"`; all when empty |
 
 Two things to know:
 
@@ -89,7 +93,8 @@ Two things to know:
   change `QEMUFLAGS` for `make test`, keep `-m 3G`.
 
 The smoke test also reads `SMOKE_TIMEOUT` from the environment: how many seconds each step
-may take before the test fails (default 60).
+may take before the test fails (default 60). The GUI tests read `GUITEST_TIMEOUT` (default
+30) and choose their own QEMU options, so `QEMUFLAGS` does not change them.
 
 ## Running on Linux
 

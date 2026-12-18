@@ -48,10 +48,17 @@ Commits, first lines longer than 72 characters, and `Co-authored-by` trailers.
 | `make run` | Boots the desktop in a QEMU window |
 | `make run-term` | Boots with the shell on the serial port in your terminal; quit with Ctrl+A, then X |
 | `make test` | Boots headless, types shell commands over serial and checks the output |
+| `make guitest` | Boots headless, clicks and types through the QEMU monitor and compares screenshots with `tests/gui/reference/` |
+| `make guitest-update` | Writes the screenshots that changed as the new references |
 | `make iso` | Builds a bootable GRUB image, `build/qwerty-os.iso` |
 | `make clean` | Removes `build/` |
 
 QEMU options can be overridden, for example `make run QEMUFLAGS="-m 512M"`.
+
+A change that alters what the desktop looks like runs `make guitest-update` and commits the
+changed PNGs in `tests/gui/reference/` in the same pull request, after checking them. A new
+GUI scenario is a few lines in `tests/gui/scenarios.py`; see
+[GUI tests](docs/architecture.md#gui-tests). `make guitest` needs Python 3.
 
 ## Workflow
 
