@@ -58,15 +58,37 @@ def drag(x0, y0, x1, y1):
     return lambda desktop: desktop.drag(x0, y0, x1, y1)
 
 
+def press(x, y):
+    """Moves the mouse pointer to (x, y) and holds the left button down."""
+    return lambda desktop: desktop.press(x, y)
+
+
+def move(x, y):
+    """Moves the mouse pointer to (x, y). So far the window manager passes a move on to a
+    window only while the window holds the mouse, after a press in it."""
+    return lambda desktop: desktop.move(x, y)
+
+
+def release():
+    """Lets go of the left button."""
+    return lambda desktop: desktop.release()
+
+
 def keys(text):
     """Types text on the PS/2 keyboard (sendkey); "\\n" is Enter. The Terminal gets it
     only while it has the focus."""
     return lambda desktop: desktop.keys(text)
 
 
-def serial(line):
-    """Types line and Enter into the serial port, which always reaches the shell."""
-    return lambda desktop: desktop.serial(line)
+def key(*names):
+    """Presses keys by their sendkey names: tab, shift-tab, ret, spc, left, end and so on."""
+    return lambda desktop: desktop.sendkeys(names)
+
+
+def serial(line, until=None):
+    """Types line and Enter into the serial port, which always reaches the shell. With until,
+    waits for the command's output to show that text before the next step."""
+    return lambda desktop: desktop.serial(line, until)
 
 
 # ---- scenarios ----
@@ -114,6 +136,51 @@ SCENARIOS = {
         drag(300, 52, 337, 75),                 # Terminal's title bar, 37 right, 23 down
         check("wallpaper-blueprint-dragged",
               [TASKBAR_CLOCK, *SYSTEM, TERMINAL_FREE_FRAMES.moved(37, 23)]),
+    # The Widgets window, driven with the mouse: every kind of widget changed, a button held
+    # down and let go of elsewhere, which is not a click, and everything disabled, in the
+    # light theme and then the dark one.
+    "widgets-mouse": [
+        serial("widgets"),
+        check("widgets"),                       # the window as it opens
+        click(430, 312),                        # radio group: Large
+        click(622, 368),                        # segmented control: Month
+        click(194, 324),                        # Show seconds: off, on its box
+        click(260, 348),                        # Snap to edges: on, on its text
+        drag(502, 424, 590, 424),               # the slider's thumb from 4 to 9
+        check("widgets-mouse"),
+        press(226, 268),                        # OK, held down
+        check("widgets-pressed"),
+        move(226, 300),                         # off the button, still held
+        release(),
+        check("widgets-released-outside"),      # no click: the status line stays
+        click(194, 372),                        # Disable controls
+        check("widgets-disabled"),
+        serial("theme dark"),
+        check("widgets-disabled-dark"),
+        click(194, 372),                        # Disable controls again
+        press(314, 268),                        # Cancel, held down
+        check("widgets-pressed-dark"),
+        release(),
+        check("widgets-clicked-dark"),
+    ],
+    # The Widgets window, driven with the keyboard: Tab and Shift+Tab move the focus round,
+    # the arrows, End and Space change the focused widget, and Enter runs the primary
+    # button from a checkbox.
+    "widgets-keys": [
+        serial("widgets", until="Opened the Widgets window."),
+        key("tab"),                             # OK, the first widget
+        check("widgets-focus-ok"),
+        key("shift-tab"),                       # round to the slider, the last
+        key("right", "right", "end"),           # 4, 5, 6, then 10
+        check("widgets-focus-slider"),
+        key("shift-tab", "right"),              # segmented control: Week
+        key("shift-tab", "down"),               # radio group: Large
+        key("shift-tab", "shift-tab", "spc"),   # Snap to edges: on
+        check("widgets-keys"),
+        key("ret"),                             # OK, the primary button
+        check("widgets-enter"),
+        serial("theme dark"),
+        check("widgets-keys-dark"),
     ],
     # The page-fault panic screen.
     "panic": [

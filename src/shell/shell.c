@@ -1,4 +1,5 @@
 #include "shell/shell.h"
+#include "apps/widgets.h"
 #include "arch/x86/cpu.h"
 #include "arch/x86/power.h"
 #include "drivers/timer.h"
@@ -237,6 +238,18 @@ static void cmd_sleep(const char *args)
     timer_sleep_ms(ms);
 }
 
+/* Opens the window that shows every widget of the toolkit (#8). */
+static void cmd_widgets(const char *args)
+{
+    (void)args;
+    if (!theme_is_shown())
+        kprintf("widgets: the desktop is not running\n");
+    else if (!widgets_open())
+        kprintf("widgets: out of memory\n");
+    else
+        kprintf("Opened the Widgets window.\n");
+}
+
 static void cmd_vm(const char *args)
 {
     (void)args;
@@ -324,6 +337,7 @@ static const struct command commands[] = {
     { "theme",     "theme light|dark - set the desktop theme",                      cmd_theme     },
     { "accent",    "accent <name> - set the accent color",                          cmd_accent    },
     { "wallpaper", "wallpaper <name> - set the desktop wallpaper",                  cmd_wallpaper },
+    { "widgets",   "open a window with every kind of widget",                       cmd_widgets   },
     { "sleep",     "sleep <ms> - wait",                                             cmd_sleep     },
     { "crash",     "crash [null|heap] - divide by 0, read address 0 or free twice", cmd_crash     },
     { "reboot",    "restart the machine",                                           cmd_reboot    },

@@ -144,6 +144,24 @@ void gfx_text(int x, int y, const char *s, uint32_t fg, uint32_t bg, int opaque)
         gfx_char(x, y, (unsigned char)*s, fg, bg, opaque);
 }
 
+void gfx_bitmap(int x, int y, int w, int h, const uint8_t *bits, uint32_t color)
+{
+    int stride = (w + 7) / 8;
+    x += origin_x;
+    y += origin_y;
+    for (int by = 0; by < h; by++) {
+        int py = y + by;
+        if (py < clip.y || py >= clip.y + clip.h)
+            continue;
+        const uint8_t *row = &bits[by * stride];
+        for (int bx = 0; bx < w; bx++) {
+            int px = x + bx;
+            if (px >= clip.x && px < clip.x + clip.w && (row[bx / 8] & (0x80 >> (bx % 8))))
+                backbuf[py * width + px] = color;
+        }
+    }
+}
+
 /* ---------- mouse cursor (drawn straight onto the screen) ---------- */
 
 #define CURSOR_W 12

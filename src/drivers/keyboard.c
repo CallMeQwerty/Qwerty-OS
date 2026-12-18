@@ -45,6 +45,24 @@ static void push(char c)
     }
 }
 
+/* The keys after an 0xE0 prefix byte that arrive as KEY_ codes, by scan code. The others are
+ * ignored: right Ctrl, keypad / and Enter, and the fake Shift presses that keyboards send
+ * around the arrows while Num Lock is on. */
+static const uint8_t extended_keys[][2] = {
+    { 0x48, KEY_UP },   { 0x50, KEY_DOWN }, { 0x4B, KEY_LEFT },
+    { 0x4D, KEY_RIGHT }, { 0x47, KEY_HOME }, { 0x4F, KEY_END },
+};
+
+static void extended_key(uint8_t sc)
+{
+    for (unsigned i = 0; i < sizeof(extended_keys) / sizeof(extended_keys[0]); i++) {
+        if (extended_keys[i][0] == sc) {
+            push((char)extended_keys[i][1]);
+            return;
+        }
+    }
+}
+
 static void keyboard_irq(struct regs *r)
 {
     (void)r;
@@ -53,12 +71,14 @@ static void keyboard_irq(struct regs *r)
         return;
     uint8_t sc = inb(0x60);
 
-    if (sc == SC_EXT) {                         /* arrows, keypad /, right ctrl... ignored */
+    if (sc == SC_EXT) {                         /* arrows, Home, End, right Ctrl, keypad / */
         extended = 1;
         return;
     }
     if (extended) {
         extended = 0;
+        if (!(sc & 0x80))                       /* releases do not matter */
+            extended_key(sc);
         return;
     }
 
@@ -85,6 +105,10 @@ static void keyboard_irq(struct regs *r)
     char c = shift ? keymap_shift[sc] : keymap[sc];
     if (!c)
         return;
+    if (c == '\t' && shift) {
+        push((char)KEY_BACKTAB);
+        return;
+    }
 
     int is_alpha = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
     if (caps && is_alpha)

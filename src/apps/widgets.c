@@ -1,0 +1,149 @@
+#include "apps/widgets.h"
+#include "gui/widget.h"
+#include "gui/wm.h"
+#include "lib/printf.h"
+
+#include <stddef.h>
+
+/* The layout, on the 4 px grid: two columns 12 px in from the edges, a heading 4 px above
+ * each group, 16 px between groups. */
+#define LEFT  12
+#define RIGHT 248
+#define WIN_W 500
+#define WIN_H 276
+
+static struct window *gallery;
+static struct widget_panel panel;
+
+static struct widget buttons_heading, ok, cancel;
+static struct widget checks_heading, seconds, snap, disable;
+static struct widget radio_heading, size;
+static struct widget segmented_heading, view;
+static struct widget slider_heading, slider, slider_value;
+static struct widget status, hint;
+
+static const char *const sizes[] = { "Small", "Medium", "Large" };
+static const char *const views[] = { "Day", "Week", "Month" };
+
+/* What the last change was, and the slider's value. */
+static char status_text[48];
+static char value_text[8];
+
+/* The widgets that "Disable controls" turns off. */
+static struct widget *const controls[] = {
+    &ok, &cancel, &seconds, &snap, &size, &view, &slider, &slider_value,
+};
+
+static void show_status(void)
+{
+    widget_set_text(&status, status_text);
+}
+
+static void button_clicked(struct widget *wd, void *user)
+{
+    (void)user;
+    ksnprintf(status_text, sizeof(status_text), "%s clicked.", wd->text);
+    show_status();
+}
+
+static void checkbox_changed(struct widget *wd, void *user)
+{
+    (void)user;
+    ksnprintf(status_text, sizeof(status_text), "%s: %s", wd->text, wd->value ? "on" : "off");
+    show_status();
+}
+
+static void disable_changed(struct widget *wd, void *user)
+{
+    for (unsigned i = 0; i < sizeof(controls) / sizeof(controls[0]); i++)
+        widget_set_enabled(controls[i], !wd->value);
+    checkbox_changed(wd, user);
+}
+
+/* user names the choice: "Size" or "View". */
+static void option_changed(struct widget *wd, void *user)
+{
+    ksnprintf(status_text, sizeof(status_text), "%s: %s", (const char *)user,
+              wd->options[wd->value]);
+    show_status();
+}
+
+static void slider_changed(struct widget *wd, void *user)
+{
+    (void)user;
+    ksnprintf(value_text, sizeof(value_text), "%d", wd->value);
+    widget_set_text(&slider_value, value_text);
+    ksnprintf(status_text, sizeof(status_text), "Slider: %d", wd->value);
+    show_status();
+}
+
+static void gallery_destroy(struct window *w)
+{
+    (void)w;
+    gallery = NULL;
+}
+
+static const struct window_class gallery_class = {
+    .draw = widget_window_draw,
+    .mouse = widget_window_mouse,
+    .key = widget_window_key,
+    .destroy = gallery_destroy,
+};
+
+static void add_widgets(void)
+{
+    struct widget_panel *p = &panel;
+
+    widget_label(p, &buttons_heading, LEFT, 12, 0, "Buttons");
+    widget_set_style(&buttons_heading, WIDGET_HEADING);
+    widget_button(p, &ok, LEFT, 32, 80, "OK");
+    widget_set_style(&ok, WIDGET_PRIMARY);
+    widget_on_click(&ok, button_clicked, NULL);
+    widget_button(p, &cancel, LEFT + 88, 32, 80, "Cancel");
+    widget_on_click(&cancel, button_clicked, NULL);
+
+    widget_label(p, &checks_heading, LEFT, 72, 0, "Checkboxes");
+    widget_set_style(&checks_heading, WIDGET_HEADING);
+    widget_checkbox(p, &seconds, LEFT, 92, "Show seconds", 1);
+    widget_on_change(&seconds, checkbox_changed, NULL);
+    widget_checkbox(p, &snap, LEFT, 116, "Snap to edges", 0);
+    widget_on_change(&snap, checkbox_changed, NULL);
+    widget_checkbox(p, &disable, LEFT, 140, "Disable controls", 0);
+    widget_on_change(&disable, disable_changed, NULL);
+
+    widget_label(p, &radio_heading, RIGHT, 12, 0, "Radio group");
+    widget_set_style(&radio_heading, WIDGET_HEADING);
+    widget_radio(p, &size, RIGHT, 32, sizes, 3, 1);
+    widget_on_change(&size, option_changed, "Size");
+
+    widget_label(p, &segmented_heading, RIGHT, 112, 0, "Segmented control");
+    widget_set_style(&segmented_heading, WIDGET_HEADING);
+    widget_segmented(p, &view, RIGHT, 132, views, 3, 0);
+    widget_on_change(&view, option_changed, "View");
+
+    widget_label(p, &slider_heading, RIGHT, 172, 0, "Slider");
+    widget_set_style(&slider_heading, WIDGET_HEADING);
+    widget_slider(p, &slider, RIGHT, 192, 200, 0, 10, 4);
+    widget_on_change(&slider, slider_changed, NULL);
+    ksnprintf(value_text, sizeof(value_text), "%d", slider.value);
+    widget_label(p, &slider_value, RIGHT + 212, 192, 24, value_text);
+
+    ksnprintf(status_text, sizeof(status_text), "Nothing changed yet.");
+    widget_label(p, &status, LEFT, 228, WIN_W - 2 * LEFT, status_text);
+    widget_label(p, &hint, LEFT, 248, 0, "Tab moves the focus, Enter runs OK.");
+    widget_set_style(&hint, WIDGET_MUTED);
+}
+
+struct window *widgets_open(void)
+{
+    if (gallery) {
+        wm_raise(gallery);
+        return gallery;
+    }
+    gallery = wm_create(&gallery_class, "Widgets", 172, 200, WIN_W, WIN_H, &panel);
+    if (!gallery)
+        return NULL;
+    widget_panel_init(&panel, gallery);
+    add_widgets();
+    return gallery;
+}
