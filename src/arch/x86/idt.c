@@ -1,7 +1,7 @@
 #include "arch/x86/idt.h"
 #include "arch/x86/cpu.h"
 #include "arch/x86/pic.h"
-#include "kernel/console.h"
+#include "kernel/panic.h"
 
 #include <stdint.h>
 
@@ -62,19 +62,32 @@ void irq_install(int irq, irq_handler_t handler)
     pic_unmask(irq);
 }
 
+/* Page fault error code bits (Intel SDM vol. 3, 4.7). */
+#define PF_PROTECTION (1u << 0)                 /* clear: the page was not present */
+#define PF_WRITE      (1u << 1)
+#define PF_USER       (1u << 2)
+#define PF_RESERVED   (1u << 3)                 /* a reserved bit was set in a page entry */
+/* Instruction fetch. 32-bit paging sets it only with SMEP, or PAE with NX, and neither
+ * is on, so today a fetch from an unmapped page reports a read. */
+#define PF_FETCH      (1u << 4)
+
+#define VECTOR_PAGE_FAULT 14
+
 static void __attribute__((noreturn)) exception_panic(struct regs *r)
 {
-    uint32_t cr2;
-    __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
-
-    console_set_color(VGA_WHITE, VGA_RED);
-    kprintf("\n*** KERNEL PANIC: %s (exception %u) ***\n", exception_names[r->int_no], r->int_no);
-    kprintf("err=%08x  eip=%08x  cs=%04x  eflags=%08x\n", r->err_code, r->eip, r->cs, r->eflags);
-    kprintf("eax=%08x  ebx=%08x  ecx=%08x  edx=%08x\n", r->eax, r->ebx, r->ecx, r->edx);
-    kprintf("esi=%08x  edi=%08x  ebp=%08x  cr2=%08x\n", r->esi, r->edi, r->ebp, cr2);
-    kprintf("System halted.");
-    console_flush();                            /* in graphics mode: paint it on screen */
-    halt_forever();
+    if (r->int_no == VECTOR_PAGE_FAULT) {
+        uint32_t e = r->err_code;
+        const char *access = "read";
+        if (e & PF_FETCH)
+            access = "instruction fetch";
+        else if (e & PF_WRITE)
+            access = "write";
+        panic_regs(r, "Page fault (exception 14)\nAddress %p: %s, %s, %s mode%s",
+                   (void *)(uintptr_t)read_cr2(),
+                   e & PF_PROTECTION ? "protection violation" : "page not present", access,
+                   e & PF_USER ? "user" : "kernel", e & PF_RESERVED ? ", reserved bit set" : "");
+    }
+    panic_regs(r, "%s (exception %u)", exception_names[r->int_no], r->int_no);
 }
 
 void isr_handler(struct regs *r)

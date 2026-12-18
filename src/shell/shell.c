@@ -6,6 +6,7 @@
 #include "kernel/console.h"
 #include "kernel/memory.h"
 #include "kernel/multiboot.h"
+#include "kernel/vmm.h"
 #include "lib/kstring.h"
 
 #include <stddef.h>
@@ -157,9 +158,25 @@ static void cmd_sleep(const char *args)
     timer_sleep_ms(ms);
 }
 
-static void cmd_crash(const char *args)
+static void cmd_vm(const char *args)
 {
     (void)args;
+    vmm_print_map();
+}
+
+static void cmd_crash(const char *args)
+{
+    if (strcmp(args, "null") == 0) {
+        /* A load from address 0, in asm because gcc turns a null dereference in C into
+         * ud2. The first page is not mapped, so this raises #PF. */
+        __asm__ volatile ("movl 0, %%eax" : : : "eax", "memory");
+        kprintf("Read address 0 without a page fault: the first page is mapped.\n");
+        return;
+    }
+    if (*args) {
+        kprintf("usage: crash [null]\n");
+        return;
+    }
     /* A real div instruction: in C, gcc rewrites 1/x without dividing. Raises #DE. */
     __asm__ volatile ("mov $1, %%eax; xor %%edx, %%edx; xor %%ecx, %%ecx; div %%ecx"
                       : : : "eax", "ecx", "edx");
@@ -195,11 +212,12 @@ static const struct command commands[] = {
     { "echo",   "print the text after it",           cmd_echo   },
     { "uptime", "time since boot",                   cmd_uptime },
     { "mem",    "memory reported by the boot loader", cmd_mem   },
+    { "vm",     "paging state and the page map",     cmd_vm     },
     { "color",  "color <fg> [bg] - set text colors", cmd_color  },
     { "theme",  "theme light|dark - set the desktop theme", cmd_theme },
     { "accent", "accent <name> - set the accent color", cmd_accent },
     { "sleep",  "sleep <ms> - wait",                 cmd_sleep  },
-    { "crash",  "divide by zero to show the panic screen", cmd_crash },
+    { "crash",  "crash [null] - divide by zero or read address 0", cmd_crash },
     { "reboot", "restart the machine",               cmd_reboot },
     { "halt",   "power off (QEMU/Bochs) or stop",    cmd_halt   },
 };

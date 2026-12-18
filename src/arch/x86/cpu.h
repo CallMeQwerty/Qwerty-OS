@@ -39,4 +39,70 @@ static inline __attribute__((noreturn)) void halt_forever(void)
     __builtin_unreachable();
 }
 
+/* ---------- control registers and the TLB ---------- */
+
+#define CR0_WP  (1u << 16)                      /* ring 0 honors read-only pages too */
+#define CR0_PG  (1u << 31)                      /* paging on */
+#define CR4_PSE (1u << 4)                       /* 4 MiB pages in the page directory */
+
+/* The "memory" clobbers keep the compiler from moving loads and stores across a
+ * change of the address space. */
+static inline uint32_t read_cr0(void)
+{
+    uint32_t v;
+    __asm__ volatile ("mov %%cr0, %0" : "=r"(v));
+    return v;
+}
+
+static inline void write_cr0(uint32_t v)
+{
+    __asm__ volatile ("mov %0, %%cr0" : : "r"(v) : "memory");
+}
+
+/* The linear address of the last page fault. */
+static inline uint32_t read_cr2(void)
+{
+    uint32_t v;
+    __asm__ volatile ("mov %%cr2, %0" : "=r"(v));
+    return v;
+}
+
+static inline uint32_t read_cr3(void)
+{
+    uint32_t v;
+    __asm__ volatile ("mov %%cr3, %0" : "=r"(v));
+    return v;
+}
+
+/* Loads a page directory, which also flushes the whole TLB. */
+static inline void write_cr3(uint32_t v)
+{
+    __asm__ volatile ("mov %0, %%cr3" : : "r"(v) : "memory");
+}
+
+static inline uint32_t read_cr4(void)
+{
+    uint32_t v;
+    __asm__ volatile ("mov %%cr4, %0" : "=r"(v));
+    return v;
+}
+
+static inline void write_cr4(uint32_t v)
+{
+    __asm__ volatile ("mov %0, %%cr4" : : "r"(v) : "memory");
+}
+
+/* Drops the TLB entry for the page that holds addr. */
+static inline void invlpg(uintptr_t addr)
+{
+    __asm__ volatile ("invlpg (%0)" : : "r"(addr) : "memory");
+}
+
+#define CPUID_EDX_PSE (1u << 3)                 /* leaf 1: 4 MiB pages */
+
+static inline void cpuid(uint32_t leaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx)
+{
+    __asm__ volatile ("cpuid" : "=a"(*eax), "=b"(*ebx), "=c"(*ecx), "=d"(*edx) : "a"(leaf), "c"(0));
+}
+
 #endif

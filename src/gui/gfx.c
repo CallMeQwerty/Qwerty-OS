@@ -1,5 +1,6 @@
 #include "gui/gfx.h"
 #include "drivers/bga.h"
+#include "kernel/vmm.h"
 
 #include <stdint.h>
 
@@ -34,13 +35,16 @@ int gfx_init(int w, int h)
 {
     if (!gfx_detect() || w > GFX_MAX_W || h > GFX_MAX_H)
         return 0;
-    if (!bga_set_mode(w, h, 32))
+    /* Map the framebuffer first, so that a failure leaves the card in text mode. The
+     * adapter's virtual width is the width we set, so a row is w * 4 bytes. */
+    uintptr_t fb = vmm_map_device(bga_framebuffer(), (uint32_t)w * (uint32_t)h * 4);
+    if (!fb || !bga_set_mode(w, h, 32))
         return 0;
 
     width  = w;
     height = h;
     pitch  = (uint32_t)bga_virtual_width() * 4;
-    lfb    = (uint8_t *)(uintptr_t)bga_framebuffer();
+    lfb    = (uint8_t *)fb;
     clip   = rect_make(0, 0, w, h);
     return 1;
 }

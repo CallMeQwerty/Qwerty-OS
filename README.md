@@ -20,9 +20,9 @@ repository. A Multiboot boot loader (GRUB, or QEMU's `-kernel` option) starts it
 brings up a 1024x768 desktop with a mouse, draggable windows, a taskbar and a terminal that
 runs its own shell.
 
-It is small and emulator-first. Everything runs in kernel mode, and there is no paging,
-kernel heap, file system or process yet. The [roadmap](ROADMAP.md) adds them one
-milestone at a time. See [Limits](#limits) before you try it outside QEMU.
+It is small and emulator-first. Everything runs in kernel mode, and there is no kernel
+heap, file system or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a
+time. See [Limits](#limits) before you try it outside QEMU.
 
 ![The Qwerty OS desktop in QEMU: the Terminal window after the help command, the System and Welcome windows, and the taskbar with a clock](docs/assets/desktop.png)
 
@@ -33,9 +33,12 @@ milestone at a time. See [Limits](#limits) before you try it outside QEMU.
 - Multiboot v1 kernel, loaded at 1 MiB by GRUB or `qemu -kernel`
 - Flat GDT, and an IDT for the 32 CPU exceptions and the 16 hardware IRQs, with the 8259 PIC
   remapped to vectors 32-47
-- Panic screen with the exception name and the CPU registers
+- Panic screen with the exception name and the CPU registers; page faults also show the
+  address and the cause
 - Usable RAM and the memory map from the boot loader
 - Physical page frame allocator: a bitmap of 4 KiB frames, checked by a self-test at boot
+- Paging: RAM identity-mapped with 4 MiB pages, the first page unmapped so a null pointer
+  faults, and nothing mapped outside RAM and the framebuffer
 - Text console with `kprintf`, mirrored to the serial port
 
 ### Drivers
@@ -71,11 +74,12 @@ milestone at a time. See [Limits](#limits) before you try it outside QEMU.
 | `echo <text>` | Print the text |
 | `uptime` | Time since boot |
 | `mem` | Memory reported by the boot loader, with the memory map |
+| `vm` | Whether paging is on, and which addresses are mapped where |
 | `color <fg> [bg]` | Set the text colors, 0-15 |
 | `theme light\|dark` | Switch the desktop to the light or dark theme |
 | `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |
 | `sleep <ms>` | Wait, at most 60 seconds |
-| `crash` | Divide by zero to show the panic screen |
+| `crash [null]` | Divide by zero, or with `null` read address 0, to show the panic screen |
 | `reboot` | Restart the machine |
 | `halt` | Power off (QEMU and Bochs) or stop the CPU |
 
@@ -122,7 +126,7 @@ troubleshooting.
 | --- | --- |
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O, reboot and power-off |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA |
-| `src/kernel/` | `kernel_main`, the console, the boot memory map and the page frame allocator |
+| `src/kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator, paging and the panic screen |
 | `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), and the window manager, taskbar and event loop (`gui`) |
 | `src/shell/` | Line editor and the built-in commands |
 | `src/lib/` | Freestanding helpers: string functions and the `printf` engine |
@@ -168,8 +172,9 @@ HTTPS web browser, on the way to v1.0.0. See [ROADMAP.md](ROADMAP.md) and the
   Bochs. The kernel also looks for VirtualBox's adapter, but only QEMU is tested. Without
   one, Qwerty OS stays in 80x25 text mode with the shell. Most real PCs have no such adapter;
   booting real hardware is planned for v1.0.0.
-- **No protection.** Everything runs in ring 0 without paging, so a bug anywhere can take
-  the whole system down. Do not use it for anything that matters.
+- **Little protection.** Everything runs in ring 0. Paging catches null pointers and stray
+  pointers outside RAM, but all of RAM, the kernel included, is writable, so a bug anywhere
+  can take the whole system down. Do not use it for anything that matters.
 - **One of everything.** One CPU core, one fixed resolution, a US keyboard layout, and only
   PS/2 input: there is no USB driver.
 - **One thing at a time.** There is no scheduler yet, so a long shell command such as
