@@ -62,8 +62,8 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 - 1024x768 graphics with a back buffer; only the areas that change are repainted
 - Gradient background and a mouse cursor
 - Light and dark themes with six accent colors
-- Three windows: Terminal (the shell), System (memory, screen, uptime, clock, boot loader)
-  and Welcome
+- Three windows: Terminal (the shell), System (used and free memory, updated live, screen,
+  uptime, clock, boot loader) and Welcome
 - Drag windows by the title bar, click to bring one to the front, close it with the x button
 - Taskbar with a button per window and a clock
 
@@ -76,7 +76,8 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 | `clear` | Clear the screen (also Ctrl+L) |
 | `echo <text>` | Print the text |
 | `uptime` | Time since boot |
-| `mem` | Memory reported by the boot loader, with the memory map |
+| `mem` | Memory reported by the boot loader, with the memory map. RAM above 4 GiB, which the kernel cannot use, is on a line of its own |
+| `free` | Total, used and free memory from the page frame allocator, with the used memory split into reserved at boot and allocated since; then the kernel heap's mapped size, bytes in use and bytes free |
 | `vm` | Whether paging is on, and which addresses are mapped where |
 | `heaptest [n\|oom]` | Stress-test the kernel heap with n random calls, 20,000 by default, or with `oom` run it out of memory |
 | `color <fg> [bg]` | Set the text colors, 0-15 |
