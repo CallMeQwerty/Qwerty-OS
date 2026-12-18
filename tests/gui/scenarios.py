@@ -17,9 +17,9 @@ from images import Rect
 # kernel image (memory figures, registers). Each covers only the characters that change; a
 # glyph is 8x16 pixels. Everything outside a mask must match exactly.
 
-# Where the kernel opens the windows: the top left corner of the frame, as in the windows
-# table in src/gui/gui.c. A mask in a window is given from that corner, so a window that
-# opens elsewhere moves only its line here.
+# Where the kernel opens the windows: the top left corner of the frame, as the apps in
+# src/apps/ pass it to wm_create. A mask in a window is given from that corner, so a window
+# that opens elsewhere moves only its line here.
 TERMINAL_AT = (30, 40)
 SYSTEM_AT = (700, 40)
 

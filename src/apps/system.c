@@ -35,8 +35,7 @@ static uint32_t frames_tenths(uint32_t frames)
 }
 
 /* Writes "<label><tenths as MiB with one decimal> MiB<note>" into buf. */
-static void format_mib(char *buf, size_t size, const char *label, uint32_t tenths,
-                       const char *note)
+static void format_mib(char *buf, size_t size, const char *label, uint32_t tenths, const char *note)
 {
     ksnprintf(buf, size, "%s%u.%u MiB%s", label, tenths / 10, tenths % 10, note);
 }
@@ -66,8 +65,7 @@ static void system_draw(struct window *w, struct rect damage)
     ksnprintf(lines[SYS_BOOTED], sizeof(lines[0]), "Booted:  %s", boot_loader);
 
     for (int i = 0; i < SYS_LINES; i++)
-        gfx_text(t->content_pad, t->content_pad + i * t->line_h, lines[i], t->surface_text, 0,
-                 0);
+        gfx_text(t->content_pad, t->content_pad + i * t->line_h, lines[i], t->surface_text, 0, 0);
 }
 
 /* Repaints the uptime and the clock, and the memory lines if a frame was allocated or

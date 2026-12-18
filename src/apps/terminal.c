@@ -24,10 +24,14 @@ static void terminal_draw(struct window *w, struct rect damage)
     const struct theme *t = theme_current();
     int c0 = damage.x / GFX_GLYPH_W, c1 = (damage.x + damage.w - 1) / GFX_GLYPH_W;
     int r0 = damage.y / GFX_GLYPH_H, r1 = (damage.y + damage.h - 1) / GFX_GLYPH_H;
-    if (c0 < 0) c0 = 0;
-    if (r0 < 0) r0 = 0;
-    if (c1 > CONSOLE_COLS - 1) c1 = CONSOLE_COLS - 1;
-    if (r1 > CONSOLE_ROWS - 1) r1 = CONSOLE_ROWS - 1;
+    if (c0 < 0)
+        c0 = 0;
+    if (r0 < 0)
+        r0 = 0;
+    if (c1 > CONSOLE_COLS - 1)
+        c1 = CONSOLE_COLS - 1;
+    if (r1 > CONSOLE_ROWS - 1)
+        r1 = CONSOLE_ROWS - 1;
 
     const volatile uint16_t *cells = console_cells();
     for (int r = r0; r <= r1; r++) {
@@ -84,6 +88,6 @@ void terminal_sync(void)
     /* Take the rows even while there is no window, so they do not pile up. */
     if (!console_take_dirty(&first, &last) || !term_window)
         return;
-    wm_invalidate_content(term_window, rect_make(0, first * GFX_GLYPH_H, TERM_W,
-                                                 (last - first + 1) * GFX_GLYPH_H));
+    wm_invalidate_content(
+        term_window, rect_make(0, first * GFX_GLYPH_H, TERM_W, (last - first + 1) * GFX_GLYPH_H));
 }

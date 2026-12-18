@@ -133,7 +133,8 @@ troubleshooting.
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O, reboot and power-off |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA |
 | `src/kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
-| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), and the window manager, taskbar and event loop (`gui`) |
+| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), the window manager (`wm`), the desktop background (`desktop`), the taskbar (`taskbar`), and start-up and the event loop (`gui`) |
+| `src/apps/` | The desktop's windows: Terminal, System and Welcome |
 | `src/shell/` | Line editor and the built-in commands |
 | `src/lib/` | Freestanding helpers: string functions and the `printf` engine |
 | `tests/` | The smoke test behind `make test`, and the GUI tests and their reference screenshots behind `make guitest` |

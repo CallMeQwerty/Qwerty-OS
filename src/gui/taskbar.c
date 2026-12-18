@@ -45,7 +45,7 @@ void taskbar_draw(void)
     int i = 0;
     for (struct window *w = wm_first(); w; w = wm_next(w), i++) {
         struct rect b = button_rect(i);
-        uint32_t bg = w == focus    ? t->taskbar_button_active
+        uint32_t bg = w == focus   ? t->taskbar_button_active
                       : w->visible ? t->taskbar_button
                                    : t->taskbar_button_closed;
         gfx_fill(b.x, b.y, b.w, b.h, bg);
