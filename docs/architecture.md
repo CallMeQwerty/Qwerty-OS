@@ -103,7 +103,7 @@ flowchart TD
    | 13 | `keyboard_init()` | Drains the PS/2 output buffer, unmasks IRQ 1 |
    | 14 | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |
    | 15 | `sti` | Interrupts on |
-   | 16 | `kprintf` | Prints the version, `GDT, IDT, PIC, paging, timer, keyboard and mouse ready.`, the usable memory, `Page frames: <free> of <total> free, self-test passed.` and `Kernel heap at <address>, self-test passed.` |
+   | 16 | `kprintf` | Prints the version, `GDT, IDT, PIC, paging, timer, keyboard and mouse ready.`, the usable memory below 4 GiB (and on a line of its own any above it, which the kernel cannot use), `Page frames: <free> of <total> free, self-test passed.` and `Kernel heap at <address>, self-test passed.` |
    | 17 | `gui_run(mbi)` | Starts the desktop; returns only if the desktop cannot run |
    | 18 | fallback | Prints that it stays in text mode, and why: no display adapter, or an adapter whose framebuffer, back buffer or mode switch failed. Then starts the shell and feeds it `console_getchar()` forever |
 
@@ -157,16 +157,22 @@ Things to keep in mind:
 - **No stack guard page.** The boot stack sits at the start of `.bss`, so a stack overflow
   silently overwrites `.data` and `.rodata` below it. Paging protects only the addresses it
   leaves unmapped; all of RAM, the kernel included, is writable.
-- **Usable RAM** comes from the Multiboot memory map (`memory_usable_mib` in
+- **Usable RAM** comes from the Multiboot memory map (`memory_usable` in
   `kernel/memory.c`): the sum of all type 1 (usable) entries, or `mem_lower + mem_upper` if
-  there is no map. With QEMU's `-m 3G` it reports about 3071 MiB.
+  there is no map, in KiB and split at 4 GiB. Without PAE the kernel can use only the RAM
+  below 4 GiB. With QEMU's `-m 3G` that is 3,145,215 KiB (3071.4 MiB) and nothing above;
+  with `-m 4G` the same below and 1 GiB above. `memory_mib_tenths` turns KiB into tenths of
+  a MiB, rounded down; the boot line, `mem`, `free` and the System window all show MiB
+  through it, so the same amount reads the same everywhere. Where MiB values have to add
+  up (used and free to the total), the free part is the total's tenths minus the used
+  part's, not rounded on its own.
 
 ## Physical memory
 
 `kernel/pmm.c` is the page frame allocator. It hands out physical memory in frames of
 4 KiB, the unit that paging maps. Addresses are `uint32_t` physical addresses: without PAE
 the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` QEMU puts
-1 GiB there, which `mem` counts and the allocator does not).
+1 GiB there, which `mem` shows on a line of its own and the allocator does not count).
 
 - **Bitmaps.** Two bitmaps in `.bss` hold one bit for each of the 1,048,576 frames below
   4 GiB. A bit set in `used` means the frame cannot be handed out now: it is allocated,
@@ -199,6 +205,7 @@ the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` 
   `-m 3G` there are 786,303 frames, and about 250 are reserved at boot: 159 of low memory,
   the kernel image, and the frame with QEMU's command line and boot loader name.
   `pmm_ram_end_frame()` is one past the highest frame of RAM; paging maps RAM up to it.
+  The shell's `free` and the System window show these counts (see [Shell](#shell)).
 - **Self-test.** `pmm_self_test()` needs every frame free, so `kernel_main` runs it right
   after `pmm_init`. It checks that every range in the table above is reserved, modules
   included, allocates every free frame (each must be aligned, not reserved and above the
@@ -414,8 +421,8 @@ space above RAM ([Paging](#paging)).
   the free list holds every free block once, and that the counts match.
 - **Counts.** `heap_get_stats` returns the heap's start, its size (mapped bytes), the bytes
   in blocks in use (headers and canaries included), the bytes in free blocks and the
-  number of blocks in use. The size is always used plus free. The `free` command and the
-  System window will show them (#6).
+  number of blocks in use. The size is always used plus free. The `free` command shows
+  them. The heap's pages are allocated frames, so its free bytes are not free RAM.
 - **Self-test.** `heap_self_test()` runs at boot. It allocates four blocks of 1 B to
   100 KiB, checks their alignment and that `kzalloc` cleared its block, then damages a
   canary and a neighbour's header, frees a block twice and damages the size in that free
@@ -729,7 +736,7 @@ computed from the same metrics, so a theme with other sizes lays the windows out
 | Window | Content size | Content |
 | --- | --- | --- |
 | Terminal | 640x400 (80x25 cells of 8x16) | The console grid, in the theme's terminal colors (the VGA palette, six text colors tuned for contrast) |
-| System | 300x112 | Usable memory, screen mode, uptime, clock, boot loader name |
+| System | 300x148 | Usable memory, used and free memory, screen mode, uptime, clock, boot loader name |
 | Welcome | 324x130 | Short usage notes |
 
 In both themes a frame is a 2-pixel border, a 24-pixel title bar (top border included)
@@ -758,8 +765,17 @@ screen.
   always goes to the shell; that is how `make test` drives it.
 - **Terminal output.** `sync_terminal` turns the console's dirty rows into a damaged
   rectangle inside the Terminal window.
-- **Clock.** Once a second the loop invalidates the taskbar clock and the System window
-  content, which read the RTC and the tick count when they are drawn.
+- **Once a second** `second_passed` repaints what changes with time, and only that. It
+  invalidates and composes the taskbar clock first, on its own: `dirty` is one rectangle,
+  and around the clock and the System window together it would take in most of the right
+  half of the screen. Then it invalidates the System window's uptime and clock lines, which
+  read the tick count and the RTC when they are drawn. It also samples
+  `pmm_used_frames()`: if a frame was allocated or freed since the last second, it
+  invalidates the window's used and free lines too. The window draws the sampled count
+  (`shown_used_frames`), not a fresh one, so every repaint until the next sample shows the
+  same numbers. The sample goes on while the window is closed, so a window that opens again
+  shows the last one, at most a second old. The memory lines round the way `free` does, so
+  both show the same MiB, and Used plus Free is always Memory.
 
 The event loop never returns:
 
@@ -768,8 +784,8 @@ for (;;) {
     handle_mouse();
     handle_keys();
     sync_terminal();
-    /* once a second: invalidate the clock and the System window */
     compose();
+    /* once a second: second_passed() */
     /* cli; if no keyboard or mouse input is waiting: sti; hlt, else sti */
 }
 ```
@@ -799,9 +815,51 @@ Terminal and repaints the whole screen.
   returns. That is why `sleep` is capped at 60 seconds until the scheduler arrives in
   v0.5.0.
 
-Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `vm`, `heaptest`, `color`,
-`theme`, `accent`, `sleep`, `crash`, `reboot`, `halt`. The [README](../README.md#shell)
-describes each one.
+Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `heaptest`,
+`color`, `theme`, `accent`, `sleep`, `crash`, `reboot`, `halt`. The
+[README](../README.md#shell) describes each one.
+
+### Memory statistics
+
+`mem` and `free` show memory from two sides. The System window shows the second.
+
+- **`mem`** is the boot loader's view: lower and upper memory, the usable RAM below 4 GiB,
+  the usable RAM above 4 GiB on a line of its own if there is any (the kernel cannot use it
+  without PAE), and the memory map.
+- **`free`** is the kernel's view, from the page frame allocator: the total, the used
+  frames split into those reserved at boot and those allocated since, and the free ones.
+  Each is in KiB, which is exact because frames are 4 KiB, and in MiB. The MiB of total,
+  used and reserved are rounded down, and those of free and allocated are what is left, so
+  the MiB column adds up the way the KiB column does. Then the kernel heap, in bytes: its
+  mapped size, the bytes in use in how many allocations, and the bytes free inside it,
+  which add up to the mapped size. The heap's pages are allocated frames already, so its
+  free bytes are not free RAM.
+
+With `-m 4G`:
+
+```text
+> mem
+Lower memory: 639 KiB
+Upper memory: 3144576 KiB (3070.8 MiB)
+Usable RAM:   3145215 KiB (3071.4 MiB) below 4 GiB
+Above 4 GiB:  1048576 KiB (1024.0 MiB), which the kernel cannot use
+Memory map:
+  ...
+> free
+RAM below 4 GiB, in page frames:
+  total        3145212 KiB  3071.4 MiB
+  used            4072 KiB     3.9 MiB
+    reserved       992 KiB     0.9 MiB  at boot
+    allocated     3080 KiB     3.0 MiB  since boot
+  free         3141140 KiB  3067.5 MiB
+Kernel heap (counted in allocated): 3149824 bytes mapped
+  3145760 bytes in use in 1 allocation, 4064 bytes free
+```
+
+The allocator's total is 3 KiB lower than the usable RAM of `mem`: QEMU's first usable entry
+ends at 639 KiB, and the allocator counts only the 159 whole frames in it. Both read
+3071.4 MiB. The allocated memory is the heap's 3076 KiB, almost all of it the desktop's
+3 MiB back buffer, and the page table that maps it.
 
 ## Test harness
 
@@ -814,18 +872,26 @@ system can be tested without a display:
 2. Type commands into the serial port through a FIFO, and wait for the `> ` prompt before
    each one. The kernel clears the UART FIFO when it sets up COM1, so nothing is typed before
    the first prompt.
-3. Run `help`, `echo`, `mem`, `vm`, `heaptest`, `uptime`, a bad `color`, switches of the
-   theme and the accent, a bad `theme` and `accent`, an unknown command and `halt`, and wait
-   for QEMU to power off.
+3. Run `help`, `echo`, `mem`, `vm`, `free`, `heaptest`, `free` again, `uptime`, a bad
+   `color`, switches of the theme and the accent, a bad `theme` and `accent`, an unknown
+   command and `halt`, and wait for QEMU to power off.
 4. Check the serial log for the version, the init and graphics messages, each command's
-   output, about 3 GiB of usable RAM (the test expects `-m 3G`) and the memory map entry at
-   1 MiB, and that there was no kernel panic. The `Page frames:` line must report a passed
-   allocator self-test and a frame total within 1 MiB of the usable RAM that `mem` reports,
-   with between 512 KiB and 64 MiB of it in use at boot. The heap must report a passed
-   self-test at `0xc0000000`. `vm` must report `CR0.PG = 1` and the expected map: the first
-   page unmapped, RAM up to `0xc0000000`, the heap's pages from there, nothing up to the
-   framebuffer, the framebuffer's 4 MiB, and nothing above it. `heaptest` must print
-   `heaptest: passed`.
+   output, about 3 GiB of usable RAM below 4 GiB and none above (the test expects
+   `-m 3G`) and the memory map entry at 1 MiB, and that there was no kernel panic. The
+   `Page frames:` line must report a passed allocator self-test and a frame total within
+   1 MiB below the usable RAM that `mem` reports, with between 512 KiB and 64 MiB of it in
+   use at boot. The heap must report a passed self-test at `0xc0000000`. `vm` must report
+   `CR0.PG = 1` and the expected map: the first page unmapped, RAM up to `0xc0000000`, the
+   heap's pages from there, nothing up to the framebuffer, the framebuffer's 4 MiB, and
+   nothing above it. `heaptest` must print `heaptest: passed`. Both `free` outputs must
+   agree with the boot line: the same total, reserved and allocated adding up to used and
+   used and free to the total, in KiB and in MiB, reserved at most 128 KiB below what was
+   in use at boot, free 2 to 16 MiB below what was free then (the desktop's back buffer),
+   and the heap's bytes in use and free adding up to its mapped size in whole pages, which
+   must fit in the allocated memory. `heaptest` must leave the heap's lines and the
+   reserved memory exactly as they were. It may keep allocated frames only as page
+   tables, one for each 4 MiB span the heap grew into (`heaptest: heap grew from A KiB to
+   B KiB`; the heap starts on a 4 MiB boundary), and free must drop by just as much.
 5. Boot a second time with a 64 KiB Multiboot module (`-initrd`). The allocator's self-test
    must pass with it, and the free frames must drop by the module's 16 frames (up to 2 more
    for its list entry and command line). Then run `crash` and check for the divide-by-zero
@@ -835,7 +901,11 @@ system can be tested without a display:
    would end QEMU instead.
 7. Boot a fourth time on a PC without ACPI (`-machine pc,acpi=off`) and run `halt`. It must
    print that it is safe to turn off the computer, and QEMU must still be running afterwards.
-8. Boot a fifth time and run `crash null`. It must end in the page-fault panic with
+8. Boot a fifth time with `-m 4G`, which puts 1 GiB above 4 GiB, and run `mem` and `free`.
+   The boot line and `mem` must show that 1 GiB on a line of its own, about 3 GiB below
+   4 GiB, and the memory map entry above 4 GiB. The `Page frames:` line and `free` must pass
+   the same checks as in the first boot, so they count only the RAM below 4 GiB. Then run
+   `crash null`. It must end in the page-fault panic with
    `Address 0x00000000: page not present, read, kernel mode` and `cr2=00000000`. If the
    first page were mapped, the command would say so and return, and the checks would fail.
 9. Boot a sixth time and run `crash heap`, which frees a block twice. It must end in the

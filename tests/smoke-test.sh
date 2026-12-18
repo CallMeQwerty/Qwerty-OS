@@ -140,30 +140,153 @@ check() {
     fi
 }
 
-# The page frame allocator must count the same usable RAM as 'mem', in frames of
-# 4 KiB (256 per MiB). It may come out up to 1 MiB lower, because a frame that a
-# memory map entry covers only in part is not RAM to the allocator. The frames in
-# use at boot are low memory (159 frames with QEMU), the kernel image, the Multiboot
-# data and the heap's first page: more than 512 KiB, far less than 64 MiB.
+# Prints the usable RAM below 4 GiB in KiB from the output of 'mem', or nothing.
+usable_ram_kib() {
+    tr -d '\r' < "$LOG" |
+        sed -n 's/^Usable RAM: *\([0-9][0-9]*\) KiB (.*) below 4 GiB$/\1/p' | head -n 1
+}
+
+# Prints "<free> <total>" from the boot line 'Page frames:', or nothing.
+page_frame_counts() {
+    tr -d '\r' < "$LOG" |
+        sed -n 's/^Page frames: \([0-9][0-9]*\) of \([0-9][0-9]*\) free.*/\1 \2/p' | head -n 1
+}
+
+# The page frame allocator must count the same usable RAM below 4 GiB as 'mem', in
+# frames of 4 KiB. It may come out up to 1 MiB lower, because a frame that a memory map
+# entry covers only in part is not RAM to the allocator. The frames in use at boot are
+# low memory (159 frames with QEMU), the kernel image, the Multiboot data and the heap's
+# first page: more than 512 KiB, far less than 64 MiB.
 check_page_frames() {
-    usable_mib=$(tr -d '\r' < "$LOG" |
-        sed -n 's/^Usable RAM: *\([0-9][0-9]*\) MiB$/\1/p' | head -n 1)
-    counts=$(tr -d '\r' < "$LOG" |
-        sed -n 's/^Page frames: \([0-9][0-9]*\) of \([0-9][0-9]*\) free.*/\1 \2/p' | head -n 1)
-    if [ -z "$usable_mib" ] || [ -z "$counts" ]; then
+    usable_kib=$(usable_ram_kib)
+    counts=$(page_frame_counts)
+    if [ -z "$usable_kib" ] || [ -z "$counts" ]; then
         error "page frame counts or usable RAM missing from the log"
         return
     fi
     free_frames=${counts% *}
     total_frames=${counts#* }
     used_frames=$((total_frames - free_frames))
-    if [ $((total_frames / 256)) -gt "$usable_mib" ] ||
-        [ $((total_frames / 256 + 1)) -lt "$usable_mib" ]; then
-        error "$total_frames page frames do not match $usable_mib MiB of usable RAM"
+    if [ $((total_frames * 4)) -gt "$usable_kib" ] ||
+        [ $((usable_kib - total_frames * 4)) -ge 1024 ]; then
+        error "$total_frames page frames do not match $usable_kib KiB of usable RAM below 4 GiB"
     elif [ "$used_frames" -lt 128 ] || [ "$used_frames" -gt 16384 ]; then
         error "$used_frames page frames in use at boot, expected 512 KiB to 64 MiB"
     else
-        echo "ok    $free_frames of $total_frames page frames free, $usable_mib MiB of usable RAM"
+        echo "ok    $free_frames of $total_frames page frames free, $usable_kib KiB of usable RAM"
+    fi
+}
+
+# free_output N: prints the output of the N-th 'free' in the log.
+free_output() {
+    tr -d '\r' < "$LOG" | awk -v n="$1" '
+        /^> / { inside = $0 == "> free" && ++count == n; next }
+        inside'
+}
+
+# free_row TEXT NAME: prints the KiB in row NAME (total, used, reserved, allocated or
+# free) of the 'free' output TEXT, or nothing.
+free_row() {
+    printf '%s\n' "$1" | sed -n "s/^ *$2 *\([0-9][0-9]*\) KiB *[0-9]*\.[0-9] MiB.*/\1/p"
+}
+
+# free_row_tenths TEXT NAME: prints the MiB in row NAME of the 'free' output TEXT, in
+# tenths of a MiB (3071.4 MiB is 30714), or nothing.
+free_row_tenths() {
+    printf '%s\n' "$1" |
+        sed -n "s/^ *$2 *[0-9][0-9]* KiB *\([0-9][0-9]*\)\.\([0-9]\) MiB.*/\1 \2/p" |
+        { read -r mib tenth && echo $((mib * 10 + tenth)); }
+}
+
+# check_free N: the N-th 'free' must agree with the boot line 'Page frames:', and so
+# with the usable RAM below 4 GiB of 'mem' (check_page_frames). Its total is the
+# allocator's total in KiB; reserved and allocated add up to used, used and free to the
+# total, in KiB and in MiB. The reserved frames are those in use at boot apart from the
+# few the heap's self-test left mapped and their page table: at most 128 KiB less. The
+# desktop allocates its 3 MiB back buffer after the boot line, partly in heap pages that
+# were mapped already, so free is 2 to 16 MiB lower than then. The heap's mapped bytes
+# are whole pages, its bytes in use and free add up to them, and they are part of the
+# allocated frames.
+check_free() {
+    out=$(free_output "$1")
+    counts=$(page_frame_counts)
+    total=$(free_row "$out" total)
+    used=$(free_row "$out" used)
+    reserved=$(free_row "$out" reserved)
+    allocated=$(free_row "$out" allocated)
+    free=$(free_row "$out" free)
+    total_tenths=$(free_row_tenths "$out" total)
+    used_tenths=$(free_row_tenths "$out" used)
+    reserved_tenths=$(free_row_tenths "$out" reserved)
+    allocated_tenths=$(free_row_tenths "$out" allocated)
+    free_tenths=$(free_row_tenths "$out" free)
+    heap=$(printf '%s\n' "$out" |
+        sed -n 's/^Kernel heap (counted in allocated): \([0-9][0-9]*\) bytes mapped$/\1/p')
+    heap_bytes=$(printf '%s\n' "$out" |
+        sed -n 's/^  \([0-9][0-9]*\) bytes in use in .*, \([0-9][0-9]*\) bytes free$/\1 \2/p')
+    if [ -z "$counts" ] || [ -z "$total" ] || [ -z "$used" ] || [ -z "$reserved" ] ||
+        [ -z "$allocated" ] || [ -z "$free" ] || [ -z "$total_tenths" ] ||
+        [ -z "$used_tenths" ] || [ -z "$reserved_tenths" ] || [ -z "$allocated_tenths" ] ||
+        [ -z "$free_tenths" ] || [ -z "$heap" ] || [ -z "$heap_bytes" ]; then
+        error "'free' output $1 or the 'Page frames:' line is missing or malformed"
+        return
+    fi
+    boot_total=$((${counts#* } * 4))
+    boot_free=$((${counts% *} * 4))
+    boot_used=$((boot_total - boot_free))
+    heap_used=${heap_bytes% *}
+    heap_free=${heap_bytes#* }
+    if [ "$total" -ne "$boot_total" ]; then
+        error "'free' reports $total KiB in total, the boot line $boot_total KiB"
+    elif [ $((reserved + allocated)) -ne "$used" ] || [ $((used + free)) -ne "$total" ]; then
+        error "'free' does not add up: $reserved + $allocated KiB used of $used," \
+            "$free free of $total"
+    elif [ $((reserved_tenths + allocated_tenths)) -ne "$used_tenths" ] ||
+        [ $((used_tenths + free_tenths)) -ne "$total_tenths" ]; then
+        error "the MiB of 'free' do not add up, in tenths: $reserved_tenths +" \
+            "$allocated_tenths used of $used_tenths, $free_tenths free of $total_tenths"
+    elif [ "$reserved" -gt "$boot_used" ] || [ $((boot_used - reserved)) -gt 128 ]; then
+        error "'free' reports $reserved KiB reserved, $boot_used KiB were in use at boot"
+    elif [ $((boot_free - free)) -lt 2048 ] || [ $((boot_free - free)) -gt 16384 ]; then
+        error "'free' reports $free KiB free, $boot_free KiB were free at boot"
+    elif [ $((heap % 4096)) -ne 0 ] || [ $((heap_used + heap_free)) -ne "$heap" ] ||
+        [ "$heap" -gt $((allocated * 1024)) ]; then
+        error "the heap's $heap_used + $heap_free bytes are not its $heap bytes mapped in" \
+            "whole pages, or that is more than the $allocated KiB allocated"
+    else
+        echo "ok    'free' $1: $used of $total KiB used ($reserved reserved," \
+            "$allocated allocated), $free free, heap $heap bytes"
+    fi
+}
+
+# check_free_after_heaptest: the stress test frees everything it allocated and unmaps the
+# heap's end again, so the heap's lines in 'free' must not change and no reserved frame
+# either. The only frames it may keep are page tables for the 4 MiB spans the heap grew
+# into ('heaptest: heap grew from A KiB to B KiB'; the heap starts on a 4 MiB boundary),
+# which stay mapped. With -m 3G it grows from 3076 to 4072 KiB, inside the first span.
+check_free_after_heaptest() {
+    before=$(free_output 1)
+    after=$(free_output 2)
+    grew=$(tr -d '\r' < "$LOG" |
+        sed -n 's/^heaptest: heap grew from \([0-9]*\) KiB to \([0-9]*\) KiB.*/\1 \2/p' |
+        head -n 1)
+    if [ -z "$(free_row "$before" allocated)" ] || [ -z "$(free_row "$after" allocated)" ] ||
+        [ -z "$grew" ]; then
+        error "'free' or the heap's growth is missing around 'heaptest'"
+        return
+    fi
+    tables=$(((${grew#* } + 4095) / 4096 - (${grew% *} + 4095) / 4096))
+    kept=$(($(free_row "$after" allocated) - $(free_row "$before" allocated)))
+    if [ "$(printf '%s\n' "$before" | sed -n '/^Kernel heap/,$p')" != \
+        "$(printf '%s\n' "$after" | sed -n '/^Kernel heap/,$p')" ]; then
+        error "the heap's lines in 'free' changed after 'heaptest'"
+    elif [ "$(free_row "$after" reserved)" -ne "$(free_row "$before" reserved)" ] ||
+        [ $(($(free_row "$after" free) + kept)) -ne "$(free_row "$before" free)" ] ||
+        [ "$kept" -lt 0 ] || [ "$kept" -gt $((tables * 4)) ]; then
+        error "'heaptest' kept $kept KiB of frames, at most $tables page tables" \
+            "($((tables * 4)) KiB) expected"
+    else
+        echo "ok    'free' after 'heaptest': $kept KiB kept, at most $tables page tables"
     fi
 }
 
@@ -180,7 +303,9 @@ wait_for_shell &&
     run 'echo hello from Qwerty OS' &&
     run 'mem' &&
     run 'vm' &&
+    run 'free' &&
     run 'heaptest' &&
+    run 'free' &&
     run 'uptime' &&
     run 'color 0015' &&
     run 'theme dark' &&
@@ -218,10 +343,17 @@ check "^  uptime  *- time since boot"
 check "^heaptest: [0-9]* operations"
 check "^heaptest: passed"
 check "^hello from Qwerty OS"
+check "^30[67][0-9]\.[0-9] MiB of usable memory below 4 GiB\."
 check "Upper memory:"
-check "Usable RAM:   30[67][0-9] MiB"
+check "^Usable RAM:   [0-9]* KiB (30[67][0-9]\.[0-9] MiB) below 4 GiB"
 check "0000000000100000 - [0-9a-f]\{16\}  usable"
+if seen "above 4 GiB" || seen "^Above 4 GiB"; then
+    error "RAM above 4 GiB reported with -m 3G"
+fi
 check_page_frames
+check_free 1
+check_free 2
+check_free_after_heaptest
 check "^usage: color"
 check "^Theme: dark, accent blue"
 check "^Theme: dark, accent teal"
@@ -296,18 +428,31 @@ fi
 stop_qemu
 [ "$boot_failed" -eq 0 ] || dump_log "fourth boot"
 
-# Fifth boot: 'crash null' reads address 0. The first page is not mapped, so the
-# read must end in the page-fault panic with the address and the cause. If the page
-# were mapped, the command would say so and return to the prompt instead.
+# Fifth boot: with 4 GiB of RAM, of which QEMU puts 1 GiB above 4 GiB. 'mem' must show
+# that on its own line, and 'free', which counts only what the kernel can use, must still
+# agree with the boot line and with the usable RAM below 4 GiB.
+# Then 'crash null' reads address 0. The first page is not mapped, so the read must end
+# in the page-fault panic with the address and the cause. If the page were mapped, the
+# command would say so and return to the prompt instead.
 null_read_done() {
-    seen "System halted." || seen "without a page fault" || prompts_at_least 2
+    seen "System halted." || seen "without a page fault" ||
+        prompts_at_least $((prompts + 1))
 }
-boot null
+boot null -m 4G
 wait_for_shell &&
+    run 'mem' &&
+    run 'free' &&
     type_line 'crash null' &&
     wait_until "the panic screen" null_read_done
 stop_qemu
 
+check "^30[67][0-9]\.[0-9] MiB of usable memory below 4 GiB\."
+check "^1024\.0 MiB above 4 GiB, which the kernel cannot use\."
+check "^Usable RAM:   [0-9]* KiB (30[67][0-9]\.[0-9] MiB) below 4 GiB"
+check "^Above 4 GiB:  1048576 KiB (1024\.0 MiB), which the kernel cannot use"
+check "^  0000000100000000 - 000000013fffffff  usable"
+check_page_frames
+check_free 1
 check "KERNEL PANIC: Page fault (exception 14) \*\*\*"
 check "^Address 0x00000000: page not present, read, kernel mode"
 check "cr2=00000000"

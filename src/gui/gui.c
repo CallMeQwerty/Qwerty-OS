@@ -11,9 +11,11 @@
 #include "kernel/console.h"
 #include "kernel/memory.h"
 #include "kernel/multiboot.h"
+#include "kernel/pmm.h"
 #include "lib/printf.h"
 #include "shell/shell.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define SCREEN_W 1024
@@ -44,17 +46,22 @@ static void draw_welcome(int ox, int oy);
 
 static struct window windows[NUM_WINDOWS] = {
     [WIN_TERMINAL] = { "Terminal", 30, 40, TERM_W, TERM_H, 1, draw_terminal },
-    [WIN_SYSTEM] = { "System", 700, 40, 300, 112, 1, draw_system },
+    [WIN_SYSTEM] = { "System", 700, 40, 300, 148, 1, draw_system },
     [WIN_WELCOME] = { "Welcome", 680, 230, 324, 130, 1, draw_welcome },
 };
 
 /* Bottom to top. The top visible window has the focus. */
 static int zorder[NUM_WINDOWS] = { WIN_SYSTEM, WIN_WELCOME, WIN_TERMINAL };
 
+/* The System window's lines, top to bottom. */
+enum { SYS_TOTAL, SYS_USED, SYS_FREE, SYS_SCREEN, SYS_UPTIME, SYS_CLOCK, SYS_BOOTED, SYS_LINES };
+
 static uint16_t term_cells[CONSOLE_COLS * CONSOLE_ROWS];
 static uint8_t font[256 * 16];
 static const struct multiboot_info *boot_info;
-static uint32_t usable_mib;
+/* The used frames that the System window shows. The event loop samples them once a
+ * second, so every repaint in between shows the same numbers. */
+static uint32_t shown_used_frames;
 
 static int mouse_x = SCREEN_W / 2, mouse_y = SCREEN_H / 2, mouse_buttons;
 static int drag_win = -1, drag_dx, drag_dy;
@@ -109,6 +116,15 @@ static struct rect clock_rect(void)
 {
     const struct theme *t = theme_current();
     return rect_make(SCREEN_W - t->clock_w, SCREEN_H - t->taskbar_h, t->clock_w, t->taskbar_h);
+}
+
+/* Lines first to last of the System window's content (SYS_*). */
+static struct rect system_lines_rect(int first, int last)
+{
+    const struct theme *t = theme_current();
+    struct rect cr = content_rect(WIN_SYSTEM);
+    return rect_make(cr.x, cr.y + t->content_pad + first * t->line_h, cr.w,
+                     (last - first + 1) * t->line_h);
 }
 
 /* ---------- damage tracking ---------- */
@@ -326,31 +342,44 @@ static void draw_terminal(int ox, int oy)
     }
 }
 
+static uint32_t frames_tenths(uint32_t frames)
+{
+    return memory_mib_tenths(frames * (PMM_FRAME_SIZE / 1024));
+}
+
+/* Writes "<label><tenths as MiB with one decimal> MiB<note>" into buf. */
+static void format_mib(char *buf, size_t size, const char *label, uint32_t tenths,
+                       const char *note)
+{
+    ksnprintf(buf, size, "%s%u.%u MiB%s", label, tenths / 10, tenths % 10, note);
+}
+
 static void draw_system(int ox, int oy)
 {
     const struct theme *t = theme_current();
-    char buf[48];
-    int x = ox + t->content_pad, y = oy + t->content_pad;
+    char lines[SYS_LINES][48];
+    /* Rounded down like 'free', and free is what is left, so used and free add up to
+     * the total here too. */
+    uint32_t total = frames_tenths(pmm_total_frames());
+    uint32_t used = frames_tenths(shown_used_frames);
     uint32_t secs = timer_ticks() / TIMER_HZ;
     int h, m, s;
     rtc_time(&h, &m, &s);
-
-    ksnprintf(buf, sizeof(buf), "Memory:  %u MiB usable", usable_mib);
-    gfx_text(x, y, buf, t->surface_text, 0, 0);
-    y += t->line_h;
-    ksnprintf(buf, sizeof(buf), "Screen:  %dx%d, 32-bit", SCREEN_W, SCREEN_H);
-    gfx_text(x, y, buf, t->surface_text, 0, 0);
-    y += t->line_h;
-    ksnprintf(buf, sizeof(buf), "Uptime:  %u:%02u:%02u", secs / 3600, (secs / 60) % 60, secs % 60);
-    gfx_text(x, y, buf, t->surface_text, 0, 0);
-    y += t->line_h;
-    ksnprintf(buf, sizeof(buf), "Clock:   %02d:%02d:%02d", h, m, s);
-    gfx_text(x, y, buf, t->surface_text, 0, 0);
-    y += t->line_h;
     const char *loader = (boot_info->flags & MB_INFO_LOADER_NAME)
                          ? (const char *)(uintptr_t)boot_info->boot_loader_name : "unknown";
-    ksnprintf(buf, sizeof(buf), "Booted:  %s", loader);
-    gfx_text(x, y, buf, t->surface_text, 0, 0);
+
+    format_mib(lines[SYS_TOTAL], sizeof(lines[0]), "Memory:  ", total, " usable");
+    format_mib(lines[SYS_USED], sizeof(lines[0]), "Used:    ", used, "");
+    format_mib(lines[SYS_FREE], sizeof(lines[0]), "Free:    ", total - used, "");
+    ksnprintf(lines[SYS_SCREEN], sizeof(lines[0]), "Screen:  %dx%d, 32-bit", SCREEN_W, SCREEN_H);
+    ksnprintf(lines[SYS_UPTIME], sizeof(lines[0]), "Uptime:  %u:%02u:%02u", secs / 3600,
+              (secs / 60) % 60, secs % 60);
+    ksnprintf(lines[SYS_CLOCK], sizeof(lines[0]), "Clock:   %02d:%02d:%02d", h, m, s);
+    ksnprintf(lines[SYS_BOOTED], sizeof(lines[0]), "Booted:  %s", loader);
+
+    for (int i = 0; i < SYS_LINES; i++)
+        gfx_text(ox + t->content_pad, oy + t->content_pad + i * t->line_h, lines[i],
+                 t->surface_text, 0, 0);
 }
 
 static void draw_welcome(int ox, int oy)
@@ -453,6 +482,25 @@ static void sync_terminal(void)
     invalidate(rect_make(cr.x, cr.y + first * GFX_GLYPH_H, cr.w, (last - first + 1) * GFX_GLYPH_H));
 }
 
+/* Once a second: repaints the taskbar clock, the System window's uptime and clock, and
+ * its memory lines if a frame was allocated or freed since the last second. The damage
+ * is one rectangle, so the clock and the System window are composed one after the
+ * other: together they would take in most of the right half of the screen. */
+static void second_passed(void)
+{
+    invalidate(clock_rect());
+    compose();
+
+    uint32_t used = pmm_used_frames();
+    if (windows[WIN_SYSTEM].visible) {
+        invalidate(system_lines_rect(SYS_UPTIME, SYS_CLOCK));
+        if (used != shown_used_frames)
+            invalidate(system_lines_rect(SYS_USED, SYS_FREE));
+    }
+    shown_used_frames = used;                   /* a hidden window shows it when reopened */
+    compose();
+}
+
 /* Before a kernel panic halts the CPU: bring the terminal up and paint everything. */
 static void panic_repaint(void)
 {
@@ -477,7 +525,7 @@ int gui_run(const struct multiboot_info *mbi)
     apply_theme();
     theme_set_change_hook(apply_theme);         /* the shell's theme and accent commands */
     boot_info = mbi;
-    usable_mib = memory_usable_mib(mbi);
+    shown_used_frames = pmm_used_frames();      /* the back buffer is allocated by now */
     console_set_flush_hook(panic_repaint);
 
     kprintf("Graphics: %dx%d, 32-bit, framebuffer at %p\n",
@@ -493,16 +541,13 @@ int gui_run(const struct multiboot_info *mbi)
         handle_mouse();
         handle_keys();
         sync_terminal();
+        compose();
 
         uint32_t second = timer_ticks() / TIMER_HZ;
         if (second != last_second) {
             last_second = second;
-            invalidate(clock_rect());
-            if (windows[WIN_SYSTEM].visible)
-                invalidate(content_rect(WIN_SYSTEM));
+            second_passed();
         }
-
-        compose();
 
         /* Sleep until the next interrupt unless input is already waiting.
          * sti only takes effect after hlt starts, so no wakeup can be missed. */

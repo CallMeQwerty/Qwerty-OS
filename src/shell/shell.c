@@ -7,6 +7,7 @@
 #include "kernel/heap.h"
 #include "kernel/memory.h"
 #include "kernel/multiboot.h"
+#include "kernel/pmm.h"
 #include "kernel/vmm.h"
 #include "lib/kstring.h"
 
@@ -52,6 +53,13 @@ static void cmd_uptime(const char *args)
             secs / 3600, (secs / 60) % 60, secs % 60, timer_ticks());
 }
 
+/* Prints kib as "<kib> KiB (<MiB with one decimal> MiB)", without a newline. */
+static void print_kib(uint32_t kib)
+{
+    uint32_t tenths = memory_mib_tenths(kib);
+    kprintf("%u KiB (%u.%u MiB)", kib, tenths / 10, tenths % 10);
+}
+
 static void cmd_mem(const char *args)
 {
     (void)args;
@@ -59,9 +67,22 @@ static void cmd_mem(const char *args)
         kprintf("The boot loader did not report memory.\n");
         return;
     }
+    struct memory_usable usable;
+    memory_usable(boot_info, &usable);
+
     kprintf("Lower memory: %u KiB\n", boot_info->mem_lower);
-    kprintf("Upper memory: %u KiB (%u MiB)\n", boot_info->mem_upper, boot_info->mem_upper / 1024);
-    kprintf("Usable RAM:   %u MiB\n", memory_usable_mib(boot_info));
+    kprintf("Upper memory: ");
+    print_kib(boot_info->mem_upper);
+    kprintf("\nUsable RAM:   ");
+    print_kib(usable.below_4g_kib);
+    kprintf(" below 4 GiB\n");
+    /* Without PAE the CPU cannot reach it, so the page frame allocator and 'free' leave
+     * it out. */
+    if (usable.above_4g_kib) {
+        kprintf("Above 4 GiB:  ");
+        print_kib(usable.above_4g_kib);
+        kprintf(", which the kernel cannot use\n");
+    }
 
     if (!(boot_info->flags & MB_INFO_MEM_MAP))
         return;
@@ -80,6 +101,44 @@ static void cmd_mem(const char *args)
                 (uint32_t)(last >> 32), (uint32_t)last,
                 e->type == 1 ? "usable" : "reserved");
     }
+}
+
+static uint32_t frames_kib(uint32_t frames)
+{
+    return frames * (PMM_FRAME_SIZE / 1024);
+}
+
+/* One row of 'free': label, frames in KiB, tenths of a MiB, then note. */
+static void print_frames(const char *label, uint32_t frames, uint32_t tenths, const char *note)
+{
+    kprintf("%s%9u KiB %5u.%u MiB%s\n", label, frames_kib(frames), tenths / 10, tenths % 10,
+            note);
+}
+
+/* The page frame allocator's counts, which cover usable RAM below 4 GiB only, and the
+ * heap's. The heap's pages are allocated frames, so its free bytes are not free RAM.
+ * The KiB are exact. The MiB of total, used and reserved are rounded down, and those of
+ * free and allocated are what is left, so the MiB add up the way the KiB do. */
+static void cmd_free(const char *args)
+{
+    (void)args;
+    uint32_t total = pmm_total_frames(), used = pmm_used_frames();
+    uint32_t reserved = pmm_reserved_frames();
+    uint32_t total_tenths = memory_mib_tenths(frames_kib(total));
+    uint32_t used_tenths = memory_mib_tenths(frames_kib(used));
+    uint32_t reserved_tenths = memory_mib_tenths(frames_kib(reserved));
+    struct heap_stats heap;
+    heap_get_stats(&heap);
+
+    kprintf("RAM below 4 GiB, in page frames:\n");
+    print_frames("  total      ", total, total_tenths, "");
+    print_frames("  used       ", used, used_tenths, "");
+    print_frames("    reserved ", reserved, reserved_tenths, "  at boot");
+    print_frames("    allocated", used - reserved, used_tenths - reserved_tenths, "  since boot");
+    print_frames("  free       ", total - used, total_tenths - used_tenths, "");
+    kprintf("Kernel heap (counted in allocated): %u bytes mapped\n", heap.size);
+    kprintf("  %u bytes in use in %u allocation%s, %u bytes free\n", heap.used_bytes,
+            heap.allocations, heap.allocations == 1 ? "" : "s", heap.free_bytes);
 }
 
 static void cmd_color(const char *args)
@@ -239,6 +298,7 @@ static const struct command commands[] = {
     { "echo",     "print the text after it",                                       cmd_echo     },
     { "uptime",   "time since boot",                                               cmd_uptime   },
     { "mem",      "memory reported by the boot loader",                            cmd_mem      },
+    { "free",     "used and free memory, and the kernel heap",                     cmd_free     },
     { "vm",       "paging state and the page map",                                 cmd_vm       },
     { "heaptest", "heaptest [n|oom] - stress-test the kernel heap",                cmd_heaptest },
     { "color",    "color <fg> [bg] - set text colors",                             cmd_color    },
