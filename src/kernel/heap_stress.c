@@ -90,7 +90,12 @@ int heap_stress_test(uint32_t operations)
     int32_t bad;
     int result = -1;
 
+    /* kfree unmaps the heap's free end only once 64 KiB of it are free, so how much of it
+     * stays mapped depends on what was freed in which order: a short free end from before
+     * the run can go, and the run can leave one. Trimmed all the way, the heap's size
+     * depends only on where its last block in use ends, which the run must not change. */
     heap_check();
+    heap_trim();
     heap_get_stats(&start);
     rng_state = SEED;
     bytes_checked = 0;
@@ -170,6 +175,11 @@ int heap_stress_test(uint32_t operations)
              now.used_bytes, start.allocations, start.used_bytes);
     if (peak > start.size && now.size >= peak)
         FAIL("the heap did not unmap its free end\n");
+    heap_trim();
+    heap_get_stats(&now);
+    if (now.size != start.size)
+        FAIL("the heap has %u KiB, trimmed, it had %u KiB\n", now.size / 1024,
+             start.size / 1024);
     kprintf("heaptest: passed\n");
     result = 0;
 
@@ -190,6 +200,7 @@ int heap_oom_test(void)
     int result = -1;
 
     heap_check();
+    heap_trim();                                /* as in heap_stress_test */
     heap_get_stats(&start);
     uint32_t free0 = pmm_free_frames();
     uint64_t more = ((uint64_t)free0 + 256) * PMM_FRAME_SIZE;
@@ -247,6 +258,7 @@ int heap_oom_test(void)
         chain = prev;
     }
     heap_check();
+    heap_trim();
     heap_get_stats(&now);
     if (now.size != start.size || now.used_bytes != start.used_bytes ||
         now.allocations != start.allocations)

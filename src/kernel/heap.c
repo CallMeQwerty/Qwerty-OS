@@ -350,20 +350,26 @@ static struct block *grow(uint32_t size)
     return b;
 }
 
-/* Unmaps the end of the heap when the last block is free and at least TRIM_MIN of it
- * lies in whole pages. The block keeps its first page or so. */
-static void trim(void)
+/* Unmaps the end of the heap when the last block is free and at least min bytes of it
+ * lie in whole pages. The block keeps its first page or so. */
+static void unmap_free_end(uint32_t min)
 {
     if (!last || last->magic != BLOCK_FREE)
         return;
     uintptr_t keep = align_up((uintptr_t)last + MIN_BLOCK, PAGE);
-    if (keep >= heap_end || heap_end - keep < TRIM_MIN)
+    if (keep >= heap_end || heap_end - keep < min)
         return;
     uint32_t bytes = heap_end - keep;
     unmap_range(keep, bytes);
     last->size -= bytes;
     heap_end = keep;
     free_bytes -= bytes;
+}
+
+/* After kfree and krealloc: only once TRIM_MIN of the end is free. */
+static void trim(void)
+{
+    unmap_free_end(TRIM_MIN);
 }
 
 /* ---------- public ---------- */
@@ -491,6 +497,28 @@ void *krealloc(void *p, size_t size)
     memcpy(q, p, b->requested);                 /* fewer than size: it grew */
     free_pointer(p, "krealloc");
     return q;
+}
+
+void heap_trim(void)
+{
+    caller = __builtin_return_address(0);
+    if (!last || last->magic != BLOCK_FREE)
+        return;
+    check_free(last, "heap_trim");
+    if ((uintptr_t)last % PAGE) {
+        unmap_free_end(PAGE);
+        return;
+    }
+    /* The block starts on a page, so all of it can go. The block before it is in use
+     * (free blocks are merged) and ends the heap now, or the heap is empty again. Its
+     * header is read before its pages are unmapped. */
+    struct block *b = last;
+    uint32_t size = b->size;
+    list_remove(b, "heap_trim");
+    last = prev_block(b);
+    heap_end = (uintptr_t)b;
+    free_bytes -= size;
+    unmap_range((uintptr_t)b, size);
 }
 
 void heap_get_stats(struct heap_stats *s)
