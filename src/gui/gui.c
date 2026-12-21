@@ -1,4 +1,5 @@
 #include "gui/gui.h"
+#include "apps/settings.h"
 #include "apps/system.h"
 #include "apps/terminal.h"
 #include "apps/welcome.h"
@@ -10,6 +11,7 @@
 #include "drivers/timer.h"
 #include "drivers/vga.h"
 #include "gui/app.h"
+#include "gui/clock.h"
 #include "gui/gfx.h"
 #include "gui/taskbar.h"
 #include "gui/theme.h"
@@ -17,6 +19,7 @@
 #include "gui/wm.h"
 #include "kernel/console.h"
 #include "kernel/multiboot.h"
+#include "kernel/panic.h"
 #include "shell/shell.h"
 
 #include <stdint.h>
@@ -46,13 +49,20 @@ static void apply_theme(void)
     wm_invalidate(screen_rect());
 }
 
+/* The 12-hour clock is wider than the 24-hour one, and the window buttons share what is
+ * left of the taskbar, so the whole taskbar is repainted. */
+static void apply_clock_format(void)
+{
+    wm_invalidate(taskbar_rect());
+}
+
 /* Registers the apps, in the start menu's order, and opens the windows the desktop starts
  * with, in the taskbar's order. The Terminal ends up on top, with the focus, so typing goes
  * to the shell. */
 static void start_apps(void)
 {
     static const struct app *const menu[] = { &terminal_app, &system_app, &welcome_app,
-                                              &widgets_app };
+                                              &widgets_app, &settings_app };
     static const struct app *const at_boot[] = { &terminal_app, &system_app, &welcome_app };
     for (unsigned i = 0; i < sizeof(menu) / sizeof(menu[0]); i++)
         app_register(menu[i]);
@@ -135,8 +145,12 @@ int gui_run(const struct multiboot_info *mbi)
     mouse_y = gfx_height() / 2;
     wm_set_pointer(mouse_x, mouse_y);
     apply_theme();
-    theme_set_change_hook(apply_theme);         /* the shell's theme and accent commands */
-    wallpaper_set_change_hook(apply_theme);     /* and its wallpaper command: repaint all */
+    /* Whether UI Settings or the shell changes a setting, these repaint the desktop: the
+     * whole screen for the theme, the accent and the wallpaper, the taskbar for the clock
+     * format. The windows that show a setting add listeners of their own. */
+    if (theme_add_listener(apply_theme) || wallpaper_add_listener(apply_theme) ||
+        clock_add_listener(apply_clock_format))
+        panic("Desktop: a list of setting listeners is full");
     start_apps();
     console_set_flush_hook(panic_repaint);
 

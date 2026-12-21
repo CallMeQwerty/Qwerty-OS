@@ -1,4 +1,5 @@
 #include "gui/theme.h"
+#include "lib/listeners.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -154,7 +155,7 @@ static const struct theme theme_dark = {
 
 static enum theme_mode mode = THEME_LIGHT;
 static const struct theme_accent *accent = &theme_accents[0];
-static void (*change_hook)(void);
+static struct listeners listeners;
 
 /* The base theme of the mode with the accent tokens filled in. Rebuilt on first
  * use and after every switch. */
@@ -215,8 +216,7 @@ const struct theme_accent *theme_get_accent(void)
 static void changed(void)
 {
     active_stale = 1;
-    if (change_hook)
-        change_hook();
+    listeners_call(&listeners);
 }
 
 void theme_set_mode(enum theme_mode m)
@@ -231,12 +231,17 @@ void theme_set_accent(const struct theme_accent *a)
     changed();
 }
 
-void theme_set_change_hook(void (*hook)(void))
+int theme_add_listener(void (*fn)(void))
 {
-    change_hook = hook;
+    return listeners_add(&listeners, fn);
+}
+
+void theme_remove_listener(void (*fn)(void))
+{
+    listeners_remove(&listeners, fn);
 }
 
 int theme_is_shown(void)
 {
-    return change_hook != NULL;
+    return listeners.count > 0;
 }

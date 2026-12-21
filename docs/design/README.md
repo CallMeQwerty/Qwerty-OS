@@ -39,8 +39,8 @@ Tokens use kebab-case here and snake_case in code: `surface-text` is
 `surface_text`. A token named `<x>-text` is the text color drawn on `<x>`.
 
 "Light" is the default theme and "Dark" the dark theme; `src/gui/theme.c` builds both
-from these columns. Until UI Settings (#11) exists, the shell switches them:
-`theme light|dark`, `accent <name>` with a name from the [accent options](#accent) in
+from these columns. The [Settings window](#settings-window) switches them, and so does the
+shell: `theme light|dark`, `accent <name>` with a name from the [accent options](#accent) in
 lower case, and `wallpaper <name>` with a name from the [wallpapers](#wallpapers).
 
 ### Desktop and windows
@@ -153,8 +153,8 @@ to even. That gives the values in the table of accent options below.
 The logo uses tokens only: a `title-active` keycap with an `accent-hover` top face, a
 white Q, and the wordmark in `accent-hover`.
 
-Accent options for UI Settings (#11). Red is left out because it means danger. Each
-option keeps white text at 4.6:1 or more on `accent` and `accent-hover`.
+The accent options, which Settings offers as swatches. Red is left out because it means
+danger. Each option keeps white text at 4.6:1 or more on `accent` and `accent-hover`.
 
 | Name | `accent` | `accent-hover` | `accent-pressed` | Dark `surface-accent` | White on accent | Accent on light `surface` |
 |---|---|---|---|---|---|---|
@@ -167,10 +167,10 @@ option keeps white text at 4.6:1 or more on `accent` and `accent-hover`.
 
 ### Wallpapers
 
-The wallpaper fills the desktop above the taskbar. There are six, and the shell's
-`wallpaper <name>` command chooses one until UI Settings (#11) can. Horizon, the first, is
-the default: the desktop's original gradient. Images come with BMP and JPEG decoding in
-v0.7.0.
+The wallpaper fills the desktop above the taskbar. There are six: Settings chooses one from
+a list, with a preview, and so does the shell's `wallpaper <name>` command. Horizon, the
+first, is the default: the desktop's original gradient. Images come with BMP and JPEG
+decoding in v0.7.0.
 
 Each wallpaper has a light and a dark version, and the theme picks one, as it does for
 every other color. Fixed colors could not serve both themes: the dark theme's light grey
@@ -419,8 +419,8 @@ themes.
    grey drops from 5.72:1 to 1.98:1, blue on yellow from 12.46:1 to 4.31:1). Tuning
    the backgrounds as well loses the same 18 pairs, while text on the default black
    background, by far the most common case, now always passes. The panic screen (white
-   on classic red) stays at 7.75:1. Offer "Classic VGA colors" as an option in UI
-   Settings (#11).
+   on classic red) stays at 7.75:1. Settings could offer "Classic VGA colors" as an
+   option later.
 
 ## Typography
 
@@ -462,7 +462,8 @@ themes.
 - **App icons** (start menu). 16 x 16 bitmaps with 1 px strokes, drawn in the row's text
   color: `surface-text`, or `field` on the selected row. Terminal is a window with a
   2 px title bar and a `>_` prompt; System a chip with three pins on each side; Welcome a
-  speech bubble with an i; Widgets three sliders with their thumbs at different places.
+  speech bubble with an i; Widgets three sliders with their thumbs at different places;
+  Settings a gear with eight teeth and a round hole.
   They are in `src/gui/icons.c`, with the keycap.
 - **Title-bar glyphs.** In `title-text`, in an 8 x 8 box centered on the 16 x 16 button,
   the size of the font's x: minimize is an 8 x 2 bar along the bottom; maximize is an
@@ -522,18 +523,28 @@ These sizes belong to the window manager, not to the theme:
 | `taskbar-button-pad` | 12 px | Label inset in a window button, on both sides |
 | `start-menu-w` | 160 px | [Start menu](#start-menu) width |
 | `start-menu-row-h` | 24 px | Height of a start menu row |
-| `clock-w` | 84 px | Clock area at the right end |
-| `clock-pad` | 6 px | Clock text inset; `HH:MM:SS` then ends 14 px from the edge |
+| `clock-w` | 84 px | Clock area at the right end, for the 24-hour `HH:MM:SS`; the 12-hour clock's area is 3 characters (24 px) wider, to the left |
+| `clock-pad` | 6 px | Clock text inset; the time then ends 14 px from the edge in both formats |
 | `desktop-label-margin` | 12 px | Version label inset from the right edge |
 | `desktop-label-bottom` | 26 px | Version label top, measured up from the taskbar |
 
 The wallpaper fills the 736 px above the taskbar; see [Wallpapers](#wallpapers).
 
-The window buttons share the room from x = 124 to 8 px before the clock area, x = 932: six
-fit at 120 px. With more windows they get narrower, all the same width, rounded down to the
-4 px grid: seven are 108 px, eleven 64 px. Eleven is as many as fit at the narrowest; the
+The window buttons share the room from x = 124 to 8 px before the clock area, x = 932
+(x = 908 with the 12-hour clock): six fit at 120 px. With more windows they get narrower,
+all the same width, rounded down to the 4 px grid: seven are 108 px (104 px with the 12-hour
+clock), eleven 64 px. Eleven is as many as fit at the narrowest, with either clock; the
 windows after the first eleven, oldest first, have no button until some close, and open from
 the start menu. That keeps the buttons off the clock at any number of windows.
+
+The clock shows the time in one of two formats, which [Settings](#settings-window) and the
+shell's `clock 12|24` command choose; the System window's clock line follows the same
+format:
+
+| Format | Example | Characters |
+|---|---|---|
+| 24-hour (default) | `14:05:09` | 8 |
+| 12-hour | ` 2:05:09 PM`; midnight is `12:00:00 AM`, noon `12:00:00 PM` | 11: a one-digit hour is padded with a space, so the width stays the same all day |
 
 The cursor is a 12 x 19 arrow with its hot spot at the tip (0, 0). It is drawn
 straight onto the screen, above everything else.
@@ -829,11 +840,11 @@ Shared rules:
 ### Start menu
 
 - **Use.** Lists the apps, to open one or bring its window to the front. Every app is in
-  it, in a fixed order: Terminal, System, Welcome, Widgets.
+  it, in a fixed order: Terminal, System, Welcome, Widgets, Settings.
 - **Size.** 160 px wide (`start-menu-w`), with its left edge on the start button's
   (x = 4) and its bottom edge 4 px above the taskbar. A 2 px `frame` border, then the rows,
   2 px inside the border: 24 px high each (`start-menu-row-h`) and as wide as the menu
-  inside the border and the gap. With four apps it is 104 px high, y 628 to 731.
+  inside the border and the gap. With five apps it is 128 px high, y 604 to 731.
 - **Rows.** The app's 16 x 16 icon at x = 12 and its name at x = 36, in line with the start
   button's keycap and label, both 4 px below the row's top. A name longer than the row is
   clipped 8 px before its end.
@@ -851,6 +862,62 @@ Shared rules:
 - **Launch.** The menu closes, and the app opens, or its window comes to the front with
   the focus if it is open already, minimized or not.
 
+## Settings window
+
+![The Settings window on its Appearance page in the light theme: the list of pages on the left, the theme's segmented control, the accent swatches with the chosen accent's name, and the note at the bottom](../../tests/gui/reference/settings.png)
+
+- **Use.** The Settings app, in the start menu with a gear icon, changes the theme, the
+  accent color, the wallpaper, the mouse speed and the clock format. A change applies at
+  once, so there is no Apply or Cancel button. Nothing is saved yet: every setting is back
+  to its default at the next boot, until the file system (v0.4.0) can keep them. A muted
+  note at the bottom of the window says so: "Changes apply at once. Saving comes with the
+  file system."
+- **Size.** 488 x 220 content, opened at (264, 244). It cannot be resized: the layout is
+  fixed, so it has no maximize button.
+- **Layout.** As in the [v0.3.0 mockup](#target-look-for-v030): a list of the pages, 136 px
+  wide and 8 rows high, at (12, 12), and the page shown 16 px to its right, from x = 164.
+  A page starts with its name as a heading at y = 12, then has a group or two: a label, and
+  4 px below it the control, at y = 44 and 64, and 16 px after the first group at y = 104
+  and 124. The note is at (12, 192), under the list.
+- **Pages.**
+
+  | Page | Controls |
+  |---|---|
+  | Appearance | Theme: a segmented control, Light and Dark. Accent color: the six accent swatches, and 16 px after them the chosen accent's name, so the choice does not rest on color alone |
+  | Wallpaper | A list of the six wallpapers, 136 px wide and 6 rows high, and 16 px to its right a 160 x 122 preview, as high as the list: the wallpaper drawn as the desktop draws it, in the current theme, inside a 1 px `control-border` border |
+  | Mouse | Mouse speed: a slider from 1 to 10, 200 px wide, with its value 12 px after it, and below it the muted hint "The default is 5." |
+  | Clock | Format: a segmented control, 24-hour and 12-hour (see [Taskbar and desktop](#taskbar-and-desktop)) |
+
+- **Mouse speed.** The pointer moves speed / 5 pixels for each count the mouse reports. 5,
+  the default, moves it one to one, as before there was a setting; 1 moves it a fifth as
+  far and 10 twice as far. A slow speed carries what is left of a pixel over to the next
+  movement, so slow movements are not lost.
+- **Keyboard.** Tab moves from the list of pages to the controls of the page shown, and on
+  round to the list; the controls of the other pages are hidden, and Tab skips them. Up and
+  Down on the list switch the page at once, as a click does.
+- **Following the shell.** While the window is open, its controls show the settings as they
+  are: the shell's `theme`, `accent`, `wallpaper`, `mouse` and `clock` commands move them
+  too.
+
+The window uses pairs from the tables above only. Its own elements:
+
+| Element | Pair | Light | Dark |
+|---|---|---|---|
+| Labels, the accent's name, the speed's value | `surface-text` on `surface` | 14.33:1 | 12.53:1 |
+| Page headings | `surface-accent` on `surface` | 5.48:1 | 6.96:1 |
+| Note and hint | `surface-text-muted` on `surface` | 5.87:1 | 6.02:1 |
+| Preview border | `control-border` against `surface` | 3.88:1 | 4.68:1 |
+| Preview border against the wallpaper in it, lowest (Horizon) | `control-border` against the wallpaper | 1.19:1 | 3.31:1 |
+| The 12-hour clock | `taskbar-text` on `taskbar` | 16.89:1 | 18.66:1 |
+
+The headings' row is for blue; with the other accents they keep the values of the heading
+label in [Widgets](#widgets), 4.60:1 or more.
+
+The preview is decoration, like the wallpaper. In the light theme every wallpaper stands out
+from `surface` by 4.62:1 or more on its own. In the dark theme the dark wallpapers do not
+(1.05:1 for Slate), so the border outlines the preview: 4.68:1 against the panel and 3.31:1
+or more against the wallpaper inside.
+
 ## Target look for v0.3.0
 
 ![Mockup of the v0.3.0 desktop: an inactive Terminal window, a focused Settings window with a segmented control, accent swatches, checkboxes, a slider and a text field, and a taskbar with a start button](assets/desktop-v0.3.0.svg)
@@ -859,7 +926,10 @@ Shared rules:
   follow it on the 4 px grid.
 - The Settings window (#11) shows the planned widgets: a category list, a segmented
   control, accent swatches with the focus ring, checkboxes, a slider, a text field,
-  and secondary and primary buttons. Apply is in its hover state under the mouse.
+  and secondary and primary buttons. Apply is in its hover state under the mouse. The
+  [Settings window](#settings-window) as built keeps the list of pages and the page beside
+  it, with one page per setting. It has no Apply or Cancel button, because every change
+  applies at once, and no checkboxes or computer name, which no setting needs yet.
 - The keycap and the check marks are drawn as 1-bit bitmaps.
 - The inactive Terminal window has flat minimize and close buttons and no maximize
   button, since it cannot be resized. The focused Settings window has all three, with the

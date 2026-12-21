@@ -13,6 +13,7 @@ extern const uint8_t icon_terminal[];          /* a window with a prompt */
 extern const uint8_t icon_system[];            /* a chip */
 extern const uint8_t icon_welcome[];           /* a speech bubble with an i */
 extern const uint8_t icon_widgets[];           /* three sliders */
+extern const uint8_t icon_settings[];          /* a gear */
 
 /* Draws the keycap, the start button's ICON_SIZE x ICON_SIZE logo, with its top left corner
  * at (x, y): a title_active square, an accent_hover top face and an accent_text Q. */

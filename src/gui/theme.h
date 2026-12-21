@@ -88,7 +88,7 @@ struct theme {
 
 enum theme_mode { THEME_LIGHT, THEME_DARK };
 
-/* An accent color that UI Settings (#11) offers. */
+/* An accent color that UI Settings offers. */
 struct theme_accent {
     const char *name;                   /* lower case, as the shell's accent command takes it */
     uint32_t color;                     /* the accent token; the other accent tokens follow it */
@@ -108,15 +108,19 @@ enum theme_mode theme_get_mode(void);
 const struct theme_accent *theme_get_accent(void);
 
 /* Switch to the light or dark theme, or to another accent. Each call runs the
- * change hook afterwards. */
+ * listeners afterwards. */
 void theme_set_mode(enum theme_mode mode);
 void theme_set_accent(const struct theme_accent *accent);
 
-/* Called after every switch; the GUI repaints the whole desktop from it. */
-void theme_set_change_hook(void (*hook)(void));
+/* Functions called after every switch, up to LISTENERS_MAX (lib/listeners.h): the GUI
+ * repaints the whole desktop from its own, and UI Settings updates its widgets from its
+ * own while its window is open. Adding returns -1 if the list is full or being called, as
+ * listeners_add does; the caller panics then. */
+int theme_add_listener(void (*fn)(void)) __attribute__((warn_unused_result));
+void theme_remove_listener(void (*fn)(void));
 
-/* Does a desktop show the theme? Only the GUI sets the change hook, so this is 0 in
- * text mode, where a switch changes nothing on screen. */
+/* Does a desktop show the theme? The GUI adds the first listener and windows add the
+ * others, so this is 0 in text mode, where a switch changes nothing on screen. */
 int theme_is_shown(void);
 
 #endif

@@ -1,6 +1,7 @@
 #include "gui/wallpaper.h"
 #include "gui/gfx.h"
 #include "gui/theme.h"
+#include "lib/listeners.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -44,7 +45,7 @@ _Static_assert(sizeof(wallpapers) / sizeof(wallpapers[0]) == WALLPAPER_COUNT,
 /* clang-format on */
 
 static const struct wallpaper *current = &wallpapers[0];
-static void (*change_hook)(void);
+static struct listeners listeners;
 
 const struct wallpaper *wallpaper_get(void)
 {
@@ -54,18 +55,22 @@ const struct wallpaper *wallpaper_get(void)
 void wallpaper_set(const struct wallpaper *w)
 {
     current = w;
-    if (change_hook)
-        change_hook();
+    listeners_call(&listeners);
 }
 
-void wallpaper_set_change_hook(void (*hook)(void))
+int wallpaper_add_listener(void (*fn)(void))
 {
-    change_hook = hook;
+    return listeners_add(&listeners, fn);
+}
+
+void wallpaper_remove_listener(void (*fn)(void))
+{
+    listeners_remove(&listeners, fn);
 }
 
 int wallpaper_is_shown(void)
 {
-    return change_hook != NULL;
+    return listeners.count > 0;
 }
 
 /* ---------- drawing ---------- */

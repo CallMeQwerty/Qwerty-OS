@@ -49,8 +49,9 @@ SCREEN_W, SCREEN_H = 1024, 768
 # QEMU's PS/2 mouse sends at most 127 pixels per packet and keeps the rest of a larger
 # move until its 16-byte queue has room, so a move goes in steps of up to 100 pixels with a
 # pause after each, in which the kernel reads the packet. The runner assumes that the
-# kernel moves the pointer 1:1 with the PS/2 counts, without acceleration: a pointer speed
-# setting must stay at 1:1 in the tests.
+# kernel moves the pointer 1:1 with the PS/2 counts, without acceleration, which is the
+# default mouse speed, 5. A scenario that changes the speed moves the mouse with nudge(),
+# and sets the speed back with `mouse 5` before it moves it otherwise again.
 MOUSE_STEP = 100
 INPUT_PAUSE = 0.02
 
@@ -224,6 +225,17 @@ class Desktop:
             self.mouse = (0, 0)
         self._move_by(x - self.mouse[0], y - self.mouse[1])
         self.mouse = (x, y)
+
+    def nudge(self, dx, dy):
+        """Moves the mouse by dx, dy PS/2 counts, up to MOUSE_STEP each, at another mouse
+        speed than the default: the pointer moves as far as the speed takes it, so a check
+        shows where it went. The runner then no longer knows where the pointer is, and the
+        next move() pushes it into the top left corner again, which needs the default speed
+        back first."""
+        if max(abs(dx), abs(dy)) > MOUSE_STEP:
+            raise ValueError(f"nudge({dx}, {dy}) is more than {MOUSE_STEP} counts")
+        self.monitor(f"mouse_move {dx} {dy}")
+        self.mouse = None
 
     def click(self, x, y):
         self.move(x, y)

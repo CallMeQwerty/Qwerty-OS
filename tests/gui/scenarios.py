@@ -30,14 +30,30 @@ def inside(window_at, x, y, w, h):
 
 
 TASKBAR_CLOCK = Rect(970, 744, 40, 16)                       # minutes and seconds
+# The 12-hour clock's area is 24 px wider to the left, and its text ends where the 24-hour
+# one does: the minutes and seconds are 3 characters further left, and AM or PM stays in.
+TASKBAR_CLOCK_12H = TASKBAR_CLOCK.moved(-24, 0)
 SYSTEM_MEMORY = inside(SYSTEM_AT, 84, 52, 80, 34)            # Used and Free figures
 SYSTEM_UPTIME = inside(SYSTEM_AT, 100, 106, 40, 16)          # Uptime minutes and seconds
-SYSTEM_CLOCK = inside(SYSTEM_AT, 108, 124, 40, 16)           # Clock minutes and seconds
+SYSTEM_CLOCK = inside(SYSTEM_AT, 108, 124, 40, 16)           # Clock minutes and seconds,
+                                                             # either format
 TERMINAL_FREE_FRAMES = inside(TERMINAL_AT, 106, 72, 48, 16)  # free page frames at boot
 PANIC_REGISTERS = inside(TERMINAL_AT, 2, 216, 432, 48)       # registers on a panic screen
 
 SYSTEM = [SYSTEM_MEMORY, SYSTEM_UPTIME, SYSTEM_CLOCK]
 DESKTOP = [TASKBAR_CLOCK, *SYSTEM, TERMINAL_FREE_FRAMES]
+DESKTOP_12H = [TASKBAR_CLOCK_12H, *SYSTEM, TERMINAL_FREE_FRAMES]     # with the 12-hour clock
+
+
+def terminal_text(row, column, chars):
+    """A mask over chars characters of the Terminal's text from row and column, counted
+    from 0: cells are 8x16, from (2, 24) in the frame."""
+    return inside(TERMINAL_AT, 2 + column * 8, 24 + row * 16, chars * 8, 16)
+
+
+# The minutes and seconds of the time that the shell's clock command prints, "Clock: 12-hour,
+# now 12:00:07 PM", in the rows where the settings-shell scenario has it.
+SHELL_CLOCK_LINES = [terminal_text(19, 23, 5), terminal_text(21, 23, 5)]
 
 
 # ---- steps ----
@@ -100,6 +116,12 @@ def serial(line, until=None):
     return lambda desktop: desktop.serial(line, until)
 
 
+def nudge(dx, dy):
+    """Moves the mouse by dx, dy PS/2 counts, at another mouse speed than the default: see
+    Desktop.nudge."""
+    return lambda desktop: desktop.nudge(dx, dy)
+
+
 # ---- scenarios ----
 
 # Where the title-bar buttons are at boot (16x16 squares, 4 px apart, y 44 to 59 on the
@@ -116,9 +138,24 @@ WIDGETS_CLOSE = (938, 212)
 # Welcome after boot.
 START_BUTTON = (60, 752)
 TERMINAL_BUTTON, SYSTEM_BUTTON, WELCOME_BUTTON = (184, 752), (312, 752), (440, 752)
-# The start menu's rows, 24 high, from y 632: Terminal, System, Welcome, Widgets.
-MENU_TERMINAL, MENU_SYSTEM = (84, 644), (84, 668)
-MENU_WELCOME, MENU_WIDGETS = (84, 692), (84, 716)
+# The start menu's rows, 24 high, from y 608: Terminal, System, Welcome, Widgets, Settings.
+MENU_TERMINAL, MENU_SYSTEM = (84, 620), (84, 644)
+MENU_WELCOME, MENU_WIDGETS, MENU_SETTINGS = (84, 668), (84, 692), (84, 716)
+# The Settings window opens at (264, 244), with its content at (266, 268): the list of
+# pages on the left, rows 20 high from y 281, and the page from x 430.
+SETTINGS_CLOSE = (742, 256)
+PAGE_APPEARANCE, PAGE_WALLPAPER = (330, 291), (330, 311)
+PAGE_MOUSE, PAGE_CLOCK = (330, 331), (330, 351)
+# Appearance: the theme's two segments, 80 wide, and the six swatches, 24 wide and 8 apart:
+# blue, teal, green, purple, orange, pink.
+THEME_LIGHT, THEME_DARK = (470, 344), (550, 344)
+SWATCH_PURPLE = (538, 404)
+# Wallpaper: the list's rows, 20 high from y 313: horizon, dusk, lagoon, blueprint, ...
+WALLPAPER_LAGOON = (490, 363)
+# Mouse: the slider, 200 wide, where its thumb's middle is at speed 8.
+SPEED_8 = (583, 340)
+# Clock: the format's two segments.
+FORMAT_24H, FORMAT_12H = (470, 344), (550, 344)
 
 SCENARIOS = {
     # The window manager: focus, close, reopen and move.
@@ -235,7 +272,7 @@ SCENARIOS = {
         key("esc"),
         check("start-menu-escape"),             # closed; the start button is hovered again
         click(*START_BUTTON),
-        key("end", "up", "ret"),                # Widgets, then Welcome: raised
+        key("end", "up", "up", "ret"),          # Settings, Widgets, then Welcome: raised
         check("start-menu-enter"),
         serial("theme dark"),
         click(*START_BUTTON),
@@ -246,10 +283,10 @@ SCENARIOS = {
     # Terminal, dragged so that its minimize button is on the menu's Terminal row, then
     # minimized and launched from that row. The button is hovered at once, with no move.
     "start-menu-launch-hover": [
-        drag(600, 52, 90, 644),                 # minimize from (640, 52) to (130, 644)
-        click(130, 644),                        # minimizes the Terminal
+        drag(600, 52, 90, 620),                 # minimize from (640, 52) to (130, 620)
+        click(130, 620),                        # minimizes the Terminal
         click(*START_BUTTON),
-        click(130, 644),                        # the Terminal row
+        click(130, 620),                        # the Terminal row
         check("start-menu-launch-hover", [TASKBAR_CLOCK, *SYSTEM]),
     ],
     # The dark theme, typed into the Terminal, which has the focus after boot.
@@ -416,6 +453,83 @@ SCENARIOS = {
         key("end", "right", "left"),            # pink, which is the last, then orange
         serial("theme dark"),
         check("widgets-swatch-keys-dark"),
+    ],
+    # The Settings window, driven with the mouse: opened from the start menu, then the theme,
+    # the accent, the wallpaper, the clock format and the mouse speed changed, each of which
+    # applies at once. The speed comes last: the runner's moves assume the default speed.
+    "settings-mouse": [
+        click(*START_BUTTON),
+        click(*MENU_SETTINGS),
+        check("settings"),                      # light, blue, the Appearance page
+        click(*THEME_DARK),
+        check("settings-dark"),                 # the whole desktop dark
+        click(*SWATCH_PURPLE),
+        check("settings-purple"),               # the accent, and its name beside the swatches
+        click(*PAGE_WALLPAPER),
+        click(*WALLPAPER_LAGOON),
+        check("settings-wallpaper"),            # the desktop and the preview lagoon
+        click(*PAGE_CLOCK),
+        click(*FORMAT_12H),
+        check("settings-clock-12h", DESKTOP_12H),  # the taskbar wider, System's clock too
+        click(*PAGE_MOUSE),
+        click(*SPEED_8),                        # the thumb jumps to 8 on the press
+        check("settings-speed", DESKTOP_12H),
+    ],
+    # The Settings window with the keyboard: opened from the start menu with End and Enter,
+    # then Tab, Shift+Tab and the arrows through the pages and their controls. Then the
+    # pointer at the fastest speed, and at the slowest, which the shell sets while the window
+    # follows, moves twice and a fifth as far as the mouse.
+    "settings-keys": [
+        click(*START_BUTTON),
+        key("end", "ret"),                      # Settings, the last row
+        key("tab", "down"),                     # the list of pages: Wallpaper
+        check("settings-keys-pages"),
+        key("tab", "down", "down", "down"),     # the wallpapers: blueprint
+        check("settings-keys-wallpaper"),
+        key("shift-tab", "up"),                 # the pages: Appearance
+        key("tab", "right"),                    # the theme: Dark
+        key("tab", "end", "left"),              # the swatches: pink, then orange
+        check("settings-keys-appearance-dark"),
+        key("shift-tab", "shift-tab", "end"),   # the pages: Clock
+        key("tab", "right"),                    # 12-hour
+        check("settings-keys-clock", DESKTOP_12H),
+        key("shift-tab", "up"),                 # the pages: Mouse
+        key("tab", "end"),                      # the slider: 10, twice the default
+        check("settings-keys-speed", DESKTOP_12H),
+        nudge(100, -100),                       # from the start button at (60, 752) ...
+        nudge(100, -100),                       # ... 400 right and 400 up: to (460, 352)
+        check("settings-pointer-fast", DESKTOP_12H),
+        serial("mouse 1", until="Mouse speed: 1"),
+        nudge(25, 0),                           # a fifth of 25: to (465, 352)
+        check("settings-pointer-slow", DESKTOP_12H),  # the slider and its value follow
+        serial("mouse 5", until="Mouse speed: 5"),
+    ],
+    # The shell changes the settings while the Settings window is open, and the window
+    # follows: the theme and the accent, the wallpaper, the mouse speed and the clock format,
+    # each on its page. Then the window closes on its Wallpaper page and the wallpaper
+    # changes: a listener left behind would repaint the preview through the freed window.
+    "settings-shell": [
+        click(*START_BUTTON),
+        click(*MENU_SETTINGS),
+        serial("theme dark", until="Theme: dark"),
+        serial("accent green", until="Theme: dark, accent green"),
+        check("settings-shell-appearance"),     # Dark chosen, green checked and named
+        click(*PAGE_WALLPAPER),
+        serial("wallpaper pegboard", until="Wallpaper: pegboard"),
+        check("settings-shell-wallpaper"),      # the list and the preview
+        click(*PAGE_MOUSE),
+        serial("mouse 8", until="Mouse speed: 8"),
+        check("settings-shell-speed"),
+        serial("mouse 5", until="Mouse speed: 5"),  # back before the next move
+        click(*PAGE_CLOCK),
+        serial("clock 12", until="Clock: 12-hour"),
+        check("settings-shell-clock-12h", DESKTOP_12H + SHELL_CLOCK_LINES),
+        serial("clock 24", until="Clock: 24-hour"),
+        check("settings-shell-clock-24h", DESKTOP + SHELL_CLOCK_LINES),  # the taskbar as it was
+        click(*PAGE_WALLPAPER),
+        click(*SETTINGS_CLOSE),
+        serial("wallpaper dusk", until="Wallpaper: dusk"),
+        check("settings-closed", DESKTOP + SHELL_CLOCK_LINES),
     ],
     # The page-fault panic screen, which closes the start menu so that the Terminal shows.
     "panic": [
