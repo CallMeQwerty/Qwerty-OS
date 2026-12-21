@@ -520,7 +520,8 @@ instead.
 
 ### Hover and pressed
 
-The title-bar buttons have these states since #9; the rest comes with #8.
+The title-bar buttons and the widgets have these states. The rows marked planned come
+later.
 
 | Element | Hover | Pressed |
 |---|---|---|
@@ -540,8 +541,9 @@ The title-bar buttons have these states since #9; the rest comes with #8.
   still over the control (for a radio group or a segmented control, over the same
   option).
 - Disabled controls ignore hover and press.
-- Hover needs the window manager to report moves while no button is held, which comes
-  with #9. Until then the widgets show no hover, only the pressed look while held.
+- Hover shows while the pointer is over the control with no button held, and after a
+  release over it. It ends when the pointer leaves the control or its window, or when the
+  window is minimized.
 
 ## Components
 

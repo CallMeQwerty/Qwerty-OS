@@ -875,8 +875,8 @@ taskbar, and the shell's `widgets` command opens the fourth:
 | Window | Content size | Resizable | Close button | Content |
 | --- | --- | --- | --- | --- |
 | Terminal | 640x400 (80x25 cells of 8x16) | No: the console is a fixed grid | Hides it | The console grid, in the theme's terminal colors (the VGA palette, six text colors tuned for contrast) |
-| System | 300x148 | No: a fixed layout of labels | Destroys it | Labels: usable memory, used and free memory, screen mode, uptime, clock, boot loader name |
-| Welcome | 324x130 | No: a fixed layout of labels | Destroys it | Labels: short usage notes |
+| System | 300x148 | Yes, down to 300x148: its labels have a fixed layout | Destroys it | Labels: usable memory, used and free memory, screen mode, uptime, clock, boot loader name |
+| Welcome | 324x130 | Yes, down to 324x130: its labels have a fixed layout | Destroys it | Labels: short usage notes |
 | Widgets | 500x276 | No: a fixed layout of widgets | Destroys it; the `widgets` command opens it again | Every kind of widget, a status line that shows the last change, and a checkbox that disables the rest |
 
 The Terminal's close callback hides it instead of destroying it. The shell runs whether the
@@ -1093,10 +1093,10 @@ void settings_open(void)
   the pointer is over it, over the same option. The release is a click, toggle or choice
   only over the widget and option that got the press. `WM_MOUSE_CANCEL` ends the press
   without one.
-- **Hover.** A move without a button, which the window manager sends from #9 on, makes the
-  widget under the pointer hovered. Until the first such move, nothing could end a hover,
-  so the toolkit drops it when the button goes up. Any mouse action other than down, move
-  and up, such as a pointer leaving the window, ends the hover and any press.
+- **Hover.** A move without a button, or a release, makes the widget under the pointer
+  hovered. `WM_MOUSE_LEAVE`, which the window manager sends when the pointer leaves the
+  content area or the window is hidden under it, ends the hover; `WM_MOUSE_CANCEL` ends
+  the hover and any press.
 - **Keyboard.** `widget_panel_key` takes the keys from the [keyboard driver](#drivers):
   Tab and Shift+Tab move the focus round the widgets that can take it; Space clicks the
   focused button or toggles the focused checkbox; Enter clicks the focused button, else
@@ -1260,7 +1260,7 @@ every pull request, after building with `-Werror`; see [Building and running](bu
 `make guitest` runs `tests/gui/guitest.py` (Python 3, standard library only). It checks the
 desktop as a user sees it: it boots the kernel in QEMU without a display, drives it with real
 input and compares screenshots pixel by pixel with the PNGs in `tests/gui/reference/`. The
-CHECKS_COUNT checks take about CHECKS_TIME seconds, plus the build of their kernel.
+45 checks take about 72 seconds, plus the build of their kernel.
 
 - **Kernel.** The tests boot their own kernel, `build/guitest/kernel.elf`, built with the
   version `0.0.0`: the version is on the desktop, and a release must not change the

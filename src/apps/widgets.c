@@ -144,6 +144,7 @@ struct window *widgets_open(void)
     gallery = wm_create(&gallery_class, "Widgets", 172, 200, WIN_W, WIN_H, &panel);
     if (!gallery)
         return NULL;
+    gallery->resizable = 0;                     /* the layout has a fixed size */
     widget_panel_init(&panel, gallery);
     add_widgets();
     return gallery;

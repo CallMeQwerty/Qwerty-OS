@@ -151,10 +151,10 @@ SCENARIOS = {
         drag(681, 330, 601, 330),               # Welcome's left edge, 80 to the left
         check("welcome-resized-edge"),
         drag(1005, 383, 700, 260),              # Welcome's bottom right corner, too far
-        check("welcome-min-size"),              # 160x64 content: the smallest size
+        check("welcome-min-size"),              # 324x130 content, as it opens: its smallest
         drag(701, 150, 1010, 150),              # System's left edge, far to the right
-        check("system-min-width-left-edge",     # 160 wide: System moved 156 to the right
-              [TASKBAR_CLOCK, *(m.moved(156, 0) for m in SYSTEM), TERMINAL_FREE_FRAMES]),
+        check("system-min-width-left-edge",     # 300 wide: System moved 16 to the right
+              [TASKBAR_CLOCK, *(m.moved(16, 0) for m in SYSTEM), TERMINAL_FREE_FRAMES]),
     ],
     # Title-bar buttons under the mouse and held down. The action runs on the release,
     # and only over the button.

@@ -38,10 +38,6 @@ static const uint8_t check_mark[] = {
     0x10, 0x00,                                 /* ...#...... */
 };
 
-/* Has the window manager sent a move without a button? Until it does, nothing would end a
- * hover once the button is up, so the hover is dropped then. */
-static int hover_moves;
-
 /* ---------- geometry ---------- */
 
 static int text_w(const char *s)
@@ -496,8 +492,7 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
         } else if (e->buttons & 1) {
             set_hot(p, NULL, -1);               /* a press that started between widgets */
         } else {
-            hover_moves = 1;
-            set_hot(p, wd, part);
+            set_hot(p, wd, part);               /* hover */
         }
         return;
 
@@ -505,14 +500,14 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
         p->pressed = NULL;
         if (held)
             repaint(held);
-        set_hot(p, hover_moves ? wd : NULL, part);
+        set_hot(p, wd, part);                   /* hover, until a move or a LEAVE */
         /* A click: released over what was pressed. A slider has moved already. */
         if (held && held == wd && part == p->pressed_part && held->kind != WIDGET_SLIDER)
             activate(held, part);
         return;
 
     case WM_MOUSE_CANCEL:
-    default:                                    /* whatever else ends a hover */
+    case WM_MOUSE_LEAVE:                        /* the pointer left: the hover goes */
         p->pressed = NULL;
         if (held)
             repaint(held);
