@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.3.0](https://github.com/CallMeQwerty/Qwerty-OS/compare/v0.2.0...v0.3.0) (2026-12-21)
+
+
+### Features
+
+* **apps:** add the settings app ([#101](https://github.com/CallMeQwerty/Qwerty-OS/issues/101)) ([94f6a43](https://github.com/CallMeQwerty/Qwerty-OS/commit/94f6a435b41321b97fc5691a1b70c49c6753d8eebf1b8840f3d680726b463913)), refs [#11](https://github.com/CallMeQwerty/Qwerty-OS/issues/11)
+* **gui:** add a start menu and app launcher ([#96](https://github.com/CallMeQwerty/Qwerty-OS/issues/96)) ([46ece52](https://github.com/CallMeQwerty/Qwerty-OS/commit/46ece523b2985ed8dd9f2292d366aeaea16d375517a04aa45364b21980224544)), refs [#10](https://github.com/CallMeQwerty/Qwerty-OS/issues/10)
+* **gui:** add a widget toolkit and rebuild System and Welcome with it ([#93](https://github.com/CallMeQwerty/Qwerty-OS/issues/93)) ([8b582b0](https://github.com/CallMeQwerty/Qwerty-OS/commit/8b582b00719d234f2104e88f7985a68a0baa8bf7bf6d6dbf6f37ce07154d256f)), refs [#8](https://github.com/CallMeQwerty/Qwerty-OS/issues/8)
+* **gui:** add desktop wallpapers ([#91](https://github.com/CallMeQwerty/Qwerty-OS/issues/91)) ([35be925](https://github.com/CallMeQwerty/Qwerty-OS/commit/35be92520642edbc3646015e9aafb2abcb621d10b9dcf36caa57a804436cbb61)), refs [#12](https://github.com/CallMeQwerty/Qwerty-OS/issues/12)
+* **gui:** add text field, list, scrollbar and swatches to the toolkit ([#97](https://github.com/CallMeQwerty/Qwerty-OS/issues/97)) ([ca77ba6](https://github.com/CallMeQwerty/Qwerty-OS/commit/ca77ba6131faf7944ac415838af558bebb2ae90918008c252b267a49fff169f1)), refs [#8](https://github.com/CallMeQwerty/Qwerty-OS/issues/8)
+* **gui:** minimize, maximize, resize and close windows ([#92](https://github.com/CallMeQwerty/Qwerty-OS/issues/92)) ([80c26bc](https://github.com/CallMeQwerty/Qwerty-OS/commit/80c26bc9288faf142ce672b5b2cfac9f881efaf8ec201034577273b73ba6d226)), refs [#9](https://github.com/CallMeQwerty/Qwerty-OS/issues/9)
+
+
+### Bug Fixes
+
+* **gui:** hover launched windows at once and clear taskbar on panic ([#100](https://github.com/CallMeQwerty/Qwerty-OS/issues/100)) ([8861d11](https://github.com/CallMeQwerty/Qwerty-OS/commit/8861d1117d8f114a38bf09ce931b87f922712cbf6b7a2027e16f806e4a255914)), refs [#96](https://github.com/CallMeQwerty/Qwerty-OS/issues/96) [#99](https://github.com/CallMeQwerty/Qwerty-OS/issues/99)
+* **gui:** keep 60 px of title bar beside the buttons at the left edge ([#95](https://github.com/CallMeQwerty/Qwerty-OS/issues/95)) ([5fad297](https://github.com/CallMeQwerty/Qwerty-OS/commit/5fad297fac126afd5ab044d5b6997aea1241c0990935ace7ab1142001245877b)), refs [#94](https://github.com/CallMeQwerty/Qwerty-OS/issues/94)
+* **kernel:** let the paging self-test pass with 4 MiB of RAM ([#86](https://github.com/CallMeQwerty/Qwerty-OS/issues/86)) ([70620a7](https://github.com/CallMeQwerty/Qwerty-OS/commit/70620a724b9b41dd1b9e692aa98f162e5ce258e5ae4905c96f34d8b6cc359e15)), refs [#79](https://github.com/CallMeQwerty/Qwerty-OS/issues/79)
+* **kernel:** trim the heap before heaptest compares its size ([#87](https://github.com/CallMeQwerty/Qwerty-OS/issues/87)) ([2630e16](https://github.com/CallMeQwerty/Qwerty-OS/commit/2630e16c3a241e6b26f63dd33e9ea34be44fa49aa21dfd48e79e26f8d51a682e)), refs [#81](https://github.com/CallMeQwerty/Qwerty-OS/issues/81)
+
+
+### Documentation
+
+* record the decisions after v0.2.0 ([#83](https://github.com/CallMeQwerty/Qwerty-OS/issues/83)) ([56ac353](https://github.com/CallMeQwerty/Qwerty-OS/commit/56ac3535fd340699f655084a34b7e3efbc41d4f5ccfd011230ab6d4a548226c6))
+* refresh the README screenshot for 0.3.0 ([#104](https://github.com/CallMeQwerty/Qwerty-OS/issues/104)) ([7d94428](https://github.com/CallMeQwerty/Qwerty-OS/commit/7d944288862863f571e8bd61fd413f945e6c4eb52d0e0e8a7ab02617db580319))
+* warn about GitHub closing keywords in CLAUDE.md ([#89](https://github.com/CallMeQwerty/Qwerty-OS/issues/89)) ([04275d5](https://github.com/CallMeQwerty/Qwerty-OS/commit/04275d5d17ef4dbba91bbfdf8858df8b3542c62fa0b959cc33014dc19ad884a9))
+* warn about passing scripts through wsl in CLAUDE.md ([#98](https://github.com/CallMeQwerty/Qwerty-OS/issues/98)) ([ea2b599](https://github.com/CallMeQwerty/Qwerty-OS/commit/ea2b599598ea09339435ec37c49ad325dea49c80f9ca4ed543f6cb281c9a6e0f))
+
+
+### Code Refactoring
+
+* **gui:** split the desktop into window manager, taskbar and apps ([#90](https://github.com/CallMeQwerty/Qwerty-OS/issues/90)) ([f4f7e57](https://github.com/CallMeQwerty/Qwerty-OS/commit/f4f7e5751c025fb7b9b58442ae781c320b07bcd7a315c37140f423f6523fec79))
+
 ## [0.2.0](https://github.com/CallMeQwerty/Qwerty-OS/compare/v0.1.0...v0.2.0) (2026-12-18)
 
 
