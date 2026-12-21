@@ -110,6 +110,7 @@ static void second_passed(void)
 static void panic_repaint(void)
 {
     wm_cancel_mouse();
+    taskbar_cancel_mouse();                     /* no taskbar button hovered or held */
     wm_cancel_popup();                          /* the start menu could cover the Terminal */
     struct window *terminal = terminal_window();
     if (terminal)

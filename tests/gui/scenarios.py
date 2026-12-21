@@ -242,6 +242,16 @@ SCENARIOS = {
         key("home"),                            # Terminal
         check("start-menu-dark"),
     ],
+    # An app launched from the start menu whose window comes up under the pointer: the
+    # Terminal, dragged so that its minimize button is on the menu's Terminal row, then
+    # minimized and launched from that row. The button is hovered at once, with no move.
+    "start-menu-launch-hover": [
+        drag(600, 52, 90, 644),                 # minimize from (640, 52) to (130, 644)
+        click(130, 644),                        # minimizes the Terminal
+        click(*START_BUTTON),
+        click(130, 644),                        # the Terminal row
+        check("start-menu-launch-hover", [TASKBAR_CLOCK, *SYSTEM]),
+    ],
     # The dark theme, typed into the Terminal, which has the focus after boot.
     "dark": [
         keys("theme dark\n"),
@@ -412,5 +422,12 @@ SCENARIOS = {
         click(*START_BUTTON),
         serial("crash null"),
         check("panic-page-fault", DESKTOP + [PANIC_REGISTERS]),
+    ],
+    # The panic screen with the pointer on a taskbar button: the panic forgets the hover,
+    # so the button is drawn plain.
+    "panic-taskbar": [
+        move(*SYSTEM_BUTTON),
+        serial("crash null"),
+        check("panic-taskbar-hover-cleared", DESKTOP + [PANIC_REGISTERS]),
     ],
 }

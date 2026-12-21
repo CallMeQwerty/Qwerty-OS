@@ -268,6 +268,12 @@ void taskbar_mouse(const struct wm_mouse_event *e)
     }
 }
 
+void taskbar_cancel_mouse(void)
+{
+    hot = nothing;
+    pressed = nothing;
+}
+
 void taskbar_every_second(void)
 {
     wm_invalidate(clock_rect());
