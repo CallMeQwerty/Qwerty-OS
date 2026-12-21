@@ -59,8 +59,9 @@ void wallpaper_set(const struct wallpaper *w);
 
 /* Functions called after every switch, up to LISTENERS_MAX (lib/listeners.h): the GUI
  * repaints the desktop from its own, and UI Settings updates its list and its preview
- * from its own while its window is open. */
-void wallpaper_add_listener(void (*fn)(void));
+ * from its own while its window is open. Adding returns -1 if the list is full or being
+ * called, as listeners_add does; the caller panics then. */
+int wallpaper_add_listener(void (*fn)(void)) __attribute__((warn_unused_result));
 void wallpaper_remove_listener(void (*fn)(void));
 
 /* Does a desktop show the wallpaper? The GUI adds the first listener and windows add the

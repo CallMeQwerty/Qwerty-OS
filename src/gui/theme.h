@@ -114,8 +114,9 @@ void theme_set_accent(const struct theme_accent *accent);
 
 /* Functions called after every switch, up to LISTENERS_MAX (lib/listeners.h): the GUI
  * repaints the whole desktop from its own, and UI Settings updates its widgets from its
- * own while its window is open. */
-void theme_add_listener(void (*fn)(void));
+ * own while its window is open. Adding returns -1 if the list is full or being called, as
+ * listeners_add does; the caller panics then. */
+int theme_add_listener(void (*fn)(void)) __attribute__((warn_unused_result));
 void theme_remove_listener(void (*fn)(void));
 
 /* Does a desktop show the theme? The GUI adds the first listener and windows add the

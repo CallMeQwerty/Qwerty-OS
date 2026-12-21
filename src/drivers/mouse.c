@@ -15,7 +15,8 @@
 static volatile int q_dx[QUEUE_SIZE], q_dy[QUEUE_SIZE], q_btn[QUEUE_SIZE];
 static volatile unsigned head, tail;
 
-/* The pointer speed and what scaling left over; only the reader, mouse_poll, uses them. */
+/* The pointer speed and what scaling left over. mouse_poll and mouse_set_speed use them,
+ * both from the main loop; the IRQ handler never does. */
 static int speed = MOUSE_SPEED_DEFAULT;
 static int rest_x, rest_y;
 static struct listeners listeners;
@@ -138,9 +139,9 @@ void mouse_set_speed(int s)
     listeners_call(&listeners);
 }
 
-void mouse_add_listener(void (*fn)(void))
+int mouse_add_listener(void (*fn)(void))
 {
-    listeners_add(&listeners, fn);
+    return listeners_add(&listeners, fn);
 }
 
 void mouse_remove_listener(void (*fn)(void))

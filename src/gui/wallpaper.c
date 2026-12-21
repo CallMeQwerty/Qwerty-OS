@@ -58,9 +58,9 @@ void wallpaper_set(const struct wallpaper *w)
     listeners_call(&listeners);
 }
 
-void wallpaper_add_listener(void (*fn)(void))
+int wallpaper_add_listener(void (*fn)(void))
 {
-    listeners_add(&listeners, fn);
+    return listeners_add(&listeners, fn);
 }
 
 void wallpaper_remove_listener(void (*fn)(void))

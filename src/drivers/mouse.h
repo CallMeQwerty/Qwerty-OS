@@ -27,8 +27,9 @@ int  mouse_get_speed(void);
 void mouse_set_speed(int speed);
 /* Functions called after every change of the speed, up to LISTENERS_MAX
  * (lib/listeners.h): UI Settings updates its slider from its own while its window is
- * open. */
-void mouse_add_listener(void (*fn)(void));
+ * open. Adding returns -1 if the list is full or being called, as listeners_add does; the
+ * caller panics then. */
+int  mouse_add_listener(void (*fn)(void)) __attribute__((warn_unused_result));
 void mouse_remove_listener(void (*fn)(void));
 
 #endif

@@ -30,8 +30,9 @@ void clock_format_time(char *buf, size_t size, int hour, int minute, int second)
 
 /* Functions called after every switch, up to LISTENERS_MAX (lib/listeners.h): the GUI
  * repaints the taskbar, whose clock changes width, and the System window and UI Settings
- * update their widgets while they are open. */
-void clock_add_listener(void (*fn)(void));
+ * update their widgets while they are open. Adding returns -1 if the list is full or being
+ * called, as listeners_add does; the caller panics then. */
+int clock_add_listener(void (*fn)(void)) __attribute__((warn_unused_result));
 void clock_remove_listener(void (*fn)(void));
 
 #endif

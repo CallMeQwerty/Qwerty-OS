@@ -19,6 +19,7 @@
 #include "gui/wm.h"
 #include "kernel/console.h"
 #include "kernel/multiboot.h"
+#include "kernel/panic.h"
 #include "shell/shell.h"
 
 #include <stdint.h>
@@ -144,11 +145,12 @@ int gui_run(const struct multiboot_info *mbi)
     mouse_y = gfx_height() / 2;
     wm_set_pointer(mouse_x, mouse_y);
     apply_theme();
-    /* Whether UI Settings or the shell changes a setting, these repaint the desktop; the
-     * windows that show a setting add listeners of their own. */
-    theme_add_listener(apply_theme);            /* theme and accent: repaint all */
-    wallpaper_add_listener(apply_theme);        /* wallpaper: the same */
-    clock_add_listener(apply_clock_format);     /* clock format: the taskbar */
+    /* Whether UI Settings or the shell changes a setting, these repaint the desktop: the
+     * whole screen for the theme, the accent and the wallpaper, the taskbar for the clock
+     * format. The windows that show a setting add listeners of their own. */
+    if (theme_add_listener(apply_theme) || wallpaper_add_listener(apply_theme) ||
+        clock_add_listener(apply_clock_format))
+        panic("Desktop: a list of setting listeners is full");
     start_apps();
     console_set_flush_hook(panic_repaint);
 

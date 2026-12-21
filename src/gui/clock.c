@@ -33,9 +33,9 @@ void clock_format_time(char *buf, size_t size, int hour, int minute, int second)
     ksnprintf(buf, size, "%2d:%02d:%02d %s", h12, minute, second, hour < 12 ? "AM" : "PM");
 }
 
-void clock_add_listener(void (*fn)(void))
+int clock_add_listener(void (*fn)(void))
 {
-    listeners_add(&listeners, fn);
+    return listeners_add(&listeners, fn);
 }
 
 void clock_remove_listener(void (*fn)(void))

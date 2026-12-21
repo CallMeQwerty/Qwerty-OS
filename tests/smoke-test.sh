@@ -467,9 +467,11 @@ check "Rebooting..."
 [ "$boot_failed" -eq 0 ] || dump_log "third boot"
 
 # Fourth boot: on a PC without ACPI, 'halt' cannot power off. It must say so and
-# stop the CPU, which leaves QEMU running.
-boot halt-no-acpi -machine pc,acpi=off
+# stop the CPU, which leaves QEMU running. The clock starts 30 s after midnight here, a
+# later -rtc than the one in QEMUFLAGS, so that 'clock 12' shows that 0:00 is 12 AM.
+boot halt-no-acpi -machine pc,acpi=off -rtc base=2026-01-01T00:00:30
 if wait_for_shell &&
+    run 'clock 12' &&
     type_line 'halt' &&
     wait_until "the message after 'halt'" seen "It is now safe to turn off your computer."; then
     if qemu_running; then
@@ -479,6 +481,7 @@ if wait_for_shell &&
     fi
 fi
 stop_qemu
+check "^Clock: 12-hour, now 12:0[0-9]:[0-5][0-9] AM"
 [ "$boot_failed" -eq 0 ] || dump_log "fourth boot"
 
 # Fifth boot: with 4 GiB of RAM, of which QEMU puts 1 GiB above 4 GiB. 'mem' must show

@@ -101,7 +101,8 @@ Two clean-ups from the review of [#48] are in this milestone too:
 The GUI tests come first in this milestone, so the rest of the desktop work is checked
 against reference screenshots. The desktop keeps starting in the light theme with the blue
 accent; UI Settings lets the user change both, and the choice is saved once the file system
-exists (v0.4.0).
+exists ([#102] in v0.4.0). Changing the screen resolution at run time ([#103]) is not
+scheduled yet.
 
 Two small fixes found in the reviews of v0.2.0 are in this milestone too:
 
@@ -122,6 +123,7 @@ the desktop.
 - [#17] Shell file commands
 - [#18] File Manager app
 - [#19] Text Editor app
+- [#102] Save settings to the file system
 
 **Status:** planned.
 
@@ -277,3 +279,5 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [#67]: https://github.com/CallMeQwerty/Qwerty-OS/issues/67
 [#79]: https://github.com/CallMeQwerty/Qwerty-OS/issues/79
 [#81]: https://github.com/CallMeQwerty/Qwerty-OS/issues/81
+[#102]: https://github.com/CallMeQwerty/Qwerty-OS/issues/102
+[#103]: https://github.com/CallMeQwerty/Qwerty-OS/issues/103

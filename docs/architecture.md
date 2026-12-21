@@ -1257,9 +1257,14 @@ lives in the module that uses it:
   `theme_add_listener`, `wallpaper_add_listener`, `clock_add_listener` and
   `mouse_add_listener` add one, and the `_remove_` functions take it out again. A
   `struct listeners` (`lib/listeners.h`) is a short array of functions, up to
-  `LISTENERS_MAX` (4); a function is added once, and a full list leaves out the rest, as the
-  app registry does. A listener may invalidate and change widgets, but must not add or
-  remove listeners. `gui_run` adds the desktop's: a theme or wallpaper change repaints the
+  `LISTENERS_MAX` (4), and a function is added once. `listeners_add` returns -1 when the
+  list is full, or while it is being called, and is marked `warn_unused_result`, as the four
+  `_add_listener` functions that return its result are, so a caller cannot ignore it.
+  `lib/` cannot panic, so every caller does: a listener that went missing would leave a
+  window out of date without a word. A listener may invalidate and change widgets and remove
+  listeners, but not add any: `listeners_call` counts the calls in progress in `calling`, and
+  a removal during a call empties the slot, which is skipped from then on and closed up when
+  the call ends. `gui_run` adds the desktop's: a theme or wallpaper change repaints the
   whole screen (`apply_theme`), and a clock format change the whole taskbar
   (`apply_clock_format`), because the clock's width changes and the window buttons share
   what is left. The System window adds one to the clock format while it is open, and the
@@ -1409,8 +1414,10 @@ system can be tested without a display:
 6. Boot a third time with `-action reboot=reset`, which overrides `-no-reboot`, and run
    `reboot`. The kernel must start again and reach the shell prompt; a power-off or a crash
    would end QEMU instead.
-7. Boot a fourth time on a PC without ACPI (`-machine pc,acpi=off`) and run `halt`. It must
-   print that it is safe to turn off the computer, and QEMU must still be running afterwards.
+7. Boot a fourth time on a PC without ACPI (`-machine pc,acpi=off`), with the clock 30
+   seconds after midnight (`-rtc base=2026-01-01T00:00:30`), and run `clock 12` and `halt`.
+   `clock` must show the time as `12:0x:xx AM`. `halt` must print that it is safe to turn
+   off the computer, and QEMU must still be running afterwards.
 8. Boot a fifth time with `-m 4G`, which puts 1 GiB above 4 GiB, and run `mem` and `free`.
    The boot line and `mem` must show that 1 GiB on a line of its own, about 3 GiB below
    4 GiB, and the memory map entry above 4 GiB. The `Page frames:` line and `free` must pass

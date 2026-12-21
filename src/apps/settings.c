@@ -8,6 +8,7 @@
 #include "gui/wallpaper.h"
 #include "gui/widget.h"
 #include "gui/wm.h"
+#include "kernel/panic.h"
 #include "lib/printf.h"
 
 #include <stddef.h>
@@ -272,10 +273,9 @@ struct window *settings_open(void)
     add_widgets();
     show_page(PAGE_APPEARANCE);
 
-    theme_add_listener(follow_settings);
-    wallpaper_add_listener(follow_settings);
-    mouse_add_listener(follow_settings);
-    clock_add_listener(follow_settings);
+    if (theme_add_listener(follow_settings) || wallpaper_add_listener(follow_settings) ||
+        mouse_add_listener(follow_settings) || clock_add_listener(follow_settings))
+        panic("Settings: a list of setting listeners is full");
     return settings_window;
 }
 

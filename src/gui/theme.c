@@ -231,9 +231,9 @@ void theme_set_accent(const struct theme_accent *a)
     changed();
 }
 
-void theme_add_listener(void (*fn)(void))
+int theme_add_listener(void (*fn)(void))
 {
-    listeners_add(&listeners, fn);
+    return listeners_add(&listeners, fn);
 }
 
 void theme_remove_listener(void (*fn)(void))

@@ -10,6 +10,7 @@
 #include "gui/wm.h"
 #include "kernel/bootinfo.h"
 #include "kernel/memory.h"
+#include "kernel/panic.h"
 #include "kernel/pmm.h"
 #include "lib/kstring.h"
 #include "lib/printf.h"
@@ -124,7 +125,8 @@ struct window *system_open(void)
                      sys_window->content_w - 2 * t->content_pad, texts[i]);
     }
     update_lines();
-    clock_add_listener(clock_changed);
+    if (clock_add_listener(clock_changed))
+        panic("System: the list of clock format listeners is full");
     return sys_window;
 }
 
