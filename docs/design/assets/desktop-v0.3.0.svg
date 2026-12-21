@@ -12,10 +12,12 @@
   <rect x="0" y="0" width="1024" height="736" fill="url(#wallpaper)"/>
   <text x="892" y="720" textLength="120" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">Qwerty OS 0.3.0</text>
 
-  <!-- Terminal: inactive window, flat close button -->
+  <!-- Terminal: inactive window, flat minimize and close buttons; it cannot be resized,
+       so it has no maximize button -->
   <rect x="24" y="36" width="644" height="426" fill="#181820"/>
   <rect x="26" y="38" width="640" height="22" fill="#696973"/>
   <text x="34" y="52" textLength="64" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">Terminal</text>
+  <rect x="630" y="50" width="8" height="2" fill="#FFFFFF"/>
   <text x="650" y="52" textLength="8" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">x</text>
   <rect x="26" y="60" width="640" height="400" fill="#EEEEF2"/>
   <rect x="26" y="60" width="640" height="400" fill="#000000"/>
@@ -33,6 +35,11 @@
   <rect x="392" y="132" width="564" height="426" fill="#181820"/>
   <rect x="394" y="134" width="560" height="22" fill="#2D5FA8"/>
   <text x="402" y="148" textLength="64" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">Settings</text>
+  <rect x="898" y="146" width="8" height="2" fill="#FFFFFF"/>
+  <rect x="918" y="140" width="8" height="2" fill="#FFFFFF"/>
+  <rect x="918" y="142" width="1" height="6" fill="#FFFFFF"/>
+  <rect x="925" y="142" width="1" height="6" fill="#FFFFFF"/>
+  <rect x="918" y="147" width="8" height="1" fill="#FFFFFF"/>
   <rect x="934" y="136" width="16" height="16" fill="#C43C2E"/>
   <text x="938" y="148" textLength="8" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">x</text>
   <rect x="394" y="156" width="560" height="400" fill="#EEEEF2"/>

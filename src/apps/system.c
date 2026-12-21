@@ -105,6 +105,9 @@ struct window *system_open(void)
     sys_window = wm_create(&system_class, "System", 700, 40, 300, 148, &panel);
     if (!sys_window)
         return NULL;
+    /* The labels have a fixed layout: the window can grow, but not shrink below it. */
+    sys_window->min_w = sys_window->content_w;
+    sys_window->min_h = sys_window->content_h;
 
     const struct theme *t = theme_current();
     widget_panel_init(&panel, sys_window);

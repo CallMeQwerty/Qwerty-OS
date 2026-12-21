@@ -78,6 +78,7 @@ static const struct theme theme_light = {
     .title_inactive        = 0x696973,
     .title_text            = 0xFFFFFF,
     .danger                = 0xC43C2E,
+    .danger_pressed        = 0x9D3025,
     .surface               = 0xEEEEF2,
     .surface_text          = 0x1E1E24,
 
@@ -114,6 +115,7 @@ static const struct theme theme_dark = {
     .title_inactive        = 0x3C3C48,
     .title_text            = 0xFFFFFF,
     .danger                = 0xC43C2E,
+    .danger_pressed        = 0x9D3025,
     .surface               = 0x23232C,
     .surface_text          = 0xE6E6EC,
 

@@ -8,13 +8,60 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* A pinned window, open or closed. */
+struct pin {
+    const char *title;
+    struct window *win;                         /* NULL while it is closed */
+    struct window *(*reopen)(void);
+};
+
+static struct pin pins[TASKBAR_PINS];
+static int num_pins;
+
+/* A button on the taskbar: a pin, or a window that is not pinned. */
+struct button {
+    const char *title;
+    struct window *win;                         /* NULL: a closed pin */
+    struct pin *pin;                            /* NULL: not pinned */
+};
+
+static int is_pinned(const struct window *w)
+{
+    for (int i = 0; i < num_pins; i++)
+        if (pins[i].win == w)
+            return 1;
+    return 0;
+}
+
+/* Fills in the button at index i, counted from the left: the pins first, then the
+ * other windows, oldest first. Returns 0 if there are fewer buttons. */
+static int nth_button(int i, struct button *b)
+{
+    if (i < num_pins) {
+        b->title = pins[i].title;
+        b->win = pins[i].win;
+        b->pin = &pins[i];
+        return 1;
+    }
+    i -= num_pins;
+    for (struct window *w = wm_first(); w; w = wm_next(w)) {
+        if (is_pinned(w) || i-- > 0)
+            continue;
+        b->title = w->title;
+        b->win = w;
+        b->pin = NULL;
+        return 1;
+    }
+    return 0;
+}
+
 struct rect taskbar_rect(void)
 {
     const struct theme *t = theme_current();
     return rect_make(0, gfx_height() - t->taskbar_h, gfx_width(), t->taskbar_h);
 }
 
-/* The button of the window at index i in the list of windows, oldest first. */
+/* Where the button at index i is (nth_button). */
 static struct rect button_rect(int i)
 {
     const struct theme *t = theme_current();
@@ -42,15 +89,16 @@ void taskbar_draw(void)
     gfx_text(tb.x + t->taskbar_label_x, tb.y + (tb.h - GFX_GLYPH_H) / 2, "Qwerty OS",
              t->taskbar_accent, 0, 0);
 
-    int i = 0;
-    for (struct window *w = wm_first(); w; w = wm_next(w), i++) {
-        struct rect b = button_rect(i);
-        uint32_t bg = w == focus   ? t->taskbar_button_active
-                      : w->visible ? t->taskbar_button
-                                   : t->taskbar_button_closed;
-        gfx_fill(b.x, b.y, b.w, b.h, bg);
-        gfx_text(b.x + t->taskbar_button_pad, b.y + (b.h - GFX_GLYPH_H) / 2, w->title,
-                 w->visible ? t->taskbar_text : t->taskbar_text_dim, 0, 0);
+    struct button b;
+    for (int i = 0; nth_button(i, &b); i++) {
+        struct rect r = button_rect(i);
+        int open = b.win && b.win->visible;     /* not minimized or closed */
+        uint32_t bg = b.win && b.win == focus ? t->taskbar_button_active
+                      : open                  ? t->taskbar_button
+                                              : t->taskbar_button_closed;
+        gfx_fill(r.x, r.y, r.w, r.h, bg);
+        gfx_text(r.x + t->taskbar_button_pad, r.y + (r.h - GFX_GLYPH_H) / 2, b.title,
+                 open ? t->taskbar_text : t->taskbar_text_dim, 0, 0);
     }
 
     int h, m, s;
@@ -63,14 +111,19 @@ void taskbar_draw(void)
 
 void taskbar_click(int x, int y)
 {
-    int i = 0;
-    for (struct window *w = wm_first(); w; w = wm_next(w), i++) {
+    struct button b;
+    for (int i = 0; nth_button(i, &b); i++) {
         if (!rect_contains(button_rect(i), x, y))
             continue;
-        if (!w->visible || wm_focused() != w)
-            wm_raise(w);                        /* open or bring to front */
-        else
-            wm_hide(w);                         /* already in front: put away */
+        if (!b.win) {                           /* closed: open it again */
+            b.pin->win = b.pin->reopen();
+            if (b.pin->win)
+                wm_raise(b.pin->win);
+        } else if (!b.win->visible || wm_focused() != b.win) {
+            wm_raise(b.win);                    /* show or bring to front */
+        } else {
+            wm_hide(b.win);                     /* already in front: minimize */
+        }
         return;
     }
 }
@@ -78,4 +131,22 @@ void taskbar_click(int x, int y)
 void taskbar_every_second(void)
 {
     wm_invalidate(clock_rect());
+}
+
+void taskbar_pin(struct window *w, struct window *(*reopen)(void))
+{
+    if (num_pins == TASKBAR_PINS)
+        return;
+    pins[num_pins].title = w->title;
+    pins[num_pins].win = w;
+    pins[num_pins].reopen = reopen;
+    num_pins++;
+    wm_invalidate(taskbar_rect());
+}
+
+void taskbar_forget(const struct window *w)
+{
+    for (int i = 0; i < num_pins; i++)
+        if (pins[i].win == w)
+            pins[i].win = NULL;
 }

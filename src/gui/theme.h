@@ -17,7 +17,8 @@ struct theme {
     uint32_t title_active;              /* the accent */
     uint32_t title_inactive;
     uint32_t title_text;
-    uint32_t danger;                    /* close button of the focused window */
+    uint32_t danger;                    /* close button: focused window, or under the mouse */
+    uint32_t danger_pressed;            /* close button held down */
     uint32_t surface;
     uint32_t surface_text;
     uint32_t surface_accent;            /* light: the accent; dark: 50 % toward white */
@@ -61,7 +62,7 @@ struct theme {
     int title_h;                        /* title bar height, top border included */
     int title_pad;                      /* title inset from the inner edge of the frame */
     int close_size;
-    int close_margin;                   /* gap between close button and right border */
+    int close_margin;                   /* gap between title-bar buttons, and on their right */
     int content_pad;                    /* text inset in content panels */
     int line_h;                         /* line height in content panels */
 

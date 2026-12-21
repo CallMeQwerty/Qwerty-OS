@@ -41,6 +41,9 @@ struct window *welcome_open(void)
     welcome_window = wm_create(&welcome_class, "Welcome", 680, 230, 324, 130, &panel);
     if (!welcome_window)
         return NULL;
+    /* The labels have a fixed layout: the window can grow, but not shrink below it. */
+    welcome_window->min_w = welcome_window->content_w;
+    welcome_window->min_h = welcome_window->content_h;
 
     const struct theme *t = theme_current();
     widget_panel_init(&panel, welcome_window);
