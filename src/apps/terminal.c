@@ -1,5 +1,7 @@
 #include "apps/terminal.h"
+#include "gui/app.h"
 #include "gui/gfx.h"
+#include "gui/icons.h"
 #include "gui/theme.h"
 #include "gui/wm.h"
 #include "kernel/console.h"
@@ -66,10 +68,11 @@ static void terminal_destroy(struct window *w)
 
 /* The close button hides the Terminal instead of destroying it. The shell runs whether
  * the window is open or not, so destroying it would free little, and the panic screen
- * needs the window to show in without allocating one. */
+ * needs the window to show in without allocating one. It is hidden as closed, so it leaves
+ * the taskbar like a destroyed window, and the start menu shows it again. */
 static void terminal_close(struct window *w)
 {
-    wm_hide(w);
+    wm_hide_closed(w);
 }
 
 static const struct window_class terminal_class = {
@@ -104,3 +107,5 @@ void terminal_sync(void)
     wm_invalidate_content(
         term_window, rect_make(0, first * GFX_GLYPH_H, TERM_W, (last - first + 1) * GFX_GLYPH_H));
 }
+
+const struct app terminal_app = { "Terminal", icon_terminal, terminal_open };

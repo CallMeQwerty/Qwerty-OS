@@ -110,8 +110,15 @@ SYSTEM_MINIMIZE, SYSTEM_MAXIMIZE, SYSTEM_CLOSE = (950, 52), (970, 52), (990, 52)
 WELCOME_MAXIMIZE, WELCOME_CLOSE = (974, 242), (994, 242)
 # A maximized window fills the 1024x736 desktop; its restore button is at the top right.
 MAXIMIZED_RESTORE = (990, 12)
-# Taskbar buttons, left to right: Terminal, System, Welcome.
-TERMINAL_BUTTON, SYSTEM_BUTTON, WELCOME_BUTTON = (170, 752), (300, 752), (430, 752)
+# The Widgets window, which opens at (172, 200), has no maximize button.
+WIDGETS_CLOSE = (662, 212)
+# The start button, then the window buttons, 120 wide and 8 apart: Terminal, System and
+# Welcome after boot.
+START_BUTTON = (60, 752)
+TERMINAL_BUTTON, SYSTEM_BUTTON, WELCOME_BUTTON = (184, 752), (312, 752), (440, 752)
+# The start menu's rows, 24 high, from y 632: Terminal, System, Welcome, Widgets.
+MENU_TERMINAL, MENU_SYSTEM = (84, 644), (84, 668)
+MENU_WELCOME, MENU_WIDGETS = (84, 692), (84, 716)
 
 SCENARIOS = {
     # The window manager: focus, close, reopen and move.
@@ -119,9 +126,10 @@ SCENARIOS = {
         check("desktop"),                       # the desktop after boot
         click(800, 52),                         # System's title bar
         check("system-focused"),
-        click(*WELCOME_CLOSE),                  # destroys Welcome; its button stays
+        click(*WELCOME_CLOSE),                  # destroys Welcome; its button goes too
         check("welcome-closed"),
-        click(*WELCOME_BUTTON),                 # opens it again
+        click(*START_BUTTON),
+        click(*MENU_WELCOME),                   # opens it again
         check("welcome-reopened"),
         drag(300, 52, 400, 202),                # Terminal's title bar, 100 right, 150 down
         check("terminal-dragged", [TASKBAR_CLOCK, *SYSTEM, TERMINAL_FREE_FRAMES.moved(100, 150)]),
@@ -130,6 +138,8 @@ SCENARIOS = {
     "minimize": [
         click(*SYSTEM_MINIMIZE),
         check("system-minimized"),
+        move(*SYSTEM_BUTTON),                   # a minimized window's button, hovered
+        check("taskbar-button-hover"),
         click(*SYSTEM_BUTTON),
         check("system-unminimized"),
     ],
@@ -184,12 +194,53 @@ SCENARIOS = {
         release(),                              # let go elsewhere: nothing happens
         check("maximize-released-elsewhere"),
     ],
-    # The Terminal's close button only hides it: the shell keeps running in it.
+    # The Terminal's close button only hides it: the shell keeps running in it. It leaves
+    # the taskbar like the others, and the start menu shows it again.
     "terminal-close": [
         click(*TERMINAL_CLOSE),
         check("terminal-closed"),
-        click(*TERMINAL_BUTTON),
+        click(*START_BUTTON),
+        click(*MENU_TERMINAL),
         check("terminal-reopened"),
+    ],
+    # The start button and its menu, with the mouse: the button hovered and held down, the
+    # menu open with a row under the mouse, a press outside the menu, which only closes it,
+    # and an app launched, closed and launched again.
+    "start-menu": [
+        move(*START_BUTTON),
+        check("start-hover"),
+        press(*START_BUTTON),
+        check("start-pressed"),
+        release(),
+        check("start-menu"),                    # open above the start button
+        move(*MENU_SYSTEM),
+        check("start-menu-hover"),              # the row under the mouse is selected
+        click(*WELCOME_CLOSE),                  # closes the menu; Welcome stays open
+        check("start-menu-closed"),
+        click(*START_BUTTON),
+        click(*MENU_WIDGETS),
+        check("start-menu-launched"),           # Widgets opens, with a taskbar button
+        click(*WIDGETS_CLOSE),
+        check("start-menu-app-closed"),         # and closes, button and all
+        click(*START_BUTTON),
+        click(*MENU_WIDGETS),
+        check("start-menu-relaunched"),
+    ],
+    # The start menu with the keyboard: the arrows, Escape, End and Enter, which raises an
+    # app that is open already, then the menu in the dark theme.
+    "start-menu-keys": [
+        click(*START_BUTTON),
+        key("down", "down"),                    # Terminal, then System
+        check("start-menu-keys"),
+        key("esc"),
+        check("start-menu-escape"),             # closed; the start button is hovered again
+        click(*START_BUTTON),
+        key("end", "up", "ret"),                # Widgets, then Welcome: raised
+        check("start-menu-enter"),
+        serial("theme dark"),
+        click(*START_BUTTON),
+        key("home"),                            # Terminal
+        check("start-menu-dark"),
     ],
     # The dark theme, typed into the Terminal, which has the focus after boot.
     "dark": [
@@ -278,8 +329,9 @@ SCENARIOS = {
         serial("theme dark"),
         check("widgets-keys-dark"),
     ],
-    # The page-fault panic screen.
+    # The page-fault panic screen, which closes the start menu so that the Terminal shows.
     "panic": [
+        click(*START_BUTTON),
         serial("crash null"),
         check("panic-page-fault", DESKTOP + [PANIC_REGISTERS]),
     ],

@@ -22,8 +22,8 @@ The visual direction is modern and flat.
 - **4 px grid.** Sizes, gaps and padding are multiples of 4 px. Exceptions, which are
   not to be rounded to the grid:
   - 1 and 2 px strokes (borders, edges)
-  - 2 px insets and gaps, such as the gap inside the focus ring and the scrollbar
-    thumb inset
+  - 2 px insets and gaps, such as the gap inside the focus ring, the scrollbar thumb
+    inset and the start menu's rows inside its border
   - offsets that center a glyph or a smaller part inside a grid-sized box, such as the
     title at y = 4, the slider track at y + 6 and list text 2 px below the row top
   - the 18 px panel line height
@@ -65,11 +65,12 @@ lower case, and `wallpaper <name>` with a name from the [wallpapers](#wallpapers
 | `taskbar` | `#1C1C26` | `#121218` | Taskbar background |
 | `taskbar-edge` | `#505060` | `#34343F` | 1 px line on top of the taskbar |
 | `taskbar-text` | `#FFFFFF` | `#FFFFFF` | Button labels and the clock |
-| `taskbar-text-dim` | `#9696A0` | `#8C8C96` | Labels of closed windows |
-| `taskbar-accent` | `#7FB2FF` | `#7FB2FF` | The "Qwerty OS" label |
+| `taskbar-text-dim` | `#9696A0` | `#8C8C96` | Labels of minimized windows |
+| `taskbar-accent` | `#7FB2FF` | `#7FB2FF` | The start button's "Qwerty OS" label at rest |
 | `taskbar-button` | `#40404C` | `#2E2E38` | Button of an open window |
-| `taskbar-button-active` | `#3C6EB4` | `#3C6EB4` | Button of the focused window |
-| `taskbar-button-closed` | `#282832` | `#1C1C24` | Button of a closed window |
+| `taskbar-button-hover` | `#4E4E5C` | `#3A3A46` | Any taskbar button under the mouse, the start button too |
+| `taskbar-button-active` | `#3C6EB4` | `#3C6EB4` | Button of the focused window; any taskbar button held down; the start button while its menu is open |
+| `taskbar-button-closed` | `#282832` | `#1C1C24` | Button of a minimized window |
 
 ### Cursor
 
@@ -114,8 +115,8 @@ contrast of the text color on the default background.
 These are theme fields. `accent`, `accent-hover` and `accent-pressed` are set from the
 accent (see [Accent](#accent)) since the theme engine (#7); the others came with the widget
 toolkit (#8) and are the same for every accent. The minimize and maximize buttons of the
-title bar (#9) use `accent-hover` and `accent-pressed` too. `taskbar-button-hover` is still
-planned, for the taskbar buttons of #10.
+title bar (#9) use `accent-hover` and `accent-pressed` too, and the start menu (#10) uses
+`surface-accent` and `field` for its selected row, like a chosen segment.
 
 | Token | Light | Dark | Used for |
 |---|---|---|---|
@@ -130,7 +131,6 @@ planned, for the taskbar buttons of #10.
 | `field` | `#FFFFFF` | `#1A1A22` | Inside text fields, checkboxes, radio buttons and lists; check mark; text of the chosen segment |
 | `surface-text-muted` | `#5A5A66` | `#A0A0AC` | Muted labels: hints, placeholders; hovered scrollbar thumb |
 | `text-disabled` | `#8C8C96` | `#6E6E7A` | Text and marks of disabled controls |
-| `taskbar-button-hover` | `#4E4E5C` | `#3A3A46` | Planned: taskbar button or start button under the mouse |
 
 The checked, chosen and focused marks use `surface-accent`: the accent in the light theme
 and the lighter accent in the dark one, where the accent itself is too dark against the
@@ -243,16 +243,19 @@ so 4.5:1 applies to all text. Ratios use the WCAG relative luminance formula.
 | `surface-text` on `surface` | 14.33:1 | 12.53:1 |
 | `surface-accent` on `surface` | 5.48:1 | 6.96:1 |
 | `desktop-text` on the wallpaper behind it (worst row of the worst [wallpaper](#wallpapers), Horizon) | 5.49:1 | 7.58:1 |
-| `taskbar-accent` on `taskbar` (label; start button at rest) | 7.81:1 | 8.63:1 |
+| `taskbar-accent` on `taskbar` (start button at rest) | 7.81:1 | 8.63:1 |
 | `taskbar-text` on `taskbar` (clock) | 16.89:1 | 18.66:1 |
 | `taskbar-text` on `taskbar-button-active` (focused window; any taskbar button while pressed; start button with the menu open) | 5.15:1 | 5.15:1 |
 | `taskbar-text` on `taskbar-button` | 10.22:1 | 13.43:1 |
-| `taskbar-text-dim` on `taskbar-button-closed` (closed window, not hovered) | 4.98:1 | 5.08:1 |
+| `taskbar-text` on `taskbar-button-hover` (any hovered taskbar button, minimized ones and the start button included) | 8.18:1 | 11.21:1 |
+| `taskbar-text-dim` on `taskbar-button-closed` (minimized window, not hovered) | 4.98:1 | 5.08:1 |
+| `accent-text` on `accent-hover` (the keycap's Q) | 5.15:1 | 5.15:1 |
+| `surface-text` on `surface` (start menu row and its icon) | 14.33:1 | 12.53:1 |
+| `field` on `surface-accent` (selected start menu row and its icon) | 6.34:1 | 7.72:1 |
 | Terminal: light grey on black (default) | 9.04:1 | 9.04:1 |
 | Terminal: light cyan on black (boot banner) | 17.13:1 | 17.13:1 |
 | Terminal: white on red (panic screen) | 7.75:1 | 7.75:1 |
 | Terminal: any text color but black, on black | 4.57:1 or more | 4.57:1 or more |
-| Planned: `taskbar-text` on `taskbar-button-hover` (any hovered taskbar button, closed ones and the start button included) | 8.18:1 | 11.21:1 |
 | Planned: `surface-text` on `field` | 16.58:1 | 13.91:1 |
 | Planned: `surface-text-muted` on `field` | 6.80:1 | 6.68:1 |
 
@@ -261,7 +264,8 @@ The widgets' own pairs are in [Widgets](#widgets) below; the text field and the 
 
 The title-bar rows with an accent token are for blue. With the other accents, white keeps
 4.62:1 or more on `accent-hover` (orange is the lowest) and 7.43:1 or more on
-`accent-pressed`.
+`accent-pressed`. The same holds for the taskbar's `taskbar-button-active` and the keycap's
+Q, and the selected start menu row keeps 5.32:1 (orange, light theme) or more.
 
 `text-disabled` is below 4.5:1 on purpose (2.88:1 on light `surface`). WCAG exempts
 disabled controls, and the low contrast is what marks them as disabled.
@@ -269,9 +273,10 @@ disabled controls, and the low contrast is what marks them as disabled.
 Two labels change color with the button state, because they would fail on the hover
 and pressed fills:
 
-- A closed window's label is `taskbar-text-dim` only at rest. On `taskbar-button-hover`
-  it would be 2.79:1 (light) and 3.37:1 (dark), and on `taskbar-button-active` 1.76:1
-  and 1.55:1, so it switches to `taskbar-text` while hovered or pressed.
+- A minimized window's label is `taskbar-text-dim` only at rest. On
+  `taskbar-button-hover` it would be 2.79:1 (light) and 3.37:1 (dark), and on
+  `taskbar-button-active` 1.76:1 and 1.55:1, so it switches to `taskbar-text` while hovered
+  or pressed.
 - The start button's label is `taskbar-accent` only at rest. On
   `taskbar-button-active` it would be 2.38:1, so it switches to `taskbar-text` while
   hovered, pressed or open.
@@ -329,10 +334,11 @@ do not need to, because something else shows the control and its state:
 | `control-border` against `field` | 4.49:1 | 5.19:1 |
 | Scrollbar thumb (`control-border`) on its track (`control`) | 3.30:1 | 3.69:1 |
 | Hovered thumb (`surface-text-muted`) on its track (`control`) | 4.99:1 | 4.75:1 |
-| Focus ring, checked box, slider (`surface-accent`) against `surface` | 5.48:1 | 6.96:1 |
+| Focus ring, checked box, slider, selected start menu row (`surface-accent`) against `surface` | 5.48:1 | 6.96:1 |
+| Start button with its menu open (`taskbar-button-active`) against `taskbar` | 3.28:1 | 3.63:1 |
 | Slider fill (`surface-accent`) on its track (`control`) | 4.65:1 | 5.49:1 |
 | Check mark (`field`) on `surface-accent` | 6.34:1 | 7.72:1 |
-| Window outline against Horizon, top / bottom color; the other [wallpapers](#wallpapers) keep more | 12.59:1 / 4.62:1 (`surface`) | 5.35:1 / 3.31:1 (`frame`) |
+| Window and start menu outline against Horizon, top / bottom color; the other [wallpapers](#wallpapers) keep more | 12.59:1 / 4.62:1 (`surface`) | 5.35:1 / 3.31:1 (`frame`) |
 
 The hover and pressed fills of the title-bar buttons are feedback under the pointer, not a
 state the user has to find, so they are not held to 3:1. They differ from the title bar
@@ -342,6 +348,14 @@ the accents the fills range from 1.01:1 (pink hover on light `title-inactive`) t
 (orange hover on dark `title-inactive`). The glyph on them stays above 4.5:1 in every
 state. The same holds for the focused window's close button at rest: with the orange
 accent, `danger` is 1.02:1 against `title-active`, and its x 5.21:1.
+
+With the other accents, the start button keeps 3.04:1 (purple, light theme) or more against
+the taskbar while its menu is open. Its hover fill, `taskbar-button-hover`, is 2.07:1
+(light) and 1.66:1 (dark) against `taskbar`: feedback under the pointer, like the
+title-bar buttons, while the label's change from `taskbar-accent` to `taskbar-text` shows
+it too. The keycap is the logo, which needs no contrast: its square is 2.67:1 against the
+light `taskbar` and drops to 1.23:1 on `taskbar-button-active`, while the Q on the top face
+keeps 5.15:1.
 
 In the light theme the dark frame blends into the top of Horizon (1.21:1), but the light
 surface carries the window's shape. The dark surface does not (1.14:1 against Horizon's
@@ -388,15 +402,17 @@ themes.
   on the 24 px title bar height (y = 4). It is clipped 4 px before the first title-bar
   button.
 - **Buttons.** Labels are centered vertically: (height - 16) / 2, which is 4 px on a
-  24 px button. Taskbar labels are left-aligned 10 px in; widget buttons center the
+  24 px button. Taskbar labels are left-aligned 12 px in; widget buttons center the
   label.
 - **Terminal caret.** An 8 x 2 px underline on rows 13 and 14 of the cell, like the
   VGA cursor, in the cell's text color.
 - **Wording.** Sentence case for titles, labels and buttons: "Mouse speed", not
   "Mouse Speed". Window titles are short nouns: "Terminal", "Settings".
 - **Length.** A title has room for (frame width - 76) / 8 characters, or
-  (frame width - 56) / 8 on a window without a maximize button; the rest is clipped.
-  Nothing else truncates text yet: keep titles and labels short enough to fit.
+  (frame width - 56) / 8 on a window without a maximize button; the rest is clipped. A
+  taskbar button clips the title 12 px before its right edge: 12 characters at the full
+  120 px, 5 at the narrowest 64 px. Nothing else truncates text yet: keep titles and labels
+  short enough to fit.
 
 ## Icons
 
@@ -408,7 +424,12 @@ themes.
   it. The cursor is drawn straight onto the screen, not into the back buffer, so it keeps
   its own drawing code.
 - **Keycap** (start button). 16 x 16: a `title-active` square, a 12 x 11
-  `accent-hover` top face at (2, 1), and a 6 x 7 white Q at (5, 3).
+  `accent-hover` top face at (2, 1), and a 6 x 7 `accent-text` (white) Q at (5, 3).
+- **App icons** (start menu). 16 x 16 bitmaps with 1 px strokes, drawn in the row's text
+  color: `surface-text`, or `field` on the selected row. Terminal is a window with a
+  2 px title bar and a `>_` prompt; System a chip with three pins on each side; Welcome a
+  speech bubble with an i; Widgets three sliders with their thumbs at different places.
+  They are in `src/gui/icons.c`, with the keycap.
 - **Title-bar glyphs.** In `title-text`, in an 8 x 8 box centered on the 16 x 16 button,
   the size of the font's x: minimize is an 8 x 2 bar along the bottom; maximize is an
   8 x 8 window with a 2 px top and 1 px sides and bottom; restore is two 6 x 6 windows of
@@ -456,18 +477,29 @@ These sizes belong to the window manager, not to the theme:
 | Token | Value | Notes |
 |---|---|---|
 | `taskbar-h` | 32 px | Full screen width at the bottom; 1 px `taskbar-edge` on top |
-| `taskbar-label-x` | 14 px | Left edge of the "Qwerty OS" label, centered vertically |
-| `taskbar-button-x` | 110 px | Left edge of the first window button |
-| `taskbar-button-w` | 120 px | Window button width |
-| `taskbar-button-gap` | 10 px | Gap between window buttons |
-| `taskbar-button-inset` | 4 px | Space above and below a window button, which makes it 24 px high |
-| `taskbar-button-pad` | 10 px | Label inset in a window button |
+| `start-button-x` | 4 px | Left edge of the [start button](#start-button), and of the start menu |
+| `start-button-w` | 112 px | Start button width |
+| `start-button-pad` | 8 px | Keycap inset in the start button, and the gap between the keycap and the label: keycap at x = 12, label at x = 36 |
+| `taskbar-button-x` | 124 px | Left edge of the first window button, 8 px after the start button |
+| `taskbar-button-w` | 120 px | Window button width, while they all fit |
+| `taskbar-button-min-w` | 64 px | The narrowest a window button gets |
+| `taskbar-button-gap` | 8 px | Gap between window buttons, and before the clock area |
+| `taskbar-button-inset` | 4 px | Space above and below a button, which makes it 24 px high; the start menu's gap above the taskbar |
+| `taskbar-button-pad` | 12 px | Label inset in a window button, on both sides |
+| `start-menu-w` | 160 px | [Start menu](#start-menu) width |
+| `start-menu-row-h` | 24 px | Height of a start menu row |
 | `clock-w` | 84 px | Clock area at the right end |
 | `clock-pad` | 6 px | Clock text inset; `HH:MM:SS` then ends 14 px from the edge |
 | `desktop-label-margin` | 12 px | Version label inset from the right edge |
 | `desktop-label-bottom` | 26 px | Version label top, measured up from the taskbar |
 
 The wallpaper fills the 736 px above the taskbar; see [Wallpapers](#wallpapers).
+
+The window buttons share the room from x = 124 to 8 px before the clock area, x = 932: six
+fit at 120 px. With more windows they get narrower, all the same width, rounded down to the
+4 px grid: seven are 108 px, eleven 64 px. Eleven is as many as fit at the narrowest; the
+windows after the first eleven, oldest first, have no button until some close, and open from
+the start menu. That keeps the buttons off the clock at any number of windows.
 
 The cursor is a 12 x 19 arrow with its hot spot at the tip (0, 0). It is drawn
 straight onto the screen, above everything else.
@@ -480,10 +512,6 @@ engine (#7) leaves them as they are. The v0.3.0 mockup below uses the targets.
 | Value | Now | Target |
 |---|---|---|
 | `content-pad` | 10 px | 12 px |
-| `taskbar-label-x` | 14 px | The start button replaces the label: keycap at 12 px, label at 36 px |
-| `taskbar-button-x` | 110 px | 124 px: 8 px after the start button, which spans x 4 to 116 |
-| `taskbar-button-gap` | 10 px | 8 px |
-| `taskbar-button-pad` | 10 px | 12 px |
 | Clock text | 6 px into an 84 px area | Right-aligned, 12 px from the edge |
 | `desktop-label-bottom` | 26 px (10 px gap under the text) | 28 px (12 px gap) |
 
@@ -510,18 +538,19 @@ rest.
 |---|---|---|---|
 | Focused | `taskbar-button-active` | `taskbar-text` | Minimizes the window |
 | Open, not focused | `taskbar-button` | `taskbar-text` | Raises and focuses it |
-| Minimized or closed | `taskbar-button-closed` | `taskbar-text-dim`; `taskbar-text` while hovered or pressed | Shows or opens it again, and focuses it |
+| Minimized | `taskbar-button-closed` | `taskbar-text-dim`; `taskbar-text` while hovered or pressed | Shows it again, and focuses it |
+| Closed | No button | - | - |
 
-The desktop's own windows are pinned: their buttons stay, in the same place, when they are
-closed.
-
-With the start menu (#10), closed apps leave the taskbar and open from the menu
-instead.
+A closed app leaves the taskbar and opens again from the [start menu](#start-menu). The
+Terminal, whose close button only hides it so that the panic screen can use it, leaves the
+taskbar too. The buttons are in the order the windows opened, so an app opened again gets
+its button at the end. A button acts when the left button goes up over it, like every
+other button.
 
 ### Hover and pressed
 
-The title-bar buttons and the widgets have these states. The rows marked planned come
-later.
+The title-bar buttons, the widgets, the taskbar and the start menu have these states. The
+row marked planned comes later.
 
 | Element | Hover | Pressed |
 |---|---|---|
@@ -531,8 +560,9 @@ later.
 | Checkbox, radio button | Border `surface-accent` | Border `surface-accent` |
 | Close button | `danger`, also on inactive windows | `danger-pressed` |
 | Minimize and maximize buttons | `accent-hover`, also on inactive windows | `accent-pressed` |
-| Taskbar button, open or closed (planned for #10) | `taskbar-button-hover`, label `taskbar-text` | `taskbar-button-active`, label `taskbar-text` |
-| Start button (planned for #10) | `taskbar-button-hover`, label `taskbar-text` | `taskbar-button-active`, label `taskbar-text` |
+| Taskbar button, open or minimized; the focused window's does not change | `taskbar-button-hover`, label `taskbar-text` | `taskbar-button-active`, label `taskbar-text` |
+| Start button | `taskbar-button-hover`, label `taskbar-text` | `taskbar-button-active`, label `taskbar-text`; also while the menu is open |
+| Start menu row | Selected: `surface-accent`, name and icon `field` | No change; launches on release |
 | List row (planned for #8) | `control-hover` | Selects the row |
 
 - States change color only, never size or position.
@@ -542,8 +572,8 @@ later.
   option).
 - Disabled controls ignore hover and press.
 - Hover shows while the pointer is over the control with no button held, and after a
-  release over it. It ends when the pointer leaves the control or its window, or when the
-  window is minimized.
+  release over it. It ends when the pointer leaves the control or its window, when the
+  window is minimized, or when the start menu opens, which takes the mouse until it closes.
 
 ## Components
 
@@ -682,7 +712,7 @@ Shared rules:
   `surface-text-muted`; dragged thumb `surface-accent`.
 - **Behavior.** Dragging the thumb scrolls; clicking the track moves one page.
 
-### Start button (planned for #10)
+### Start button
 
 - **Size.** 112 x 24 at x = 4, inset 4 px from the top and bottom of the taskbar like
   the window buttons. Window buttons start 8 px after it, at x = 124.
@@ -691,6 +721,33 @@ Shared rules:
 - **States.** At rest: no fill, label `taskbar-accent`. Hover: `taskbar-button-hover`.
   Pressed and while the menu is open: `taskbar-button-active`. The label is
   `taskbar-text` in every state but rest.
+- **Click.** On release over the button it opens the [start menu](#start-menu). While the
+  menu is open, a press on the button closes the menu, like any press outside it.
+
+### Start menu
+
+- **Use.** Lists the apps, to open one or bring its window to the front. Every app is in
+  it, in a fixed order: Terminal, System, Welcome, Widgets.
+- **Size.** 160 px wide (`start-menu-w`), with its left edge on the start button's
+  (x = 4) and its bottom edge 4 px above the taskbar. A 2 px `frame` border, then the rows,
+  2 px inside the border: 24 px high each (`start-menu-row-h`) and as wide as the menu
+  inside the border and the gap. With four apps it is 104 px high, y 628 to 731.
+- **Rows.** The app's 16 x 16 icon at x = 12 and its name at x = 36, in line with the start
+  button's keycap and label, both 4 px below the row's top. A name longer than the row is
+  clipped 8 px before its end.
+- **Colors.** A window's frame around a `surface` panel, rows in `surface-text`. The
+  selected row is `surface-accent` with its name and icon in `field`, like a chosen
+  segment: the accent with white in the light theme, the lighter accent with dark text in
+  the dark theme.
+- **Mouse.** The row under the pointer is selected, and stays selected when the pointer
+  leaves the menu. A row launches on release, if the pointer is still over the row it went
+  down on. A press anywhere outside the menu closes it and does nothing else.
+- **Keyboard.** While the menu is open it takes every key. Down selects the next row, or
+  the first if none is selected; Up the one before, or the last; both stop at the ends.
+  Home and End select the first and the last row, Enter launches the selected app, and
+  Escape closes the menu.
+- **Launch.** The menu closes, and the app opens, or its window comes to the front with
+  the focus if it is open already, minimized or not.
 
 ## Target look for v0.3.0
 

@@ -40,6 +40,7 @@ enum grab_kind {
     GRAB_RESIZE,                                /* dragging edges or a corner */
     GRAB_BUTTON,                                /* a pressed title-bar button */
     GRAB_CONTENT,                               /* the window's mouse callback holds it */
+    GRAB_TASKBAR,                               /* the taskbar holds it */
 };
 
 /* ---------- state ---------- */
@@ -68,6 +69,8 @@ static struct {
 
 /* The window whose content area the pointer is over, which gets the hover moves. */
 static struct window *hover_win;
+/* The pointer is over the taskbar, which then gets the hover moves. */
+static int hover_taskbar;
 /* The title-bar button under the pointer, drawn hovered, or pressed while it is held. */
 static struct window *hot_win;
 static enum title_button hot_button;
@@ -77,8 +80,15 @@ static struct window *click_win;
 static uint32_t click_tick;
 static int click_x, click_y;
 
+/* The open popup, or NULL; whether the pointer is over it, and whether it holds the mouse
+ * after a press inside it. */
+static struct wm_popup *popup;
+static int popup_hover, popup_held;
+
 static void end_grab(enum wm_mouse_action action);
 static void send_mouse(struct window *w, enum wm_mouse_action action, int x, int y);
+static void draw_popup(void);
+static void popup_mouse(int was, int moved);
 
 /* ---------- geometry ---------- */
 
@@ -395,6 +405,7 @@ void wm_raise(struct window *w)
     unstack(w);
     stack_on_top(w);
     w->visible = 1;
+    w->closed = 0;
     focus_changed(old);
 }
 
@@ -414,6 +425,12 @@ void wm_hide(struct window *w)
         end_grab(WM_MOUSE_CANCEL);
     if (leave)
         send_mouse(w, WM_MOUSE_LEAVE, mouse_x, mouse_y);
+}
+
+void wm_hide_closed(struct window *w)
+{
+    w->closed = 1;                              /* first: wm_hide repaints the taskbar */
+    wm_hide(w);
 }
 
 /* Puts w's frame at (x, y) with a content area of content_w x content_h, repaints the
@@ -570,6 +587,10 @@ static void draw_window(struct window *w, int active)
 static void compose_rect(struct rect r, struct window *focus)
 {
     gfx_set_clip(r);
+    if (popup && rect_covers(popup->rect, r)) { /* it hides everything else */
+        draw_popup();
+        return;
+    }
     struct window *start = NULL;
     for (struct window *w = top; w && !start; w = w->below)
         if (w->visible && rect_covers(wm_frame_rect(w), r))
@@ -583,6 +604,8 @@ static void compose_rect(struct rect r, struct window *focus)
             draw_window(w, w == focus);
     if (!rect_empty(rect_intersect(taskbar_rect(), r)))
         taskbar_draw();
+    if (popup && !rect_empty(rect_intersect(popup->rect, r)))
+        draw_popup();
 }
 
 void wm_compose(void)
@@ -616,6 +639,13 @@ static void send_mouse(struct window *w, enum wm_mouse_action action, int x, int
     w->cls->mouse(w, &e);
 }
 
+/* Passes the pointer at (x, y) on the screen to the taskbar, in screen coordinates. */
+static void send_taskbar(enum wm_mouse_action action, int x, int y)
+{
+    struct wm_mouse_event e = { action, x, y, mouse_buttons };
+    taskbar_mouse(&e);
+}
+
 /* Ends what the left button held. A window that held the mouse gets action at the
  * pointer: WM_MOUSE_UP for a release, WM_MOUSE_CANCEL otherwise. */
 static void end_grab(enum wm_mouse_action action)
@@ -628,6 +658,8 @@ static void end_grab(enum wm_mouse_action action)
         invalidate_button(w, grab.button);      /* no longer drawn pressed */
     else if (kind == GRAB_CONTENT)
         send_mouse(w, action, mouse_x, mouse_y);
+    else if (kind == GRAB_TASKBAR)
+        send_taskbar(action, mouse_x, mouse_y);
 }
 
 /* Makes button b of w the one under the pointer (w NULL for none). */
@@ -641,10 +673,30 @@ static void set_hot(struct window *w, enum title_button b)
     invalidate_button(hot_win, hot_button);
 }
 
+/* Ends every hover: of a title-bar button, a window's content area and the taskbar. */
+static void drop_hover(void)
+{
+    set_hot(NULL, BUTTON_NONE);
+    if (hover_win) {
+        struct window *old = hover_win;
+        hover_win = NULL;
+        send_mouse(old, WM_MOUSE_LEAVE, mouse_x, mouse_y);
+    }
+    if (hover_taskbar) {
+        hover_taskbar = 0;
+        send_taskbar(WM_MOUSE_LEAVE, mouse_x, mouse_y);
+    }
+}
+
 /* After every mouse packet, and after a release: which title-bar button is under the
- * pointer, and which window gets the hover moves and leaves. */
+ * pointer, and which window, or the taskbar, gets the hover moves and leaves. An open
+ * popup takes the mouse, so nothing below it is hovered. */
 static void track_pointer(int x, int y, int moved)
 {
+    if (popup) {
+        drop_hover();
+        return;
+    }
     struct window *w = window_at(x, y);
     enum title_button b = w ? button_at(w, x, y) : BUTTON_NONE;
     if (grab.kind == GRAB_BUTTON) {             /* only the pressed button can be hot */
@@ -655,20 +707,30 @@ static void track_pointer(int x, int y, int moved)
     }
     set_hot(b != BUTTON_NONE ? w : NULL, b);
 
-    if (grab.kind == GRAB_CONTENT)              /* its LEAVE waits for the release */
+    /* A window or the taskbar that holds the mouse gets its LEAVE after the release. */
+    if (grab.kind == GRAB_CONTENT || grab.kind == GRAB_TASKBAR)
         return;
     struct window *h = NULL;
     if (grab.kind == GRAB_NONE && w && w->cls->mouse && in_content(w, x, y))
         h = w;
+    int window_moved = moved;
     if (h != hover_win) {
         struct window *old = hover_win;
         hover_win = h;
         if (old)
             send_mouse(old, WM_MOUSE_LEAVE, x, y);
-        moved = 1;                              /* the new window learns where it is */
+        window_moved = 1;                       /* the new window learns where it is */
     }
-    if (h && h == hover_win && moved)
+    if (h && h == hover_win && window_moved)
         send_mouse(h, WM_MOUSE_MOVE, x, y);
+
+    int bar = grab.kind == GRAB_NONE && rect_contains(taskbar_rect(), x, y);
+    if (bar != hover_taskbar) {
+        hover_taskbar = bar;
+        send_taskbar(bar ? WM_MOUSE_MOVE : WM_MOUSE_LEAVE, x, y);
+    } else if (bar && moved) {
+        send_taskbar(WM_MOUSE_MOVE, x, y);
+    }
 }
 
 /* A press on w's title bar, away from the buttons: the second press of a double click
@@ -701,7 +763,8 @@ static void press_title(struct window *w, int x, int y)
 static void press(int x, int y)
 {
     if (rect_contains(taskbar_rect(), x, y)) {
-        taskbar_click(x, y);
+        grab.kind = GRAB_TASKBAR;
+        send_taskbar(WM_MOUSE_DOWN, x, y);
         return;
     }
 
@@ -813,6 +876,10 @@ void wm_mouse(int x, int y, int buttons)
     mouse_y = y;
     mouse_buttons = buttons;
 
+    if (popup) {
+        popup_mouse(was, moved);
+        return;
+    }
     if (moved) {
         if (grab.kind == GRAB_MOVE)
             wm_move(grab.win, x - grab.dx, y - grab.dy);
@@ -820,6 +887,8 @@ void wm_mouse(int x, int y, int buttons)
             resize_to(x, y);
         else if (grab.kind == GRAB_CONTENT)
             send_mouse(grab.win, WM_MOUSE_MOVE, x, y);
+        else if (grab.kind == GRAB_TASKBAR)
+            send_taskbar(WM_MOUSE_MOVE, x, y);
     }
     track_pointer(x, y, moved);
     if ((buttons & 1) && !(was & 1)) {
@@ -835,12 +904,18 @@ void wm_cancel_mouse(void)
     grab.kind = GRAB_NONE;
     grab.win = NULL;
     hover_win = NULL;
+    hover_taskbar = 0;
     hot_win = NULL;
     click_win = NULL;
 }
 
 void wm_key(int c)
 {
+    if (popup) {
+        if (popup->key)
+            popup->key(popup, c);
+        return;
+    }
     struct window *w = wm_focused();
     if (w && w->cls->key)
         w->cls->key(w, c);
@@ -854,4 +929,120 @@ void wm_every_second(void)
         if (w->cls->every_second)
             w->cls->every_second(w);
     }
+}
+
+/* ---------- popups ---------- */
+
+/* Passes the pointer at (x, y) on the screen to popup p, in its coordinates. */
+static void send_popup(struct wm_popup *p, enum wm_mouse_action action, int x, int y)
+{
+    struct wm_mouse_event e = { action, x - p->rect.x, y - p->rect.y, mouse_buttons };
+    if (p->mouse)
+        p->mouse(p, &e);
+}
+
+/* A mouse packet while a popup is open, with the buttons before it (was). The popup gets
+ * the hover moves and its LEAVE, and holds the mouse from a press inside it until the
+ * release; a press outside closes it and is not passed on. A callback may close the
+ * popup, so each step checks that it is still open. */
+static void popup_mouse(int was, int moved)
+{
+    struct wm_popup *p = popup;
+    int x = mouse_x, y = mouse_y;
+    int inside = rect_contains(p->rect, x, y);
+    int down = (mouse_buttons & 1) && !(was & 1);
+    int up = !(mouse_buttons & 1) && (was & 1);
+
+    if (down && !inside) {
+        wm_close_popup();
+        return;
+    }
+    if (popup_held) {
+        if (moved)
+            send_popup(p, WM_MOUSE_MOVE, x, y);
+        if (popup != p || !up)
+            return;
+        popup_held = 0;
+        send_popup(p, WM_MOUSE_UP, x, y);
+        if (popup != p)
+            return;
+        moved = 0;                              /* then the hover below: LEAVE if outside */
+    }
+    if (inside != popup_hover) {
+        popup_hover = inside;
+        send_popup(p, inside ? WM_MOUSE_MOVE : WM_MOUSE_LEAVE, x, y);
+    } else if (inside && moved) {
+        send_popup(p, WM_MOUSE_MOVE, x, y);
+    }
+    if (popup == p && down) {                   /* inside: a press outside closed it */
+        popup_held = 1;
+        send_popup(p, WM_MOUSE_DOWN, x, y);
+    }
+}
+
+static void draw_popup(void)
+{
+    struct rect saved = gfx_narrow_clip(popup->rect);
+    if (!rect_empty(gfx_get_clip())) {
+        gfx_set_origin(popup->rect.x, popup->rect.y);
+        popup->draw(popup, gfx_get_clip());
+        gfx_set_origin(0, 0);
+    }
+    gfx_set_clip(saved);
+}
+
+/* Forgets the open popup and repaints where it was. */
+static struct wm_popup *forget_popup(void)
+{
+    struct wm_popup *p = popup;
+    if (p)
+        wm_invalidate(p->rect);
+    popup = NULL;
+    popup_hover = 0;
+    popup_held = 0;
+    return p;
+}
+
+void wm_open_popup(struct wm_popup *p)
+{
+    struct wm_popup *old = forget_popup();
+    if (old && old->closed)
+        old->closed(old);
+    if (grab.kind != GRAB_NONE)
+        end_grab(WM_MOUSE_CANCEL);
+    popup = p;                                  /* first: no hover comes back below */
+    drop_hover();
+    wm_invalidate(p->rect);
+    if (popup == p && rect_contains(p->rect, mouse_x, mouse_y)) {
+        popup_hover = 1;
+        send_popup(p, WM_MOUSE_MOVE, mouse_x, mouse_y);
+    }
+}
+
+void wm_close_popup(void)
+{
+    struct wm_popup *p = forget_popup();
+    if (!p)
+        return;
+    if (p->closed)
+        p->closed(p);
+    if (!popup)
+        track_pointer(mouse_x, mouse_y, 0);
+}
+
+struct wm_popup *wm_current_popup(void)
+{
+    return popup;
+}
+
+void wm_invalidate_popup(struct rect r)
+{
+    if (popup)
+        wm_invalidate(rect_intersect(rect_make(popup->rect.x + r.x, popup->rect.y + r.y, r.w, r.h),
+                                     popup->rect));
+}
+
+void wm_cancel_popup(void)
+{
+    forget_popup();
 }

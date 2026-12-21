@@ -1,12 +1,14 @@
 #include "apps/system.h"
 #include "drivers/rtc.h"
 #include "drivers/timer.h"
+#include "gui/app.h"
 #include "gui/gfx.h"
+#include "gui/icons.h"
 #include "gui/theme.h"
 #include "gui/widget.h"
 #include "gui/wm.h"
+#include "kernel/bootinfo.h"
 #include "kernel/memory.h"
-#include "kernel/multiboot.h"
 #include "kernel/pmm.h"
 #include "lib/kstring.h"
 #include "lib/printf.h"
@@ -20,7 +22,6 @@ enum { SYS_TOTAL, SYS_USED, SYS_FREE, SYS_SCREEN, SYS_UPTIME, SYS_CLOCK, SYS_BOO
 #define LINE_MAX 48
 
 static struct window *sys_window;
-static const char *boot_loader = "unknown";
 
 static struct widget_panel panel;
 static struct widget labels[SYS_LINES];
@@ -49,6 +50,7 @@ static void update_lines(void)
     uint32_t total = frames_tenths(pmm_total_frames());
     uint32_t used = frames_tenths(pmm_used_frames());
     uint32_t secs = timer_ticks() / TIMER_HZ;
+    const char *loader = bootinfo_loader_name();
     int h, m, s;
     rtc_time(&h, &m, &s);
 
@@ -59,7 +61,7 @@ static void update_lines(void)
     ksnprintf(lines[SYS_UPTIME], LINE_MAX, "Uptime:  %u:%02u:%02u", secs / 3600, (secs / 60) % 60,
               secs % 60);
     ksnprintf(lines[SYS_CLOCK], LINE_MAX, "Clock:   %02d:%02d:%02d", h, m, s);
-    ksnprintf(lines[SYS_BOOTED], LINE_MAX, "Booted:  %s", boot_loader);
+    ksnprintf(lines[SYS_BOOTED], LINE_MAX, "Booted:  %s", loader ? loader : "unknown");
 
     for (int i = 0; i < SYS_LINES; i++) {
         if (strcmp(lines[i], texts[i]) != 0) {
@@ -92,12 +94,6 @@ static const struct window_class system_class = {
     .destroy = system_destroy,
 };
 
-void system_set_boot_info(const struct multiboot_info *mbi)
-{
-    if (mbi->flags & MB_INFO_LOADER_NAME)
-        boot_loader = (const char *)(uintptr_t)mbi->boot_loader_name;
-}
-
 struct window *system_open(void)
 {
     if (sys_window)
@@ -120,3 +116,5 @@ struct window *system_open(void)
     update_lines();
     return sys_window;
 }
+
+const struct app system_app = { "System", icon_system, system_open };

@@ -26,6 +26,7 @@ space above RAM. The
 - [Theme](#theme)
 - [Wallpaper](#wallpaper)
 - [Window manager and event loop](#window-manager-and-event-loop)
+- [App registry and start menu](#app-registry-and-start-menu)
 - [Widget toolkit](#widget-toolkit)
 - [Shell](#shell)
 - [Test harness](#test-harness)
@@ -37,16 +38,18 @@ space above RAM. The
 | `arch/x86/` | Multiboot entry, GDT, IDT and interrupt stubs, 8259 PIC, port I/O, reboot and power-off | `kernel/` (panic output only) |
 | `drivers/` | One `.c`/`.h` pair per device | `arch/x86/` |
 | `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine | nothing |
-| `kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator (`pmm`), paging (`vmm`), the kernel heap (`heap`, with its stress test in `heap_stress.c`), `panic` | `arch/x86/`, `drivers/`, `lib/`; `kernel.c` starts every subsystem |
-| `gui/` | `gfx` (drawing), `theme` (colors and sizes), `wm` (window manager), `widget` (widget toolkit), `desktop` (background) and `wallpaper` (its wallpapers), `taskbar`, and `gui` (start-up and event loop) | `drivers/`, `kernel/`, `lib/`, `shell/`; `gui.c` also `apps/` |
-| `apps/` | The desktop's windows, one `.c`/`.h` pair each: Terminal, System, Welcome, Widgets | `drivers/`, `gui/`, `kernel/`, `lib/`, `shell/` |
+| `kernel/` | `kernel_main`, the console, `bootinfo` (what the boot loader reported), the boot memory map, the page frame allocator (`pmm`), paging (`vmm`), the kernel heap (`heap`, with its stress test in `heap_stress.c`), `panic` | `arch/x86/`, `drivers/`, `lib/`; `kernel.c` starts every subsystem |
+| `gui/` | `gfx` (drawing), `theme` (colors and sizes), `icons`, `wm` (window manager), `widget` (widget toolkit), `desktop` (background) and `wallpaper` (its wallpapers), `taskbar`, `app` (the app registry), `startmenu`, and `gui` (start-up and event loop) | `drivers/`, `kernel/`, `lib/`, `shell/`; `gui.c` also `apps/` |
+| `apps/` | The apps, one `.c`/`.h` pair each with the app's window and its `struct app`: Terminal, System, Welcome, Widgets | `drivers/`, `gui/`, `kernel/`, `lib/`, `shell/` |
 | `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `gui/theme`, `gui/wallpaper`, `kernel/`, `lib/`; `apps/widgets` |
 
 Dependencies point one way: `lib/` at the bottom, then `arch/x86/` and `drivers/`, then the
 console, then `gui/` and `shell/`, then `apps/` on top, with `kernel_main` starting
 everything. There are three back edges. The exception handler in `arch/x86/idt.c` stops the
-kernel through `panic_regs` in `kernel/panic.c`. `gui/gui.c` opens the apps' windows at boot,
-and calls `terminal_sync` from the event loop and `terminal_window` from the panic hook. The
+kernel through `panic_regs` in `kernel/panic.c`. `gui/gui.c` registers the apps and opens
+their first windows at boot, and calls `terminal_sync` from the event loop and
+`terminal_window` from the panic hook; the rest of `gui/`, the start menu included, knows
+the apps only through the registry. The
 shell's `widgets` command opens the Widgets window through `apps/widgets`. The shell's
 `theme` and `accent` commands use `gui/theme`, which depends on nothing, and its
 `wallpaper` command uses `gui/wallpaper`, which draws through `gfx` but in text mode only
@@ -96,7 +99,7 @@ flowchart TD
    | Step | Call | What it does |
    | --- | --- | --- |
    | 1 | `console_init()` | Sets up COM1 and clears the VGA text screen, so every later message is visible on both |
-   | 2 | magic check | Without the Multiboot magic, prints an error in white on red and halts |
+   | 2 | magic check | Without the Multiboot magic, prints an error in white on red and halts. With it, `bootinfo_save(mbi)` keeps the boot loader's name for the System window |
    | 3 | `gdt_init()` | Loads the flat GDT and reloads every segment register |
    | 4 | `pic_init()` | Moves IRQ 0-15 to vectors 32-47 and masks them all |
    | 5 | `idt_init()` | Points vectors 0-47 at the assembly stubs and loads the IDT |
@@ -119,7 +122,8 @@ flowchart TD
    memory while the card is still in text mode, maps the framebuffer (`vmm_map_device`),
    allocates the back buffer from the heap and switches to 1024x768x32. If any of that
    fails, it moves the console back to the VGA text screen and returns. Otherwise it applies
-   the theme (cursor colors), opens the Terminal, System and Welcome windows, installs the
+   the theme (cursor colors), registers the apps and opens the Terminal, System and Welcome
+   windows, installs the
    repaint hooks for theme switches and for panics, prints the `Graphics:` line, starts the
    shell, paints the whole screen and enters the event loop.
 
@@ -809,12 +813,15 @@ The desktop is split by job:
 
 | File | Job |
 | --- | --- |
-| `gui/gui.c` | `gui_run`: sets up the screen, opens and pins the first windows and runs the event loop |
-| `gui/wm.c` | The window manager: window objects, stacking order and focus, title bars and their buttons, moving, resizing, maximizing, damage and repainting, and where mouse and keyboard input goes |
+| `gui/gui.c` | `gui_run`: sets up the screen, registers the apps, opens the first windows and runs the event loop |
+| `gui/wm.c` | The window manager: window objects, stacking order and focus, title bars and their buttons, moving, resizing, maximizing, damage and repainting, the popup layer, and where mouse and keyboard input goes |
 | `gui/desktop.c` | The desktop background, painted by `desktop_draw` |
-| `gui/taskbar.c` | The taskbar: a button for each window, pinned windows first, and the clock |
+| `gui/taskbar.c` | The taskbar: the start button, a button for each window that is not closed, and the clock |
+| `gui/app.c` | The [app registry](#app-registry-and-start-menu): the apps' names, icons and entry points |
+| `gui/startmenu.c` | The [start menu](#app-registry-and-start-menu), a popup that launches the apps |
+| `gui/icons.c` | The keycap and the apps' 16x16 icons |
 | `gui/widget.c` | The [widget toolkit](#widget-toolkit): controls that windows are built from |
-| `apps/terminal.c`, `apps/system.c`, `apps/welcome.c`, `apps/widgets.c` | The windows: what they show and what they do with input |
+| `apps/terminal.c`, `apps/system.c`, `apps/welcome.c`, `apps/widgets.c` | The apps: what their windows show and what they do with input |
 
 ### Windows
 
@@ -868,20 +875,24 @@ The title is clipped 4 pixels before the first button. The taskbar is the bottom
 of the screen.
 
 Each app opens its window with `terminal_open`, `system_open`, `welcome_open` or
-`widgets_open`. An app keeps at most one window and returns it if it is open already;
-`widgets_open` also raises it. `gui_run` opens the first three at boot and pins them to the
-taskbar, and the shell's `widgets` command opens the fourth:
+`widgets_open`, the `open` of its `struct app` (see
+[App registry and start menu](#app-registry-and-start-menu)). An app keeps at most one window
+and returns it if it is open already; `widgets_open` also raises it. `gui_run` opens the
+first three at boot, and the start menu opens any of them, as does the shell's `widgets`
+command for the fourth:
 
 | Window | Content size | Resizable | Close button | Content |
 | --- | --- | --- | --- | --- |
-| Terminal | 640x400 (80x25 cells of 8x16) | No: the console is a fixed grid | Hides it | The console grid, in the theme's terminal colors (the VGA palette, six text colors tuned for contrast) |
+| Terminal | 640x400 (80x25 cells of 8x16) | No: the console is a fixed grid | Hides it as closed (`wm_hide_closed`) | The console grid, in the theme's terminal colors (the VGA palette, six text colors tuned for contrast) |
 | System | 300x148 | Yes, down to 300x148: its labels have a fixed layout | Destroys it | Labels: usable memory, used and free memory, screen mode, uptime, clock, boot loader name |
 | Welcome | 324x130 | Yes, down to 324x130: its labels have a fixed layout | Destroys it | Labels: short usage notes |
-| Widgets | 500x276 | No: a fixed layout of widgets | Destroys it; the `widgets` command opens it again | Every kind of widget, a status line that shows the last change, and a checkbox that disables the rest |
+| Widgets | 500x276 | No: a fixed layout of widgets | Destroys it | Every kind of widget, a status line that shows the last change, and a checkbox that disables the rest |
 
 The Terminal's close callback hides it instead of destroying it. The shell runs whether the
 window is open or not, so destroying it would free little, and the panic screen needs the
-window to show in without allocating one.
+window to show in without allocating one. It hides it with `wm_hide_closed`, which sets the
+window's `closed` flag: the taskbar leaves the window out, as if it were destroyed, until
+`wm_raise` shows it again and clears the flag. The start menu raises it like any open app.
 
 ### Window manager
 
@@ -889,14 +900,16 @@ window to show in without allocating one.
   first (`wm_first`, `wm_next`), and the stacking order from bottom to top. A new window goes
   on top. At boot the Terminal is raised once the others are open, so it starts on top.
 - **Taskbar.** `wm.c` and `taskbar.c` call each other: the window manager paints the
-  taskbar, passes presses on it to `taskbar_click` and tells it with `taskbar_forget` when a
-  window is destroyed; the taskbar reads the list of windows and raises and hides them. Its
-  buttons are the pinned windows first, in the order they were pinned (`taskbar_pin`), then
-  the other windows, oldest first. A pinned window keeps its button after it is destroyed,
-  shown like a minimized one, and a click on it calls the `reopen` function given to
-  `taskbar_pin`: `gui_run` pins the three boot windows with their `*_open` functions. Until
-  the start menu (#10) exists, that is how a closed window comes back. A window's button
-  raises it, or minimizes it if it has the focus already.
+  taskbar, passes it the mouse with `taskbar_mouse` and tells it with `taskbar_forget` when
+  a window is destroyed; the taskbar reads the list of windows and raises and hides them.
+  It has the start button, which opens the start menu, then a button for every window that
+  is not closed, oldest first: a destroyed window, or one hidden with `wm_hide_closed`,
+  has none. A window's button raises it, or minimizes it if it has the focus already. The
+  buttons act on the release over the button they went down on, and show hover and pressed
+  states. They share the room between the start button and the clock: 120 pixels each
+  while they fit (six), then narrower, down to 64 pixels on the 4-pixel grid; from the
+  twelfth window on, the windows after the first eleven have no button until others close.
+  The title is clipped 12 pixels before the button's end.
 - **Z-order and focus.** The topmost visible window has the focus (`wm_focused`): its title
   bar, close button and taskbar button use the theme's active colors (`title_active`,
   `danger`, `taskbar_button_active`). Other windows draw their close button flat, with the
@@ -907,7 +920,8 @@ window to show in without allocating one.
   without the focus, and minimize and maximize with `accent_hover`. A held button fills with
   `danger_pressed` or `accent_pressed`.
 - **Minimize.** `wm_hide` hides a window but keeps it in both lists, so its taskbar button
-  stays and shows it again.
+  stays and shows it again. `wm_hide_closed` hides it the same way but as closed, so the
+  button goes.
 - **Maximize.** `wm_maximize` saves the window's place in `normal` and makes its frame fill
   `desktop_rect()`, the 1024x736 above the taskbar; `wm_restore` puts it back. The maximize
   button, and a double click on the title bar, toggle between the two. A double click is a
@@ -938,7 +952,9 @@ window to show in without allocating one.
   panic inside a `draw` left it moved. For each rectangle it sets the clip and starts from
   the top window whose frame covers the whole rectangle, since everything below is hidden,
   or else with `desktop_draw`. Then it paints the visible windows from there up that overlap
-  the rectangle, and the taskbar if it overlaps. For each window it draws the frame, then
+  the rectangle, the taskbar if it overlaps, and last the open popup if it overlaps; a
+  rectangle that the popup covers whole is painted from the popup alone. For each window it
+  draws the frame, then
   narrows the clip to the damage inside the content area, fills it with `surface`, moves the
   gfx origin to the content area's corner and calls `draw`. Then it presents each rectangle.
   Moving or resizing a window invalidates its old and new frame; a focus change invalidates
@@ -955,8 +971,11 @@ window to show in without allocating one.
   passes the position and the buttons to `wm_mouse`, and at the end it moves the cursor.
   After every packet, and again after a release, the window manager works out which
   title-bar button is under the pointer and which window's content area is: that window
-  gets the hover moves and its `WM_MOUSE_LEAVE`. A left-button press:
-  - on the taskbar goes to `taskbar_click`;
+  gets the hover moves and its `WM_MOUSE_LEAVE`. The taskbar gets the same: `taskbar_mouse`
+  takes `struct wm_mouse_event` in screen coordinates. While a popup is open it takes the
+  mouse instead, as the next section says. A left-button press:
+  - on the taskbar goes to `taskbar_mouse` as `WM_MOUSE_DOWN`, and the taskbar holds the
+    mouse until the release;
   - on a window raises it, then, by where it lands, holds a title-bar button down, starts a
     resize on an edge or a corner, starts a drag on the title bar or maximizes or restores
     the window on a double click, or goes to the window's `mouse` callback in the content
@@ -965,9 +984,9 @@ window to show in without allocating one.
   While a drag is active, every movement moves the window (`wm_move`), clamped so that 60
   pixels of its title bar, beside its buttons, stay on the desktop, above the taskbar (see
   **Resize** above). Releasing the button ends the drag or the resize.
-- **Keyboard.** `wm_key` passes keys from the keyboard to the focused window's `key`
-  callback; the Terminal's passes them to the shell. Serial input always goes to the shell;
-  that is how `make test` drives it.
+- **Keyboard.** `wm_key` passes keys from the keyboard to the open popup, if there is one,
+  or else to the focused window's `key` callback; the Terminal's passes them to the shell.
+  Serial input always goes to the shell; that is how `make test` drives it.
 - **Terminal output.** `terminal_sync` turns the console's dirty rows into damage inside the
   Terminal window.
 - **Once a second** `second_passed` repaints what changes with time, and only that: the
@@ -1001,10 +1020,62 @@ CPU sleeps until the next interrupt without missing input. The timer wakes it at
 times a second, which also polls the serial port and updates the clock.
 
 Before a panic halts the CPU, the flush hook (`panic_repaint`) forgets any drag, resize,
-pressed title-bar button, hovered window and window's hold on the mouse with
+pressed title-bar button, hovered window and window's or taskbar's hold on the mouse with
 `wm_cancel_mouse`, which calls no window back: the panic may have come from that window's
-code. Then it raises the Terminal and repaints the whole
-screen, which runs the windows' `draw` callbacks and nothing else of theirs.
+code. It closes the start menu with `wm_cancel_popup`, which does not call the popup
+either, so the menu cannot cover the Terminal. Then it raises the Terminal and repaints the
+whole screen, which runs the windows' `draw` callbacks and nothing else of theirs.
+
+### Popups
+
+A popup (`struct wm_popup` in `gui/wm.h`) is a box without a frame above the windows and
+the taskbar; only the mouse cursor is above it. The start menu is the only one so far. It
+is a layer of its own, not a window, so the window lists, the focus and the taskbar do not
+know about it: the focused window keeps its active title bar while a popup is open. The caller owns the struct, sets its `rect` in screen coordinates and calls
+`wm_open_popup`; at most one is open, and opening another closes the first. The callbacks
+are those of a window, in the popup's coordinates:
+
+| Callback | When |
+| --- | --- |
+| `draw(p, damage)` | To paint; it paints the whole box, background and border included, with the origin and the clip in the popup's coordinates. Required |
+| `mouse(p, e)` | The moves while the pointer is over the popup, `WM_MOUSE_LEAVE` when it leaves, `WM_MOUSE_DOWN` for a press inside, then every move and the `WM_MOUSE_UP` wherever the pointer is |
+| `key(p, c)` | Every key from the keyboard while the popup is open |
+| `closed(p)` | After it closed: by `wm_close_popup`, a press outside it or another popup opening |
+
+While a popup is open it takes the input. Keys from the keyboard go to it, not to the
+focused window. Nothing below it is hovered: opening it ends the hover of the window, the
+title-bar button and the taskbar under the pointer, and ends any drag, resize or held
+button, a window's hold on the mouse with `WM_MOUSE_CANCEL`. A left-button press outside it
+closes it and goes no further, so the press that closes a menu does not also click what is
+under it, and a press on the start button closes the start menu instead of opening it
+again. When it closes, the window manager works out the hover under the pointer again.
+`wm_invalidate_popup` repaints part of it, and the `mouse` and `key` callbacks may close it.
+In `wm.c` the layer is a check at the top of `wm_mouse` and `wm_key`, the popup painted last
+in `compose_rect`, and the popup functions at the end of the file.
+
+## App registry and start menu
+
+An app is a `struct app` (`gui/app.h`): a name, a 16x16 icon and an entry point, `open`,
+which takes nothing and returns the app's window. Every app defines its own next to its
+code, for example `system_app` at the end of `apps/system.c`, and its header declares it.
+`gui_run` registers them in the start menu's order with `app_register`: Terminal, System,
+Welcome, Widgets. The registry keeps up to `APP_MAX` (16) pointers; `app_count` and
+`app_at` list them, and `app_launch` opens an app and raises its window, which brings a
+window that is open already, or minimized or closed, to the front. Since `open` takes no
+arguments, an app asks the kernel for anything else it needs: the System window reads the
+boot loader's name from `bootinfo_loader_name` (`kernel/bootinfo.h`), which `kernel_main`
+saves before anything else runs, instead of being handed the Multiboot information.
+
+The start menu (`gui/startmenu.c`) is a popup above the start button with a row for each
+registered app, its icon and its name. Its look and sizes are in the
+[design guidelines](design/README.md#start-menu). The start button opens it with
+`startmenu_open`, on the release over the button, and draws itself pressed while
+`startmenu_is_open`. The row under the pointer is selected, and Up, Down, Home and End move
+the selection; a click on a row, or Enter, closes the menu and calls `app_launch`. Escape
+or a press outside closes it.
+
+A taskbar button stands for a window that is open or minimized; every app, open or not, is
+in the start menu. So a closed app has no button, and the start menu opens it again.
 
 ## Widget toolkit
 
@@ -1263,7 +1334,7 @@ every pull request, after building with `-Werror`; see [Building and running](bu
 `make guitest` runs `tests/gui/guitest.py` (Python 3, standard library only). It checks the
 desktop as a user sees it: it boots the kernel in QEMU without a display, drives it with real
 input and compares screenshots pixel by pixel with the PNGs in `tests/gui/reference/`. The
-48 checks take about 78 seconds, plus the build of their kernel.
+61 checks take about 99 seconds, plus the build of their kernel.
 
 - **Kernel.** The tests boot their own kernel, `build/guitest/kernel.elf`, built with the
   version `0.0.0`: the version is on the desktop, and a release must not change the
@@ -1306,23 +1377,26 @@ through `sendkey`), `key` (keys by their `sendkey` names, such as `tab`, `shift-
 `left`), `serial`, and `check("name")`, which compares the screen with `reference/name.png`.
 `serial(line, until=text)` waits for the command's output before the next step, so that keys
 sent next reach the window the command opened, not the one that had the focus before.
-`scenarios.py` also names where the title-bar and taskbar buttons are at boot.
+`scenarios.py` also names where the title-bar and taskbar buttons are at boot, and the start
+menu's rows.
 
 | Scenario | Checks |
 | --- | --- |
-| `windows` | `desktop` after boot, `system-focused` after a click on System's title bar, `welcome-closed` after Welcome's close button destroys it, `welcome-reopened` after its pinned taskbar button opens it again, `terminal-dragged` after dragging the Terminal 100 pixels right and 150 down |
-| `minimize` | `system-minimized` after System's minimize button, `system-unminimized` after its taskbar button |
+| `windows` | `desktop` after boot, `system-focused` after a click on System's title bar, `welcome-closed` after Welcome's close button destroys it, its taskbar button too, `welcome-reopened` after the start menu opens it again, `terminal-dragged` after dragging the Terminal 100 pixels right and 150 down |
+| `minimize` | `system-minimized` after System's minimize button, `taskbar-button-hover` with the pointer on its taskbar button, `system-unminimized` after a click on it |
 | `maximize` | `welcome-maximized` and `welcome-unmaximized` after Welcome's maximize and restore buttons; `welcome-maximized-by-double-click` and `welcome-unmaximized-by-double-click` after double clicks on its title bar |
 | `resize` | `system-resized-corner` after dragging System's bottom right corner, `welcome-resized-edge` after dragging Welcome's left edge, `welcome-min-size` after dragging Welcome's corner past the minimum size, `system-min-width-left-edge` after dragging System's left edge past the minimum width, `welcome-left-edge-at-screen-edge` after widening Welcome, dragging it right and its left edge to the screen's right edge, where 60 pixels of its title bar stay |
 | `left-edge` | `welcome-dragged-left-edge` after widening Welcome and dragging its title bar past the screen's left edge, where 60 pixels of title bar stay beside its buttons; `welcome-resized-left-edge` after widening it again and dragging its bottom right corner past that edge, where its right edge stops at the same place |
 | `title-buttons` | `close-hover` with the pointer on the close button of a window without the focus, `minimize-hover` on the focused Terminal's minimize button, `maximize-pressed` while System's maximize button is held down, `maximize-released-elsewhere` after letting go away from it, which does nothing |
-| `terminal-close` | `terminal-closed` after the Terminal's close button hides it, `terminal-reopened` after its taskbar button |
+| `terminal-close` | `terminal-closed` after the Terminal's close button hides it and its taskbar button goes, `terminal-reopened` after the start menu shows it again |
+| `start-menu` | `start-hover` and `start-pressed`, the start button under the pointer and held down; `start-menu`, the menu open after the release; `start-menu-hover` with a row under the pointer; `start-menu-closed` after a click on Welcome's close button, which only closes the menu; `start-menu-launched` after Widgets is clicked in the menu, `start-menu-app-closed` after its close button, `start-menu-relaunched` after the menu opens it again |
+| `start-menu-keys` | `start-menu-keys` after Down twice in the open menu; `start-menu-escape` after Escape; `start-menu-enter` after End, Up and Enter, which raise Welcome; `start-menu-dark`, the menu in the dark theme after Home |
 | `dark` | `theme-dark`, after typing `theme dark` on the keyboard, and `theme-dark-hover` with the pointer on System's minimize button |
 | `accent` | `accent-orange`, after typing `accent orange` into the serial port |
 | `wallpaper` | `wallpaper-dusk`, `wallpaper-lagoon` and `wallpaper-blueprint` after choosing each with `wallpaper` over the serial port; then, after `theme dark`, `wallpaper-blueprint-dark`, `wallpaper-pegboard-dark` and `wallpaper-slate-dark`; last `wallpaper-blueprint-dragged`, after dragging the Terminal 37 pixels right and 23 down over blueprint, so the uncovered strips are repainted in parts and must line up with the grid |
 | `widgets-mouse` | `widgets`, the Widgets window as the `widgets` command opens it; `widgets-mouse` after a click on a radio option, a segment, a checkbox's box and another's text, and a drag of the slider; `widgets-pressed` with OK held down; `widgets-released-outside` after moving off OK and letting go, which is not a click; `widgets-disabled` after "Disable controls"; `widgets-disabled-dark` in the dark theme; `widgets-pressed-dark` with Cancel held down, after enabling the controls again; `widgets-clicked-dark` after letting go of it |
 | `widgets-keys` | `widgets-focus-ok` after Tab; `widgets-focus-slider` after Shift+Tab, which goes round to the last widget, Right twice and End; `widgets-keys` after Shift+Tab and an arrow on the segmented control and on the radio group, and Space on a checkbox; `widgets-enter` after Enter on that checkbox, which clicks OK, the primary button; `widgets-keys-dark` in the dark theme |
-| `panic` | `panic-page-fault`, the panic screen after `crash null` |
+| `panic` | `panic-page-fault`, the panic screen after `crash null` with the start menu open, which the panic closes |
 
 **Updating the references.** A change that is meant to look different runs
 `make guitest-update`. Each check waits until the screen has stayed the same for 1.5 seconds,
