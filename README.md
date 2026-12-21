@@ -17,8 +17,8 @@
 Qwerty OS is a hobby operating system for 32-bit x86 PCs. It is not based on Linux or any
 other kernel: everything from the boot entry point to the window manager is in this
 repository. A Multiboot boot loader (GRUB, or QEMU's `-kernel` option) starts it, and it
-brings up a 1024x768 desktop with a mouse, draggable windows, a taskbar and a terminal that
-runs its own shell.
+brings up a 1024x768 desktop with a mouse, draggable windows, a start menu, a taskbar and a
+terminal that runs its own shell.
 
 It is small and emulator-first. Everything runs in kernel mode, and there is no file system
 or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
@@ -62,15 +62,17 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 - 1024x768 graphics with a back buffer; only the areas that change are repainted
 - Six wallpapers, gradients and patterns, and a mouse cursor
 - Light and dark themes with six accent colors
-- Three windows: Terminal (the shell), System (usable, used and free memory, updated live;
-  screen, uptime, clock, boot loader) and Welcome
+- Four apps: Terminal (the shell), System (usable, used and free memory, updated live;
+  screen, uptime, clock, boot loader), Welcome and Widgets. The first three open at boot
+- Start menu that launches the apps, or brings an open one to the front, with the mouse or
+  the keyboard (arrows, Enter, Escape)
 - Drag windows by the title bar and click to bring one to the front; minimize, maximize
   (also by double-clicking the title bar) and close them with the title-bar buttons, and
   resize them from their edges and corners
-- Taskbar with a button per window, which also reopens a closed one, and a clock
+- Taskbar with the start button, a button per open or minimized window and a clock
 - Widget toolkit: labels, buttons, checkboxes, radio groups, segmented controls and sliders,
-  used with the mouse or the keyboard (Tab, Shift+Tab, Enter, Space, arrows); the `widgets`
-  command opens a window with all of them
+  used with the mouse or the keyboard (Tab, Shift+Tab, Enter, Space, arrows); the Widgets
+  app, from the start menu or the `widgets` command, shows all of them
 
 ### Shell
 
@@ -139,9 +141,9 @@ troubleshooting.
 | --- | --- |
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O, reboot and power-off |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA |
-| `src/kernel/` | `kernel_main`, the console, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
-| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`), and start-up and the event loop (`gui`) |
-| `src/apps/` | The desktop's windows: Terminal, System, Welcome and Widgets |
+| `src/kernel/` | `kernel_main`, the console, what the boot loader reported, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
+| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
+| `src/apps/` | The apps, each with its window: Terminal, System, Welcome and Widgets |
 | `src/shell/` | Line editor and the built-in commands |
 | `src/lib/` | Freestanding helpers: string functions and the `printf` engine |
 | `tests/` | The smoke test behind `make test`, and the GUI tests and their reference screenshots behind `make guitest` |
