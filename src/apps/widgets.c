@@ -1,18 +1,22 @@
 #include "apps/widgets.h"
 #include "gui/app.h"
 #include "gui/icons.h"
+#include "gui/theme.h"
 #include "gui/widget.h"
 #include "gui/wm.h"
 #include "lib/printf.h"
 
 #include <stddef.h>
 
-/* The layout, on the 4 px grid: two columns 12 px in from the edges, a heading 4 px above
+/* The layout, on the 4 px grid: three columns 12 px in from the edges, a heading 4 px above
  * each group, 16 px between groups. */
-#define LEFT  12
-#define RIGHT 248
-#define WIN_W 500
-#define WIN_H 276
+#define LEFT     12
+#define RIGHT    248
+#define THIRD    500
+#define BAR_X    692                            /* the scrollbar on its own, right of the list */
+#define WIN_W    776
+#define WIN_H    276
+#define NAME_MAX 40                             /* longer than the field: it scrolls */
 
 static struct window *gallery;
 static struct widget_panel panel;
@@ -22,18 +26,30 @@ static struct widget checks_heading, seconds, snap, disable;
 static struct widget radio_heading, size;
 static struct widget segmented_heading, view;
 static struct widget slider_heading, slider, slider_value;
+static struct widget field_heading, field;
+static struct widget list_heading, list;
+static struct widget bar_heading, bar, bar_value;
+static struct widget swatches_heading, swatches;
 static struct widget status, hint;
 
 static const char *const sizes[] = { "Small", "Medium", "Large" };
 static const char *const views[] = { "Day", "Week", "Month" };
+static const char *const months[] = {
+    "January", "February", "March",     "April",   "May",      "June",
+    "July",    "August",   "September", "October", "November", "December",
+};
 
-/* What the last change was, and the slider's value. */
-static char status_text[48];
+/* What the last change was, the text field's text, and the slider's and the scrollbar's
+ * values. */
+static char status_text[64];
+static char name[NAME_MAX + 1];
 static char value_text[8];
+static char bar_text[8];
 
 /* The widgets that "Disable controls" turns off. */
 static struct widget *const controls[] = {
-    &ok, &cancel, &seconds, &snap, &size, &view, &slider, &slider_value,
+    &ok,           &cancel, &seconds, &snap, &size,      &view,     &slider,
+    &slider_value, &field,  &list,    &bar,  &bar_value, &swatches,
 };
 
 static void show_status(void)
@@ -76,6 +92,36 @@ static void slider_changed(struct widget *wd, void *user)
     ksnprintf(value_text, sizeof(value_text), "%d", wd->value);
     widget_set_text(&slider_value, value_text);
     ksnprintf(status_text, sizeof(status_text), "Slider: %d", wd->value);
+    show_status();
+}
+
+/* user says what happened to the text: "Text" or "Submitted". */
+static void field_changed(struct widget *wd, void *user)
+{
+    ksnprintf(status_text, sizeof(status_text), "%s: %s", (const char *)user, wd->buf);
+    show_status();
+}
+
+static void list_changed(struct widget *wd, void *user)
+{
+    (void)user;
+    ksnprintf(status_text, sizeof(status_text), "List: %s", wd->options[wd->value]);
+    show_status();
+}
+
+static void bar_changed(struct widget *wd, void *user)
+{
+    (void)user;
+    ksnprintf(bar_text, sizeof(bar_text), "%d", wd->value);
+    widget_set_text(&bar_value, bar_text);
+    ksnprintf(status_text, sizeof(status_text), "Scrollbar: %d", wd->value);
+    show_status();
+}
+
+static void swatch_changed(struct widget *wd, void *user)
+{
+    (void)user;
+    ksnprintf(status_text, sizeof(status_text), "Swatch: %s", theme_accents[wd->value].name);
     show_status();
 }
 
@@ -131,9 +177,35 @@ static void add_widgets(void)
     ksnprintf(value_text, sizeof(value_text), "%d", slider.value);
     widget_label(p, &slider_value, RIGHT + 212, 192, 24, value_text);
 
+    widget_label(p, &field_heading, LEFT, 172, 0, "Text field");
+    widget_set_style(&field_heading, WIDGET_HEADING);
+    name[0] = '\0';
+    widget_textfield(p, &field, LEFT, 192, 224, name, NAME_MAX);
+    widget_set_placeholder(&field, "Type here");
+    widget_on_change(&field, field_changed, "Text");
+    widget_on_submit(&field, field_changed, "Submitted");
+
+    widget_label(p, &list_heading, THIRD, 12, 0, "List");
+    widget_set_style(&list_heading, WIDGET_HEADING);
+    widget_list(p, &list, THIRD, 32, 168, 6, months, 12, 0);
+    widget_on_change(&list, list_changed, NULL);
+
+    widget_label(p, &bar_heading, BAR_X, 12, 0, "Scrollbar");
+    widget_set_style(&bar_heading, WIDGET_HEADING);
+    widget_scrollbar(p, &bar, BAR_X, 32, 122, 20, 5, 0);
+    widget_on_change(&bar, bar_changed, NULL);
+    ksnprintf(bar_text, sizeof(bar_text), "%d", bar.value);
+    widget_label(p, &bar_value, BAR_X + 20, 32, 24, bar_text);
+
+    widget_label(p, &swatches_heading, THIRD, 172, 0, "Swatches");
+    widget_set_style(&swatches_heading, WIDGET_HEADING);
+    widget_accent_swatches(p, &swatches, THIRD, 192, 0);
+    widget_on_change(&swatches, swatch_changed, NULL);
+
     ksnprintf(status_text, sizeof(status_text), "Nothing changed yet.");
     widget_label(p, &status, LEFT, 228, WIN_W - 2 * LEFT, status_text);
-    widget_label(p, &hint, LEFT, 248, 0, "Tab moves the focus, Enter runs OK.");
+    widget_label(p, &hint, LEFT, 248, 0,
+                 "Tab moves the focus. Enter runs OK, or submits the text field.");
     widget_set_style(&hint, WIDGET_MUTED);
 }
 

@@ -13,6 +13,7 @@ void keyboard_init(void);
 #define KEY_HOME    0x84
 #define KEY_END     0x85
 #define KEY_BACKTAB 0x86                        /* Shift+Tab */
+#define KEY_DELETE  0x87
 
 /* Next key from the PS/2 keyboard, or -1: a character, or one of the KEY_ codes. Ctrl+letter
  * arrives as 1-26. */

@@ -9,21 +9,39 @@
 #include <stdint.h>
 
 /* Sizes from the component rules in docs/design/README.md, in pixels. */
-#define BUTTON_H     24                         /* buttons and segmented controls */
-#define BUTTON_MIN_W 80                         /* buttons and segments */
-#define BUTTON_PAD   12                         /* text inset in buttons and segments */
-#define BOX          16                         /* checkbox and radio button */
-#define BOX_GAP      8                          /* from the box to its text */
-#define OPTION_STEP  24                         /* from one radio option to the next */
-#define DOT          8                          /* the mark of the chosen radio option */
-#define SLIDER_H     16
-#define TRACK_Y      6                          /* the slider's track, inside its height */
-#define TRACK_H      4
-#define THUMB_W      8
-#define RING         2                          /* focus ring width */
-#define RING_OUT     4                          /* how far the ring reaches out: 2 px gap */
+#define BUTTON_H      24                        /* buttons, segmented controls, text fields */
+#define BUTTON_MIN_W  80                        /* buttons and segments */
+#define BUTTON_PAD    12                        /* text inset in buttons and segments */
+#define BOX           16                        /* checkbox and radio button */
+#define BOX_GAP       8                         /* from the box to its text */
+#define OPTION_STEP   24                        /* from one radio option to the next */
+#define DOT           8                         /* the mark of the chosen radio option */
+#define SLIDER_H      16
+#define TRACK_Y       6                         /* the slider's track, inside its height */
+#define TRACK_H       4
+#define THUMB_W       8
+#define RING          2                         /* focus ring width */
+#define RING_OUT      4                         /* how far the ring reaches out: 2 px gap */
+#define FIELD_PAD_X   8                         /* a text field's text, from its left edge */
+#define FIELD_PAD_Y   4                         /* and from its top */
+#define FOCUS_BORDER  2                         /* a focused text field's or list's border */
+#define ROW_H         20                        /* a list's rows */
+#define ROW_PAD_X     8                         /* a list's text, from its left edge */
+#define ROW_PAD_Y     2                         /* and from the row's top */
+#define BAR_W         12                        /* scrollbar */
+#define BAR_INSET     2                         /* its thumb, inside the track */
+#define BAR_THUMB_MIN 24                        /* the thumb's shortest length */
+#define SWATCH        24
+#define SWATCH_STEP   32                        /* from one swatch to the next: 8 px apart */
 
-/* The check mark of a checked box: 10 x 7, 2 px strokes, drawn at (3, 4) in the box. */
+/* The parts of a widget that the pointer can be over, besides the options, items and swatches,
+ * which count from 0. */
+#define PART_NONE  (-1)                         /* the widget as a whole, or none of its parts */
+#define PART_THUMB (-2)                         /* a scrollbar's thumb */
+#define PART_TRACK (-3)                         /* the track above or below it */
+
+/* The check mark of a checked box: 10 x 7, 2 px strokes, drawn at (3, 4) in the box, and in
+ * the middle of a chosen swatch. */
 #define CHECK_W 10
 #define CHECK_H 7
 #define CHECK_X 3
@@ -50,30 +68,39 @@ static int round_up4(int v)
     return (v + 3) & ~3;
 }
 
+/* Does wd take the mouse only on its options: a radio group, segmented control or swatch
+ * group? */
 static int has_parts(const struct widget *wd)
 {
-    return wd->kind == WIDGET_RADIO || wd->kind == WIDGET_SEGMENTED;
+    return wd->kind == WIDGET_RADIO || wd->kind == WIDGET_SEGMENTED || wd->kind == WIDGET_SWATCHES;
 }
 
-/* Can wd take the focus and input? Labels cannot, nor a radio group or segmented control
- * without options. */
+/* Can wd take the focus and input? Labels cannot, nor a widget that chooses from no options,
+ * items or colors. */
 static int interactive(const struct widget *wd)
 {
-    if (has_parts(wd) && wd->count <= 0)
+    if ((has_parts(wd) || wd->kind == WIDGET_LIST) && wd->count <= 0)
         return 0;
     return wd->kind != WIDGET_LABEL && wd->enabled && wd->visible;
+}
+
+/* Does wd show the focus with its own border instead of the focus ring? */
+static int own_focus_border(const struct widget *wd)
+{
+    return wd->kind == WIDGET_TEXTFIELD || wd->kind == WIDGET_LIST;
 }
 
 /* What a repaint of wd covers: its bounds and, if it can have it, the focus ring. */
 static struct rect outer(const struct widget *wd)
 {
-    if (wd->kind == WIDGET_LABEL)
+    if (wd->kind == WIDGET_LABEL || own_focus_border(wd))
         return wd->r;
     return rect_make(wd->r.x - RING_OUT, wd->r.y - RING_OUT, wd->r.w + 2 * RING_OUT,
                      wd->r.h + 2 * RING_OUT);
 }
 
-/* Option i of a radio group or a segmented control: the box and its text, or the segment. */
+/* Option i of a radio group, a segmented control or a swatch group: the box and its text, the
+ * segment or the swatch. */
 static struct rect part_rect(const struct widget *wd, int i)
 {
     if (wd->kind == WIDGET_RADIO)
@@ -83,6 +110,8 @@ static struct rect part_rect(const struct widget *wd, int i)
         int w = wd->count > 0 ? wd->r.w / wd->count : 0;
         return rect_make(wd->r.x + i * w, wd->r.y, w, wd->r.h);
     }
+    if (wd->kind == WIDGET_SWATCHES)
+        return rect_make(wd->r.x + i * SWATCH_STEP, wd->r.y, SWATCH, SWATCH);
     return wd->r;
 }
 
@@ -127,21 +156,137 @@ static int slider_value_at(const struct widget *wd, int x)
                  mul_div((uint32_t)pos, range, (uint32_t)span / 2, (uint32_t)span));
 }
 
+/* How many characters a text field shows at once. */
+static int field_chars(const struct widget *wd)
+{
+    int n = (wd->r.w - 2 * FIELD_PAD_X) / GFX_GLYPH_W;
+    return n > 0 ? n : 0;
+}
+
+/* Scrolls a text field sideways so that the caret shows, and no room is left empty after the
+ * text while some of it is scrolled out on the left. */
+static void field_show_caret(struct widget *wd)
+{
+    int len = (int)strlen(wd->buf), n = field_chars(wd);
+    if (wd->scroll > len - n)
+        wd->scroll = len - n;
+    if (wd->scroll > wd->value)
+        wd->scroll = wd->value;
+    if (wd->scroll < wd->value - n)
+        wd->scroll = wd->value - n;
+    if (wd->scroll < 0)
+        wd->scroll = 0;
+}
+
+/* Where a click at x puts a text field's caret: at the gap between characters nearest to x. */
+static int field_caret_at(const struct widget *wd, int x)
+{
+    int col = x - (wd->r.x + FIELD_PAD_X) + GFX_GLYPH_W / 2;
+    int at = wd->scroll + (col > 0 ? col / GFX_GLYPH_W : 0);
+    int len = (int)strlen(wd->buf);
+    return at < len ? at : len;
+}
+
+/* The highest first item a list can scroll to. */
+static int list_max_scroll(const struct widget *wd)
+{
+    return wd->count > wd->rows ? wd->count - wd->rows : 0;
+}
+
+/* A scrollbar: a standalone one, or a list's. pos is the first line in view, page how many
+ * lines are in view, of total. */
+struct bar {
+    struct rect track;
+    int pos, total, page;
+};
+
+/* wd's scrollbar, in *b. Returns 0 if wd has none: it is not a scrollbar, or a list whose
+ * items all fit. A list's scrollbar is inside its right border. */
+static int bar_of(const struct widget *wd, struct bar *b)
+{
+    if (wd->kind == WIDGET_SCROLLBAR) {
+        b->track = wd->r;
+        b->pos = wd->value;
+        b->total = wd->total;
+        b->page = wd->page;
+        return 1;
+    }
+    if (wd->kind == WIDGET_LIST && wd->count > wd->rows) {
+        b->track = rect_make(wd->r.x + wd->r.w - 1 - BAR_W, wd->r.y + 1, BAR_W, wd->r.h - 2);
+        b->pos = wd->scroll;
+        b->total = wd->count;
+        b->page = wd->rows;
+        return 1;
+    }
+    return 0;
+}
+
+/* The last line a scrollbar can put first in view. */
+static int bar_max(const struct bar *b)
+{
+    return b->total > b->page ? b->total - b->page : 0;
+}
+
+/* The thumb: BAR_INSET px inside the track, as long as the share of the lines in view but at
+ * least BAR_THUMB_MIN, and as far down the track as the view is down the lines. With nothing
+ * to scroll it fills the track. */
+static struct rect thumb_rect(const struct bar *b)
+{
+    int len = b->track.h - 2 * BAR_INSET, max = bar_max(b), thumb, top = 0;
+    if (len < 0)
+        len = 0;
+    thumb = len;
+    if (max > 0) {
+        /* page < total and pos <= max keep both quotients within mul_div's range. */
+        thumb = (int)mul_div((uint32_t)len, (uint32_t)b->page, 0, (uint32_t)b->total);
+        if (thumb < BAR_THUMB_MIN)
+            thumb = BAR_THUMB_MIN;
+        if (thumb > len)
+            thumb = len;
+        top = (int)mul_div((uint32_t)b->pos, (uint32_t)(len - thumb), (uint32_t)max / 2,
+                           (uint32_t)max);
+    }
+    return rect_make(b->track.x + BAR_INSET, b->track.y + BAR_INSET + top, BAR_W - 2 * BAR_INSET,
+                     thumb);
+}
+
+/* The first line in view when the thumb's top is dragged to y: the nearest one. */
+static int bar_pos_at(const struct bar *b, int y)
+{
+    struct rect t = thumb_rect(b);
+    int travel = b->track.h - 2 * BAR_INSET - t.h, max = bar_max(b);
+    int off = y - (b->track.y + BAR_INSET);
+    if (travel <= 0 || max <= 0)
+        return 0;
+    if (off < 0)
+        off = 0;
+    if (off > travel)
+        off = travel;
+    return (int)mul_div((uint32_t)off, (uint32_t)max, (uint32_t)travel / 2, (uint32_t)travel);
+}
+
 /* value, kept in wd's range. */
 static int clamped(const struct widget *wd, int value)
 {
-    int lo, hi;
+    int lo = 0, hi;
     switch (wd->kind) {
     case WIDGET_CHECKBOX:
         return value != 0;
     case WIDGET_RADIO:
     case WIDGET_SEGMENTED:
-        lo = 0;
+    case WIDGET_LIST:
+    case WIDGET_SWATCHES:
         hi = wd->count > 0 ? wd->count - 1 : 0;
         break;
     case WIDGET_SLIDER:
         lo = wd->min;
         hi = wd->max;
+        break;
+    case WIDGET_TEXTFIELD:                      /* the caret */
+        hi = (int)strlen(wd->buf);
+        break;
+    case WIDGET_SCROLLBAR:
+        hi = wd->total > wd->page ? wd->total - wd->page : 0;
         break;
     default:
         return value;
@@ -149,28 +294,48 @@ static int clamped(const struct widget *wd, int value)
     return value < lo ? lo : value > hi ? hi : value;
 }
 
-/* The interactive widget at (x, y) and, in a radio group or a segmented control, the option
- * there in *part; -1 elsewhere. NULL if there is none. Where widgets overlap, the one
- * painted last. */
+/* Is the pointer at (x, y) on wd, which must take input? In *part goes the option, item or
+ * swatch there, a scrollbar's thumb or track, or PART_NONE. A radio group, segmented control
+ * or swatch group takes the mouse only on its options; a list on the whole of its bounds,
+ * where PART_NONE is its border and the room below its last item. */
+static int hit(const struct widget *wd, int x, int y, int *part)
+{
+    struct bar b;
+    *part = PART_NONE;
+    if (!interactive(wd) || !rect_contains(wd->r, x, y))
+        return 0;
+    if (has_parts(wd)) {
+        for (int i = 0; i < wd->count; i++) {
+            if (rect_contains(part_rect(wd, i), x, y)) {
+                *part = i;
+                return 1;
+            }
+        }
+        return 0;
+    }
+    if (bar_of(wd, &b) && rect_contains(b.track, x, y)) {
+        struct rect t = thumb_rect(&b);
+        *part = y >= t.y && y < t.y + t.h ? PART_THUMB : PART_TRACK;
+    } else if (wd->kind == WIDGET_LIST) {
+        int row = y - (wd->r.y + 1);
+        if (row >= 0 && row < wd->rows * ROW_H && wd->scroll + row / ROW_H < wd->count)
+            *part = wd->scroll + row / ROW_H;
+    }
+    return 1;
+}
+
+/* The interactive widget at (x, y) and its part there (see hit), or NULL with PART_NONE.
+ * Where widgets overlap, the one painted last. */
 static struct widget *widget_at(struct widget_panel *p, int x, int y, int *part)
 {
     struct widget *found = NULL;
-    *part = -1;
+    int at;
+    *part = PART_NONE;
     /* The last one wins, as it is painted last, on top. */
     for (struct widget *wd = p->first; wd; wd = wd->next) {
-        if (!interactive(wd) || !rect_contains(wd->r, x, y))
-            continue;
-        if (!has_parts(wd)) {
+        if (hit(wd, x, y, &at)) {
             found = wd;
-            *part = -1;
-            continue;
-        }
-        for (int i = 0; i < wd->count; i++) {
-            if (rect_contains(part_rect(wd, i), x, y)) {
-                found = wd;
-                *part = i;
-                break;
-            }
+            *part = at;
         }
     }
     return found;
@@ -184,23 +349,37 @@ static void repaint(struct widget *wd)
         wm_invalidate_content(wd->panel->win, outer(wd));
 }
 
-/* Is the pointer over option part of wd (-1 for a widget without options), with no button
+/* Is the pointer over part of wd (PART_NONE for the widget as a whole), with no button
  * held? */
 static int hovered(const struct widget_panel *p, const struct widget *wd, int part)
 {
     return !p->pressed && p->hot == wd && p->hot_part == part;
 }
 
-/* Is option part of wd held down, with the pointer still over it? */
+/* Is part of wd held down, with the pointer still over it? */
 static int held_down(const struct widget_panel *p, const struct widget *wd, int part)
 {
     return p->pressed == wd && p->pressed_part == part && p->hot == wd;
 }
 
+/* Is wd's scrollbar thumb being dragged? */
+static int dragging_thumb(const struct widget_panel *p, const struct widget *wd)
+{
+    return p->pressed == wd && p->pressed_part == PART_THUMB;
+}
+
+/* Does wd show that it has the focus? Only while its window has the focus, and, but in a
+ * text field, whose caret must show at once, only after a key. */
+static int shows_focus(const struct widget_panel *p, const struct widget *wd)
+{
+    return p->focus == wd && wm_focused() == p->win &&
+           (p->focus_shown || wd->kind == WIDGET_TEXTFIELD);
+}
+
 static void set_hot(struct widget_panel *p, struct widget *wd, int part)
 {
     if (!wd)
-        part = -1;
+        part = PART_NONE;
     if (wd == p->hot && part == p->hot_part)
         return;
     if (p->hot)
@@ -237,17 +416,64 @@ static void forget(struct widget *wd)
         p->pressed = NULL;
 }
 
-/* Sets the value the user chose and tells the app. It is the last thing any input path
- * does, because on_change may destroy the window. */
+/* wd's items or thumb moved, and what the pointer is over with them: the hover goes until
+ * the pointer moves. The caller repaints wd. */
+static void moved_under_pointer(struct widget *wd)
+{
+    struct widget_panel *p = wd->panel;
+    if (p && p->hot == wd) {
+        p->hot = NULL;
+        p->hot_part = PART_NONE;
+    }
+}
+
+/* Scrolls a list to first, kept in range, and repaints it. */
+static void list_scroll(struct widget *wd, int first)
+{
+    int max = list_max_scroll(wd);
+    first = first < 0 ? 0 : first > max ? max : first;
+    if (first == wd->scroll)
+        return;
+    wd->scroll = first;
+    moved_under_pointer(wd);
+    repaint(wd);
+}
+
+/* Scrolls a list as little as it takes to show item. */
+static void list_show(struct widget *wd, int item)
+{
+    if (item < wd->scroll)
+        list_scroll(wd, item);
+    else if (item >= wd->scroll + wd->rows)
+        list_scroll(wd, item - wd->rows + 1);
+}
+
+/* Sets the value the user chose and tells the app; a list scrolls it into view, even if it
+ * was chosen already. It is the last thing any input path does, because on_change may
+ * destroy the window. */
 static void user_change(struct widget *wd, int value)
 {
     value = clamped(wd, value);
+    if (wd->kind == WIDGET_LIST)
+        list_show(wd, value);
     if (value == wd->value)
         return;
     wd->value = value;
+    if (wd->kind == WIDGET_SCROLLBAR)
+        moved_under_pointer(wd);
     repaint(wd);
     if (wd->on_change)
         wd->on_change(wd, wd->change_user);
+}
+
+/* Scrolls the user's way: a list to its first item first, a scrollbar to its line first,
+ * which tells the app. Also the last thing an input path does. */
+static void user_scroll(struct widget *wd, int first)
+{
+    if (wd->kind == WIDGET_SCROLLBAR)
+        user_change(wd, first);
+    else
+        list_scroll(wd, first);
 }
 
 /* A click on option part of wd, or Space: also the last thing an input path does. */
@@ -263,6 +489,7 @@ static void activate(struct widget *wd, int part)
         break;
     case WIDGET_RADIO:
     case WIDGET_SEGMENTED:
+    case WIDGET_SWATCHES:
         user_change(wd, part);
         break;
     default:
@@ -285,6 +512,19 @@ static void focus_ring(struct rect r)
 {
     frame(rect_make(r.x - RING_OUT, r.y - RING_OUT, r.w + 2 * RING_OUT, r.h + 2 * RING_OUT), RING,
           theme_current()->surface_accent);
+}
+
+/* The border of a text field or a list: 1 px of control_border, or FOCUS_BORDER px of
+ * surface_accent while it shows the focus, drawn inward so that nothing inside moves. */
+static void field_border(const struct widget_panel *p, const struct widget *wd)
+{
+    const struct theme *t = theme_current();
+    if (!wd->enabled)
+        frame(wd->r, 1, t->text_disabled);
+    else if (shows_focus(p, wd))
+        frame(wd->r, FOCUS_BORDER, t->surface_accent);
+    else
+        frame(wd->r, 1, t->control_border);
 }
 
 /* text in the middle of r, cut off at its edges. */
@@ -314,9 +554,9 @@ static void draw_button(const struct widget_panel *p, const struct widget *wd)
     if (!wd->enabled) {
         bg = t->control;
         fg = t->text_disabled;
-    } else if (held_down(p, wd, -1)) {
+    } else if (held_down(p, wd, PART_NONE)) {
         bg = primary ? t->accent_pressed : t->control_pressed;
-    } else if (hovered(p, wd, -1)) {
+    } else if (hovered(p, wd, PART_NONE)) {
         bg = primary ? t->accent_hover : t->control_hover;
     } else {
         bg = primary ? t->accent : t->control;
@@ -356,7 +596,7 @@ static void draw_box(int x, int y, const char *text, int enabled, int under, int
 
 static void draw_checkbox(const struct widget_panel *p, const struct widget *wd)
 {
-    int under = hovered(p, wd, -1) || held_down(p, wd, -1);
+    int under = hovered(p, wd, PART_NONE) || held_down(p, wd, PART_NONE);
     draw_box(wd->r.x, wd->r.y, wd->text, wd->enabled, under, wd->value, 0);
 }
 
@@ -404,11 +644,107 @@ static void draw_slider(const struct widget *wd)
     gfx_fill(x, wd->r.y, THUMB_W, SLIDER_H, mark);
 }
 
-/* Where the focus ring goes: around the chosen option of a radio group, the thumb of a
- * slider, and the whole of anything else. */
+/* The text, or the placeholder while it is empty, from the first character in view, and the
+ * caret while the field has the focus. */
+static void draw_textfield(const struct widget_panel *p, const struct widget *wd)
+{
+    const struct theme *t = theme_current();
+    int x = wd->r.x + FIELD_PAD_X, y = wd->r.y + FIELD_PAD_Y;
+    struct rect saved;
+
+    gfx_fill(wd->r.x, wd->r.y, wd->r.w, wd->r.h, wd->enabled ? t->field : t->control);
+    field_border(p, wd);
+    /* Only whole characters: the room to the right of the last one stays empty. */
+    saved = gfx_narrow_clip(rect_make(x, y, field_chars(wd) * GFX_GLYPH_W, GFX_GLYPH_H));
+    if (wd->buf[0])
+        gfx_text(x, y, wd->buf + wd->scroll, wd->enabled ? t->surface_text : t->text_disabled, 0,
+                 0);
+    else if (wd->placeholder)
+        gfx_text(x, y, wd->placeholder, wd->enabled ? t->surface_text_muted : t->text_disabled, 0,
+                 0);
+    gfx_set_clip(saved);
+    /* In the last pixel column before the character after it, which the font leaves empty. */
+    if (shows_focus(p, wd))
+        gfx_fill(x + (wd->value - wd->scroll) * GFX_GLYPH_W - 1, y, 1, GFX_GLYPH_H,
+                 t->surface_text);
+}
+
+/* A scrollbar: the track and its thumb, which is surface_accent while it is dragged and
+ * surface_text_muted while the pointer is over it. */
+static void draw_bar(const struct widget_panel *p, const struct widget *wd, const struct bar *b)
+{
+    const struct theme *t = theme_current();
+    struct rect thumb = thumb_rect(b);
+    uint32_t color = !wd->enabled                 ? t->text_disabled
+                     : dragging_thumb(p, wd)      ? t->surface_accent
+                     : hovered(p, wd, PART_THUMB) ? t->surface_text_muted
+                                                  : t->control_border;
+    gfx_fill(b->track.x, b->track.y, b->track.w, b->track.h, t->control);
+    gfx_fill(thumb.x, thumb.y, thumb.w, thumb.h, color);
+}
+
+/* The rows in view, the selected one in surface_accent with field text like a chosen
+ * segment, the scrollbar if the items overflow, and the border. */
+static void draw_list(const struct widget_panel *p, const struct widget *wd)
+{
+    const struct theme *t = theme_current();
+    struct bar b;
+    int has_bar = bar_of(wd, &b);
+    int row_w = wd->r.w - 2 - (has_bar ? BAR_W : 0);
+
+    gfx_fill(wd->r.x, wd->r.y, wd->r.w, wd->r.h, wd->enabled ? t->field : t->control);
+    for (int i = 0; i < wd->rows && wd->scroll + i < wd->count; i++) {
+        int item = wd->scroll + i;
+        struct rect row = rect_make(wd->r.x + 1, wd->r.y + 1 + i * ROW_H, row_w, ROW_H);
+        uint32_t fg = wd->enabled ? t->surface_text : t->text_disabled;
+        if (item == wd->value) {
+            gfx_fill(row.x, row.y, row.w, row.h,
+                     wd->enabled ? t->surface_accent : t->text_disabled);
+            fg = t->field;
+        } else if (hovered(p, wd, item)) {
+            gfx_fill(row.x, row.y, row.w, row.h, t->control_hover);
+        }
+        struct rect saved = gfx_narrow_clip(row);
+        gfx_text(wd->r.x + ROW_PAD_X, row.y + ROW_PAD_Y, wd->options[item], fg, 0, 0);
+        gfx_set_clip(saved);
+    }
+    if (has_bar)
+        draw_bar(p, wd, &b);
+    field_border(p, wd);
+}
+
+/* Each swatch in its color with a 1 px border: control_border, or surface_text while the
+ * pointer is over it or holds it. The chosen one has the check mark in accent_text. Disabled,
+ * they look like disabled checkboxes. */
+static void draw_swatches(const struct widget_panel *p, const struct widget *wd)
+{
+    const struct theme *t = theme_current();
+    int mark_x = (SWATCH - CHECK_W) / 2, mark_y = (SWATCH - CHECK_H) / 2;
+
+    for (int i = 0; i < wd->count; i++) {
+        struct rect r = part_rect(wd, i);
+        int chosen = i == wd->value;
+        if (!wd->enabled) {
+            gfx_fill(r.x, r.y, r.w, r.h, chosen ? t->text_disabled : t->control);
+            if (chosen)
+                gfx_bitmap(r.x + mark_x, r.y + mark_y, CHECK_W, CHECK_H, check_mark, t->field);
+            else
+                frame(r, 1, t->text_disabled);
+            continue;
+        }
+        int under = hovered(p, wd, i) || held_down(p, wd, i);
+        gfx_fill(r.x, r.y, r.w, r.h, wd->colors ? wd->colors[i] : theme_accents[i].color);
+        frame(r, 1, under ? t->surface_text : t->control_border);
+        if (chosen)
+            gfx_bitmap(r.x + mark_x, r.y + mark_y, CHECK_W, CHECK_H, check_mark, t->accent_text);
+    }
+}
+
+/* Where the focus ring goes: around the chosen option of a radio group or swatch group, the
+ * thumb of a slider, and the whole of anything else. */
 static struct rect ring_rect(const struct widget *wd)
 {
-    if (wd->kind == WIDGET_RADIO)
+    if (wd->kind == WIDGET_RADIO || wd->kind == WIDGET_SWATCHES)
         return part_rect(wd, wd->value);
     if (wd->kind == WIDGET_SLIDER)
         return rect_make(thumb_x(wd), wd->r.y, THUMB_W, SLIDER_H);
@@ -417,6 +753,7 @@ static struct rect ring_rect(const struct widget *wd)
 
 static void draw_widget(const struct widget_panel *p, const struct widget *wd)
 {
+    struct bar b;
     /* Keep the text of a widget inside what its repaint covers. */
     struct rect saved = gfx_narrow_clip(outer(wd));
     switch (wd->kind) {
@@ -438,9 +775,22 @@ static void draw_widget(const struct widget_panel *p, const struct widget *wd)
     case WIDGET_SLIDER:
         draw_slider(wd);
         break;
+    case WIDGET_TEXTFIELD:
+        draw_textfield(p, wd);
+        break;
+    case WIDGET_LIST:
+        draw_list(p, wd);
+        break;
+    case WIDGET_SCROLLBAR:
+        if (bar_of(wd, &b))
+            draw_bar(p, wd, &b);
+        break;
+    case WIDGET_SWATCHES:
+        draw_swatches(p, wd);
+        break;
     }
     /* The ring shows only once the keyboard is used, and only in the focused window. */
-    if (p->focus == wd && p->focus_shown && wm_focused() == p->win)
+    if (!own_focus_border(wd) && shows_focus(p, wd))
         focus_ring(ring_rect(wd));
     gfx_set_clip(saved);
 }
@@ -453,7 +803,8 @@ void widget_panel_init(struct widget_panel *p, struct window *win)
     p->first = p->last = NULL;
     p->focus = p->hot = p->pressed = NULL;
     p->focus_shown = 0;
-    p->hot_part = p->pressed_part = -1;
+    p->hot_part = p->pressed_part = PART_NONE;
+    p->grab = 0;
 }
 
 void widget_panel_draw(struct widget_panel *p, struct rect damage)
@@ -463,11 +814,33 @@ void widget_panel_draw(struct widget_panel *p, struct rect damage)
             draw_widget(p, wd);
 }
 
+/* What a press on part of wd at (x, y) does at once, besides showing it pressed: a slider's
+ * thumb jumps under the pointer, a text field's caret goes there, a list chooses the item,
+ * and a scrollbar's track scrolls a page that way. The last thing the input path does. */
+static void press(struct widget_panel *p, struct widget *wd, int part, int x, int y)
+{
+    struct bar b;
+    if (wd->kind == WIDGET_SLIDER) {
+        user_change(wd, slider_value_at(wd, x));
+    } else if (wd->kind == WIDGET_TEXTFIELD) {
+        wd->value = field_caret_at(wd, x);
+        field_show_caret(wd);
+        repaint(wd);
+    } else if (part == PART_THUMB && bar_of(wd, &b)) {
+        p->grab = y - thumb_rect(&b).y;         /* the thumb keeps its place under the pointer */
+    } else if (part == PART_TRACK && bar_of(wd, &b)) {
+        user_scroll(wd, b.pos + (y < thumb_rect(&b).y ? -b.page : b.page));
+    } else if (wd->kind == WIDGET_LIST && part >= 0) {
+        user_change(wd, part);
+    }
+}
+
 void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
 {
     int part;
     struct widget *wd = widget_at(p, e->x, e->y, &part);
     struct widget *held = p->pressed;
+    struct bar b;
 
     switch (e->action) {
     case WM_MOUSE_DOWN:
@@ -479,8 +852,7 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
         p->pressed = wd;
         p->pressed_part = part;
         set_hot(p, wd, part);
-        if (wd->kind == WIDGET_SLIDER)
-            user_change(wd, slider_value_at(wd, e->x));
+        press(p, wd, part, e->x, e->y);
         return;
 
     case WM_MOUSE_MOVE:
@@ -489,8 +861,10 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
             set_hot(p, wd == held && part == p->pressed_part ? held : NULL, part);
             if (held->kind == WIDGET_SLIDER)
                 user_change(held, slider_value_at(held, e->x));
+            else if (dragging_thumb(p, held) && bar_of(held, &b))
+                user_scroll(held, bar_pos_at(&b, e->y - p->grab));
         } else if (e->buttons & 1) {
-            set_hot(p, NULL, -1);               /* a press that started between widgets */
+            set_hot(p, NULL, PART_NONE);        /* a press that started between widgets */
         } else {
             set_hot(p, wd, part);               /* hover */
         }
@@ -501,8 +875,9 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
         if (held)
             repaint(held);
         set_hot(p, wd, part);                   /* hover, until a move or a LEAVE */
-        /* A click: released over what was pressed. A slider has moved already. */
-        if (held && held == wd && part == p->pressed_part && held->kind != WIDGET_SLIDER)
+        /* A click: released over what was pressed. A slider has moved already, and a press
+         * on a text field, a list or a scrollbar did all it does. */
+        if (held && held == wd && part == p->pressed_part)
             activate(held, part);
         return;
 
@@ -511,7 +886,7 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
         p->pressed = NULL;
         if (held)
             repaint(held);
-        set_hot(p, NULL, -1);
+        set_hot(p, NULL, PART_NONE);
         return;
     }
 }
@@ -555,37 +930,99 @@ static struct widget *primary_button(struct widget_panel *p)
     return NULL;
 }
 
-/* An arrow, Home or End for the focused widget f. Returns 0 if f has no use for it. */
+/* A key for the focused text field f: a character to insert at the caret, Backspace, Delete,
+ * Left, Right, Home and End, and Enter if it has on_submit. Returns 0 if f has no use for
+ * it. */
+static int edit_text(struct widget_panel *p, struct widget *f, int c)
+{
+    char *s = f->buf;
+    int len = (int)strlen(s), at = f->value, changed = 0;
+
+    if (c == '\n') {
+        if (!f->on_submit)
+            return 0;                           /* Enter runs the primary button */
+        set_focus(p, f, 1);
+        f->on_submit(f, f->submit_user);
+        return 1;
+    }
+    if (c >= ' ' && c <= '~') {
+        if (len < f->max_len) {                 /* a full field takes the key and drops it */
+            memmove(s + at + 1, s + at, (size_t)(len - at + 1));
+            s[at++] = (char)c;
+            changed = 1;
+        }
+    } else if (c == '\b') {
+        if (at > 0) {
+            memmove(s + at - 1, s + at, (size_t)(len - at + 1));
+            at--;
+            changed = 1;
+        }
+    } else if (c == KEY_DELETE) {
+        if (at < len) {
+            memmove(s + at, s + at + 1, (size_t)(len - at));
+            changed = 1;
+        }
+    } else if (c == KEY_LEFT) {
+        at = at > 0 ? at - 1 : 0;
+    } else if (c == KEY_RIGHT) {
+        at = at < len ? at + 1 : len;
+    } else if (c == KEY_HOME) {
+        at = 0;
+    } else if (c == KEY_END) {
+        at = len;
+    } else {
+        return 0;
+    }
+    set_focus(p, f, 1);
+    if (changed || at != f->value) {
+        f->value = at;
+        field_show_caret(f);
+        repaint(f);
+    }
+    if (changed && f->on_change)
+        f->on_change(f, f->change_user);
+    return 1;
+}
+
+/* An arrow, Home or End for the focused widget f: the arrows step back and forward through
+ * the values, Home and End go to the ends, and the choice stops there. Returns 0 if f has no
+ * use for the key. */
 static int move_value(struct widget_panel *p, struct widget *f, int c)
 {
-    int lo = f->kind == WIDGET_SLIDER ? f->min : 0;
-    int hi = f->kind == WIDGET_SLIDER ? f->max : f->count - 1;
-    int v;
+    int back, forward, v;
 
-    if (!has_parts(f) && f->kind != WIDGET_SLIDER) {
-        return 0;                               /* buttons and checkboxes leave them */
-    } else if (c == KEY_HOME) {
-        v = lo;
-    } else if (c == KEY_END) {
-        v = hi;
-    } else if (f->kind == WIDGET_RADIO) {
-        if (c == KEY_UP || c == KEY_LEFT)
-            v = f->value - 1;
-        else
-            v = f->value + 1;
-    } else if (f->kind == WIDGET_SEGMENTED) {
-        if (c == KEY_LEFT)
-            v = f->value - 1;
-        else if (c == KEY_RIGHT)
-            v = f->value + 1;
-        else
-            return 0;                           /* a row of options: Up and Down are free */
-    } else {                                    /* the slider */
-        if (c == KEY_LEFT || c == KEY_DOWN)
-            v = f->value - 1;
-        else
-            v = f->value + 1;
+    switch (f->kind) {
+    case WIDGET_RADIO:                          /* a column, and a row that wraps like text */
+    case WIDGET_SWATCHES:
+        back = c == KEY_UP || c == KEY_LEFT;
+        forward = c == KEY_DOWN || c == KEY_RIGHT;
+        break;
+    case WIDGET_SEGMENTED:                      /* a row: Up and Down are free */
+        back = c == KEY_LEFT;
+        forward = c == KEY_RIGHT;
+        break;
+    case WIDGET_SLIDER:                         /* down is less */
+        back = c == KEY_LEFT || c == KEY_DOWN;
+        forward = c == KEY_RIGHT || c == KEY_UP;
+        break;
+    case WIDGET_LIST:                           /* a column: Left and Right are free */
+    case WIDGET_SCROLLBAR:
+        back = c == KEY_UP;
+        forward = c == KEY_DOWN;
+        break;
+    default:
+        return 0;                               /* buttons, checkboxes, text fields */
     }
+    if (c == KEY_HOME)
+        v = clamped(f, -__INT_MAX__ - 1);       /* the lowest value: INT_MIN */
+    else if (c == KEY_END)
+        v = clamped(f, __INT_MAX__);
+    else if (back)
+        v = f->value - 1;
+    else if (forward)
+        v = f->value + 1;
+    else
+        return 0;
     set_focus(p, f, 1);
     user_change(f, v);
     return 1;
@@ -594,6 +1031,9 @@ static int move_value(struct widget_panel *p, struct widget *f, int c)
 int widget_panel_key(struct widget_panel *p, int c)
 {
     struct widget *f = p->focus, *target;
+
+    if (f && f->kind == WIDGET_TEXTFIELD && edit_text(p, f, c))
+        return 1;
 
     switch (c) {
     case '\t':
@@ -741,6 +1181,67 @@ void widget_slider(struct widget_panel *p, struct widget *wd, int x, int y, int 
     repaint(wd);
 }
 
+void widget_textfield(struct widget_panel *p, struct widget *wd, int x, int y, int w, char *buf,
+                      int max_len)
+{
+    if (max_len < 0)
+        max_len = 0;
+    if (w <= 0)
+        w = round_up4(max_len * GFX_GLYPH_W + 2 * FIELD_PAD_X);
+    add(p, wd, WIDGET_TEXTFIELD, x, y, w, BUTTON_H);
+    wd->buf = buf;
+    wd->max_len = max_len;
+    if ((int)strlen(buf) > max_len)
+        buf[max_len] = '\0';
+    wd->value = (int)strlen(buf);
+    field_show_caret(wd);
+    repaint(wd);
+}
+
+void widget_list(struct widget_panel *p, struct widget *wd, int x, int y, int w, int rows,
+                 const char *const *items, int count, int selected)
+{
+    if (rows < 1)
+        rows = 1;
+    if (w <= 0)
+        w = round_up4(widest(items, count) + 2 * ROW_PAD_X + (count > rows ? BAR_W : 0));
+    add(p, wd, WIDGET_LIST, x, y, w, rows * ROW_H + 2);
+    wd->options = items;
+    wd->count = count;
+    wd->rows = rows;
+    wd->value = clamped(wd, selected);
+    list_show(wd, wd->value);
+    repaint(wd);
+}
+
+void widget_scrollbar(struct widget_panel *p, struct widget *wd, int x, int y, int h, int total,
+                      int page, int value)
+{
+    add(p, wd, WIDGET_SCROLLBAR, x, y, BAR_W, h);
+    wd->total = total > 0 ? total : 0;
+    wd->page = page > 0 ? page : 1;
+    wd->value = clamped(wd, value);
+    repaint(wd);
+}
+
+void widget_swatches(struct widget_panel *p, struct widget *wd, int x, int y,
+                     const uint32_t *colors, int count, int selected)
+{
+    if (!colors && count > THEME_NUM_ACCENTS)
+        count = THEME_NUM_ACCENTS;
+    add(p, wd, WIDGET_SWATCHES, x, y, count > 0 ? count * SWATCH_STEP - (SWATCH_STEP - SWATCH) : 0,
+        SWATCH);
+    wd->colors = colors;
+    wd->count = count;
+    wd->value = clamped(wd, selected);
+    repaint(wd);
+}
+
+void widget_accent_swatches(struct widget_panel *p, struct widget *wd, int x, int y, int selected)
+{
+    widget_swatches(p, wd, x, y, NULL, THEME_NUM_ACCENTS, selected);
+}
+
 void widget_on_click(struct widget *wd, widget_fn fn, void *user)
 {
     wd->on_click = fn;
@@ -753,6 +1254,12 @@ void widget_on_change(struct widget *wd, widget_fn fn, void *user)
     wd->change_user = user;
 }
 
+void widget_on_submit(struct widget *wd, widget_fn fn, void *user)
+{
+    wd->on_submit = fn;
+    wd->submit_user = user;
+}
+
 void widget_set_style(struct widget *wd, enum widget_style style)
 {
     wd->style = style;
@@ -761,16 +1268,38 @@ void widget_set_style(struct widget *wd, enum widget_style style)
 
 void widget_set_text(struct widget *wd, const char *text)
 {
-    wd->text = text;
+    if (wd->kind == WIDGET_TEXTFIELD) {
+        size_t n = strlen(text);
+        if (n > (size_t)wd->max_len)
+            n = (size_t)wd->max_len;
+        memmove(wd->buf, text, n);              /* text may be the buffer itself */
+        wd->buf[n] = '\0';
+        wd->value = (int)n;
+        field_show_caret(wd);
+    } else {
+        wd->text = text;
+    }
+    repaint(wd);
+}
+
+void widget_set_placeholder(struct widget *wd, const char *text)
+{
+    wd->placeholder = text;
     repaint(wd);
 }
 
 void widget_set_value(struct widget *wd, int value)
 {
     value = clamped(wd, value);
+    if (wd->kind == WIDGET_LIST)
+        list_show(wd, value);
     if (value == wd->value)
         return;
     wd->value = value;
+    if (wd->kind == WIDGET_TEXTFIELD)
+        field_show_caret(wd);
+    if (wd->kind == WIDGET_SCROLLBAR)
+        moved_under_pointer(wd);
     repaint(wd);
 }
 
