@@ -1,24 +1,33 @@
 # Automated releases, see docs/releasing.md.
 #
-# On every push to main, the release tool opens or updates a release PR that bumps
-# version.txt and CHANGELOG.md from the Conventional Commits since the last release.
-# Merging that PR makes the next run tag the release and create the GitHub Release,
-# and the publish job then builds, tests and attaches the boot images to it.
+# On every push to main, the release tool (tools/release.py) opens or updates a release PR,
+# from the branch release/next, that bumps version.txt and CHANGELOG.md from the Conventional
+# Commits since the last release. Merging that PR makes the next run tag the release and
+# create the GitHub Release, and the publish job then builds, tests and attaches the boot
+# images to it.
 #
-# The release tool acts with RELEASE_TOKEN, a fine-grained token of the repository
-# owner, so the release PR, its commits and the tag are the owner's and CI runs on
-# the release PR like on any other PR. See docs/releasing.md for the token.
+# The release tool acts with RELEASE_TOKEN, a fine-grained token of the repository owner, so
+# the release PR, its commit, the tag and the release are the owner's and CI runs on the
+# release PR like on any other PR. See docs/releasing.md for the token.
 name: Release
 
 on:
   push:
     branches: [main]
-  # Re-runs the release tool by hand, e.g. after a failed run.
+  # Runs the release tool by hand, e.g. after a failed run, or with dry_run to see what it
+  # would do. A dry run also works on other branches; a real run only on main.
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only print what the release job would change
+        type: boolean
+        default: false
 
-# Two merges in quick succession must not edit the release PR or tag at the same time.
+# Two merges in quick succession must not edit the release PR or tag at the same time. A dry
+# run changes nothing, so it gets a group of its own: GitHub keeps only the newest pending run
+# of a group, and a dry run must not replace a pending real one.
 concurrency:
-  group: release
+  group: ${{ inputs.dry_run && format('release-dry-run-{0}', github.run_id) || 'release' }}
   cancel-in-progress: false
 
 # Nothing by default; each job asks only for what it needs.
@@ -27,15 +36,16 @@ permissions: {}
 jobs:
   release:
     runs-on: ubuntu-24.04
-    # Every call goes through RELEASE_TOKEN; the job's own GITHUB_TOKEN is not used.
+    timeout-minutes: 10
+    # Every change goes through RELEASE_TOKEN; the job's own GITHUB_TOKEN only reads the
+    # public repository for the checkout.
     permissions: {}
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
       version: ${{ steps.release.outputs.version }}
     steps:
-      # Without this, a missing secret only shows up as the action's generic
-      # "Input required and not supplied: token"; point to the fix instead.
+      # Point to the fix instead of failing somewhere in the release tool.
       - name: Check that the release token is set
         env:
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
@@ -45,21 +55,37 @@ jobs:
             exit 1
           fi
 
-      # Pinned to a commit because the action receives a long-lived token: a tag
-      # like v5 can be moved. Same inputs and outputs as v4, on the Node 24 runtime.
-      - id: release
-        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
+      # The whole history and the tags: the release tool reads the commits since the last tag.
+      # Pinned to a commit, because it writes the files that the next step runs with
+      # RELEASE_TOKEN, and a tag like v7 can be moved.
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.RELEASE_TOKEN }}
-          config-file: release-config.json
-          manifest-file: .release-manifest.json
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Writes the outputs for publish as soon as the release exists, before it turns to the
+      # release PR, so that publish runs even if that part fails.
+      - name: Tag a merged release PR, or open or update the release PR
+        id: release
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          # Empty on push, so a push never makes a dry run.
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python3 tools/release.py run --dry-run
+          else
+            python3 tools/release.py run
+          fi
 
   # The upload lives in this workflow so it runs right after the release exists,
   # in one place with the rest of the release. Uploading assets needs no more than
-  # the job's own GITHUB_TOKEN.
+  # the job's own GITHUB_TOKEN. It also runs when the release job failed after creating
+  # the release, e.g. while updating the release PR.
   publish:
     needs: release
-    if: needs.release.outputs.release_created == 'true'
+    if: ${{ !cancelled() && needs.release.outputs.release_created == 'true' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write  # upload assets to the release

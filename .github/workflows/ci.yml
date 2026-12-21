@@ -28,6 +28,14 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
+        with:
+          # The whole history and the tags: the release tool's tests rebuild the changelog
+          # of past releases from it.
+          fetch-depth: 0
+
+      - name: Test the release tool
+        # tools/release.py, which makes the releases; needs only Python 3 from the runner.
+        run: make release-test
 
       - name: Install the toolchain, QEMU and GRUB
         # Everything comes from the Ubuntu archive. The runner image also lists
