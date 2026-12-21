@@ -111,13 +111,15 @@ static void select_row(int i)
         wm_invalidate_popup(row_rect(selected));
 }
 
-/* Closes the menu, then launches app i. */
+/* Launches app i, then closes the menu. Closing works out what is under the pointer, so it
+ * comes last: a window that comes up under the pointer is hovered at once. */
 static void launch(int i)
 {
     const struct app *a = app_at(i);
-    wm_close_popup();
     if (a)
         app_launch(a);
+    if (startmenu_is_open())
+        wm_close_popup();
 }
 
 /* A row launches on the release, if the pointer is still over the row it was pressed on.

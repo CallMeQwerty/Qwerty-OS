@@ -123,9 +123,8 @@ flowchart TD
    allocates the back buffer from the heap and switches to 1024x768x32. If any of that
    fails, it moves the console back to the VGA text screen and returns. Otherwise it applies
    the theme (cursor colors), registers the apps and opens the Terminal, System and Welcome
-   windows, installs the
-   repaint hooks for theme switches and for panics, prints the `Graphics:` line, starts the
-   shell, paints the whole screen and enters the event loop.
+   windows, installs the repaint hooks for theme switches and for panics, prints the
+   `Graphics:` line, starts the shell, paints the whole screen and enters the event loop.
 
 ## Memory layout
 
@@ -1022,18 +1021,21 @@ times a second, which also polls the serial port and updates the clock.
 Before a panic halts the CPU, the flush hook (`panic_repaint`) forgets any drag, resize,
 pressed title-bar button, hovered window and window's or taskbar's hold on the mouse with
 `wm_cancel_mouse`, which calls no window back: the panic may have come from that window's
-code. It closes the start menu with `wm_cancel_popup`, which does not call the popup
-either, so the menu cannot cover the Terminal. Then it raises the Terminal and repaints the
-whole screen, which runs the windows' `draw` callbacks and nothing else of theirs.
+code. With `taskbar_cancel_mouse` it forgets the taskbar button under the pointer or held
+down, so that none is drawn hovered or pressed. It closes the start menu with
+`wm_cancel_popup`, which does not call the popup either, so the menu cannot cover the
+Terminal. Then it raises the Terminal and repaints the whole screen, which runs the windows'
+`draw` callbacks and nothing else of theirs.
 
 ### Popups
 
 A popup (`struct wm_popup` in `gui/wm.h`) is a box without a frame above the windows and
 the taskbar; only the mouse cursor is above it. The start menu is the only one so far. It
 is a layer of its own, not a window, so the window lists, the focus and the taskbar do not
-know about it: the focused window keeps its active title bar while a popup is open. The caller owns the struct, sets its `rect` in screen coordinates and calls
-`wm_open_popup`; at most one is open, and opening another closes the first. The callbacks
-are those of a window, in the popup's coordinates:
+know about it: the focused window keeps its active title bar while a popup is open. The
+caller owns the struct, sets its `rect` in screen coordinates and calls `wm_open_popup`; at
+most one is open, and opening another closes the first. The callbacks are those of a
+window, in the popup's coordinates:
 
 | Callback | When |
 | --- | --- |
@@ -1071,8 +1073,9 @@ registered app, its icon and its name. Its look and sizes are in the
 [design guidelines](design/README.md#start-menu). The start button opens it with
 `startmenu_open`, on the release over the button, and draws itself pressed while
 `startmenu_is_open`. The row under the pointer is selected, and Up, Down, Home and End move
-the selection; a click on a row, or Enter, closes the menu and calls `app_launch`. Escape
-or a press outside closes it.
+the selection; a click on a row, or Enter, calls `app_launch` and then closes the menu, so
+that the hover is worked out with the app's window up: a window that comes up under the
+pointer is hovered at once. Escape or a press outside closes it.
 
 A taskbar button stands for a window that is open or minimized; every app, open or not, is
 in the start menu. So a closed app has no button, and the start menu opens it again.
@@ -1378,7 +1381,7 @@ every pull request, after building with `-Werror`; see [Building and running](bu
 `make guitest` runs `tests/gui/guitest.py` (Python 3, standard library only). It checks the
 desktop as a user sees it: it boots the kernel in QEMU without a display, drives it with real
 input and compares screenshots pixel by pixel with the PNGs in `tests/gui/reference/`. The
-81 checks take about 130 seconds, plus the build of their kernel.
+83 checks take about 135 seconds, plus the build of their kernel.
 
 - **Kernel.** The tests boot their own kernel, `build/guitest/kernel.elf`, built with the
   version `0.0.0`: the version is on the desktop, and a release must not change the
@@ -1435,6 +1438,7 @@ menu's rows.
 | `terminal-close` | `terminal-closed` after the Terminal's close button hides it and its taskbar button goes, `terminal-reopened` after the start menu shows it again |
 | `start-menu` | `start-hover` and `start-pressed`, the start button under the pointer and held down; `start-menu`, the menu open after the release; `start-menu-hover` with a row under the pointer; `start-menu-closed` after a click on Welcome's close button, which only closes the menu; `start-menu-launched` after Widgets is clicked in the menu, `start-menu-app-closed` after its close button, `start-menu-relaunched` after the menu opens it again |
 | `start-menu-keys` | `start-menu-keys` after Down twice in the open menu; `start-menu-escape` after Escape; `start-menu-enter` after End, Up and Enter, which raise Welcome; `start-menu-dark`, the menu in the dark theme after Home |
+| `start-menu-launch-hover` | `start-menu-launch-hover`, the Terminal launched from the menu after it was dragged so that its minimize button is on the menu's Terminal row, and minimized: the button comes up under the pointer and is hovered at once, without another move |
 | `dark` | `theme-dark`, after typing `theme dark` on the keyboard, and `theme-dark-hover` with the pointer on System's minimize button |
 | `accent` | `accent-orange`, after typing `accent orange` into the serial port |
 | `wallpaper` | `wallpaper-dusk`, `wallpaper-lagoon` and `wallpaper-blueprint` after choosing each with `wallpaper` over the serial port; then, after `theme dark`, `wallpaper-blueprint-dark`, `wallpaper-pegboard-dark` and `wallpaper-slate-dark`; last `wallpaper-blueprint-dragged`, after dragging the Terminal 37 pixels right and 23 down over blueprint, so the uncovered strips are repainted in parts and must line up with the grid |
@@ -1444,6 +1448,7 @@ menu's rows.
 | `widgets-list` | `widgets-list-clicked` after a click on a row, with the pointer on another; `widgets-list-keys` after Down past the last row, which scrolls; `widgets-list-paged` after End, Up and a click on the track above the thumb, which pages up and leaves the selection out of view, with the pointer on the thumb; `widgets-list-dragging` with the thumb dragged; `widgets-list-scrolled-back` after Down, which scrolls the selection back into view; `widgets-scrollbar-paged` after two clicks on the standalone scrollbar's track; `widgets-scrollbar-dragged` after dragging its thumb; `widgets-scrollbar-keys-dark` after Down, End and Down, in the dark theme |
 | `widgets-swatches` | `widgets-swatch-clicked` after a click on a swatch, with the pointer on another; `widgets-swatch-pressed` with a third held down; `widgets-swatch-keys` after letting go of it elsewhere, which chooses nothing, and Right; `widgets-swatch-keys-dark` after End, Right, which stops at the end, and Left, in the dark theme |
 | `panic` | `panic-page-fault`, the panic screen after `crash null` with the start menu open, which the panic closes |
+| `panic-taskbar` | `panic-taskbar-hover-cleared`, the panic screen after `crash null` with the pointer on System's taskbar button, which the panic draws without the hover |
 
 **Updating the references.** A change that is meant to look different runs
 `make guitest-update`. Each check waits until the screen has stayed the same for 1.5 seconds,

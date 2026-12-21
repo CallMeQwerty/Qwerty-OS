@@ -27,6 +27,9 @@ void taskbar_draw(void);
  * the button it went down on: the start button opens the start menu, and a window's button
  * shows and raises the window, or minimizes it if it has the focus already. */
 void taskbar_mouse(const struct wm_mouse_event *e);
+/* Forgets the button under the pointer and the one held down, without repainting or
+ * calling anything: for the panic hook, after wm_cancel_mouse. */
+void taskbar_cancel_mouse(void);
 /* Once a second: repaints the clock. */
 void taskbar_every_second(void);
 /* The window manager calls it before it frees w, so that the taskbar forgets w. */
