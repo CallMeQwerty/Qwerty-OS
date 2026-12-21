@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Check the [roadmap](https://github.com/CallMeQwerty/Qwerty-OS/blob/main/ROADMAP.md) and the [open issues](https://github.com/CallMeQwerty/Qwerty-OS/issues) first; the feature may already be planned.
+        Please check the [roadmap](https://github.com/CallMeQwerty/Qwerty-OS/blob/main/ROADMAP.md) and the [open issues](https://github.com/CallMeQwerty/Qwerty-OS/issues) first; the feature may already be planned.
 
   - type: textarea
     id: problem
