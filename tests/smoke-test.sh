@@ -343,6 +343,12 @@ wait_for_shell &&
     run 'accent red' &&
     run 'wallpaper blueprint' &&
     run 'wallpaper sky' &&
+    run 'clock 12' &&
+    run 'clock 24' &&
+    run 'clock 13' &&
+    run 'mouse 8' &&
+    run 'mouse 11' &&
+    run 'mouse 5' &&
     run 'widgets' &&
     run 'nosuchcommand' &&
     type_line 'halt' &&
@@ -395,6 +401,16 @@ check "^Wallpaper: blueprint"
 check "^usage: wallpaper horizon|dusk|lagoon|blueprint|pegboard|slate"
 if seen "^The wallpaper applies to the desktop only"; then
     error "the wallpaper command said there is no desktop while the desktop ran"
+fi
+# The clock command shows the time in the new format, from the RTC, whose time varies.
+check "^Clock: 12-hour, now \([1-9]\|1[0-2]\):[0-5][0-9]:[0-5][0-9] [AP]M.\?$"
+check "^Clock: 24-hour, now \([01][0-9]\|2[0-3]\):[0-5][0-9]:[0-5][0-9].\?$"
+check "^usage: clock 12|24"
+check "^Mouse speed: 8"
+check "^usage: mouse <speed, 1 to 10; 5 is the default>"
+check "^Mouse speed: 5"
+if seen "applies to the desktop only"; then
+    error "a settings command said there is no desktop while the desktop ran"
 fi
 check "^Opened the Widgets window\."
 check "ticks)"
@@ -538,14 +554,16 @@ fi
 # give back the frames it took for it, and start the shell in text mode. Nothing there takes
 # the free block that the heap's self-test leaves at 4 MiB, so 'heaptest oom' starts with a
 # free end shorter than the 64 KiB that kfree unmaps (#81) and must still find the heap as
-# it was. Without a desktop, 'wallpaper' must say that it applies to the desktop only,
-# and 'widgets' that there is no desktop to open its window on.
+# it was. Without a desktop, 'wallpaper', 'clock' and 'mouse' must say that they apply to the
+# desktop only, and 'widgets' that there is no desktop to open its window on.
 boot small -m 4M
 wait_for_shell &&
     run 'vm' &&
     run 'free' &&
     run 'heaptest oom' &&
     run 'wallpaper dusk' &&
+    run 'clock 12' &&
+    run 'mouse 8' &&
     run 'widgets'
 stop_qemu
 
@@ -558,6 +576,8 @@ check "^heaptest: all freed, heap as before"
 check "^heaptest: passed"
 check "^Wallpaper: dusk"
 check "^The wallpaper applies to the desktop only, which is not running\."
+check "^The clock format applies to the desktop only, which is not running\."
+check "^The mouse speed applies to the desktop only, which is not running\."
 check "^widgets: the desktop is not running"
 if seen "KERNEL PANIC" || seen "^Graphics:"; then
     error "kernel panicked or started the desktop with 4 MiB of RAM"

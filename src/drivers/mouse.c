@@ -1,6 +1,7 @@
 #include "drivers/mouse.h"
 #include "arch/x86/idt.h"
 #include "arch/x86/io.h"
+#include "lib/listeners.h"
 
 #include <stdint.h>
 
@@ -13,6 +14,11 @@
 #define QUEUE_SIZE 64
 static volatile int q_dx[QUEUE_SIZE], q_dy[QUEUE_SIZE], q_btn[QUEUE_SIZE];
 static volatile unsigned head, tail;
+
+/* The pointer speed and what scaling left over; only the reader, mouse_poll, uses them. */
+static int speed = MOUSE_SPEED_DEFAULT;
+static int rest_x, rest_y;
+static struct listeners listeners;
 
 static uint8_t packet[3];
 static int cycle;
@@ -95,15 +101,51 @@ void mouse_init(void)
     irq_install(12, mouse_irq);
 }
 
+/* Scales a movement of d counts by the speed. *rest keeps what was left over, in units of
+ * 1 / MOUSE_SPEED_DEFAULT pixel, with the sign of its direction: the division truncates
+ * toward zero, so both directions carry the same. At the default speed nothing is left. */
+static int scale(int d, int *rest)
+{
+    int v = d * speed + *rest;
+    *rest = v % MOUSE_SPEED_DEFAULT;
+    return v / MOUSE_SPEED_DEFAULT;
+}
+
 int mouse_poll(struct mouse_event *e)
 {
     if (head == tail)
         return 0;
-    e->dx = q_dx[tail];
-    e->dy = q_dy[tail];
+    e->dx = scale(q_dx[tail], &rest_x);
+    e->dy = scale(q_dy[tail], &rest_y);
     e->buttons = q_btn[tail];
     tail = (tail + 1) % QUEUE_SIZE;
     return 1;
+}
+
+int mouse_get_speed(void)
+{
+    return speed;
+}
+
+void mouse_set_speed(int s)
+{
+    if (s < MOUSE_SPEED_MIN)
+        s = MOUSE_SPEED_MIN;
+    if (s > MOUSE_SPEED_MAX)
+        s = MOUSE_SPEED_MAX;
+    speed = s;
+    rest_x = rest_y = 0;
+    listeners_call(&listeners);
+}
+
+void mouse_add_listener(void (*fn)(void))
+{
+    listeners_add(&listeners, fn);
+}
+
+void mouse_remove_listener(void (*fn)(void))
+{
+    listeners_remove(&listeners, fn);
 }
 
 int mouse_pending(void)

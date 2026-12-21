@@ -1,11 +1,11 @@
 #include "gui/taskbar.h"
 #include "drivers/rtc.h"
+#include "gui/clock.h"
 #include "gui/gfx.h"
 #include "gui/icons.h"
 #include "gui/startmenu.h"
 #include "gui/theme.h"
 #include "gui/wm.h"
-#include "lib/printf.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -43,11 +43,14 @@ struct rect taskbar_start_rect(void)
                      tb.h - 2 * t->taskbar_button_inset);
 }
 
+/* clock_w fits the 24-hour time. The 12-hour time is longer, and its area is wider to the
+ * left, so the text keeps its right edge and the window buttons make room. */
 static struct rect clock_rect(void)
 {
     const struct theme *t = theme_current();
     struct rect tb = taskbar_rect();
-    return rect_make(tb.x + tb.w - t->clock_w, tb.y, t->clock_w, tb.h);
+    int w = t->clock_w + (clock_text_len() - CLOCK_LEN_24H) * GFX_GLYPH_W;
+    return rect_make(tb.x + tb.w - w, tb.y, w, tb.h);
 }
 
 /* The window after w that has a button, or the first one if w is NULL: every window but
@@ -200,9 +203,9 @@ void taskbar_draw(void)
         draw_button(button_rect(l, i++), w, focus);
 
     int h, m, s;
-    char buf[16];
+    char buf[CLOCK_TEXT_MAX];
     rtc_time(&h, &m, &s);
-    ksnprintf(buf, sizeof(buf), "%02d:%02d:%02d", h, m, s);
+    clock_format_time(buf, sizeof(buf), h, m, s);
     struct rect c = clock_rect();
     gfx_text(c.x + t->clock_pad, c.y + (c.h - GFX_GLYPH_H) / 2, buf, t->taskbar_text, 0, 0);
 }

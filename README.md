@@ -51,7 +51,7 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 | PIT | 100 Hz system tick and sleeping |
 | CMOS real-time clock | Wall-clock time for the taskbar and the System window |
 | PS/2 keyboard | US layout with Shift, Ctrl and Caps Lock |
-| PS/2 mouse | Movement and three buttons |
+| PS/2 mouse | Movement, at an adjustable speed, and three buttons |
 | COM1 serial port | Console mirror and shell input |
 | PCI | Configuration space access and device lookup |
 | Bochs display adapter (BGA) | 1024x768 at 32 bits per pixel, linear framebuffer |
@@ -62,14 +62,19 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 - 1024x768 graphics with a back buffer; only the areas that change are repainted
 - Six wallpapers, gradients and patterns, and a mouse cursor
 - Light and dark themes with six accent colors
-- Four apps: Terminal (the shell), System (usable, used and free memory, updated live;
-  screen, uptime, clock, boot loader), Welcome and Widgets. The first three open at boot
+- Five apps: Terminal (the shell), System (usable, used and free memory, updated live;
+  screen, uptime, clock, boot loader), Welcome, Widgets and Settings. The first three open
+  at boot
+- Settings: the theme, the accent color, the wallpaper (with a preview), the mouse speed and
+  a 12- or 24-hour clock, applied as they change. They are not saved yet: that comes with the
+  file system in v0.4.0
 - Start menu that launches the apps, or brings an open one to the front, with the mouse or
   the keyboard (arrows, Enter, Escape)
 - Drag windows by the title bar and click to bring one to the front; minimize, maximize
   (also by double-clicking the title bar) and close them with the title-bar buttons, and
   resize them from their edges and corners
-- Taskbar with the start button, a button per open or minimized window and a clock
+- Taskbar with the start button, a button per open or minimized window and a 24- or
+  12-hour clock
 - Widget toolkit: labels, buttons, checkboxes, radio groups, segmented controls, sliders,
   text fields, lists, scrollbars and color swatches, used with the mouse or the keyboard
   (Tab, Shift+Tab, Enter, Space, arrows, Home, End); the Widgets app, from the start menu
@@ -92,13 +97,17 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 | `theme light\|dark` | Switch the desktop to the light or dark theme |
 | `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |
 | `wallpaper <name>` | Set the desktop's wallpaper: horizon, dusk, lagoon, blueprint, pegboard or slate |
+| `clock 12\|24` | Show the time on the 12-hour clock, with AM and PM, or on the 24-hour clock |
+| `mouse <1-10>` | Set the mouse speed: 5, the default, moves the pointer one pixel per count of the mouse, 1 a fifth of that and 10 twice as far |
 | `widgets` | Open the Widgets window, which shows every kind of widget |
 | `sleep <ms>` | Wait, at most 60 seconds |
 | `crash [null\|heap]` | Divide by zero, with `null` read address 0, or with `heap` free a block twice, to show the panic screen |
 | `reboot` | Restart the machine |
 | `halt` | Power off (QEMU and Bochs) or stop the CPU |
 
-The line editor supports Backspace, Ctrl+C to drop the line and Ctrl+L to clear the screen.
+The theme, accent, wallpaper, clock and mouse commands change what the Settings app
+changes, and an open Settings window follows them. The line editor supports Backspace,
+Ctrl+C to drop the line and Ctrl+L to clear the screen.
 
 ## Quick start
 
@@ -143,10 +152,10 @@ troubleshooting.
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O, reboot and power-off |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA |
 | `src/kernel/` | `kernel_main`, the console, what the boot loader reported, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
-| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
-| `src/apps/` | The apps, each with its window: Terminal, System, Welcome and Widgets |
+| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`) and its clock format (`clock`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
+| `src/apps/` | The apps, each with its window: Terminal, System, Welcome, Widgets and Settings |
 | `src/shell/` | Line editor and the built-in commands |
-| `src/lib/` | Freestanding helpers: string functions and the `printf` engine |
+| `src/lib/` | Freestanding helpers: string functions, the `printf` engine and lists of change listeners |
 | `tests/` | The smoke test behind `make test`, and the GUI tests and their reference screenshots behind `make guitest` |
 | `docs/` | Documentation and images |
 | `.github/` | CI and release workflows, issue and pull request templates |

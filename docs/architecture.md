@@ -28,6 +28,7 @@ space above RAM. The
 - [Window manager and event loop](#window-manager-and-event-loop)
 - [App registry and start menu](#app-registry-and-start-menu)
 - [Widget toolkit](#widget-toolkit)
+- [Settings and change listeners](#settings-and-change-listeners)
 - [Shell](#shell)
 - [Test harness](#test-harness)
 
@@ -37,11 +38,11 @@ space above RAM. The
 | --- | --- | --- |
 | `arch/x86/` | Multiboot entry, GDT, IDT and interrupt stubs, 8259 PIC, port I/O, reboot and power-off | `kernel/` (panic output only) |
 | `drivers/` | One `.c`/`.h` pair per device | `arch/x86/` |
-| `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine | nothing |
+| `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine, lists of change listeners (`listeners`) | nothing |
 | `kernel/` | `kernel_main`, the console, `bootinfo` (what the boot loader reported), the boot memory map, the page frame allocator (`pmm`), paging (`vmm`), the kernel heap (`heap`, with its stress test in `heap_stress.c`), `panic` | `arch/x86/`, `drivers/`, `lib/`; `kernel.c` starts every subsystem |
-| `gui/` | `gfx` (drawing), `theme` (colors and sizes), `icons`, `wm` (window manager), `widget` (widget toolkit), `desktop` (background) and `wallpaper` (its wallpapers), `taskbar`, `app` (the app registry), `startmenu`, and `gui` (start-up and event loop) | `drivers/`, `kernel/`, `lib/`, `shell/`; `gui.c` also `apps/` |
-| `apps/` | The apps, one `.c`/`.h` pair each with the app's window and its `struct app`: Terminal, System, Welcome, Widgets | `drivers/`, `gui/`, `kernel/`, `lib/`, `shell/` |
-| `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `gui/theme`, `gui/wallpaper`, `kernel/`, `lib/`; `apps/widgets` |
+| `gui/` | `gfx` (drawing), `theme` (colors and sizes), `icons`, `wm` (window manager), `widget` (widget toolkit), `desktop` (background) and `wallpaper` (its wallpapers), `taskbar` and `clock` (its clock format), `app` (the app registry), `startmenu`, and `gui` (start-up and event loop) | `drivers/`, `kernel/`, `lib/`, `shell/`; `gui.c` also `apps/` |
+| `apps/` | The apps, one `.c`/`.h` pair each with the app's window and its `struct app`: Terminal, System, Welcome, Widgets, Settings | `drivers/`, `gui/`, `kernel/`, `lib/`, `shell/` |
+| `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `gui/theme`, `gui/wallpaper`, `gui/clock`, `kernel/`, `lib/`; `apps/widgets` |
 
 Dependencies point one way: `lib/` at the bottom, then `arch/x86/` and `drivers/`, then the
 console, then `gui/` and `shell/`, then `apps/` on top, with `kernel_main` starting
@@ -51,9 +52,10 @@ their first windows at boot, and calls `terminal_sync` from the event loop and
 `terminal_window` from the panic hook; the rest of `gui/`, the start menu included, knows
 the apps only through the registry. The
 shell's `widgets` command opens the Widgets window through `apps/widgets`. The shell's
-`theme` and `accent` commands use `gui/theme`, which depends on nothing, and its
+`theme` and `accent` commands use `gui/theme`, which depends only on `lib/`, its
 `wallpaper` command uses `gui/wallpaper`, which draws through `gfx` but in text mode only
-records the choice.
+records the choice, its `clock` command `gui/clock` and its `mouse` command the mouse
+driver.
 Headers are included by their path from `src/`, for example `#include "drivers/pci.h"`.
 
 ## Boot flow
@@ -621,7 +623,8 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
   configuration byte, and sends "set defaults" (`0xF6`) and "enable streaming" (`0xF4`)
   through the `0xD4` prefix. The IRQ handler assembles 3-byte packets, resynchronizes on bit
   3 of the first byte, drops packets with an overflow bit, sign-extends the 9-bit deltas and
-  flips Y so that +Y points down the screen.
+  flips Y so that +Y points down the screen. `mouse_poll` scales each movement by the
+  pointer speed (see [Settings and change listeners](#settings-and-change-listeners)).
 - **Input queues.** The keyboard fills a 128-byte ring buffer of characters and key codes,
   the mouse a 64-entry ring of events. Each has one producer and one consumer: the IRQ
   handler only moves `head`, the reader only moves `tail`, so neither needs a lock. When a
@@ -759,12 +762,12 @@ the theme or the accent changes the whole desktop without touching the drawing c
 - **`theme_current()`** returns the active theme: a copy of the light or dark theme with the
   accent tokens filled in, rebuilt on first use and after every switch. The desktop starts
   with the light theme and the blue accent.
-- **Switching.** `theme_set_mode()` and `theme_set_accent()` change the theme and call a
-  change hook. The GUI's hook sets the cursor colors and invalidates the whole screen, so the
-  next `wm_compose` repaints everything in the new colors. Until UI Settings (#11) exists,
-  the shell's `theme` and `accent` commands call them. In text mode no hook is set
-  (`theme_is_shown()` is 0), and the commands say that the theme applies to the desktop
-  only.
+- **Switching.** `theme_set_mode()` and `theme_set_accent()` change the theme and call its
+  [listeners](#settings-and-change-listeners). The GUI's listener sets the cursor colors and
+  invalidates the whole screen, so the next `wm_compose` repaints everything in the new
+  colors. The Settings window and the shell's `theme` and `accent` commands call them. In
+  text mode nothing listens (`theme_is_shown()` is 0), and the commands say that the theme
+  applies to the desktop only.
 - **Drawing and layout code** in `gui/` and `apps/` reads its colors and its window and
   taskbar metrics from `theme_current()`; there are no color literals left in it. The screen
   size and the glyph size are not part of the theme.
@@ -799,12 +802,12 @@ which is a gradient between equal colors. Horizon, the first, is the default.
   patterns into a buffer once and copied rows from it measured slower, and a table of
   precomputed gradient rows gained nothing measurable, so neither is used. Images (v0.7.0)
   will have to be scaled once into a buffer and copied from it. Because `w` and `area` are
-  parameters, UI Settings (#11) can draw a preview of any wallpaper into a small area.
-- **Switching.** `wallpaper_set()` changes the wallpaper and calls a change hook. The GUI
-  sets it to the same hook as the theme's (`apply_theme` in `gui/gui.c`), which repaints
-  the whole screen. Until UI Settings (#11) exists, the shell's `wallpaper` command calls
-  it. In text mode no hook is set (`wallpaper_is_shown()` is 0), and the command says that
-  the wallpaper applies to the desktop only.
+  parameters, the Settings window draws a preview of the wallpaper into a small area.
+- **Switching.** `wallpaper_set()` changes the wallpaper and calls its
+  [listeners](#settings-and-change-listeners). The GUI's is the theme's (`apply_theme` in
+  `gui/gui.c`), which repaints the whole screen. The Settings window and the shell's
+  `wallpaper` command call it. In text mode nothing listens (`wallpaper_is_shown()` is 0),
+  and the command says that the wallpaper applies to the desktop only.
 
 ## Window manager and event loop
 
@@ -816,11 +819,12 @@ The desktop is split by job:
 | `gui/wm.c` | The window manager: window objects, stacking order and focus, title bars and their buttons, moving, resizing, maximizing, damage and repainting, the popup layer, and where mouse and keyboard input goes |
 | `gui/desktop.c` | The desktop background, painted by `desktop_draw` |
 | `gui/taskbar.c` | The taskbar: the start button, a button for each window that is not closed, and the clock |
+| `gui/clock.c` | The clock format, 24-hour or 12-hour, and the time formatted in it for the taskbar and the System window |
 | `gui/app.c` | The [app registry](#app-registry-and-start-menu): the apps' names, icons and entry points |
 | `gui/startmenu.c` | The [start menu](#app-registry-and-start-menu), a popup that launches the apps |
 | `gui/icons.c` | The keycap and the apps' 16x16 icons |
 | `gui/widget.c` | The [widget toolkit](#widget-toolkit): controls that windows are built from |
-| `apps/terminal.c`, `apps/system.c`, `apps/welcome.c`, `apps/widgets.c` | The apps: what their windows show and what they do with input |
+| `apps/terminal.c`, `apps/system.c`, `apps/welcome.c`, `apps/widgets.c`, `apps/settings.c` | The apps: what their windows show and what they do with input |
 
 ### Windows
 
@@ -873,8 +877,8 @@ content area. The title bar ends in three 16x16 buttons, 4 pixels apart: minimiz
 The title is clipped 4 pixels before the first button. The taskbar is the bottom 32 pixels
 of the screen.
 
-Each app opens its window with `terminal_open`, `system_open`, `welcome_open` or
-`widgets_open`, the `open` of its `struct app` (see
+Each app opens its window with `terminal_open`, `system_open`, `welcome_open`,
+`widgets_open` or `settings_open`, the `open` of its `struct app` (see
 [App registry and start menu](#app-registry-and-start-menu)). An app keeps at most one window
 and returns it if it is open already; `widgets_open` also raises it. `gui_run` opens the
 first three at boot, and the start menu opens any of them, as does the shell's `widgets`
@@ -886,6 +890,7 @@ command for the fourth:
 | System | 300x148 | Yes, down to 300x148: its labels have a fixed layout | Destroys it | Labels: usable memory, used and free memory, screen mode, uptime, clock, boot loader name |
 | Welcome | 324x130 | Yes, down to 324x130: its labels have a fixed layout | Destroys it | Labels: short usage notes |
 | Widgets | 776x276 | No: a fixed layout of widgets | Destroys it | Every kind of widget, a status line that shows the last change, and a checkbox that disables the rest |
+| Settings | 488x220 | No: a fixed layout of widgets | Destroys it | A list of pages and the page shown: the theme and the accent, the wallpaper with a preview, the mouse speed, the clock format |
 
 The Terminal's close callback hides it instead of destroying it. The shell runs whether the
 window is open or not, so destroying it would free little, and the panic screen needs the
@@ -997,7 +1002,9 @@ window's `closed` flag: the taskbar leaves the window out, as if it were destroy
   repainted. A label shows the text it was given, so every repaint until the next second
   shows the same numbers. The lines are formatted while the window is hidden too, so a
   window that is shown again shows them at most a second old. The memory lines round the
-  way `free` does, so both show the same MiB, and Used plus Free is always Memory.
+  way `free` does, so both show the same MiB, and Used plus Free is always Memory. The
+  clock line is in the [clock format](#settings-and-change-listeners), and the window
+  formats its lines again at once when the format changes.
 
 ### Event loop
 
@@ -1061,8 +1068,8 @@ An app is a `struct app` (`gui/app.h`): a name, a 16x16 icon and an entry point,
 which takes nothing and returns the app's window. Every app defines its own next to its
 code, for example `system_app` at the end of `apps/system.c`, and its header declares it.
 `gui_run` registers them in the start menu's order with `app_register`: Terminal, System,
-Welcome, Widgets. The registry keeps up to `APP_MAX` (16) pointers; `app_count` and
-`app_at` list them, and `app_launch` opens an app and raises its window, which brings a
+Welcome, Widgets, Settings. The registry keeps up to `APP_MAX` (16) pointers; `app_count`
+and `app_at` list them, and `app_launch` opens an app and raises its window, which brings a
 window that is open already, or minimized or closed, to the front. Since `open` takes no
 arguments, an app asks the kernel for anything else it needs: the System window reads the
 boot loader's name from `bootinfo_loader_name` (`kernel/bootinfo.h`), which `kernel_main`
@@ -1149,15 +1156,15 @@ static void apply_clicked(struct widget *wd, void *user)
     theme_set_accent(&theme_accents[accent.value]);
 }
 
-static const struct window_class settings_class = {
+static const struct window_class appearance_class = {
     .draw = widget_window_draw,
     .mouse = widget_window_mouse,
     .key = widget_window_key,
 };
 
-void settings_open(void)
+void appearance_open(void)
 {
-    struct window *w = wm_create(&settings_class, "Settings", 100, 100, 240, 172, &panel);
+    struct window *w = wm_create(&appearance_class, "Appearance", 100, 100, 240, 172, &panel);
     if (!w)
         return;
     widget_panel_init(&panel, w);
@@ -1234,6 +1241,60 @@ submit action empties in place, a list of the twelve months with six rows, a scr
 its own and the accent swatches. Its status line shows the last change, and its "Disable
 controls" checkbox disables the rest. The [GUI tests](#gui-tests) drive it.
 
+## Settings and change listeners
+
+The Settings window (`apps/settings.c`) changes the desktop's settings, and each setting
+lives in the module that uses it:
+
+| Setting | Module | Read and set with | Default |
+| --- | --- | --- | --- |
+| Theme and accent | `gui/theme` | `theme_get_mode`, `theme_set_mode`, `theme_get_accent`, `theme_set_accent` | Light, blue |
+| Wallpaper | `gui/wallpaper` | `wallpaper_get`, `wallpaper_set` | Horizon |
+| Clock format | `gui/clock` | `clock_get_format`, `clock_set_format` | 24-hour |
+| Mouse speed | `drivers/mouse` | `mouse_get_speed`, `mouse_set_speed` | 5 |
+
+- **Listeners.** Each module calls its listeners after every change, whoever made it:
+  `theme_add_listener`, `wallpaper_add_listener`, `clock_add_listener` and
+  `mouse_add_listener` add one, and the `_remove_` functions take it out again. A
+  `struct listeners` (`lib/listeners.h`) is a short array of functions, up to
+  `LISTENERS_MAX` (4); a function is added once, and a full list leaves out the rest, as the
+  app registry does. A listener may invalidate and change widgets, but must not add or
+  remove listeners. `gui_run` adds the desktop's: a theme or wallpaper change repaints the
+  whole screen (`apply_theme`), and a clock format change the whole taskbar
+  (`apply_clock_format`), because the clock's width changes and the window buttons share
+  what is left. The System window adds one to the clock format while it is open, and the
+  Settings window one to all four.
+- **Settings window.** A list of pages (Appearance, Wallpaper, Mouse, Clock) on the left,
+  and the page shown beside it; every page's widgets are in the one panel, and a page
+  switch shows that page's widgets and hides the others with `widget_set_visible`, so Tab
+  skips the hidden ones. The window's `draw` calls `widget_panel_draw` and then draws the
+  wallpaper preview with `wallpaper_draw`. Each widget's `on_change` calls the setter: the
+  theme's segmented control `theme_set_mode`, the swatches `theme_set_accent`, the
+  wallpaper list `wallpaper_set`, the slider `mouse_set_speed` and the clock's segmented
+  control `clock_set_format`. Its listener, `follow_settings`, sets every widget from the
+  settings as they are with `widget_set_value` and `widget_set_text`, which do not call
+  `on_change`, so a change from the window comes back to it without a loop, and a change
+  from the shell's `theme`, `accent`, `wallpaper`, `clock` or `mouse` command shows in the
+  window at once. The window adds its listener when it opens and removes it in `destroy`.
+  The wallpapers' and accents' names are the lower-case names that the shell takes, with
+  the first letter in upper case.
+- **Clock format.** `clock_format_time(buf, size, h, m, s)` writes the time from
+  `rtc_time` in the current format: `14:05:09`, or ` 2:05:09 PM`, with the hour padded to
+  two characters so the width stays the same all day (`CLOCK_LEN_24H` 8 and
+  `CLOCK_LEN_12H` 11 characters). The taskbar's clock area is `clock_w` wide for the
+  24-hour time and as many characters wider, to the left, as the 12-hour time is longer,
+  so the text keeps its right edge.
+- **Mouse speed.** From `MOUSE_SPEED_MIN` (1) to `MOUSE_SPEED_MAX` (10). `mouse_poll`
+  scales each movement by speed / `MOUSE_SPEED_DEFAULT` (5): `d * speed + rest`, divided by
+  5, where `rest` is what the division left over the last time, per axis, with the sign of
+  its direction. So 5 moves the pointer one pixel per count, as before there was a setting,
+  and a slow speed loses no movement. A new speed clears the remainders. The scaling is in
+  the reader, not in the IRQ handler, so the handler and the queue stay as they were.
+- **Not saved.** The settings are kept in memory only and are back to their defaults at the
+  next boot. Saving them needs the file system (v0.4.0).
+- **Screen resolution** is not a setting yet: changing the mode at run time needs a new
+  `gfx_init`, a back buffer of the new size and the windows moved onto the new screen.
+
 ## Shell
 
 `shell/shell.c` is a kernel-mode command interpreter. It does not read input itself:
@@ -1253,8 +1314,8 @@ controls" checkbox disables the rest. The [GUI tests](#gui-tests) drive it.
   v0.5.0.
 
 Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `heaptest`,
-`color`, `theme`, `accent`, `wallpaper`, `widgets`, `sleep`, `crash`, `reboot`, `halt`. The
-[README](../README.md#shell) describes each one.
+`color`, `theme`, `accent`, `wallpaper`, `clock`, `mouse`, `widgets`, `sleep`, `crash`,
+`reboot`, `halt`. The [README](../README.md#shell) describes each one.
 
 ### Memory statistics
 
@@ -1315,8 +1376,9 @@ system can be tested without a display:
    the first prompt.
 3. Run `help`, `echo`, `mem`, `vm`, `free`, `heaptest`, `free` again, `uptime`, a bad
    `color`, switches of the theme and the accent, a bad `theme` and `accent`, a switch of
-   the wallpaper, a bad `wallpaper`, `widgets`, an unknown command and `halt`, and wait
-   for QEMU to power off.
+   the wallpaper, a bad `wallpaper`, `clock 12`, `clock 24` and a bad `clock`, `mouse 8`,
+   a bad `mouse` and `mouse 5`, `widgets`, an unknown command and `halt`, and wait for QEMU
+   to power off.
 4. Check the serial log for the version, the init and graphics messages, each command's
    output, about 3 GiB of usable RAM below 4 GiB and none above (the test expects
    `-m 3G`) and the memory map entry at 1 MiB, and that there was no kernel panic. The
@@ -1337,7 +1399,9 @@ system can be tested without a display:
    and its free bytes lower by just what was trimmed. It may keep allocated frames only as
    page tables, one for each 4 MiB span the heap grew into (the heap starts on a 4 MiB
    boundary), and free must drop by just as much, after the trimmed pages came back.
-   `wallpaper` must not say that the desktop is missing.
+   `wallpaper`, `clock` and `mouse` must not say that the desktop is missing. `clock` must
+   print the time from the RTC in the new format: an hour from 1 to 12 with AM or PM, then
+   an hour from 00 to 23 without.
 5. Boot a second time with a 64 KiB Multiboot module (`-initrd`). The allocator's self-test
    must pass with it, and the free frames must drop by the module's 16 frames (up to 2 more
    for its list entry and command line). Then run `crash` and check for the divide-by-zero
@@ -1362,15 +1426,16 @@ system can be tested without a display:
     allocations give their frames back, and filling and freeing the heap leaves it as it
     was.
 11. Boot an eighth time with `-m 4M`, where the RAM map has no 4 MiB page, and run `vm`,
-    `free`, `heaptest oom` and `wallpaper dusk`. The paging self-test must pass and the
-    heap must start at `0x00400000`. The back buffer does not fit, so the kernel must say
-    that setting up graphics failed and start the shell in text mode. `vm` must show 4 KiB
-    pages right above the first 4 MiB, where the heap is, not a 4 MiB page of RAM. `free`
+    `free`, `heaptest oom`, `wallpaper dusk`, `clock 12` and `mouse 8`. The paging
+    self-test must pass and the heap must start at `0x00400000`. The back buffer does not
+    fit, so the kernel must say that setting up graphics failed and start the shell in text
+    mode. `vm` must show 4 KiB pages right above the first 4 MiB, where the heap is, not a
+    4 MiB page of RAM. `free`
     must show as much free as the `Page frames:` line did, so the failed back buffer gave
     back every frame it took. Then `heaptest oom` must pass. The heap still has the short free end
     that its self-test leaves, so this checks that the test trims the heap before it
-    compares the heap (#81). Last, `wallpaper` must say that the wallpaper applies to the
-    desktop only, and `widgets` that the desktop is not running.
+    compares the heap (#81). Last, `wallpaper`, `clock` and `mouse` must say that they
+    apply to the desktop only, and `widgets` that the desktop is not running.
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs the same test on
@@ -1381,7 +1446,7 @@ every pull request, after building with `-Werror`; see [Building and running](bu
 `make guitest` runs `tests/gui/guitest.py` (Python 3, standard library only). It checks the
 desktop as a user sees it: it boots the kernel in QEMU without a display, drives it with real
 input and compares screenshots pixel by pixel with the PNGs in `tests/gui/reference/`. The
-83 checks take about 135 seconds, plus the build of their kernel.
+102 checks take about 165 seconds, plus the build of their kernel.
 
 - **Kernel.** The tests boot their own kernel, `build/guitest/kernel.elf`, built with the
   version `0.0.0`: the version is on the desktop, and a release must not change the
@@ -1390,7 +1455,8 @@ input and compares screenshots pixel by pixel with the PNGs in `tests/gui/refere
   commands `mouse_move`, `mouse_button` and `sendkey`, which reach the kernel as PS/2 input.
   Mouse moves go in steps of at most 100 pixels, because QEMU puts at most 127 into a PS/2
   packet and keeps the rest until its queue has room. The first move pushes the pointer into
-  the top left corner, where the kernel stops it, so the runner knows where it is. Lines
+  the top left corner, where the kernel stops it, so the runner knows where it is. That
+  takes the default mouse speed, 5, at which the pointer moves one pixel per count. Lines
   typed into the serial port reach the shell whichever window has the focus.
 - **Screenshots.** QMP's `screendump` writes the screen as a PPM file. A check takes one every
   50 ms and passes once the screen has matched its reference outside the masks for 1.2
@@ -1406,6 +1472,8 @@ input and compares screenshots pixel by pixel with the PNGs in `tests/gui/refere
   | Mask | Covers |
   | --- | --- |
   | `TASKBAR_CLOCK` | The minutes and seconds of the taskbar clock |
+  | `TASKBAR_CLOCK_12H` | The same with the 12-hour clock, 24 pixels to the left; `DESKTOP_12H` has it instead of `TASKBAR_CLOCK` |
+  | `SHELL_CLOCK_LINES` | The minutes and seconds of the time that the shell's `clock` command prints, in the rows where `settings-shell` has it |
   | `SYSTEM_UPTIME`, `SYSTEM_CLOCK` | The minutes and seconds of the System window's `Uptime` and `Clock` |
   | `SYSTEM_MEMORY` | The System window's `Used` and `Free` figures |
   | `TERMINAL_FREE_FRAMES` | The free frames on the boot log's `Page frames:` line |
@@ -1421,11 +1489,14 @@ Each scenario in `tests/gui/scenarios.py` boots the kernel once and runs its ste
 `double_click` (two clicks about 0.1 seconds apart), `drag`, `press` and `release` (the
 left button held down and let go), `move` (without a button it hovers), `keys` (text,
 through `sendkey`), `key` (keys by their `sendkey` names, such as `tab`, `shift-tab` or
-`left`), `serial`, and `check("name")`, which compares the screen with `reference/name.png`.
-`serial(line, until=text)` waits for the command's output before the next step, so that keys
-sent next reach the window the command opened, not the one that had the focus before.
-`scenarios.py` also names where the title-bar and taskbar buttons are at boot, and the start
-menu's rows.
+`left`), `serial`, `nudge`, and `check("name")`, which compares the screen with
+`reference/name.png`. `serial(line, until=text)` waits for the command's output before the
+next step, so that keys sent next reach the window the command opened, not the one that had
+the focus before. `nudge(dx, dy)` moves the mouse by dx, dy counts at another mouse speed:
+the pointer goes as far as the speed takes it, and the runner forgets where it is, so the
+scenario sets the speed back with `mouse 5` before it moves the mouse otherwise.
+`scenarios.py` also names where the title-bar and taskbar buttons are at boot, the start
+menu's rows, and the Settings window's pages and controls.
 
 | Scenario | Checks |
 | --- | --- |
@@ -1437,7 +1508,7 @@ menu's rows.
 | `title-buttons` | `close-hover` with the pointer on the close button of a window without the focus, `minimize-hover` on the focused Terminal's minimize button, `maximize-pressed` while System's maximize button is held down, `maximize-released-elsewhere` after letting go away from it, which does nothing |
 | `terminal-close` | `terminal-closed` after the Terminal's close button hides it and its taskbar button goes, `terminal-reopened` after the start menu shows it again |
 | `start-menu` | `start-hover` and `start-pressed`, the start button under the pointer and held down; `start-menu`, the menu open after the release; `start-menu-hover` with a row under the pointer; `start-menu-closed` after a click on Welcome's close button, which only closes the menu; `start-menu-launched` after Widgets is clicked in the menu, `start-menu-app-closed` after its close button, `start-menu-relaunched` after the menu opens it again |
-| `start-menu-keys` | `start-menu-keys` after Down twice in the open menu; `start-menu-escape` after Escape; `start-menu-enter` after End, Up and Enter, which raise Welcome; `start-menu-dark`, the menu in the dark theme after Home |
+| `start-menu-keys` | `start-menu-keys` after Down twice in the open menu; `start-menu-escape` after Escape; `start-menu-enter` after End, Up, Up and Enter, which raise Welcome; `start-menu-dark`, the menu in the dark theme after Home |
 | `start-menu-launch-hover` | `start-menu-launch-hover`, the Terminal launched from the menu after it was dragged so that its minimize button is on the menu's Terminal row, and minimized: the button comes up under the pointer and is hovered at once, without another move |
 | `dark` | `theme-dark`, after typing `theme dark` on the keyboard, and `theme-dark-hover` with the pointer on System's minimize button |
 | `accent` | `accent-orange`, after typing `accent orange` into the serial port |
@@ -1447,6 +1518,9 @@ menu's rows.
 | `widgets-text` | `widgets-text-focused` right after a click on the empty text field, with its caret and border; `widgets-text-typed` after typing, a space included; `widgets-text-edited` after Left, Backspace, typing in the middle, Home, Delete and a capital; `widgets-text-clicked` after a click between two characters and typing there; `widgets-text-full` after End and typing past the field's width and its 40 characters, so it scrolls and drops the rest; `widgets-text-home-dark` after Home, which scrolls back, and the dark theme; `widgets-text-submitted-dark` after End and Enter, which submits, and the gallery empties the buffer behind the field's back; `widgets-text-retyped-dark` after Backspace and typing, with the field's caret still at the old end |
 | `widgets-list` | `widgets-list-clicked` after a click on a row, with the pointer on another; `widgets-list-keys` after Down past the last row, which scrolls; `widgets-list-paged` after End, Up and a click on the track above the thumb, which pages up and leaves the selection out of view, with the pointer on the thumb; `widgets-list-dragging` with the thumb dragged; `widgets-list-scrolled-back` after Down, which scrolls the selection back into view; `widgets-scrollbar-paged` after two clicks on the standalone scrollbar's track; `widgets-scrollbar-dragged` after dragging its thumb; `widgets-scrollbar-keys-dark` after Down, End and Down, in the dark theme |
 | `widgets-swatches` | `widgets-swatch-clicked` after a click on a swatch, with the pointer on another; `widgets-swatch-pressed` with a third held down; `widgets-swatch-keys` after letting go of it elsewhere, which chooses nothing, and Right; `widgets-swatch-keys-dark` after End, Right, which stops at the end, and Left, in the dark theme |
+| `settings-mouse` | `settings`, the Settings window as the start menu opens it; `settings-dark` after a click on Dark; `settings-purple` after a click on the purple swatch, with its name beside the swatches; `settings-wallpaper` after a click on the Wallpaper page and on lagoon, with the desktop and the preview; `settings-clock-12h` after the Clock page and 12-hour, with the taskbar's clock and the System window's in the 12-hour format; `settings-speed` after the Mouse page and a click on the slider, which sets the speed to 8 |
+| `settings-keys` | `settings-keys-pages` after End and Enter in the start menu, which open Settings, Tab and Down on the list of pages; `settings-keys-wallpaper` after Tab and Down three times on the wallpapers; `settings-keys-appearance-dark` after Shift+Tab and Up back to Appearance, Tab and Right on the theme, Tab, End and Left on the swatches; `settings-keys-clock` after the Clock page and Right on the format; `settings-keys-speed` after the Mouse page and End on the slider: speed 10; `settings-pointer-fast` after two nudges of 100 counts right and up, which move the pointer 400 pixels each way; `settings-pointer-slow` after `mouse 1` over the serial port, which the slider follows, and a nudge of 25 counts, which moves it 5 pixels |
+| `settings-shell` | `settings-shell-appearance` after `theme dark` and `accent green` over the serial port while Settings is open; `settings-shell-wallpaper` after the Wallpaper page and `wallpaper pegboard`; `settings-shell-speed` after the Mouse page and `mouse 8`; `settings-shell-clock-12h` after the Clock page and `clock 12`; `settings-shell-clock-24h` after `clock 24`; `settings-closed` after the window is closed on its Wallpaper page and `wallpaper dusk`, which would repaint the preview through the freed window if the window's listeners stayed |
 | `panic` | `panic-page-fault`, the panic screen after `crash null` with the start menu open, which the panic closes |
 | `panic-taskbar` | `panic-taskbar-hover-cleared`, the panic screen after `crash null` with the pointer on System's taskbar button, which the panic draws without the hover |
 
@@ -1467,5 +1541,5 @@ deletes it; other files in `reference/` stay.
 If a window opens elsewhere, change its corner (`TERMINAL_AT`, `SYSTEM_AT`), and its masks
 move with it. If a step moves a window, pass its masks moved with it, as `terminal-dragged`
 does with `TERMINAL_FREE_FRAMES.moved(100, 150)`. The runner moves the mouse in PS/2 counts
-and assumes that the pointer moves 1:1, so a pointer speed setting must stay at 1:1 in the
-tests.
+and assumes that the pointer moves 1:1, the default mouse speed; a scenario that changes the
+speed moves the mouse with `nudge` until it sets the speed back.

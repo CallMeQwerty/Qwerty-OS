@@ -54,14 +54,17 @@ extern const struct wallpaper wallpapers[];
 
 const struct wallpaper *wallpaper_get(void);
 
-/* Switches to another wallpaper and runs the change hook. */
+/* Switches to another wallpaper and runs the listeners. */
 void wallpaper_set(const struct wallpaper *w);
 
-/* Called after every switch; the GUI repaints the desktop from it. */
-void wallpaper_set_change_hook(void (*hook)(void));
+/* Functions called after every switch, up to LISTENERS_MAX (lib/listeners.h): the GUI
+ * repaints the desktop from its own, and UI Settings updates its list and its preview
+ * from its own while its window is open. */
+void wallpaper_add_listener(void (*fn)(void));
+void wallpaper_remove_listener(void (*fn)(void));
 
-/* Does a desktop show the wallpaper? Only the GUI sets the change hook, so this is 0
- * in text mode, where a switch changes nothing on screen. */
+/* Does a desktop show the wallpaper? The GUI adds the first listener and windows add the
+ * others, so this is 0 in text mode, where a switch changes nothing on screen. */
 int wallpaper_is_shown(void);
 
 /* Draws the part of w that lies inside both area and r; as every drawing call, it is

@@ -2,7 +2,10 @@
 #include "apps/widgets.h"
 #include "arch/x86/cpu.h"
 #include "arch/x86/power.h"
+#include "drivers/mouse.h"
+#include "drivers/rtc.h"
 #include "drivers/timer.h"
+#include "gui/clock.h"
 #include "gui/theme.h"
 #include "gui/wallpaper.h"
 #include "kernel/console.h"
@@ -169,7 +172,8 @@ static void cmd_color(const char *args)
     console_set_color((uint8_t)fg, (uint8_t)bg);
 }
 
-/* Until UI Settings (#11) exists, these two commands switch the desktop theme. */
+/* The theme, accent, wallpaper, clock and mouse commands change what the Settings window
+ * changes, so that scripts and the tests can do it too. The window follows them. */
 static void print_theme(void)
 {
     kprintf("Theme: %s, accent %s\n", theme_get_mode() == THEME_DARK ? "dark" : "light",
@@ -206,7 +210,6 @@ static void cmd_accent(const char *args)
     kprintf("\n");
 }
 
-/* Until UI Settings (#11) exists, this command chooses the desktop wallpaper. */
 static void cmd_wallpaper(const char *args)
 {
     for (int i = 0; i < WALLPAPER_COUNT; i++) {
@@ -222,6 +225,43 @@ static void cmd_wallpaper(const char *args)
     for (int i = 0; i < WALLPAPER_COUNT; i++)
         kprintf("%s%s", i > 0 ? "|" : "", wallpapers[i].name);
     kprintf("\n");
+}
+
+static void cmd_clock(const char *args)
+{
+    if (strcmp(args, "24") == 0) {
+        clock_set_format(CLOCK_24H);
+    } else if (strcmp(args, "12") == 0) {
+        clock_set_format(CLOCK_12H);
+    } else {
+        kprintf("usage: clock 12|24\n");
+        return;
+    }
+    /* The time as the taskbar shows it, without the space before a one-digit hour. */
+    int h, m, s;
+    char now[CLOCK_TEXT_MAX];
+    const char *shown = now;
+    rtc_time(&h, &m, &s);
+    clock_format_time(now, sizeof(now), h, m, s);
+    while (*shown == ' ')
+        shown++;
+    kprintf("Clock: %s-hour, now %s\n", clock_get_format() == CLOCK_12H ? "12" : "24", shown);
+    if (!theme_is_shown())
+        kprintf("The clock format applies to the desktop only, which is not running.\n");
+}
+
+static void cmd_mouse(const char *args)
+{
+    unsigned speed;
+    if (parse_uint(args, &speed) || speed < MOUSE_SPEED_MIN || speed > MOUSE_SPEED_MAX) {
+        kprintf("usage: mouse <speed, %d to %d; %d is the default>\n", MOUSE_SPEED_MIN,
+                MOUSE_SPEED_MAX, MOUSE_SPEED_DEFAULT);
+        return;
+    }
+    mouse_set_speed((int)speed);
+    kprintf("Mouse speed: %d\n", mouse_get_speed());
+    if (!theme_is_shown())
+        kprintf("The mouse speed applies to the desktop only, which is not running.\n");
 }
 
 /* Blocks the shell and, in GUI mode, the whole desktop until the scheduler arrives
@@ -337,6 +377,8 @@ static const struct command commands[] = {
     { "theme",     "theme light|dark - set the desktop theme",                      cmd_theme     },
     { "accent",    "accent <name> - set the accent color",                          cmd_accent    },
     { "wallpaper", "wallpaper <name> - set the desktop wallpaper",                  cmd_wallpaper },
+    { "clock",     "clock 12|24 - set the clock format",                            cmd_clock     },
+    { "mouse",     "mouse <1-10> - set the mouse speed",                            cmd_mouse     },
     { "widgets",   "open a window with every kind of widget",                       cmd_widgets   },
     { "sleep",     "sleep <ms> - wait",                                             cmd_sleep     },
     { "crash",     "crash [null|heap] - divide by 0, read address 0 or free twice", cmd_crash     },
