@@ -155,6 +155,21 @@ SCENARIOS = {
         drag(701, 150, 1010, 150),              # System's left edge, far to the right
         check("system-min-width-left-edge",     # 300 wide: System moved 16 to the right
               [TASKBAR_CLOCK, *(m.moved(16, 0) for m in SYSTEM), TERMINAL_FREE_FRAMES]),
+        drag(601, 330, 200, 330),               # Welcome's left edge, 400 to the left
+        drag(400, 242, 1000, 242),              # its title bar, 600 to the right
+        drag(801, 330, 1023, 330),              # its left edge, to the screen's right edge
+        check("welcome-left-edge-at-screen-edge",  # 60 px of title bar stay on screen
+              [TASKBAR_CLOCK, *(m.moved(16, 0) for m in SYSTEM), TERMINAL_FREE_FRAMES]),
+    ],
+    # A window held at the screen's left edge keeps 60 px of title bar beside its
+    # buttons, whether its title bar is dragged there or its right edge.
+    "left-edge": [
+        drag(681, 330, 281, 330),               # Welcome's left edge, 400 to the left
+        drag(900, 242, 0, 242),                 # its title bar, past the screen's left edge
+        check("welcome-dragged-left-edge"),     # stops at x -606: 122 px on screen
+        drag(120, 330, 520, 330),               # its right edge, 400 to the right
+        drag(520, 384, 0, 484),                 # its bottom right corner, past the left edge
+        check("welcome-resized-left-edge"),     # the right edge stops at x 122, 100 taller
     ],
     # Title-bar buttons under the mouse and held down. The action runs on the release,
     # and only over the button.
