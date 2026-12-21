@@ -16,7 +16,8 @@
  *
  * Nothing is painted right away. Every change invalidates the part of the screen it
  * affects, and wm_compose repaints that part, back to front: the desktop background, the
- * windows from bottom to top, then the taskbar. */
+ * windows from bottom to top, the taskbar, then the popup, if one is open (see the end of
+ * this file). */
 
 struct window;
 
@@ -79,9 +80,7 @@ struct window_class {
 
 struct window {
     const struct window_class *cls;
-    /* Not copied: it must outlive the window, and stay for good if the window is pinned
-     * to the taskbar (taskbar_pin), for example a string literal. */
-    const char *title;
+    const char *title;                          /* not copied: it must outlive the window */
     void *data;                                 /* the app's, for its callbacks */
 
     /* Read these, but change them only through wm_move, wm_resize, wm_maximize,
@@ -90,6 +89,8 @@ struct window {
     int content_w, content_h;                   /* the theme sets the frame around it */
     int visible;                                /* 0 while minimized or hidden */
     int maximized;
+    /* Hidden by wm_hide_closed: closed, though not destroyed. wm_raise clears it. */
+    int closed;
     /* While maximized: the frame's x and y, and the content size, to restore. */
     struct rect normal;
 
@@ -124,6 +125,10 @@ void wm_raise(struct window *w);
 /* Hides w: what the minimize button does. It keeps its place in the list of windows,
  * so the taskbar still shows it; the focus goes to the top window still shown. */
 void wm_hide(struct window *w);
+/* Hides w as closed rather than minimized: the taskbar leaves it out until wm_raise shows
+ * it again. For a close callback that keeps its window, such as the Terminal's, so that it
+ * closes like the others. */
+void wm_hide_closed(struct window *w);
 /* Moves w's frame to (x, y), kept where its title bar can still be grabbed. While w is
  * maximized, the new place is where wm_restore puts it. */
 void wm_move(struct window *w, int x, int y);
@@ -163,15 +168,61 @@ void wm_set_pointer(int x, int y);
  * it lands, it then presses a title-bar button, which acts when the button goes up over
  * it; starts a resize on an edge or a corner; starts a drag on the title bar, or
  * maximizes or restores the window if it is the second click of a double click there;
- * or goes to the window's mouse callback. A press on the taskbar goes to the taskbar. */
+ * or goes to the window's mouse callback. The taskbar gets the mouse the way a window's
+ * content area does (taskbar_mouse). While a popup is open, it takes the mouse (see
+ * struct wm_popup). */
 void wm_mouse(int x, int y, int buttons);
-/* A key from the keyboard: goes to the focused window's key callback. */
+/* A key from the keyboard: goes to the open popup, or else to the focused window's key
+ * callback. */
 void wm_key(int c);
 /* Once a second: calls every window's every_second callback. */
 void wm_every_second(void);
-/* Forgets a drag, a resize, a pressed title-bar button, a window's hold on the mouse and
- * the window under the pointer, without calling any window: for the panic hook, which
- * must not run app code. */
+/* Forgets a drag, a resize, a pressed title-bar button, a window's or the taskbar's hold on
+ * the mouse and what is under the pointer, without calling any window or the taskbar: for
+ * the panic hook, which must not run app code. */
 void wm_cancel_mouse(void);
+
+/* ---------- popups ----------
+ *
+ * A popup is a box without a frame that stays above the windows and the taskbar while it
+ * is open, such as the start menu. At most one is open at a time. It is not a window: it
+ * has no title bar, focus or taskbar button, and the focused window keeps the focus. While
+ * it is open it gets every key from the keyboard and the mouse over it. A left-button
+ * press anywhere else closes it and goes no further, so the press that closes it does not
+ * also click what is under the pointer. The caller owns the struct wm_popup and keeps it
+ * while the popup is open. */
+
+struct wm_popup {
+    struct rect rect;                           /* where it is, in screen coordinates */
+    /* Paints damage, in the popup's coordinates: (0, 0) is rect's top left corner, and
+     * damage, the clip and the gfx origin are relative to it. It paints the whole box,
+     * background and border included, and only paints, like a window's draw. Required. */
+    void (*draw)(struct wm_popup *p, struct rect damage);
+    /* The mouse, in the popup's coordinates, the way a window's mouse callback gets it
+     * over its content area: moves while the pointer is over the popup, WM_MOUSE_LEAVE
+     * when it leaves, WM_MOUSE_DOWN for a press inside it, then every move and the
+     * WM_MOUSE_UP wherever the pointer is. It may close the popup. NULL ignores the mouse. */
+    void (*mouse)(struct wm_popup *p, const struct wm_mouse_event *e);
+    /* A key typed on the keyboard while the popup is open. It may close the popup. NULL
+     * ignores keys. */
+    void (*key)(struct wm_popup *p, int c);
+    /* After the popup closed, by wm_close_popup, a press outside it or another popup
+     * opening; not after wm_cancel_popup. NULL if there is nothing to do. */
+    void (*closed)(struct wm_popup *p);
+};
+
+/* Opens p above everything, at p->rect, and closes the popup that was open. It takes the
+ * mouse from the windows and the taskbar: the hover there ends with WM_MOUSE_LEAVE, and a
+ * window that holds the mouse gets WM_MOUSE_CANCEL. */
+void wm_open_popup(struct wm_popup *p);
+/* Closes the open popup, if there is one, and calls its closed callback. The window or the
+ * taskbar under the pointer gets the hover back at once. */
+void wm_close_popup(void);
+/* The open popup, or NULL. */
+struct wm_popup *wm_current_popup(void);
+/* Marks r, in the open popup's coordinates, to be repainted. */
+void wm_invalidate_popup(struct rect r);
+/* Closes the popup without calling it: for the panic hook, which must not run its code. */
+void wm_cancel_popup(void);
 
 #endif

@@ -2,12 +2,14 @@
 #include "apps/system.h"
 #include "apps/terminal.h"
 #include "apps/welcome.h"
+#include "apps/widgets.h"
 #include "arch/x86/cpu.h"
 #include "drivers/keyboard.h"
 #include "drivers/mouse.h"
 #include "drivers/serial.h"
 #include "drivers/timer.h"
 #include "drivers/vga.h"
+#include "gui/app.h"
 #include "gui/gfx.h"
 #include "gui/taskbar.h"
 #include "gui/theme.h"
@@ -44,19 +46,18 @@ static void apply_theme(void)
     wm_invalidate(screen_rect());
 }
 
-/* The windows the desktop starts with. They are pinned to the taskbar in this order, so
- * their buttons stay after they are closed and open them again: until the start menu
- * exists, that is the only way back to them. The Terminal ends up on top, with the
- * focus, so typing goes to the shell. */
-static void open_windows(const struct multiboot_info *mbi)
+/* Registers the apps, in the start menu's order, and opens the windows the desktop starts
+ * with, in the taskbar's order. The Terminal ends up on top, with the focus, so typing goes
+ * to the shell. */
+static void start_apps(void)
 {
-    static struct window *(*const open[])(void) = { terminal_open, system_open, welcome_open };
-    system_set_boot_info(mbi);
-    for (unsigned i = 0; i < sizeof(open) / sizeof(open[0]); i++) {
-        struct window *w = open[i]();
-        if (w)
-            taskbar_pin(w, open[i]);
-    }
+    static const struct app *const menu[] = { &terminal_app, &system_app, &welcome_app,
+                                              &widgets_app };
+    static const struct app *const at_boot[] = { &terminal_app, &system_app, &welcome_app };
+    for (unsigned i = 0; i < sizeof(menu) / sizeof(menu[0]); i++)
+        app_register(menu[i]);
+    for (unsigned i = 0; i < sizeof(at_boot) / sizeof(at_boot[0]); i++)
+        at_boot[i]->open();
     struct window *terminal = terminal_window();
     if (terminal)
         wm_raise(terminal);
@@ -109,6 +110,7 @@ static void second_passed(void)
 static void panic_repaint(void)
 {
     wm_cancel_mouse();
+    wm_cancel_popup();                          /* the start menu could cover the Terminal */
     struct window *terminal = terminal_window();
     if (terminal)
         wm_raise(terminal);
@@ -134,7 +136,7 @@ int gui_run(const struct multiboot_info *mbi)
     apply_theme();
     theme_set_change_hook(apply_theme);         /* the shell's theme and accent commands */
     wallpaper_set_change_hook(apply_theme);     /* and its wallpaper command: repaint all */
-    open_windows(mbi);
+    start_apps();
     console_set_flush_hook(panic_repaint);
 
     kprintf("Graphics: %dx%d, 32-bit, framebuffer at %p\n", gfx_width(), gfx_height(),

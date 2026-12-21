@@ -54,12 +54,17 @@ _Static_assert(sizeof(theme_accents) / sizeof(theme_accents[0]) == THEME_NUM_ACC
     .line_h                = 18,                                                        \
                                                                                         \
     .taskbar_h             = 32,                                                        \
-    .taskbar_label_x       = 14,                                                        \
-    .taskbar_button_x      = 110,                                                       \
+    .start_button_x        = 4,                                                         \
+    .start_button_w        = 112,                                                       \
+    .start_button_pad      = 8,                                                         \
+    .taskbar_button_x      = 124,                                                       \
     .taskbar_button_w      = 120,                                                       \
-    .taskbar_button_gap    = 10,                                                        \
+    .taskbar_button_min_w  = 64,                                                        \
+    .taskbar_button_gap    = 8,                                                         \
     .taskbar_button_inset  = 4,                                                         \
-    .taskbar_button_pad    = 10,                                                        \
+    .taskbar_button_pad    = 12,                                                        \
+    .start_menu_w          = 160,                                                       \
+    .start_menu_row_h      = 24,                                                        \
     .clock_w               = 84,                                                        \
     .clock_pad             = 6,                                                         \
     .desktop_label_margin  = 12,                                                        \
@@ -88,6 +93,7 @@ static const struct theme theme_light = {
     .taskbar_text_dim      = 0x9696A0,
     .taskbar_accent        = 0x7FB2FF,
     .taskbar_button        = 0x40404C,
+    .taskbar_button_hover  = 0x4E4E5C,
     .taskbar_button_closed = 0x282832,
 
     .cursor_outline        = 0x000000,
@@ -125,6 +131,7 @@ static const struct theme theme_dark = {
     .taskbar_text_dim      = 0x8C8C96,
     .taskbar_accent        = 0x7FB2FF,
     .taskbar_button        = 0x2E2E38,
+    .taskbar_button_hover  = 0x3A3A46,
     .taskbar_button_closed = 0x1C1C24,
 
     .cursor_outline        = 0x000000,

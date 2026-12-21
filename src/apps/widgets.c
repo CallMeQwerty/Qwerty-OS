@@ -1,4 +1,6 @@
 #include "apps/widgets.h"
+#include "gui/app.h"
+#include "gui/icons.h"
 #include "gui/widget.h"
 #include "gui/wm.h"
 #include "lib/printf.h"
@@ -149,3 +151,5 @@ struct window *widgets_open(void)
     add_widgets();
     return gallery;
 }
+
+const struct app widgets_app = { "Widgets", icon_widgets, widgets_open };

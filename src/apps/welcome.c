@@ -1,4 +1,6 @@
 #include "apps/welcome.h"
+#include "gui/app.h"
+#include "gui/icons.h"
 #include "gui/theme.h"
 #include "gui/widget.h"
 #include "gui/wm.h"
@@ -10,7 +12,7 @@ static const char *const lines[] = {
     "Welcome to Qwerty OS!",
     "",
     "- Drag windows by their title bar.",
-    "- Click x to close, taskbar to reopen.",
+    "- Start apps from the Qwerty OS menu.",
     "- Type in the Terminal: try 'help'.",
     "- Ctrl+Alt+G frees the mouse (QEMU).",
 };
@@ -56,3 +58,5 @@ struct window *welcome_open(void)
     widget_set_style(&labels[0], WIDGET_HEADING);
     return welcome_window;
 }
+
+const struct app welcome_app = { "Welcome", icon_welcome, welcome_open };

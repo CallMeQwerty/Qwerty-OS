@@ -43,10 +43,11 @@ struct theme {
     uint32_t taskbar_edge;
     uint32_t taskbar_text;
     uint32_t taskbar_text_dim;
-    uint32_t taskbar_accent;
+    uint32_t taskbar_accent;            /* the start button's label at rest */
     uint32_t taskbar_button;            /* open window */
-    uint32_t taskbar_button_active;     /* focused window; accent_hover */
-    uint32_t taskbar_button_closed;
+    uint32_t taskbar_button_hover;      /* any taskbar button under the mouse, start too */
+    uint32_t taskbar_button_active;     /* focused window, pressed, menu open; accent_hover */
+    uint32_t taskbar_button_closed;     /* minimized window */
 
     /* mouse cursor */
     uint32_t cursor_outline;
@@ -68,12 +69,17 @@ struct theme {
 
     /* taskbar and desktop metrics, in pixels */
     int taskbar_h;
-    int taskbar_label_x;
+    int start_button_x;                 /* left edge of the start button */
+    int start_button_w;
+    int start_button_pad;               /* keycap inset, and the gap after the keycap */
     int taskbar_button_x;               /* left edge of the first window button */
-    int taskbar_button_w;
+    int taskbar_button_w;               /* window button width while they all fit */
+    int taskbar_button_min_w;           /* the narrowest a window button gets */
     int taskbar_button_gap;
     int taskbar_button_inset;           /* space above and below each button */
     int taskbar_button_pad;             /* label inset */
+    int start_menu_w;
+    int start_menu_row_h;
     int clock_w;
     int clock_pad;                      /* text inset */
     int desktop_label_margin;           /* version label inset from the right edge */

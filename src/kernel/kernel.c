@@ -6,6 +6,7 @@
 #include "drivers/mouse.h"
 #include "drivers/timer.h"
 #include "gui/gui.h"
+#include "kernel/bootinfo.h"
 #include "kernel/console.h"
 #include "kernel/heap.h"
 #include "kernel/memory.h"
@@ -28,6 +29,7 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
         kprintf("Not loaded by a Multiboot boot loader (magic %08x). Halting.\n", magic);
         halt_forever();
     }
+    bootinfo_save(mbi);                         /* for the System window */
 
     gdt_init();
     pic_init();                                 /* remap IRQs off the exception vectors */
