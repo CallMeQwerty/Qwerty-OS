@@ -95,11 +95,24 @@ static void slider_changed(struct widget *wd, void *user)
     show_status();
 }
 
-/* user says what happened to the text: "Text" or "Submitted". */
 static void field_changed(struct widget *wd, void *user)
 {
-    ksnprintf(status_text, sizeof(status_text), "%s: %s", (const char *)user, wd->buf);
+    (void)user;
+    ksnprintf(status_text, sizeof(status_text), "Text: %s", wd->buf);
     show_status();
+}
+
+/* Shows the text and empties the field for the next one. It empties the buffer in place,
+ * without widget_set_text, so that the field's caret is left past the end of its text: the
+ * GUI tests check that the field draws and edits the shorter text safely all the same. The
+ * placeholder is set again only to repaint the field. */
+static void field_submitted(struct widget *wd, void *user)
+{
+    (void)user;
+    ksnprintf(status_text, sizeof(status_text), "Submitted: %s", wd->buf);
+    show_status();
+    name[0] = '\0';
+    widget_set_placeholder(wd, wd->placeholder);
 }
 
 static void list_changed(struct widget *wd, void *user)
@@ -182,8 +195,8 @@ static void add_widgets(void)
     name[0] = '\0';
     widget_textfield(p, &field, LEFT, 192, 224, name, NAME_MAX);
     widget_set_placeholder(&field, "Type here");
-    widget_on_change(&field, field_changed, "Text");
-    widget_on_submit(&field, field_changed, "Submitted");
+    widget_on_change(&field, field_changed, NULL);
+    widget_on_submit(&field, field_submitted, NULL);
 
     widget_label(p, &list_heading, THIRD, 12, 0, "List");
     widget_set_style(&list_heading, WIDGET_HEADING);

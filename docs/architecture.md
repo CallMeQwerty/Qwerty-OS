@@ -886,7 +886,7 @@ command for the fourth:
 | Terminal | 640x400 (80x25 cells of 8x16) | No: the console is a fixed grid | Hides it as closed (`wm_hide_closed`) | The console grid, in the theme's terminal colors (the VGA palette, six text colors tuned for contrast) |
 | System | 300x148 | Yes, down to 300x148: its labels have a fixed layout | Destroys it | Labels: usable memory, used and free memory, screen mode, uptime, clock, boot loader name |
 | Welcome | 324x130 | Yes, down to 324x130: its labels have a fixed layout | Destroys it | Labels: short usage notes |
-| Widgets | 500x276 | No: a fixed layout of widgets | Destroys it | Every kind of widget, a status line that shows the last change, and a checkbox that disables the rest |
+| Widgets | 776x276 | No: a fixed layout of widgets | Destroys it | Every kind of widget, a status line that shows the last change, and a checkbox that disables the rest |
 
 The Terminal's close callback hides it instead of destroying it. The shell runs whether the
 window is open or not, so destroying it would free little, and the panic screen needs the
@@ -1113,13 +1113,17 @@ looks; this section describes how they work.
   CPU's 64-by-32-bit `div`, as there is no libgcc.
 - **Text fields.** The app owns the text: `buf` holds up to `max_len` characters and the
   NUL, and the field edits it in place, so the app reads the text there. The field keeps
-  the caret (`value`) and the first character in view (`scroll`).
+  the caret (`value`) and the first character in view (`scroll`). If the app shortens the
+  text in place without `widget_set_text`, the field draws and edits within the text's
+  length all the same, and puts the caret right on the next key.
   `widget_set_placeholder` sets what it shows while it is empty.
 - **Lists and scrollbars.** A list shows `rows` of its `count` items from `scroll` on.
   With more items than rows it draws a scrollbar inside its right border, from the same
   code as a standalone scrollbar, which `bar_of` describes for both: the track, the first
   line in view, the lines in view and in all. A standalone scrollbar only reports where
-  the user scrolled to; the app scrolls its view from `on_change`.
+  the user scrolled to; the app scrolls its view from `on_change`. With nothing to scroll it
+  takes no input, as a list without items does. A thumb that fills its track, as in a list
+  of one row, cannot be dragged, so a list that may overflow needs at least 2 rows.
 - **Swatch groups.** `widget_accent_swatches` shows the accent options of
   `theme_accents`, so `value` indexes that table; `widget_swatches` takes any array of
   `0xRRGGBB` colors.
@@ -1222,10 +1226,10 @@ void settings_open(void)
 
 The System and Welcome windows are columns of labels. The Widgets window
 (`apps/widgets.c`), which the start menu and the shell's `widgets` command open, shows
-every widget: a text field that takes 40 characters, more than it shows, a list of the
-twelve months with six rows, a scrollbar on its own and the accent swatches. Its status
-line shows the last change, and its "Disable controls" checkbox disables the rest. The
-[GUI tests](#gui-tests) drive it.
+every widget: a text field that takes 40 characters, more than it shows, and that its
+submit action empties in place, a list of the twelve months with six rows, a scrollbar on
+its own and the accent swatches. Its status line shows the last change, and its "Disable
+controls" checkbox disables the rest. The [GUI tests](#gui-tests) drive it.
 
 ## Shell
 
@@ -1374,7 +1378,7 @@ every pull request, after building with `-Werror`; see [Building and running](bu
 `make guitest` runs `tests/gui/guitest.py` (Python 3, standard library only). It checks the
 desktop as a user sees it: it boots the kernel in QEMU without a display, drives it with real
 input and compares screenshots pixel by pixel with the PNGs in `tests/gui/reference/`. The
-79 checks take about 130 seconds, plus the build of their kernel.
+81 checks take about 130 seconds, plus the build of their kernel.
 
 - **Kernel.** The tests boot their own kernel, `build/guitest/kernel.elf`, built with the
   version `0.0.0`: the version is on the desktop, and a release must not change the
@@ -1436,7 +1440,7 @@ menu's rows.
 | `wallpaper` | `wallpaper-dusk`, `wallpaper-lagoon` and `wallpaper-blueprint` after choosing each with `wallpaper` over the serial port; then, after `theme dark`, `wallpaper-blueprint-dark`, `wallpaper-pegboard-dark` and `wallpaper-slate-dark`; last `wallpaper-blueprint-dragged`, after dragging the Terminal 37 pixels right and 23 down over blueprint, so the uncovered strips are repainted in parts and must line up with the grid |
 | `widgets-mouse` | `widgets`, the Widgets window as the `widgets` command opens it; `widgets-mouse` after a click on a radio option, a segment, a checkbox's box and another's text, and a drag of the slider; `widgets-pressed` with OK held down; `widgets-released-outside` after moving off OK and letting go, which is not a click; `widgets-disabled` after "Disable controls"; `widgets-disabled-dark` in the dark theme; `widgets-pressed-dark` with Cancel held down, after enabling the controls again; `widgets-clicked-dark` after letting go of it |
 | `widgets-keys` | `widgets-focus-ok` after Tab; `widgets-focus-slider` after Shift+Tab, which goes round to the last widget, four more back to the slider, Right twice and End; `widgets-keys` after Shift+Tab and an arrow on the segmented control and on the radio group, and Space on a checkbox; `widgets-enter` after Enter on that checkbox, which clicks OK, the primary button; `widgets-keys-dark` in the dark theme |
-| `widgets-text` | `widgets-text-focused` right after a click on the empty text field, with its caret and border; `widgets-text-typed` after typing, a space included; `widgets-text-edited` after Left, Backspace, typing in the middle, Home, Delete and a capital; `widgets-text-clicked` after a click between two characters and typing there; `widgets-text-full` after End and typing past the field's width and its 40 characters, so it scrolls and drops the rest; `widgets-text-submitted-dark` after Home, which scrolls back, the dark theme and Enter, which submits |
+| `widgets-text` | `widgets-text-focused` right after a click on the empty text field, with its caret and border; `widgets-text-typed` after typing, a space included; `widgets-text-edited` after Left, Backspace, typing in the middle, Home, Delete and a capital; `widgets-text-clicked` after a click between two characters and typing there; `widgets-text-full` after End and typing past the field's width and its 40 characters, so it scrolls and drops the rest; `widgets-text-home-dark` after Home, which scrolls back, and the dark theme; `widgets-text-submitted-dark` after End and Enter, which submits, and the gallery empties the buffer behind the field's back; `widgets-text-retyped-dark` after Backspace and typing, with the field's caret still at the old end |
 | `widgets-list` | `widgets-list-clicked` after a click on a row, with the pointer on another; `widgets-list-keys` after Down past the last row, which scrolls; `widgets-list-paged` after End, Up and a click on the track above the thumb, which pages up and leaves the selection out of view, with the pointer on the thumb; `widgets-list-dragging` with the thumb dragged; `widgets-list-scrolled-back` after Down, which scrolls the selection back into view; `widgets-scrollbar-paged` after two clicks on the standalone scrollbar's track; `widgets-scrollbar-dragged` after dragging its thumb; `widgets-scrollbar-keys-dark` after Down, End and Down, in the dark theme |
 | `widgets-swatches` | `widgets-swatch-clicked` after a click on a swatch, with the pointer on another; `widgets-swatch-pressed` with a third held down; `widgets-swatch-keys` after letting go of it elsewhere, which chooses nothing, and Right; `widgets-swatch-keys-dark` after End, Right, which stops at the end, and Left, in the dark theme |
 | `panic` | `panic-page-fault`, the panic screen after `crash null` with the start menu open, which the panic closes |

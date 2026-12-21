@@ -333,7 +333,8 @@ SCENARIOS = {
     # The Widgets window's text field: a click puts the caret there, typing inserts at the
     # caret, Backspace and Delete remove a character, and the arrows, Home and End move the
     # caret. Text longer than the field scrolls, and the field takes at most 40 characters.
-    # Enter submits the text.
+    # Enter submits the text, and the gallery then empties the buffer behind the field's back,
+    # with the caret at the end of the old text: the field must draw and edit it safely.
     "widgets-text": [
         serial("widgets", until="Opened the Widgets window."),
         click(300, 428),                        # the empty field: the caret at its start
@@ -353,8 +354,13 @@ SCENARIOS = {
         check("widgets-text-full"),             # scrolled: the end and the caret show
         key("home"),                            # scrolled back to the start
         serial("theme dark"),
-        key("ret"),                             # submits the text
-        check("widgets-text-submitted-dark"),
+        check("widgets-text-home-dark"),
+        key("end"),                             # the caret at 40, scrolled by 14
+        key("ret"),                             # submits the text, then the buffer is emptied
+        check("widgets-text-submitted-dark"),   # the placeholder, the caret at the start
+        key("backspace"),                       # with the old caret, out of bounds
+        keys("ok"),
+        check("widgets-text-retyped-dark"),
     ],
     # The Widgets window's list and scrollbars: a click and the arrow keys choose an item, and
     # the list scrolls to show it; the scrollbar's track pages and its thumb drags. Then the

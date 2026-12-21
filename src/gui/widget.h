@@ -157,12 +157,13 @@ void widget_textfield(struct widget_panel *p, struct widget *wd, int x, int y, i
                       int max_len);
 /* count items in a column, rows of them in view (20 px each, inside a 1 px border), with
  * selected chosen. With more items than rows, a scrollbar inside the right border scrolls
- * them. With no items (count 0 or less) the list takes no input. */
+ * them; give such a list at least 2 rows, or the thumb fills the track and cannot move. With
+ * no items (count 0 or less) the list takes no input. */
 void widget_list(struct widget_panel *p, struct widget *wd, int x, int y, int w, int rows,
                  const char *const *items, int count, int selected);
 /* A vertical scrollbar, 12 px wide and h px high, for a view that shows page of total lines:
  * value is the first line in view, from 0 to total - page. The app scrolls the view from
- * on_change. */
+ * on_change. With nothing to scroll (total at most page) it takes no input. */
 void widget_scrollbar(struct widget_panel *p, struct widget *wd, int x, int y, int h, int total,
                       int page, int value);
 /* count colors (0xRRGGBB) side by side, 24 x 24 swatches 8 px apart, with selected checked.

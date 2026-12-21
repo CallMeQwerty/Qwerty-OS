@@ -323,8 +323,9 @@ value) 3:1.
 | Swatch check mark | `accent-text` on the swatch's accent | 5.32:1 or more | 5.32:1 or more |
 | Any disabled text or mark | `text-disabled` on `surface` / `control` | 2.88:1 / 2.44:1 | 3.10:1 / 2.44:1 |
 
-The rows with an accent token are for blue. Every accent passes; the lowest values across
-the six, all orange in the light theme and pink in the dark one, are:
+The rows with an accent token are for blue. Every accent passes. The lowest values across
+the six are below: orange in the light theme, and pink in the dark one, except the two
+`accent-text` rows, where orange is the lowest in both.
 
 | Pair | Light | Dark |
 |---|---|---|
@@ -790,8 +791,11 @@ Shared rules:
   as are in view, that way. Holding the button does not repeat it.
 - **On its own.** A scrollbar can stand next to a view that the app draws. It then takes
   the focus like other controls, with the focus ring around the whole scrollbar: Up and
-  Down scroll one line, Home and End to the start and the end. A list's scrollbar does
-  not take the focus; the list does.
+  Down scroll one line, Home and End to the start and the end. With nothing to scroll it
+  takes no focus and no clicks. A list's scrollbar does not take the focus; the list does.
+- **Short tracks.** A track shorter than 28 px leaves no room for the 24 px thumb to move:
+  it fills the track and cannot be dragged. A list that may overflow needs at least 2
+  rows.
 
 ### Swatch group
 

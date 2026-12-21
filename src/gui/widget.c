@@ -81,6 +81,8 @@ static int interactive(const struct widget *wd)
 {
     if ((has_parts(wd) || wd->kind == WIDGET_LIST) && wd->count <= 0)
         return 0;
+    if (wd->kind == WIDGET_SCROLLBAR && wd->total <= wd->page)
+        return 0;                               /* nothing to scroll */
     return wd->kind != WIDGET_LABEL && wd->enabled && wd->visible;
 }
 
@@ -168,6 +170,8 @@ static int field_chars(const struct widget *wd)
 static void field_show_caret(struct widget *wd)
 {
     int len = (int)strlen(wd->buf), n = field_chars(wd);
+    if (wd->value > len)
+        wd->value = len;                        /* the app shortened buf behind the field */
     if (wd->scroll > len - n)
         wd->scroll = len - n;
     if (wd->scroll > wd->value)
@@ -250,14 +254,15 @@ static struct rect thumb_rect(const struct bar *b)
                      thumb);
 }
 
-/* The first line in view when the thumb's top is dragged to y: the nearest one. */
+/* The first line in view when the thumb's top is dragged to y: the nearest one. A thumb that
+ * fills the track cannot be dragged anywhere: the view stays. */
 static int bar_pos_at(const struct bar *b, int y)
 {
     struct rect t = thumb_rect(b);
     int travel = b->track.h - 2 * BAR_INSET - t.h, max = bar_max(b);
     int off = y - (b->track.y + BAR_INSET);
     if (travel <= 0 || max <= 0)
-        return 0;
+        return b->pos;
     if (off < 0)
         off = 0;
     if (off > travel)
@@ -650,6 +655,10 @@ static void draw_textfield(const struct widget_panel *p, const struct widget *wd
 {
     const struct theme *t = theme_current();
     int x = wd->r.x + FIELD_PAD_X, y = wd->r.y + FIELD_PAD_Y;
+    /* Kept within the text, in case the app shortened buf behind the field: draw cannot
+     * change the widget, so the next edit or widget_set_text puts them right. */
+    int len = (int)strlen(wd->buf);
+    int at = wd->value < len ? wd->value : len, first = wd->scroll < at ? wd->scroll : at;
     struct rect saved;
 
     gfx_fill(wd->r.x, wd->r.y, wd->r.w, wd->r.h, wd->enabled ? t->field : t->control);
@@ -657,16 +666,14 @@ static void draw_textfield(const struct widget_panel *p, const struct widget *wd
     /* Only whole characters: the room to the right of the last one stays empty. */
     saved = gfx_narrow_clip(rect_make(x, y, field_chars(wd) * GFX_GLYPH_W, GFX_GLYPH_H));
     if (wd->buf[0])
-        gfx_text(x, y, wd->buf + wd->scroll, wd->enabled ? t->surface_text : t->text_disabled, 0,
-                 0);
+        gfx_text(x, y, wd->buf + first, wd->enabled ? t->surface_text : t->text_disabled, 0, 0);
     else if (wd->placeholder)
         gfx_text(x, y, wd->placeholder, wd->enabled ? t->surface_text_muted : t->text_disabled, 0,
                  0);
     gfx_set_clip(saved);
     /* In the last pixel column before the character after it, which the font leaves empty. */
     if (shows_focus(p, wd))
-        gfx_fill(x + (wd->value - wd->scroll) * GFX_GLYPH_W - 1, y, 1, GFX_GLYPH_H,
-                 t->surface_text);
+        gfx_fill(x + (at - first) * GFX_GLYPH_W - 1, y, 1, GFX_GLYPH_H, t->surface_text);
 }
 
 /* A scrollbar: the track and its thumb, which is surface_accent while it is dragged and
@@ -937,6 +944,9 @@ static int edit_text(struct widget_panel *p, struct widget *f, int c)
 {
     char *s = f->buf;
     int len = (int)strlen(s), at = f->value, changed = 0;
+
+    if (at > len)
+        at = len;                               /* the app shortened buf behind the field */
 
     if (c == '\n') {
         if (!f->on_submit)
