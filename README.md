@@ -24,7 +24,7 @@ It is small and emulator-first. Everything runs in kernel mode, and there is no 
 or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 [Limits](#limits) before you try it outside QEMU.
 
-![The Qwerty OS desktop in QEMU right after boot: the Terminal window with the boot messages, the System window with memory, screen, uptime and clock, the Welcome window, and the taskbar with a clock](docs/assets/desktop.png)
+![The Qwerty OS desktop in QEMU right after boot: the Terminal window with the boot messages, the System window with memory, screen, uptime and clock, the Welcome window, and the taskbar with the Qwerty OS start button, a button per window and a clock](docs/assets/desktop.png)
 
 ## Features
 
