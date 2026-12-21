@@ -2,4 +2,4 @@ blank_issues_enabled: false
 contact_links:
   - name: Security vulnerability
     url: https://github.com/CallMeQwerty/Qwerty-OS/security/policy
-    about: Please report security problems privately, as described in the security policy.
+    about: Report security problems privately, as described in the security policy.

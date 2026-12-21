@@ -43,7 +43,7 @@ GUITEST_VERSION := 0.0.0
 # Scenarios to run, e.g. make guitest SCENARIOS="windows dark"; all when empty.
 SCENARIOS :=
 
-.PHONY: all run run-term iso test guitest guitest-update guitest-kernel clean
+.PHONY: all run run-term iso test guitest guitest-update guitest-kernel release-test clean
 
 all: $(KERNEL)
 
@@ -91,6 +91,10 @@ guitest-update: guitest-kernel
 
 guitest-kernel:
 	@$(MAKE) --no-print-directory BUILD=$(GUITEST_DIR) VERSION=$(GUITEST_VERSION) $(GUITEST_KERNEL)
+
+# Unit tests of the release tool, tools/release.py. They need the whole git history.
+release-test:
+	python3 -B -m unittest discover -s tools
 
 clean:
 	rm -rf build

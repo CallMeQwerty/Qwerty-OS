@@ -20,7 +20,7 @@ Report vulnerabilities privately through
 [GitHub security advisories](https://github.com/CallMeQwerty/Qwerty-OS/security/advisories/new).
 Do not open a public issue for them.
 
-Please include:
+Include:
 
 - the affected version or commit
 - how to reproduce the problem, ideally with a serial log

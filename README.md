@@ -157,6 +157,7 @@ troubleshooting.
 | `src/shell/` | Line editor and the built-in commands |
 | `src/lib/` | Freestanding helpers: string functions, the `printf` engine and lists of change listeners |
 | `tests/` | The smoke test behind `make test`, and the GUI tests and their reference screenshots behind `make guitest` |
+| `tools/` | The release tool, which opens the release pull requests and tags the releases, and its tests |
 | `docs/` | Documentation and images |
 | `.github/` | CI and release workflows, issue and pull request templates |
 | `.githooks/` | Commit message check for Conventional Commits |

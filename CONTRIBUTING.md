@@ -50,6 +50,7 @@ Commits, first lines longer than 72 characters, and `Co-authored-by` trailers.
 | `make test` | Boots headless, types shell commands over serial and checks the output |
 | `make guitest` | Boots headless, clicks and types through the QEMU monitor and compares screenshots with `tests/gui/reference/` |
 | `make guitest-update` | Writes the screenshots that changed as the new references |
+| `make release-test` | Tests the release tool, `tools/release.py` |
 | `make iso` | Builds a bootable GRUB image, `build/qwerty-os.iso` |
 | `make clean` | Removes `build/` |
 
@@ -171,9 +172,10 @@ Qwerty OS follows [Semantic Versioning](https://semver.org). The current version
 `version.txt`; it is compiled into the kernel and shown at boot and by the `about`
 command.
 
-Releases are automated. A workflow reads the Conventional Commits on `main` and keeps a
-release pull request open that bumps `version.txt` and updates `CHANGELOG.md`. Merging that
-pull request tags the release (`vX.Y.Z`) and publishes it on GitHub. See
+Releases are automated. On every push to `main`, the release tool, `tools/release.py`, reads
+the Conventional Commits on `main` and keeps a release pull request open, from the branch
+`release/next`, that bumps `version.txt` and updates `CHANGELOG.md`. Merging that pull
+request tags the release (`vX.Y.Z`) and publishes it on GitHub. See
 [docs/releasing.md](docs/releasing.md) for the whole process.
 
 While the version is below 1.0:

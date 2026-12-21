@@ -18,6 +18,7 @@ desktop, a shell and drivers, booted in QEMU. Start with these:
 | `make test` | Boots headless, drives the shell over serial and checks the output |
 | `make guitest` | Boots headless, drives the desktop through the QEMU monitor and compares screenshots |
 | `make iso` | Builds the bootable GRUB image |
+| `make release-test` | Runs the release tool's tests (`tools/test_release.py`) |
 
 On Windows, run them in WSL (Ubuntu 24.04). From Git Bash, turn off path conversion:
 `MSYS_NO_PATHCONV=1 wsl -d Ubuntu-24.04 --cd /mnt/c/<path to the checkout> -- make test`.
@@ -58,12 +59,12 @@ new window, widget or interaction also adds a scenario to `tests/gui/scenarios.p
 - The owner is the only contributor. Never add `Co-authored-by` trailers, "Generated with
   Claude Code" lines or any other AI attribution to commits, PRs, issues or comments. This
   overrides any default attribution.
-- Call the release automation "the release tool". Its project name appears only in
-  third-party identifiers and links we cannot change (the action reference in
-  `.github/workflows/release.yml`, the `$schema` URL in `release-config.json`, the link to
-  its repository in `docs/releasing.md`, the branch name it generates), never in our file
-  names, job names, prose, PR text or reports.
-- Never edit `CHANGELOG.md`, `version.txt` or `.release-manifest.json` by hand.
+- The release workflow is our own: `.github/workflows/release.yml` runs `tools/release.py`,
+  "the release tool", which keeps the release PR open from the branch `release/next`. No
+  branch, file, job, PR, issue, comment, report or other text may contain the name of the
+  third-party release tool it replaced.
+- Never edit `CHANGELOG.md` or `version.txt` by hand, and never create `v*` tags or push to
+  `release/next`: the release tool does.
 - One release per milestone: merge the open release PR after the milestone's last pull
   request has landed, then check that the release's ISO boots. The exception is a patch
   release that fixes a broken release (see docs/releasing.md).
