@@ -9,8 +9,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* How much of a window's frame stays on the screen, in pixels, sideways: enough of the
- * title bar to grab the window again. */
+/* How much of a window's title bar stays on the screen, in pixels, sideways: enough to
+ * grab the window again. At the right edge that is the frame's first GRAB_MIN pixels; at
+ * the left edge, GRAB_MIN beside the title-bar buttons (grab_min_left). */
 #define GRAB_MIN 60
 
 /* A press this close to a resizable window's outer edge resizes it, and one this close
@@ -173,15 +174,24 @@ static int in_content(const struct window *w, int x, int y)
     return rect_contains(wm_content_rect(w), x, y) && !resize_edges(w, x, y);
 }
 
-/* Keeps a frame at (*x, *y), around a content area content_w wide, where part of its
+/* How much of w's frame stays on the desktop when it hangs off the left edge: GRAB_MIN of
+ * title bar, then the buttons at the frame's right end, from the minimize button, the
+ * leftmost. That is 122 pixels with three buttons and 102 without a maximize button. */
+static int grab_min_left(const struct window *w)
+{
+    struct rect f = wm_frame_rect(w);
+    return GRAB_MIN + f.x + f.w - button_rect(w, BUTTON_MINIMIZE).x;
+}
+
+/* Keeps w's frame at (*x, *y), around a content area content_w wide, where part of its
  * title bar is on the desktop, above the taskbar, so the window can always be grabbed. */
-static void clamp_position(int content_w, int *x, int *y)
+static void clamp_position(const struct window *w, int content_w, int *x, int *y)
 {
     struct rect d = desktop_rect();
     int frame_w = content_w + 2 * theme_current()->border;
     int max_y = d.y + d.h - theme_current()->title_h;
-    if (*x < d.x + GRAB_MIN - frame_w)
-        *x = d.x + GRAB_MIN - frame_w;
+    if (*x < d.x + grab_min_left(w) - frame_w)
+        *x = d.x + grab_min_left(w) - frame_w;
     if (*x > d.x + d.w - GRAB_MIN)
         *x = d.x + d.w - GRAB_MIN;
     if (*y < d.y)
@@ -325,7 +335,7 @@ struct window *wm_create(const struct window_class *cls, const char *title, int 
     /* Smaller, the title-bar buttons would not fit in the frame. */
     w->content_w = content_w > WM_MIN_W ? content_w : WM_MIN_W;
     w->content_h = content_h > WM_MIN_H ? content_h : WM_MIN_H;
-    clamp_position(w->content_w, &x, &y);
+    clamp_position(w, w->content_w, &x, &y);
     w->x = x;
     w->y = y;
     w->visible = 1;
@@ -428,12 +438,12 @@ static void set_geometry(struct window *w, int x, int y, int content_w, int cont
 void wm_move(struct window *w, int x, int y)
 {
     if (w->maximized) {                         /* for when it is restored */
-        clamp_position(w->normal.w, &x, &y);
+        clamp_position(w, w->normal.w, &x, &y);
         w->normal.x = x;
         w->normal.y = y;
         return;
     }
-    clamp_position(w->content_w, &x, &y);
+    clamp_position(w, w->content_w, &x, &y);
     set_geometry(w, x, y, w->content_w, w->content_h);
 }
 
@@ -446,11 +456,11 @@ void wm_resize(struct window *w, int content_w, int content_h)
     if (w->maximized) {                         /* for when it is restored */
         w->normal.w = content_w;
         w->normal.h = content_h;
-        clamp_position(content_w, &w->normal.x, &w->normal.y);
+        clamp_position(w, content_w, &w->normal.x, &w->normal.y);
         return;
     }
     int x = w->x, y = w->y;                     /* a narrower window may need to move in */
-    clamp_position(content_w, &x, &y);
+    clamp_position(w, content_w, &x, &y);
     set_geometry(w, x, y, content_w, content_h);
 }
 
@@ -475,7 +485,7 @@ void wm_restore(struct window *w)
         return;
     w->maximized = 0;
     int x = w->normal.x, y = w->normal.y;
-    clamp_position(w->normal.w, &x, &y);
+    clamp_position(w, w->normal.w, &x, &y);
     set_geometry(w, x, y, w->normal.w, w->normal.h);
 }
 
@@ -746,8 +756,8 @@ static void resize_to(int x, int y)
         x1 += dx;
         if (x1 < x0 + min_w)
             x1 = x0 + min_w;
-        if (x1 < d.x + GRAB_MIN)
-            x1 = d.x + GRAB_MIN;
+        if (x1 < d.x + grab_min_left(w))
+            x1 = d.x + grab_min_left(w);
     }
     if (grab.edges & EDGE_TOP) {
         y0 += dy;

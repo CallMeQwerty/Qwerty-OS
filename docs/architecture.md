@@ -918,10 +918,13 @@ window to show in without allocating one.
   and 2 pixels inside it) drags that edge; within 12 pixels of a corner, along either edge,
   it drags both edges of the corner. The window keeps at least `min_w` x `min_h` of content
   (`wm_create` starts every window at `WM_MIN_W` x `WM_MIN_H` or more), and its title bar
-  stays where it can be grabbed, as when it is dragged: at least 60 pixels of the frame on
-  the desktop sideways, and the top edge on the desktop. `wm_resize` sets a size from code
-  and moves the window in if the title bar would leave the screen. The window's `resize`
-  callback runs after every change of size.
+  stays where it can be grabbed, as when it is dragged: at least 60 pixels of title bar on
+  the desktop sideways (`GRAB_MIN`), and the top edge on the desktop. At the right edge
+  that is the frame's first 60 pixels. At the left edge it is 60 pixels beside the
+  title-bar buttons (`grab_min_left`): 122 pixels of a frame with three buttons, 102 of one
+  without a maximize button. `wm_resize` sets a size from code and moves the window in if
+  the title bar would leave the screen. The window's `resize` callback runs after every
+  change of size.
 - **Close.** `wm_close`, which the close button calls, runs the window's `close` callback,
   or `wm_destroy` without one. `wm_destroy` ends a hold on the mouse with
   `WM_MOUSE_CANCEL`, tells the taskbar, calls the `destroy` callback, repaints what the
@@ -959,9 +962,9 @@ window to show in without allocating one.
     the window on a double click, or goes to the window's `mouse` callback in the content
     area.
 
-  While a drag is active, every movement moves the window (`wm_move`), clamped so that part
-  of its title bar stays on the desktop, above the taskbar. Releasing the button ends the
-  drag or the resize.
+  While a drag is active, every movement moves the window (`wm_move`), clamped so that 60
+  pixels of its title bar, beside its buttons, stay on the desktop, above the taskbar (see
+  **Resize** above). Releasing the button ends the drag or the resize.
 - **Keyboard.** `wm_key` passes keys from the keyboard to the focused window's `key`
   callback; the Terminal's passes them to the shell. Serial input always goes to the shell;
   that is how `make test` drives it.
@@ -1260,7 +1263,7 @@ every pull request, after building with `-Werror`; see [Building and running](bu
 `make guitest` runs `tests/gui/guitest.py` (Python 3, standard library only). It checks the
 desktop as a user sees it: it boots the kernel in QEMU without a display, drives it with real
 input and compares screenshots pixel by pixel with the PNGs in `tests/gui/reference/`. The
-45 checks take about 72 seconds, plus the build of their kernel.
+48 checks take about 78 seconds, plus the build of their kernel.
 
 - **Kernel.** The tests boot their own kernel, `build/guitest/kernel.elf`, built with the
   version `0.0.0`: the version is on the desktop, and a release must not change the
@@ -1310,7 +1313,8 @@ sent next reach the window the command opened, not the one that had the focus be
 | `windows` | `desktop` after boot, `system-focused` after a click on System's title bar, `welcome-closed` after Welcome's close button destroys it, `welcome-reopened` after its pinned taskbar button opens it again, `terminal-dragged` after dragging the Terminal 100 pixels right and 150 down |
 | `minimize` | `system-minimized` after System's minimize button, `system-unminimized` after its taskbar button |
 | `maximize` | `welcome-maximized` and `welcome-unmaximized` after Welcome's maximize and restore buttons; `welcome-maximized-by-double-click` and `welcome-unmaximized-by-double-click` after double clicks on its title bar |
-| `resize` | `system-resized-corner` after dragging System's bottom right corner, `welcome-resized-edge` after dragging Welcome's left edge, `welcome-min-size` after dragging Welcome's corner past the minimum size, `system-min-width-left-edge` after dragging System's left edge past the minimum width |
+| `resize` | `system-resized-corner` after dragging System's bottom right corner, `welcome-resized-edge` after dragging Welcome's left edge, `welcome-min-size` after dragging Welcome's corner past the minimum size, `system-min-width-left-edge` after dragging System's left edge past the minimum width, `welcome-left-edge-at-screen-edge` after widening Welcome, dragging it right and its left edge to the screen's right edge, where 60 pixels of its title bar stay |
+| `left-edge` | `welcome-dragged-left-edge` after widening Welcome and dragging its title bar past the screen's left edge, where 60 pixels of title bar stay beside its buttons; `welcome-resized-left-edge` after widening it again and dragging its bottom right corner past that edge, where its right edge stops at the same place |
 | `title-buttons` | `close-hover` with the pointer on the close button of a window without the focus, `minimize-hover` on the focused Terminal's minimize button, `maximize-pressed` while System's maximize button is held down, `maximize-released-elsewhere` after letting go away from it, which does nothing |
 | `terminal-close` | `terminal-closed` after the Terminal's close button hides it, `terminal-reopened` after its taskbar button |
 | `dark` | `theme-dark`, after typing `theme dark` on the keyboard, and `theme-dark-hover` with the pointer on System's minimize button |
