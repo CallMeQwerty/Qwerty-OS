@@ -70,9 +70,10 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
   (also by double-clicking the title bar) and close them with the title-bar buttons, and
   resize them from their edges and corners
 - Taskbar with the start button, a button per open or minimized window and a clock
-- Widget toolkit: labels, buttons, checkboxes, radio groups, segmented controls and sliders,
-  used with the mouse or the keyboard (Tab, Shift+Tab, Enter, Space, arrows); the Widgets
-  app, from the start menu or the `widgets` command, shows all of them
+- Widget toolkit: labels, buttons, checkboxes, radio groups, segmented controls, sliders,
+  text fields, lists, scrollbars and color swatches, used with the mouse or the keyboard
+  (Tab, Shift+Tab, Enter, Space, arrows, Home, End); the Widgets app, from the start menu
+  or the `widgets` command, shows all of them
 
 ### Shell
 

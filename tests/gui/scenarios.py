@@ -111,7 +111,7 @@ WELCOME_MAXIMIZE, WELCOME_CLOSE = (974, 242), (994, 242)
 # A maximized window fills the 1024x736 desktop; its restore button is at the top right.
 MAXIMIZED_RESTORE = (990, 12)
 # The Widgets window, which opens at (172, 200), has no maximize button.
-WIDGETS_CLOSE = (662, 212)
+WIDGETS_CLOSE = (938, 212)
 # The start button, then the window buttons, 120 wide and 8 apart: Terminal, System and
 # Welcome after boot.
 START_BUTTON = (60, 752)
@@ -317,7 +317,8 @@ SCENARIOS = {
         serial("widgets", until="Opened the Widgets window."),
         key("tab"),                             # OK, the first widget
         check("widgets-focus-ok"),
-        key("shift-tab"),                       # round to the slider, the last
+        key("shift-tab"),                       # round to the swatches, the last
+        key("shift-tab", "shift-tab", "shift-tab", "shift-tab"),  # scrollbar, list, text, slider
         key("right", "right", "end"),           # 4, 5, 6, then 10
         check("widgets-focus-slider"),
         key("shift-tab", "right"),              # segmented control: Week
@@ -328,6 +329,83 @@ SCENARIOS = {
         check("widgets-enter"),
         serial("theme dark"),
         check("widgets-keys-dark"),
+    ],
+    # The Widgets window's text field: a click puts the caret there, typing inserts at the
+    # caret, Backspace and Delete remove a character, and the arrows, Home and End move the
+    # caret. Text longer than the field scrolls, and the field takes at most 40 characters.
+    # Enter submits the text, and the gallery then empties the buffer behind the field's back,
+    # with the caret at the end of the old text: the field must draw and edit it safely.
+    "widgets-text": [
+        serial("widgets", until="Opened the Widgets window."),
+        click(300, 428),                        # the empty field: the caret at its start
+        check("widgets-text-focused"),          # at once, before any key
+        keys("hello world"),                    # a space, not a click of anything
+        check("widgets-text-typed"),
+        key(*["left"] * 5, "backspace"),        # the space before "world"
+        keys(", "),                             # "hello, world"
+        key("home", "delete"),                  # "ello, world"
+        keys("H"),                              # "Hello, world", the caret after the H
+        check("widgets-text-edited"),
+        click(233, 428),                        # between "Hello" and ","
+        keys(" there"),                         # "Hello there, world"
+        check("widgets-text-clicked"),
+        key("end"),
+        keys(" and goodbye to all of that"),    # " that" goes past 40 characters
+        check("widgets-text-full"),             # scrolled: the end and the caret show
+        key("home"),                            # scrolled back to the start
+        serial("theme dark"),
+        check("widgets-text-home-dark"),
+        key("end"),                             # the caret at 40, scrolled by 14
+        key("ret"),                             # submits the text, then the buffer is emptied
+        check("widgets-text-submitted-dark"),   # the placeholder, the caret at the start
+        key("backspace"),                       # with the old caret, out of bounds
+        keys("ok"),
+        check("widgets-text-retyped-dark"),
+    ],
+    # The Widgets window's list and scrollbars: a click and the arrow keys choose an item, and
+    # the list scrolls to show it; the scrollbar's track pages and its thumb drags. Then the
+    # scrollbar on its own, with the mouse and the keys.
+    "widgets-list": [
+        serial("widgets", until="Opened the Widgets window."),
+        click(720, 307),                        # the list's third row: March
+        move(720, 347),                         # May, under the pointer
+        check("widgets-list-clicked"),
+        key("down", "down", "down", "down"),    # July, past the last row: the list scrolls
+        check("widgets-list-keys"),             # the list's border shows the focus
+        key("end", "up"),                       # December, then November
+        click(835, 265),                        # the track above the thumb: a page up
+        move(835, 270),                         # the thumb, at the top now, under the pointer
+        check("widgets-list-paged"),            # November out of view, still chosen
+        press(835, 280),                        # the thumb
+        move(835, 309),                         # dragged 29 px down: April at the top
+        check("widgets-list-dragging"),
+        release(),
+        key("down"),                            # December: scrolled back into view
+        check("widgets-list-scrolled-back"),
+        click(872, 360),                        # the scrollbar's track below its thumb: 0 to 5
+        click(872, 370),                        # 5 to 10
+        check("widgets-scrollbar-paged"),
+        drag(872, 330, 872, 313),               # its thumb, 17 px up: 7
+        check("widgets-scrollbar-dragged"),
+        key("down", "end", "down"),             # 8, then 15, the last
+        serial("theme dark"),
+        check("widgets-scrollbar-keys-dark"),
+    ],
+    # The Widgets window's swatches, chosen with the mouse and the keys.
+    "widgets-swatches": [
+        serial("widgets", until="Opened the Widgets window."),
+        click(718, 428),                        # teal
+        move(750, 428),                         # green, under the pointer
+        check("widgets-swatch-clicked"),
+        press(782, 428),                        # purple, held down
+        check("widgets-swatch-pressed"),
+        move(782, 470),                         # off it
+        release(),                              # not a click: teal stays
+        key("right"),                           # green, with the focus ring
+        check("widgets-swatch-keys"),
+        key("end", "right", "left"),            # pink, which is the last, then orange
+        serial("theme dark"),
+        check("widgets-swatch-keys-dark"),
     ],
     # The page-fault panic screen, which closes the start menu so that the Terminal shows.
     "panic": [

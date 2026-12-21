@@ -61,14 +61,21 @@
   <rect x="638" y="220" width="80" height="24" fill="#DCDCE4"/>
   <text x="662" y="236" textLength="32" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">Dark</text>
   <text x="558" y="272" textLength="96" lengthAdjust="spacingAndGlyphs" fill="#1E1E24">Accent color</text>
-  <!-- accent swatches: the selected one has keyboard focus (2 px ring, 2 px gap) -->
+  <!-- accent swatches with 1 px control-border borders: the selected one has the check
+       mark and keyboard focus (2 px ring, 2 px gap) -->
   <rect x="555.0" y="277.0" width="30" height="30" fill="none" stroke="#2D5FA8" stroke-width="2"/>
   <rect x="558" y="280" width="24" height="24" fill="#2D5FA8"/>
+  <rect x="558.5" y="280.5" width="23" height="23" fill="none" stroke="#767680" stroke-width="1"/>
   <rect x="590" y="280" width="24" height="24" fill="#16756F"/>
+  <rect x="590.5" y="280.5" width="23" height="23" fill="none" stroke="#767680" stroke-width="1"/>
   <rect x="622" y="280" width="24" height="24" fill="#26703E"/>
+  <rect x="622.5" y="280.5" width="23" height="23" fill="none" stroke="#767680" stroke-width="1"/>
   <rect x="654" y="280" width="24" height="24" fill="#6A4AA8"/>
+  <rect x="654.5" y="280.5" width="23" height="23" fill="none" stroke="#767680" stroke-width="1"/>
   <rect x="686" y="280" width="24" height="24" fill="#B04E12"/>
+  <rect x="686.5" y="280.5" width="23" height="23" fill="none" stroke="#767680" stroke-width="1"/>
   <rect x="718" y="280" width="24" height="24" fill="#A8336E"/>
+  <rect x="718.5" y="280.5" width="23" height="23" fill="none" stroke="#767680" stroke-width="1"/>
   <path transform="translate(565 288)" fill="#FFFFFF" d="M8 0h2v1h-2zM7 1h2v1h-2zM6 2h2v1h-2zM0 3h2v1h-2zM5 3h2v1h-2zM1 4h2v1h-2zM4 4h2v1h-2zM2 5h3v1h-3zM3 6h1v1h-1z"/>
   <rect x="558" y="320" width="16" height="16" fill="#2D5FA8"/>
   <path transform="translate(561 324)" fill="#FFFFFF" d="M8 0h2v1h-2zM7 1h2v1h-2zM6 2h2v1h-2zM0 3h2v1h-2zM5 3h2v1h-2zM1 4h2v1h-2zM4 4h2v1h-2zM2 5h3v1h-3zM3 6h1v1h-1z"/>

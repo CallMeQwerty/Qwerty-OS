@@ -49,8 +49,8 @@ static void push(char c)
  * ignored: right Ctrl, keypad / and Enter, and the fake Shift presses that keyboards send
  * around the arrows while Num Lock is on. */
 static const uint8_t extended_keys[][2] = {
-    { 0x48, KEY_UP },   { 0x50, KEY_DOWN }, { 0x4B, KEY_LEFT },
-    { 0x4D, KEY_RIGHT }, { 0x47, KEY_HOME }, { 0x4F, KEY_END },
+    { 0x48, KEY_UP },   { 0x50, KEY_DOWN }, { 0x4B, KEY_LEFT },   { 0x4D, KEY_RIGHT },
+    { 0x47, KEY_HOME }, { 0x4F, KEY_END },  { 0x53, KEY_DELETE },
 };
 
 static void extended_key(uint8_t sc)

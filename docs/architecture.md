@@ -613,11 +613,11 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
 - **Keyboard.** Scan code set 1, US layout. Tracks Shift, Ctrl and Caps Lock; Ctrl plus a
   letter arrives as 1-26. Keys that are not characters arrive as codes above `0x7F`, which
   the shell ignores as it ignores every non-ASCII byte: the arrows (`KEY_UP`, `KEY_DOWN`,
-  `KEY_LEFT`, `KEY_RIGHT`), `KEY_HOME` and `KEY_END`, which come with the `0xE0` prefix, and
-  Shift+Tab as `KEY_BACKTAB`. The other keys with the prefix (right Ctrl, keypad `/` and
-  Enter, and the fake Shift presses that keyboards send around the arrows while Num Lock is
-  on) and every key release after it are ignored. The IRQ handler skips bytes that the
-  controller marks as mouse data.
+  `KEY_LEFT`, `KEY_RIGHT`), `KEY_HOME`, `KEY_END` and `KEY_DELETE`, which come with the
+  `0xE0` prefix, and Shift+Tab as `KEY_BACKTAB`. The other keys with the prefix (right
+  Ctrl, keypad `/` and Enter, and the fake Shift presses that keyboards send around the
+  arrows while Num Lock is on) and every key release after it are ignored. The IRQ handler
+  skips bytes that the controller marks as mouse data.
 - **Mouse.** `mouse_init` enables the aux port, turns on IRQ 12 in the controller
   configuration byte, and sends "set defaults" (`0xF6`) and "enable streaming" (`0xF4`)
   through the `0xD4` prefix. The IRQ handler assembles 3-byte packets, resynchronizes on bit
@@ -886,7 +886,7 @@ command for the fourth:
 | Terminal | 640x400 (80x25 cells of 8x16) | No: the console is a fixed grid | Hides it as closed (`wm_hide_closed`) | The console grid, in the theme's terminal colors (the VGA palette, six text colors tuned for contrast) |
 | System | 300x148 | Yes, down to 300x148: its labels have a fixed layout | Destroys it | Labels: usable memory, used and free memory, screen mode, uptime, clock, boot loader name |
 | Welcome | 324x130 | Yes, down to 324x130: its labels have a fixed layout | Destroys it | Labels: short usage notes |
-| Widgets | 500x276 | No: a fixed layout of widgets | Destroys it | Every kind of widget, a status line that shows the last change, and a checkbox that disables the rest |
+| Widgets | 776x276 | No: a fixed layout of widgets | Destroys it | Every kind of widget, a status line that shows the last change, and a checkbox that disables the rest |
 
 The Terminal's close callback hides it instead of destroying it. The shell runs whether the
 window is open or not, so destroying it would free little, and the panic screen needs the
@@ -1092,6 +1092,10 @@ looks; this section describes how they work.
 | Radio group | `widget_radio(p, wd, x, y, options, count, selected)` | Index of the chosen option |
 | Segmented control | `widget_segmented(p, wd, x, y, options, count, selected)` | Index of the chosen option |
 | Slider | `widget_slider(p, wd, x, y, w, min, max, value)` | `min` to `max` |
+| Text field | `widget_textfield(p, wd, x, y, w, buf, max_len)` | The caret, 0 to the text's length |
+| List | `widget_list(p, wd, x, y, w, rows, items, count, selected)` | Index of the selected item |
+| Scrollbar | `widget_scrollbar(p, wd, x, y, h, total, page, value)` | The first line in view, 0 to `total - page` |
+| Swatch group | `widget_swatches(p, wd, x, y, colors, count, selected)`, `widget_accent_swatches(p, wd, x, y, selected)` | Index of the chosen color |
 
 - **Panels.** A window's widgets live in a `struct widget_panel`, a list in the order they
   were added, which is also the order Tab moves the focus in. The app owns the memory of the
@@ -1103,9 +1107,26 @@ looks; this section describes how they work.
 - **Constructors.** Each fills in a `struct widget` and adds it to the end of the panel,
   enabled, visible and without callbacks. Positions are content coordinates. A width of 0
   or less fits the text; the other sizes come from the design guidelines, as constants in
-  `widget.c`. Texts and option arrays are not copied. A radio group or segmented control
-  without options takes no input, and a slider takes any `int` range: its arithmetic uses
-  a 64-bit product and the CPU's 64-by-32-bit `div`, as there is no libgcc.
+  `widget.c`. Texts, option and item arrays and color lists are not copied. A radio group,
+  segmented control, list or swatch group without options takes no input, and a slider
+  takes any `int` range: its arithmetic, and a scrollbar's, uses a 64-bit product and the
+  CPU's 64-by-32-bit `div`, as there is no libgcc.
+- **Text fields.** The app owns the text: `buf` holds up to `max_len` characters and the
+  NUL, and the field edits it in place, so the app reads the text there. The field keeps
+  the caret (`value`) and the first character in view (`scroll`). If the app shortens the
+  text in place without `widget_set_text`, the field draws and edits within the text's
+  length all the same, and puts the caret right on the next key.
+  `widget_set_placeholder` sets what it shows while it is empty.
+- **Lists and scrollbars.** A list shows `rows` of its `count` items from `scroll` on.
+  With more items than rows it draws a scrollbar inside its right border, from the same
+  code as a standalone scrollbar, which `bar_of` describes for both: the track, the first
+  line in view, the lines in view and in all. A standalone scrollbar only reports where
+  the user scrolled to; the app scrolls its view from `on_change`. With nothing to scroll it
+  takes no input, as a list without items does. A thumb that fills its track, as in a list
+  of one row, cannot be dragged, so a list that may overflow needs at least 2 rows.
+- **Swatch groups.** `widget_accent_swatches` shows the accent options of
+  `theme_accents`, so `value` indexes that table; `widget_swatches` takes any array of
+  `0xRRGGBB` colors.
 - **Window callbacks.** A window whose `data` is its panel uses `widget_window_draw`,
   `widget_window_mouse` and `widget_window_key` as its class's callbacks. A window that
   draws more than its widgets, or has its own keys, calls `widget_panel_draw`,
@@ -1114,13 +1135,15 @@ looks; this section describes how they work.
 
 ```c
 static struct widget_panel panel;
-static struct widget title, dark, apply;
+static struct widget title, dark, accent, name_field, apply;
+static char name[16] = "qwerty";
 
 static void apply_clicked(struct widget *wd, void *user)
 {
     (void)wd;
     (void)user;
     theme_set_mode(dark.value ? THEME_DARK : THEME_LIGHT);
+    theme_set_accent(&theme_accents[accent.value]);
 }
 
 static const struct window_class settings_class = {
@@ -1131,14 +1154,16 @@ static const struct window_class settings_class = {
 
 void settings_open(void)
 {
-    struct window *w = wm_create(&settings_class, "Settings", 100, 100, 240, 100, &panel);
+    struct window *w = wm_create(&settings_class, "Settings", 100, 100, 240, 172, &panel);
     if (!w)
         return;
     widget_panel_init(&panel, w);
     widget_label(&panel, &title, 12, 12, 0, "Appearance");
     widget_set_style(&title, WIDGET_HEADING);
     widget_checkbox(&panel, &dark, 12, 36, "Dark theme", 0);
-    widget_button(&panel, &apply, 148, 64, 80, "Apply");
+    widget_accent_swatches(&panel, &accent, 12, 64, 0);
+    widget_textfield(&panel, &name_field, 12, 100, 216, name, sizeof(name) - 1);
+    widget_button(&panel, &apply, 148, 136, 80, "Apply");
     widget_set_style(&apply, WIDGET_PRIMARY);
     widget_on_click(&apply, apply_clicked, NULL);
 }
@@ -1146,46 +1171,65 @@ void settings_open(void)
 
 - **Callbacks.** `widget_on_click(wd, fn, user)` sets what a button runs when it is
   clicked, with the mouse, Space or Enter. `widget_on_change(wd, fn, user)` sets what runs
-  after the user changed a checkbox, radio group, segmented control or slider, with
-  `wd->value` already the new value. Both get the widget and the `user` pointer given with
-  them. A callback is the last thing an input path does, so it may change widgets and hide
-  or destroy its window.
+  after the user changed the value of any other widget, with `wd->value` already the new
+  value: for a text field, after each edit of its text, and for a list, after the
+  selection changed, not after a scroll. `widget_on_submit(wd, fn, user)` sets what Enter
+  runs in a text field; without it, Enter there runs the primary button. Each gets the
+  widget and the `user` pointer given with it. A callback is the last thing an input path
+  does, so it may change widgets and hide or destroy its window.
 - **Changes from the app.** `widget_set_text`, `widget_set_style` (`WIDGET_HEADING` and
   `WIDGET_MUTED` for labels, `WIDGET_PRIMARY` for the one default button),
-  `widget_set_value` (kept in range, without `on_change`), `widget_set_enabled`,
-  `widget_set_visible` and `widget_focus`. A disabled or hidden widget loses the focus, the
-  hover and a press, and Tab and the mouse skip it.
+  `widget_set_value` (kept in range, without `on_change`; a list scrolls the item into
+  view), `widget_set_placeholder`, `widget_set_enabled`, `widget_set_visible` and
+  `widget_focus`. On a text field, `widget_set_text` copies the text into the buffer, cut
+  to `max_len`, and puts the caret at the end; after changing the buffer in place, the app
+  passes the buffer itself. A disabled or hidden widget loses the focus, the hover and a
+  press, and Tab and the mouse skip it.
 - **Repainting.** Every change, from the app or from input, repaints only the widget that
   changed: `wm_invalidate_content` on its bounds, 4 pixels wider on each side for a widget
   that can show the focus ring. `widget_panel_draw(p, damage)` draws the visible widgets
   that overlap the damage, each with the clip narrowed to that area, and reads their colors
   from the theme, so a theme switch needs nothing from the apps.
 - **Mouse.** The panel tracks the widget under the pointer and the widget that got the
-  press, each with its option in a radio group or a segmented control. A press moves the
-  focus to the widget, or clears it on empty space, and shows the widget pressed; a slider's thumb jumps under the pointer and
-  follows it from then on. While the button is held, the widget looks pressed only while
-  the pointer is over it, over the same option. The release is a click, toggle or choice
-  only over the widget and option that got the press. `WM_MOUSE_CANCEL` ends the press
-  without one.
+  press, each with its part there: the option of a radio group, segmented control or
+  swatch group, the item of a list, or a scrollbar's thumb or track. A press moves the
+  focus to the widget, or clears it on empty space, and shows the widget pressed. Some
+  widgets act on the press: a slider's thumb jumps under the pointer and follows it from
+  then on, a text field puts its caret in the nearest gap between characters, a list
+  selects the item, a scrollbar's track scrolls a page, and its thumb follows the pointer
+  from where it was grabbed (`grab`). While the button is held, the widget looks pressed
+  only while the pointer is over it, over the same part. The release is a click, toggle
+  or choice only over the widget and part that got the press. `WM_MOUSE_CANCEL` ends the
+  press without one. When a list scrolls or a scrollbar moves, the hover of that widget
+  goes until the next move, because a different item or no thumb is under the pointer
+  now.
 - **Hover.** A move without a button, or a release, makes the widget under the pointer
   hovered. `WM_MOUSE_LEAVE`, which the window manager sends when the pointer leaves the
   content area or the window is hidden under it, ends the hover; `WM_MOUSE_CANCEL` ends
   the hover and any press.
-- **Keyboard.** `widget_panel_key` takes the keys from the [keyboard driver](#drivers):
-  Tab and Shift+Tab move the focus round the widgets that can take it; Space clicks the
-  focused button or toggles the focused checkbox; Enter clicks the focused button, else
-  the primary button (a disabled one takes Enter and does nothing), else acts like Space; the arrows, Home and End change the focused
-  radio group, segmented control or slider. The design guidelines'
+- **Keyboard.** `widget_panel_key` takes the keys from the [keyboard driver](#drivers). A
+  focused text field gets them first: it inserts the characters from space to `~` at the
+  caret, up to `max_len`, deletes with Backspace and `KEY_DELETE`, moves the caret with
+  Left, Right, Home and End, and runs `on_submit` on Enter. Then Tab and Shift+Tab move the
+  focus round the widgets that can take it; Space clicks the focused button or toggles the
+  focused checkbox; Enter clicks the focused button, else the primary button (a disabled
+  one takes Enter and does nothing), else acts like Space; the arrows, Home and End step
+  through the values of the focused radio group, segmented control, slider, list,
+  scrollbar or swatch group, and stop at the ends. The design guidelines'
   [shared rules](design/README.md#components) list them by widget.
 - **Focus ring.** Each panel has one focused widget. Its ring shows once a key has been
   used and while the window has the focus: `draw` checks `wm_focused()`, and a focus change
   repaints the whole window. A click moves the focus but hides the ring until the next key;
-  a click between widgets leaves none focused.
+  a click between widgets leaves none focused. A list shows the focus with a 2 px border
+  instead of the ring, under the same rule. A text field shows its border and its caret
+  whenever it has the focus in the focused window, after a click too.
 
 The System and Welcome windows are columns of labels. The Widgets window
-(`apps/widgets.c`), which the shell's `widgets` command opens, shows every widget; its
-status line shows the last change, and its "Disable controls" checkbox disables the rest.
-The [GUI tests](#gui-tests) drive it.
+(`apps/widgets.c`), which the start menu and the shell's `widgets` command open, shows
+every widget: a text field that takes 40 characters, more than it shows, and that its
+submit action empties in place, a list of the twelve months with six rows, a scrollbar on
+its own and the accent swatches. Its status line shows the last change, and its "Disable
+controls" checkbox disables the rest. The [GUI tests](#gui-tests) drive it.
 
 ## Shell
 
@@ -1334,7 +1378,7 @@ every pull request, after building with `-Werror`; see [Building and running](bu
 `make guitest` runs `tests/gui/guitest.py` (Python 3, standard library only). It checks the
 desktop as a user sees it: it boots the kernel in QEMU without a display, drives it with real
 input and compares screenshots pixel by pixel with the PNGs in `tests/gui/reference/`. The
-61 checks take about 99 seconds, plus the build of their kernel.
+81 checks take about 130 seconds, plus the build of their kernel.
 
 - **Kernel.** The tests boot their own kernel, `build/guitest/kernel.elf`, built with the
   version `0.0.0`: the version is on the desktop, and a release must not change the
@@ -1395,7 +1439,10 @@ menu's rows.
 | `accent` | `accent-orange`, after typing `accent orange` into the serial port |
 | `wallpaper` | `wallpaper-dusk`, `wallpaper-lagoon` and `wallpaper-blueprint` after choosing each with `wallpaper` over the serial port; then, after `theme dark`, `wallpaper-blueprint-dark`, `wallpaper-pegboard-dark` and `wallpaper-slate-dark`; last `wallpaper-blueprint-dragged`, after dragging the Terminal 37 pixels right and 23 down over blueprint, so the uncovered strips are repainted in parts and must line up with the grid |
 | `widgets-mouse` | `widgets`, the Widgets window as the `widgets` command opens it; `widgets-mouse` after a click on a radio option, a segment, a checkbox's box and another's text, and a drag of the slider; `widgets-pressed` with OK held down; `widgets-released-outside` after moving off OK and letting go, which is not a click; `widgets-disabled` after "Disable controls"; `widgets-disabled-dark` in the dark theme; `widgets-pressed-dark` with Cancel held down, after enabling the controls again; `widgets-clicked-dark` after letting go of it |
-| `widgets-keys` | `widgets-focus-ok` after Tab; `widgets-focus-slider` after Shift+Tab, which goes round to the last widget, Right twice and End; `widgets-keys` after Shift+Tab and an arrow on the segmented control and on the radio group, and Space on a checkbox; `widgets-enter` after Enter on that checkbox, which clicks OK, the primary button; `widgets-keys-dark` in the dark theme |
+| `widgets-keys` | `widgets-focus-ok` after Tab; `widgets-focus-slider` after Shift+Tab, which goes round to the last widget, four more back to the slider, Right twice and End; `widgets-keys` after Shift+Tab and an arrow on the segmented control and on the radio group, and Space on a checkbox; `widgets-enter` after Enter on that checkbox, which clicks OK, the primary button; `widgets-keys-dark` in the dark theme |
+| `widgets-text` | `widgets-text-focused` right after a click on the empty text field, with its caret and border; `widgets-text-typed` after typing, a space included; `widgets-text-edited` after Left, Backspace, typing in the middle, Home, Delete and a capital; `widgets-text-clicked` after a click between two characters and typing there; `widgets-text-full` after End and typing past the field's width and its 40 characters, so it scrolls and drops the rest; `widgets-text-home-dark` after Home, which scrolls back, and the dark theme; `widgets-text-submitted-dark` after End and Enter, which submits, and the gallery empties the buffer behind the field's back; `widgets-text-retyped-dark` after Backspace and typing, with the field's caret still at the old end |
+| `widgets-list` | `widgets-list-clicked` after a click on a row, with the pointer on another; `widgets-list-keys` after Down past the last row, which scrolls; `widgets-list-paged` after End, Up and a click on the track above the thumb, which pages up and leaves the selection out of view, with the pointer on the thumb; `widgets-list-dragging` with the thumb dragged; `widgets-list-scrolled-back` after Down, which scrolls the selection back into view; `widgets-scrollbar-paged` after two clicks on the standalone scrollbar's track; `widgets-scrollbar-dragged` after dragging its thumb; `widgets-scrollbar-keys-dark` after Down, End and Down, in the dark theme |
+| `widgets-swatches` | `widgets-swatch-clicked` after a click on a swatch, with the pointer on another; `widgets-swatch-pressed` with a third held down; `widgets-swatch-keys` after letting go of it elsewhere, which chooses nothing, and Right; `widgets-swatch-keys-dark` after End, Right, which stops at the end, and Left, in the dark theme |
 | `panic` | `panic-page-fault`, the panic screen after `crash null` with the start menu open, which the panic closes |
 
 **Updating the references.** A change that is meant to look different runs
