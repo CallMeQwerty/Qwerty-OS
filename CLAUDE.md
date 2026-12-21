@@ -26,6 +26,12 @@ Windows instead. To check the screen without a window, boot headless with a moni
 (`qemu-system-i386 -kernel build/kernel.elf -m 3G -display none -monitor stdio`), type
 `screendump shot.ppm` at the `(qemu)` prompt, and convert the PPM to PNG with Python.
 
+`wsl -- <command>` hands the command to a second Linux shell, which expands `$variables`
+and re-reads quotes, so a script passed inline can run with empty variables. Run anything
+with `$`, quotes, globs or redirects with `wsl -d Ubuntu-24.04 --cd <dir> -e <program>
+<args>`, which uses no shell, or from a script file (`... -e bash /mnt/c/.../script.sh`).
+Never put deletions inline.
+
 A change that adds a shell command or kernel behavior also extends `tests/smoke-test.sh`.
 A visual change updates the GUI test references (`make guitest-update`) in the same PR, and a
 new window, widget or interaction also adds a scenario to `tests/gui/scenarios.py`.
