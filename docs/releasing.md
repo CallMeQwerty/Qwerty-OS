@@ -15,7 +15,8 @@ merging a release pull request publishes it.
    titled `chore(main): release X.Y.Z`, from the branch `release/next`. That branch is one commit
    on top of `main` that bumps `version.txt` and adds the new section to `CHANGELOG.md`; the tool
    builds it again from the newest `main` on every push, and updates the PR's title and
-   description to match.
+   description to match. A run for an older commit, such as a re-run of an old run, leaves the
+   release PR alone once `main` has moved on.
 3. The release PR stays open and collects changes until you merge it. The project releases once
    per [milestone](../ROADMAP.md): merge it after the milestone's last pull request has landed, so
    each minor version is one milestone. A patch release that fixes a broken release is the
@@ -128,6 +129,9 @@ To see what the release tool would do, without changing anything:
 | `python3 tools/release.py changelog --from v0.2.0 --to v0.3.0` | Prints the changelog section for a range of commits |
 | `make release-test` | Runs the release tool's tests; CI runs them too |
 
+A dry run on GitHub has a concurrency group of its own, so it never waits for, or replaces, a
+real run.
+
 The tests rebuild the changelog sections of v0.1.0, v0.2.0 and v0.3.0 from the history and
 compare them with `CHANGELOG.md`, so they need a full clone with the tags.
 
@@ -137,10 +141,14 @@ compare them with `CHANGELOG.md`, so they need a full clone with the tags.
   and choose *Re-run failed jobs*. Files that were already uploaded are replaced.
 - **The release itself is broken:** do not delete or move the tag. Fix it in a new `fix:` pull
   request and ship a patch release.
-- **The `release` job failed:** run the workflow by hand with
-  `gh workflow run release.yml --ref main` once the cause is fixed. Each step checks what is
-  already there: a run after a half-finished release creates only the missing tag or GitHub
-  Release, and then runs `publish`.
-- **`version.txt` changed outside a release PR:** the release tool stops, because the version
-  in `version.txt` has no tag and was not set by a release PR. Revert the change in a new pull
-  request.
+- **The `release` job failed:** the job hands the release to `publish` as soon as the tag and
+  the GitHub Release exist, so `publish` still runs when a later part fails, such as updating
+  the release PR. Once the cause is fixed, run the workflow by hand with
+  `gh workflow run release.yml --ref main`. Each step checks what is already there: a run after
+  a half-finished release creates only the missing tag or GitHub Release, and then runs
+  `publish`. A run by hand also runs `publish` when the release of the version in `version.txt`
+  has no `SHA256SUMS` yet, for example after a cancelled run.
+- **`version.txt` changed outside a release PR:** the release tool stops when `version.txt`
+  names a version that has no tag and was not set by a release PR. Revert the change in a new
+  pull request. A change that leaves a released version in `version.txt`, such as that revert,
+  is fine: the release tool takes the tag's commit as the release.

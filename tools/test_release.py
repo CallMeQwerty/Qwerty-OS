@@ -14,7 +14,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 sys.dont_write_bytecode = True                          # no __pycache__ in tools/
@@ -269,23 +271,35 @@ class ChangelogFileTest(unittest.TestCase):
 
 
 class FakeGitHub:
-    """Records the changes run() makes, and answers its questions from a few fields."""
+    """Records the changes run() makes, and answers its questions from a few fields. main is
+    the tip of main (None: unknown), assets the files of each release, and fail_on a
+    (method, path) whose call fails."""
 
-    def __init__(self, tags=(), releases=(), branch=None, pr=None, branch_has=False):
+    def __init__(self, tags=(), releases=(), branch=None, pr=None, branch_has=False,
+                 main=None, assets=None, fail_on=None):
         self.tags = dict(tags)
         self.releases = set(releases)
         self.branch = branch
         self.pr = pr
         self.branch_up_to_date = branch_has
+        self.main = main
+        self.assets = dict(assets or {})
+        self.fail_on = fail_on
         self.calls = []
 
     def ref(self, ref):
         if ref.startswith("tags/"):
             return self.tags.get(ref[5:])
+        if ref == f"heads/{release.BASE_BRANCH}":
+            return self.main
+        assert ref == f"heads/{release.RELEASE_BRANCH}", ref
         return self.branch
 
     def has_release(self, tag):
         return tag in self.releases
+
+    def release_assets(self, tag):
+        return self.assets.get(tag, []) if tag in self.releases else None
 
     def open_release_pr(self):
         return self.pr
@@ -294,6 +308,8 @@ class FakeGitHub:
         return self.branch_up_to_date
 
     def call(self, method, path, data=None, missing_ok=False):
+        if (method, path) == self.fail_on:
+            raise release.ReleaseError(f"GitHub: {method} {path}: 502 Bad Gateway")
         self.calls.append((method, path, data))
         return {"sha": f"new-{len(self.calls)}", "html_url": "https://example.invalid/1"}
 
@@ -333,10 +349,15 @@ class RepositoryTest(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", subject, *(["-m", body] if body else []))
         return self.git("rev-parse", "HEAD")
 
-    def run_tool(self, gh, dry_run=False):
+    def run_tool(self, gh, dry_run=False, **kw):
         self.output = io.StringIO()
         with contextlib.redirect_stdout(self.output):
-            return release.run(self.repo, CONFIG, REPO, "2027-01-02", dry_run, gh)
+            return release.run(self.repo, CONFIG, REPO, "2027-01-02", dry_run, gh, **kw)
+
+    def fake(self, tags=(), releases=(), **kw):
+        """A GitHub where v0.3.0 is tagged and released, plus the given tags and releases."""
+        return FakeGitHub(tags={"v0.3.0": self.git("rev-parse", "v0.3.0"), **dict(tags)},
+                          releases={"v0.3.0", *releases}, **kw)
 
     def land_feature_and_fix(self):
         feat = self.commit("feat(gui): add a clock to the taskbar (#110)", "Text.\n\nCloses #20")
@@ -473,6 +494,112 @@ class RepositoryTest(unittest.TestCase):
             self.run_tool(gh)
         self.assertEqual(gh.calls, [])
 
+    def test_reverting_a_bad_version_change(self):
+        # The recovery that docs/releasing.md gives: the revert puts back a released version.
+        self.commit("feat(gui): add a clock to the taskbar (#110)")
+        self.write(release.VERSION_FILE, "0.5.0\n")
+        self.commit("fix: set the version (#111)")
+        with self.assertRaisesRegex(release.ReleaseError, "not the merge of the release PR"):
+            self.run_tool(self.fake())
+        self.write(release.VERSION_FILE, "0.3.0\n")
+        revert = self.commit('revert: "fix: set the version" (#112)')
+        gh = self.fake()
+        self.run_tool(gh)
+        self.assertIn(f"note: version.txt was last changed by {revert[:7]}, after v0.3.0",
+                      self.output.getvalue())
+        self.assertIn("v0.3.0 is tagged and released.", self.output.getvalue())
+        self.assertEqual(gh.calls[-1][1], "/pulls")
+        self.assertEqual(gh.calls[-1][2]["title"], "chore(main): release 0.4.0")
+
+    def test_version_file_rewritten_with_the_same_version(self):
+        self.write(release.VERSION_FILE, "0.3.0\r\n")
+        self.commit("fix: write version.txt with CRLF (#116)")
+        gh = self.fake()
+        self.assertEqual(self.run_tool(gh)["release_created"], "false")
+        self.assertEqual(gh.calls[-1][2]["title"], "chore(main): release 0.3.1")
+        self.assertEqual(gh.calls[0][2]["tree"][0], {"path": "version.txt", "mode": "100644",
+                                                     "type": "blob", "content": "0.3.1\n"})
+
+    def test_reverting_a_merged_release_pr(self):
+        self.land_feature_and_fix()
+        _, merge = self.merge_release_pr()
+        self.git("tag", "v0.4.0", merge)
+        self.git("revert", "--no-commit", merge)
+        self.commit("revert: undo the 0.4.0 release commit (#126)")
+        gh = self.fake(tags={"v0.4.0": merge}, releases={"v0.4.0"})
+        self.assertEqual(self.run_tool(gh)["release_created"], "false")
+        self.assertIn("v0.3.0 is tagged and released.", self.output.getvalue())
+        # The tag stays, so the next release is above it.
+        self.assertEqual(gh.calls[-1][2]["title"], "chore(main): release 0.4.1")
+
+    def test_publish_gets_the_release_even_if_the_release_pr_step_fails(self):
+        self.land_feature_and_fix()
+        self.merge_release_pr()
+        gh = self.fake(branch="b" * 64, fail_on=("DELETE", "/git/refs/heads/release/next"))
+        handed = []
+        with self.assertRaisesRegex(release.ReleaseError, "502"):
+            self.run_tool(gh, on_outputs=handed.append)
+        self.assertEqual([m for m, _, _ in gh.calls], ["POST", "POST"])     # tag, release
+        self.assertEqual(handed, [{"release_created": "true", "tag_name": "v0.4.0",
+                                   "version": "0.4.0"}])
+
+    def test_github_output_is_written_before_the_release_pr_step(self):
+        self.land_feature_and_fix()
+        self.merge_release_pr()
+        shutil.copy(os.path.join(ROOT, release.CONFIG_FILE), self.repo)
+        output = os.path.join(self.dir, "github-output")
+        gh = self.fake(branch="b" * 64, fail_on=("DELETE", "/git/refs/heads/release/next"))
+        env = {"RELEASE_TOKEN": "token", "GITHUB_REF": "refs/heads/main",
+               "GITHUB_OUTPUT": output, "GITHUB_EVENT_NAME": "push"}
+        with mock.patch.object(release, "GitHub", lambda repo, token: gh), \
+                mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            code = release.main(["run", "-C", self.repo, "--repo", REPO, "--date", "2027-01-02"])
+        self.assertEqual(code, 1)
+        with open(output, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "release_created=true\ntag_name=v0.4.0\nversion=0.4.0\n")
+
+    def test_manual_run_hands_a_release_without_files_to_publish(self):
+        self.land_feature_and_fix()
+        _, merge = self.merge_release_pr()
+        self.git("tag", "v0.4.0", merge)
+        files = ["qwerty-os-0.4.0.iso", "qwerty-os-0.4.0-kernel.elf", "SHA256SUMS"]
+        for assets, manual, created in (([], True, "true"), (files[:1], True, "true"),
+                                        ([], False, "false"), (files, True, "false")):
+            gh = self.fake(tags={"v0.4.0": merge}, releases={"v0.4.0"},
+                           assets={"v0.4.0": assets})
+            outputs = self.run_tool(gh, manual=manual)
+            self.assertEqual(outputs["release_created"], created, (assets, manual))
+            self.assertEqual(gh.calls, [])
+        self.assertEqual(outputs["tag_name"], "")
+
+    def test_a_run_for_an_older_commit_leaves_the_release_pr_alone(self):
+        self.land_feature_and_fix()
+        old = self.git("rev-parse", "HEAD")
+        new = self.commit("fix(gui): keep the clock on screen (#119)")
+        self.git("checkout", "-q", "--detach", old)
+        gh = self.fake(main=new, branch="b" * 64,
+                       pr={"number": 7, "title": "chore(main): release 0.4.0", "body": ""})
+        self.run_tool(gh)
+        self.assertEqual(gh.calls, [])
+        self.assertIn(f"note: main has moved on from {old[:7]} to {new[:7]}",
+                      self.output.getvalue())
+        # A dry run still shows what this commit would make.
+        self.run_tool(gh, dry_run=True)
+        self.assertIn("[dry run] Would update release PR #7", self.output.getvalue())
+        # A tip that git does not know yet, i.e. newer than the checkout: no reason to stop.
+        gh = self.fake(main="f" * 64)
+        self.run_tool(gh)
+        self.assertEqual(gh.calls[-1][1], "/pulls")
+
+    def test_control_characters_cannot_add_commits(self):
+        self.commit("docs: explain the format (#117)",
+                    "Text.\x1e" + "a" * 64 + "\x1ffeat!: a made-up feature\x1e")
+        commits = release.commits_since(self.repo, self.git("rev-parse", "v0.3.0"), "HEAD")
+        self.assertEqual([(c.type, c.subject, c.breaking) for c in commits],
+                         [("docs", "explain the format (#117)", False)])
+
     def test_changelog_command(self):
         self.land_feature_and_fix()
         out = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tools", "release.py"),
@@ -488,6 +615,48 @@ class RepositoryTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertTrue(out.stdout.startswith(f"## [0.4.0]({URL}/compare/v0.3.0...v0.4.0) "
                                               f"(2027-01-02)\n"))
+
+
+class RedirectTest(unittest.TestCase):
+    def serve(self, handler):
+        server = HTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def test_redirects_are_not_followed(self):
+        """The token must never go anywhere but GITHUB_API."""
+        seen = []
+
+        class Elsewhere(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.headers.get("Authorization"))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args):
+                pass
+
+        elsewhere = self.serve(Elsewhere)
+
+        class Redirect(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{elsewhere.server_port}/x")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        api = self.serve(Redirect)
+        with mock.patch.object(release, "GITHUB_API", f"http://127.0.0.1:{api.server_port}"), \
+                mock.patch.dict(os.environ, {"no_proxy": "*", "NO_PROXY": "*"}):
+            with self.assertRaisesRegex(release.ReleaseError, "302 .*not followed"):
+                release.GitHub(REPO, "token").call("GET", "/git/ref/heads/main")
+        self.assertEqual(seen, [])
 
 
 if __name__ == "__main__":

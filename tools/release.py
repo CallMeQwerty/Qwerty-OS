@@ -13,6 +13,10 @@ next version and writes that version's changelog section. `run` then brings GitH
      CHANGELOG.md, and open the release PR from it, or update the open one.
   3. Otherwise remove what is left of an earlier release PR: its branch, and the PR if open.
 
+Step 1 hands its outputs to the workflow before step 2 starts, so that the publish job runs
+even if step 2 fails. A real run skips steps 2 and 3 when main has moved on past HEAD, as in
+a re-run of an old run, so that release/next never goes back to an older main.
+
 Every change on GitHub goes through the token in RELEASE_TOKEN, a token of the repository
 owner, so the branch, its commit, the pull request, the tag and the release are the owner's.
 
@@ -40,7 +44,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 CONFIG_FILE = "release-config.json"
@@ -433,13 +437,14 @@ def commits_since(cwd: str, since: Optional[str], rev: str) -> List[Commit]:
     """The Conventional Commits on the first-parent line from rev back to since, newest
     first. Every change reaches main squashed, so these are its pull requests."""
     revs = f"{since}..{rev}" if since else rev
-    out = git("log", "--first-parent", "--format=%H%x1f%B%x1e", revs, cwd=cwd)
+    # -z ends each commit with a NUL, which a commit message cannot contain.
+    out = git("log", "--first-parent", "-z", "--format=%H%n%B", revs, cwd=cwd)
     commits = []
-    for record in out.split("\x1e"):
+    for record in out.split("\0"):
         record = record.lstrip("\n")
         if not record:
             continue
-        sha, message = record.split("\x1f", 1)
+        sha, _, message = record.partition("\n")
         commit = parse_commit(sha, message)
         if commit is None:
             print(f"note: {sha[:7]} is not a Conventional Commit and is left out",
@@ -447,6 +452,12 @@ def commits_since(cwd: str, since: Optional[str], rev: str) -> List[Commit]:
         else:
             commits.append(commit)
     return commits
+
+
+def _is_ancestor(cwd: str, ancestor: str, descendant: str) -> bool:
+    """False also when git does not know one of the commits."""
+    return subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, descendant], cwd=cwd,
+                          capture_output=True).returncode == 0
 
 
 def read_file(cwd: str, rev: str, path: str) -> Optional[str]:
@@ -521,6 +532,16 @@ def release_pr(cwd: str, rev: str, last: Optional[Tuple[Version, str]], config: 
 # --------------------------------------------------------------------------------------------
 # GitHub
 
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Turns every redirect into an error, so that the token never goes to another URL."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirects)
+
+
 class GitHub:
     def __init__(self, repo: str, token: Optional[str]):
         self.repo = repo
@@ -538,17 +559,22 @@ class GitHub:
         if self.token:
             request.add_header("Authorization", f"Bearer {self.token}")
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
+            with _OPENER.open(request, timeout=60) as response:
                 raw = response.read()
         except urllib.error.HTTPError as e:
+            with e:
+                detail = e.read().decode("utf-8", "replace")
             if e.code == 404 and missing_ok:
                 return None
-            detail = e.read().decode("utf-8", "replace")
             try:
                 detail = json.loads(detail).get("message", detail)
             except ValueError:
                 pass
-            hint = " (has RELEASE_TOKEN expired? see docs/releasing.md)" if e.code == 401 else ""
+            hint = ""
+            if e.code == 401:
+                hint = " (has RELEASE_TOKEN expired? see docs/releasing.md)"
+            elif 300 <= e.code < 400:
+                hint = f" (a redirect to {e.headers.get('Location')}, which is not followed)"
             raise ReleaseError(f"GitHub: {method} {path}: {e.code} {detail}{hint}") from e
         return json.loads(raw) if raw else None
 
@@ -565,6 +591,11 @@ class GitHub:
     def has_release(self, tag: str) -> bool:
         return self.call("GET", f"/releases/tags/{urllib.parse.quote(tag)}",
                          missing_ok=True) is not None
+
+    def release_assets(self, tag: str) -> Optional[List[str]]:
+        """The names of the files attached to a release; None without a release."""
+        found = self.call("GET", f"/releases/tags/{urllib.parse.quote(tag)}", missing_ok=True)
+        return [asset["name"] for asset in found.get("assets", [])] if found else None
 
     def open_release_pr(self) -> Optional[dict]:
         owner = self.repo.split("/")[0]
@@ -605,6 +636,9 @@ class Offline:
     def has_release(self, tag: str) -> bool:
         return self.ref(f"tags/{tag}") is not None
 
+    def release_assets(self, tag: str) -> Optional[List[str]]:
+        return None
+
     def open_release_pr(self) -> Optional[dict]:
         return None
 
@@ -629,10 +663,17 @@ class Actions:
         return not self.dry_run
 
 
-def run(cwd: str, config: Config, repo: str, date: str, dry_run: bool, gh) -> Dict[str, str]:
-    """Brings GitHub in line with main at HEAD; returns the outputs for the publish job."""
+def run(cwd: str, config: Config, repo: str, date: str, dry_run: bool, gh,
+        on_outputs: Callable[[Dict[str, str]], None] = lambda outputs: None,
+        manual: bool = False) -> Dict[str, str]:
+    """Brings GitHub in line with main at HEAD; returns the outputs for the publish job.
+
+    on_outputs gets the outputs as soon as the release step is done, before the release PR
+    step, so that publish runs even if that step fails. A manual run also hands the current
+    release to publish when it has no SHA256SUMS yet, e.g. after a cancelled run."""
     act = Actions(dry_run)
     outputs = {"release_created": "false", "tag_name": "", "version": ""}
+    head = git("rev-parse", "HEAD^{commit}", cwd=cwd).strip()
     last = last_release(cwd, "HEAD")
 
     # 1. A merged release PR: tag its commit and create the GitHub Release.
@@ -641,8 +682,12 @@ def run(cwd: str, config: Config, repo: str, date: str, dry_run: bool, gh) -> Di
         tag = merged.version.tag
         tagged = gh.ref(f"tags/{tag}")
         if tagged is not None and tagged != merged.sha:
-            raise ReleaseError(f"Tag {tag} points to {tagged[:7]}, but {VERSION_FILE} was set "
-                               f"to {merged.version} by {merged.sha[:7]}; see docs/releasing.md")
+            # version.txt changed after the release without naming a new version, e.g. a
+            # revert of a bad change or the same version rewritten: the tag marks the release.
+            print(f"note: {VERSION_FILE} was last changed by {merged.sha[:7]}, after {tag} "
+                  f"({tagged[:7]})")
+            merged = VersionCommit(merged.version, tagged,
+                                   git("log", "-1", "--format=%s", tagged, cwd=cwd).strip())
         released = gh.has_release(tag)
         if tagged is None or not released:
             notes = release_notes(cwd, merged)
@@ -661,6 +706,21 @@ def run(cwd: str, config: Config, repo: str, date: str, dry_run: bool, gh) -> Di
                 last = (merged.version, merged.sha)
         else:
             print(f"{tag} is tagged and released.")
+            if manual:
+                assets = gh.release_assets(tag)
+                if assets is not None and "SHA256SUMS" not in assets and \
+                        act(f"Hand {tag} to publish: its release has no SHA256SUMS yet"):
+                    outputs = {"release_created": "true", "tag_name": tag,
+                               "version": str(merged.version)}
+    on_outputs(outputs)
+
+    # A run for an older commit of main, such as a re-run, must not move release/next back.
+    if not dry_run:
+        tip = gh.ref(f"heads/{BASE_BRANCH}")
+        if tip is not None and tip != head and _is_ancestor(cwd, head, tip):
+            print(f"note: {BASE_BRANCH} has moved on from {head[:7]} to {tip[:7]}; the run for "
+                  f"{tip[:7]} updates the release PR")
+            return outputs
 
     # 2. The release PR for what main has since the last release.
     plan = release_pr(cwd, "HEAD", last, config, repo, date)
@@ -774,12 +834,16 @@ def _run_command(args, cwd: str, config: Config, repo: str, date: str) -> int:
             raise ReleaseError(f"releases are made from {BASE_BRANCH}, not {ref}; "
                                f"elsewhere, use a dry run")
     gh = Offline(cwd) if args.offline else GitHub(repo, token)
-    outputs = run(cwd, config, repo, date, args.dry_run, gh)
-    print("Outputs: " + ", ".join(f"{k}={v}" for k, v in outputs.items()))
-    if os.environ.get("GITHUB_OUTPUT"):
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-            for key, value in outputs.items():
-                f.write(f"{key}={value}\n")
+
+    def write_outputs(outputs: Dict[str, str]) -> None:
+        print("Outputs: " + ", ".join(f"{k}={v}" for k, v in outputs.items()))
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                for key, value in outputs.items():
+                    f.write(f"{key}={value}\n")
+
+    run(cwd, config, repo, date, args.dry_run, gh, on_outputs=write_outputs,
+        manual=os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch")
     return 0
 
 
