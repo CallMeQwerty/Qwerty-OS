@@ -21,6 +21,11 @@ desktop, a shell and drivers, booted in QEMU. Start with these:
 
 On Windows, run them in WSL (Ubuntu 24.04). From Git Bash, turn off path conversion:
 `MSYS_NO_PATHCONV=1 wsl -d Ubuntu-24.04 --cd /mnt/c/<path to the checkout> -- make test`.
+`wsl -- <command>` hands the command to a second Linux shell, which expands `$variables`
+and re-reads quotes, so a script passed inline can run with empty variables. Run anything
+beyond a plain `make` with `wsl -d Ubuntu-24.04 -e <program> <args>`, which uses no shell,
+or from a script file (`wsl -d Ubuntu-24.04 -e bash /mnt/c/.../script.sh`), and never put
+deletions inline.
 QEMU windows opened from WSL may not show; `run-windows.ps1` boots the kernel in QEMU for
 Windows instead. To check the screen without a window, boot headless with a monitor
 (`qemu-system-i386 -kernel build/kernel.elf -m 3G -display none -monitor stdio`), type
