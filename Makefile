@@ -150,7 +150,7 @@ build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/blo
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
 build/hosttest/keyboard_test: tests/host/keyboard_test.c src/drivers/keyboard.c \
-    src/drivers/keyboard.h src/arch/x86/idt.h $(wildcard tests/host/include/*/*/*.h)
+    $(wildcard src/drivers/*.h) src/arch/x86/idt.h $(wildcard tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 

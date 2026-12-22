@@ -36,7 +36,10 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
 - **Repeats.** A keyboard repeats a key that is held down by sending its press again. The handler
   keeps a mark for each key that is down (`down`), so a press of a key that is down already is a
   repeat, whatever other keys were tapped since. `keyboard_repeated` says whether the key
-  polled last was one.
+  polled last was one. If the release of a key gets lost, its mark would stay and make the next
+  press a repeat, which a button ignores. So a press that comes more than 1.25 seconds after the
+  key's last code (`REPEAT_TICKS`) is a new one: a keyboard waits at most 1 second before it
+  repeats a key.
 - **Shift and Ctrl with the keys that move.** The arrows, Home, End, Page Up and Page Down have
   `KEY_SHIFT` and `KEY_CTRL` added to their code while the key is held, so a program can select
   text with Shift+Right. That is decided when the key is pressed, not when it is read. The

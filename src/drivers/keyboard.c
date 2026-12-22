@@ -1,6 +1,7 @@
 #include "drivers/keyboard.h"
 #include "arch/x86/idt.h"
 #include "arch/x86/io.h"
+#include "drivers/timer.h"
 
 #include <stdint.h>
 
@@ -46,11 +47,16 @@ static volatile uint16_t buf[BUF_SIZE];
 static volatile char repeats[BUF_SIZE];         /* 1: that key repeats, it was held down */
 static volatile unsigned head, tail;            /* head: write (IRQ), tail: read */
 
+/* A keyboard waits at most 1 second before it repeats a key, and less from then on. A press that
+ * comes later than this after the key's last code is a new one: the release was lost. */
+#define REPEAT_TICKS (TIMER_HZ * 5 / 4)
+
 #define LEFT  1
 #define RIGHT 2
 static int shift, ctrl;                         /* which of the two are held: LEFT, RIGHT, both */
 static int caps, extended;
 static char down[2 * EXTENDED];                 /* 1 for each key that is held */
+static uint32_t code_tick[2 * EXTENDED];        /* and when its last code came */
 static int last_pressed;                        /* the key pressed last, or 0 once it is let go */
 static int esc_starts;                          /* Esc went down as Ctrl+Esc */
 static int repeating;                           /* what is handled now is a repeat */
@@ -113,8 +119,10 @@ static void keyboard_irq(struct regs *r)
         return;
 
     int last = last_pressed;                    /* before this one */
-    repeating = !released && down[key];
+    uint32_t now = timer_ticks();
+    repeating = !released && down[key] && now - code_tick[key] <= REPEAT_TICKS;
     down[key] = !released;
+    code_tick[key] = now;
     if (!released && !repeating)
         last_pressed = key;
     else if (released && key == last)

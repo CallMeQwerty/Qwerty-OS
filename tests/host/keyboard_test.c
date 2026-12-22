@@ -4,6 +4,7 @@
 #include "arch/x86/idt.h"
 #include "arch/x86/io.h"
 #include "drivers/keyboard.h"
+#include "drivers/timer.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -12,6 +13,7 @@
 
 static irq_handler_t handler;
 static uint8_t status, data;
+static uint32_t now = 0u - TIMER_HZ;            /* the ticks start again from 0 on the way */
 
 void irq_install(int irq, irq_handler_t h)
 {
@@ -25,6 +27,11 @@ uint8_t inb(uint16_t port)
         return status;
     status = 0;
     return data;
+}
+
+uint32_t timer_ticks(void)
+{
+    return now;
 }
 
 static void play(uint8_t byte, int from_mouse)
@@ -180,6 +187,38 @@ static int test_repeats(void)
     return ok && keyboard_poll() == -1;
 }
 
+/* A key whose release got lost is not held for ever: a press that comes later than any keyboard
+ * would repeat the key is a new one. */
+static int test_lost_releases(void)
+{
+    static const struct {
+        uint32_t ticks;                         /* since the byte before */
+        uint8_t byte;
+        int repeated;                           /* -1: no key comes from it */
+    } steps[] = {
+        { 0, 0x1C, 0 }, { TIMER_HZ, 0x1C, 1 },  /* Enter repeats, after the longest delay */
+        { TIMER_HZ / 2, 0x1C, 1 }, { 3, 0x1C, 1 }, { 3, 0x1C, 1 },
+        { TIMER_HZ * 3 / 2, 0x1C, 0 },          /* and is pressed again: its release was lost */
+        { TIMER_HZ / 2, 0x1C, 1 },              /* this one is held as well, and lost again */
+        { TIMER_HZ, 0x1E, 0 }, { 5, 0x9E, -1 }, /* another key meanwhile makes no difference */
+        { TIMER_HZ / 2, 0x1C, 0 }, { 5, 0x9C, -1 }, { 5, 0x1C, 0 }, { 5, 0x9C, -1 },
+        { 5, 0x1D, -1 }, { 5, 0x01, 0 },        /* Ctrl+Esc, without the release of Esc, */
+        { 5, 0x9D, -1 }, { 2 * TIMER_HZ, 0x01, 0 }, { 5, 0x81, -1 },    /* and then Esc */
+    };
+    int ok = 1, c = -1;
+    for (int i = 0; i < (int)(sizeof(steps) / sizeof(steps[0])); i++) {
+        now += steps[i].ticks;
+        play(steps[i].byte, 0);
+        int got = keyboard_poll();
+        if ((got >= 0 ? keyboard_repeated() : -1) != steps[i].repeated) {
+            printf("      step %d is wrong\n", i);
+            ok = 0;
+        }
+        c = got >= 0 ? got : c;
+    }
+    return ok && c == 0x1B;                     /* not KEY_START, as before */
+}
+
 static int report(const char *name, int ok)
 {
     printf("%s  %s\n", ok ? "ok  " : "FAIL", name);
@@ -195,6 +234,7 @@ int main(void)
     for (int i = 0; i < (int)(sizeof(sequences) / sizeof(sequences[0])); i++)
         failed += report(sequences[i].name, test_sequence(i));
     failed += report("presses and repeats", test_repeats());
+    failed += report("lost releases", test_lost_releases());
     failed += report("a full queue", test_full());
     failed += report("bytes of the mouse", test_mouse());
     if (failed)
