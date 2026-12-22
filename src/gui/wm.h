@@ -180,8 +180,8 @@ void wm_set_pointer(int x, int y);
  * content area does (taskbar_mouse). While a popup is open, it takes the mouse (see
  * struct wm_popup). */
 void wm_mouse(int x, int y, int buttons);
-/* A key from the keyboard: goes to the open popup, or else to the focused window's key
- * callback. */
+/* The key that keyboard_poll returned last: goes to the open popup, or else to the focused
+ * window's key callback. While it is held down, its repeats go only to what got the press. */
 void wm_key(int c);
 /* Once a second: calls every window's every_second callback. */
 void wm_every_second(void);
