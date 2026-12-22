@@ -7,6 +7,17 @@ Where these files come from
   kernel unpacks it into memory at every start. To add a file of your own,
   put it into that folder and build again.
 
+What stays, and what does not
+
+  /disk is the hard disk. What you save there is still there after the next
+  start, also when you just close the window of the emulator. "disks" shows
+  how much space is left. If there is no /disk, "disks" says why.
+
+  Everything outside /disk is in memory only, and gone after a restart. To
+  keep a file, copy it: cp notes.txt /disk
+
+  The disk uses FAT32, which Windows, Linux and macOS can read too.
+
 Paths
 
   A path starts at the top of the tree, "/", and names every directory on
@@ -17,5 +28,6 @@ Paths
   In the Terminal, "ls /docs" lists that directory, "cat /docs/files.txt"
   prints this file, and /docs/commands.txt has the other commands.
 
-  Names can have capital and small letters, and they matter: Notes.txt and
-  notes.txt are two files. A name has at most 255 characters.
+  Names can have capital and small letters. In memory they matter: Notes.txt
+  and notes.txt are two files. In /disk they are the same file. A name has at
+  most 255 characters, and in /disk none of these: " * : < > ? \ |

@@ -1,6 +1,7 @@
 #include "fs/fs_test.h"
 #include "fs/filesystem.h"
 #include "fs/ramfs.h"
+#include "fs/storage.h"
 #include "fs/vfs.h"
 #include "kernel/console.h"
 #include "kernel/heap.h"
@@ -14,7 +15,7 @@
 
 /* The file system tests behind the shell's fstest command. They run in a RAM file system
  * mounted at BASE, with a second one mounted at BASE/m, so unmounting both cleans up after a
- * failure too.
+ * failure too. Those that suit a disk also run there, in a directory of their own.
  *
  * The random test keeps a model next to the file systems: a flat list of full paths, each with
  * its type and a plain copy of its contents. It works out what every call must return, errors
@@ -23,6 +24,7 @@
 
 #define BASE        "/fstest"
 #define INNER       BASE "/m"
+#define DISK_BASE   STORAGE_PATH "/fstest"
 #define SEED        0x51574552u                 /* "QWER": the same run every time */
 #define MANY        1000                        /* files in one directory */
 #define DEPTH       100                         /* directories inside each other */
@@ -57,6 +59,19 @@ static __attribute__((noinline)) int returned(const char *call, int got, int wan
     return got == want;
 }
 
+static const char *base = BASE;                 /* where the tests run that suit a disk too */
+static int on_disk;                             /* base is DISK_BASE */
+
+/* The path of something in base. It is good until the next call but one. */
+static const char *in_base(const char *rest)
+{
+    static char paths[2][64];
+    static int next;
+    next = !next;
+    ksnprintf(paths[next], sizeof(paths[0]), "%s%s", base, rest);
+    return paths[next];
+}
+
 static uint32_t rng_state;
 
 /* xorshift32, as in kernel/heap_stress.c. */
@@ -88,24 +103,33 @@ static int mount_new(const char *path)
     return r;
 }
 
-/* Mounts the empty file system at BASE. */
-static int set_up(void)
+/* Mounts the empty file system at BASE, or makes the directory on the disk. */
+static int set_up(int disk)
 {
     struct vfs_stat st;
+    on_disk = disk;
+    base = disk ? DISK_BASE : BASE;
     for (int fd = 0; fd < VFS_OPEN_MAX; fd++)
         open_before[fd] = vfs_fstat(fd, &st) == 0;
-    int r = mount_new(BASE);
+    int r = disk ? vfs_mkdir(base) : mount_new(base);
     if (r != 0)
-        FAIL(BASE ": %s\n", vfs_error_text(r));
+        FAIL("%s: %s\n", base, vfs_error_text(r));
     return 0;
 }
 
-/* Unmounts what is mounted at BASE and in it, with whatever a failed test left there. */
+/* Unmounts what is mounted at BASE and in it, with whatever a failed test left there. On a disk
+ * that stays, to be looked at. */
 static int clean_up(int failed)
 {
     for (int fd = 0; failed && fd < VFS_OPEN_MAX; fd++)
         if (!open_before[fd])
             vfs_close(fd);
+    if (on_disk && failed)
+        FAIL("what the test left is in %s\n", base);
+    if (on_disk) {
+        EXPECT(0, vfs_rmdir(base));
+        return 0;
+    }
     vfs_unmount(INNER);
     EXPECT(0, vfs_unmount(BASE));
     EXPECT(0, vfs_rmdir(BASE));
@@ -115,26 +139,26 @@ static int clean_up(int failed)
 /* ---------- directed tests ---------- */
 
 /* Many files in one directory, each found, read, and removed while the directory is being
- * listed. listed has room for MANY bytes. */
-static int test_many_files(uint8_t *listed)
+ * listed. listed has room for count bytes. */
+static int test_many_files(uint8_t *listed, uint32_t count)
 {
-    char path[40];
+    char path[48];
     struct vfs_dirent e;
     uint32_t value;
     int fd, r;
 
-    memset(listed, 0, MANY);
-    EXPECT(0, vfs_mkdir(BASE "/many"));
-    for (uint32_t i = 0; i < MANY; i++) {
-        ksnprintf(path, sizeof(path), BASE "/many/file%u", i);
+    memset(listed, 0, count);
+    EXPECT(0, vfs_mkdir(in_base("/many")));
+    for (uint32_t i = 0; i < count; i++) {
+        ksnprintf(path, sizeof(path), "%s/many/file%u", base, i);
         if ((fd = vfs_open(path, VFS_WRITE | VFS_CREATE | VFS_EXCLUSIVE)) < 0)
             FAIL("%s: %s\n", path, vfs_error_text(fd));
         value = i * 2654435761u;
         EXPECT(sizeof(value), vfs_write(fd, &value, sizeof(value)));
         EXPECT(0, vfs_close(fd));
     }
-    for (uint32_t i = MANY; i-- > 0;) {
-        ksnprintf(path, sizeof(path), BASE "/many/file%u", i);
+    for (uint32_t i = count; i-- > 0;) {
+        ksnprintf(path, sizeof(path), "%s/many/file%u", base, i);
         if ((fd = vfs_open(path, VFS_READ)) < 0)
             FAIL("%s: %s\n", path, vfs_error_text(fd));
         EXPECT(sizeof(value), vfs_read(fd, &value, sizeof(value)));
@@ -142,25 +166,25 @@ static int test_many_files(uint8_t *listed)
         if (value != i * 2654435761u)
             FAIL("%s has another file's contents\n", path);
     }
-    int dir = vfs_open(BASE "/many", VFS_READ);
+    int dir = vfs_open(in_base("/many"), VFS_READ);
     while ((r = vfs_readdir(dir, &e)) == 1) {
         unsigned i;
         if (e.type != VFS_FILE || e.size != sizeof(value) || memcmp(e.name, "file", 4) != 0 ||
-            parse_uint(e.name + 4, &i) != 0 || i >= MANY || listed[i]++)
+            parse_uint(e.name + 4, &i) != 0 || i >= count || listed[i]++)
             FAIL("%s listed wrongly or twice\n", e.name);
-        ksnprintf(path, sizeof(path), BASE "/many/%s", e.name);
+        ksnprintf(path, sizeof(path), "%s/many/%s", base, e.name);
         EXPECT(0, vfs_unlink(path));
     }
     EXPECT(0, r);
-    for (uint32_t i = 0; i < MANY; i++)
+    for (uint32_t i = 0; i < count; i++)
         if (!listed[i])
             FAIL("file%u was not listed\n", i);
     /* The directory is open, and goes all the same. */
-    EXPECT(0, vfs_rmdir(BASE "/many"));
+    EXPECT(0, vfs_rmdir(in_base("/many")));
     EXPECT(0, vfs_seek(dir, 0, VFS_SEEK_START));
     EXPECT(0, vfs_readdir(dir, &e));
     EXPECT(0, vfs_close(dir));
-    kprintf("fstest: %u files in one directory, listed and removed\n", MANY);
+    kprintf("fstest: %u files in one directory, listed and removed\n", count);
     return 0;
 }
 
@@ -169,14 +193,14 @@ static int test_many_files(uint8_t *listed)
 static int test_nested(char *text)
 {
     struct vfs_stat st;
-    char *end = text + ksnprintf(text, 32, BASE "/deep");
+    char *end = text + ksnprintf(text, 32, "%s/deep", base);
     EXPECT(0, vfs_mkdir(text));
     for (int i = 0; i < DEPTH; i++) {
         memcpy(end, "/d", 3);
         end += 2;
         EXPECT(0, vfs_mkdir(text));
     }
-    EXPECT(VFS_ERR_INTO_ITSELF, vfs_rename(BASE "/deep", text));
+    EXPECT(VFS_ERR_INTO_ITSELF, vfs_rename(in_base("/deep"), text));
     char *up = end;
     for (int i = 0; i < DEPTH; i++, up += 3)
         memcpy(up, "/..", 4);
@@ -184,32 +208,32 @@ static int test_nested(char *text)
     int fd = vfs_open(text, VFS_WRITE | VFS_CREATE);
     EXPECT(3, vfs_write(fd, "top", 3));
     EXPECT(0, vfs_close(fd));
-    EXPECT(0, vfs_stat(BASE "/deep/file", &st));
+    EXPECT(0, vfs_stat(in_base("/deep/file"), &st));
     EXPECT(3, st.size);
-    EXPECT(0, vfs_unlink(BASE "/deep/file"));
+    EXPECT(0, vfs_unlink(in_base("/deep/file")));
 
-    EXPECT(0, vfs_rename(BASE "/deep", BASE "/down"));
+    EXPECT(0, vfs_rename(in_base("/deep"), in_base("/down")));
     *end = '\0';
     EXPECT(VFS_ERR_NOT_FOUND, vfs_stat(text, &st));
-    memcpy(text + sizeof(BASE), "down", 4);
-    while (end > text + sizeof(BASE "/down") - 1) {
+    memcpy(text + strlen(base) + 1, "down", 4);
+    while (end > text + strlen(base) + 5) {
         *end = '\0';
         EXPECT(0, vfs_rmdir(text));
         end -= 2;
     }
-    EXPECT(0, vfs_rmdir(BASE "/down"));
+    EXPECT(0, vfs_rmdir(in_base("/down")));
     kprintf("fstest: %u directories inside each other, renamed and removed\n", DEPTH);
     return 0;
 }
 
 /* A log file: many small appends through a descriptor of its own, read back at the end. */
-static int test_appends(uint8_t *buf)
+static int test_appends(uint8_t *buf, uint32_t count)
 {
-    int out = vfs_open(BASE "/log", VFS_WRITE | VFS_CREATE | VFS_APPEND);
-    int in = vfs_open(BASE "/log", VFS_READ);
+    int out = vfs_open(in_base("/log"), VFS_WRITE | VFS_CREATE | VFS_APPEND);
+    int in = vfs_open(in_base("/log"), VFS_READ);
     uint32_t total = 0, at = 0;
     int32_t n;
-    for (uint32_t i = 0; i < APPENDS; i++) {
+    for (uint32_t i = 0; i < count; i++) {
         uint32_t len = 1 + rng() % 300;
         for (uint32_t k = 0; k < len; k++)
             buf[k] = (uint8_t)((total + k) % 253);
@@ -224,8 +248,8 @@ static int test_appends(uint8_t *buf)
     EXPECT(total, at);
     EXPECT(0, vfs_close(in));
     EXPECT(0, vfs_close(out));
-    EXPECT(0, vfs_unlink(BASE "/log"));
-    kprintf("fstest: %u appends, %u KiB\n", APPENDS, total / 1024);
+    EXPECT(0, vfs_unlink(in_base("/log")));
+    kprintf("fstest: %u appends, %u KiB\n", count, total / 1024);
     return 0;
 }
 
@@ -327,8 +351,8 @@ static int test_limits(void)
     EXPECT(VFS_ERR_NAME, vfs_rename(BASE "/old", BASE "/\x7f"));
     EXPECT(0, vfs_rmdir(BASE "/old"));
 
-    const char *unknown = vfs_error_text(VFS_ERR_NO_MEMORY - 1);
-    for (int error = VFS_ERR_NO_MEMORY; error < 0; error++)
+    const char *unknown = vfs_error_text(VFS_ERR_DAMAGED - 1);  /* after the last one */
+    for (int error = VFS_ERR_DAMAGED; error < 0; error++)
         if (vfs_error_text(error) == unknown)
             FAIL("error %d has no text\n", error);
     return test_mount_table();
@@ -474,10 +498,27 @@ struct model {
     uint32_t done, refused;                     /* calls that succeeded, and that had to fail */
 };
 
+static char fold(char c)
+{
+    return c >= 'a' && c <= 'z' ? c - 32 : c;
+}
+
+/* Are the paths equal up to byte n? On a disk the case of letters does not count. */
+static int same(const char *a, const char *b, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        if (a[i] != b[i] && !(on_disk && fold(a[i]) == fold(b[i])))
+            return 0;
+        if (!a[i])
+            return 1;
+    }
+    return 1;
+}
+
 static struct entry *find(struct model *m, const char *path)
 {
     for (int i = 0; i < ENTRIES; i++)
-        if (m->entries[i].object && strcmp(m->entries[i].path, path) == 0)
+        if (m->entries[i].object && same(m->entries[i].path, path, PATH_SIZE))
             return &m->entries[i];
     return NULL;
 }
@@ -486,8 +527,7 @@ static struct entry *find(struct model *m, const char *path)
 static int is_below(const char *path, const char *dir)
 {
     size_t n = strlen(dir);
-    return memcmp(path, dir, strlen(path) < n ? strlen(path) : n) == 0 && strlen(path) > n &&
-           path[n] == '/';
+    return same(path, dir, n) && path[n] == '/';
 }
 
 static int is_child(const char *path, const char *dir)
@@ -576,7 +616,9 @@ static const char *random_child(struct model *m, const char *dir, int only_dirs)
 static const char *random_name(void)
 {
     static const char *const names[] = {
-        "a", "b", "c", "m", "A", "..a", "file.txt", "a name with spaces that is longer than others"
+        "a",    "b",        "c",        "m",
+        "A",    "..a",      "file.txt", "a name with spaces that is longer than others",
+        "FILE", "File.Txt",
     };
     return names[rng() % (sizeof(names) / sizeof(names[0]))];
 }
@@ -586,9 +628,9 @@ static const char *random_name(void)
  * anything in the directory. Returns 0 if it does not fit. */
 static int random_target(struct model *m, struct target *t, uint32_t old)
 {
-    int n = ksnprintf(t->text, sizeof(t->text), BASE), below = 0;
+    int n = ksnprintf(t->text, sizeof(t->text), "%s", base), below = 0;
     const char *name;
-    ksnprintf(t->dir, sizeof(t->dir), BASE);
+    ksnprintf(t->dir, sizeof(t->dir), "%s", base);
     t->error = 0;
     for (uint32_t steps = rng() % 6; steps > 0; steps--) {
         const char *slash = rng() % 8 ? "/" : "//";
@@ -851,7 +893,7 @@ static int random_rename(struct model *m)
         want = VFS_ERR_NOT_DIR;
     else if (in_inner(from->dir) != in_inner(to->dir))
         want = VFS_ERR_CROSS_FS;
-    else if (strcmp(to->dir, from->path) == 0 || is_below(to->dir, from->path))
+    else if (same(to->dir, from->path, PATH_SIZE) || is_below(to->dir, from->path))
         want = VFS_ERR_INTO_ITSELF;
     else if (there && there != e && (is_dir || there->object->type == VFS_DIR))
         want = VFS_ERR_EXISTS;
@@ -925,7 +967,7 @@ static int check_listing(struct model *m, const char *dir)
 /* Compares every directory and every byte of every file with the model. */
 static int check_all(struct model *m)
 {
-    if (check_listing(m, BASE) != 0)
+    if (check_listing(m, base) != 0)
         return -1;
     for (int i = 0; i < ENTRIES; i++) {
         const struct entry *e = &m->entries[i];
@@ -972,7 +1014,7 @@ static int random_call(struct model *m)
 
 static int test_random(struct model *m, uint32_t operations)
 {
-    if (!add_entry(m, INNER, VFS_DIR))
+    if (!on_disk && !add_entry(m, INNER, VFS_DIR))
         FAIL("no memory for the model\n");
     for (uint32_t op = 0; op < operations; op++)
         if (random_call(m) != 0 || (op % CHECK_EVERY == CHECK_EVERY - 1 && check_all(m) != 0))
@@ -1002,7 +1044,8 @@ static int test_random(struct model *m, uint32_t operations)
             return -1;
     if (check_all(m) != 0)
         return -1;
-    remove_entry(find(m, INNER));
+    if (!on_disk)
+        remove_entry(find(m, INNER));
     return 0;
 }
 
@@ -1038,14 +1081,20 @@ static int check_heap(const struct heap_stats *start)
 
 static int run_tests(struct model *m, uint32_t operations)
 {
+    /* On a disk every call goes through the whole directory, and writes several sectors. */
+    uint32_t part = on_disk ? 4 : 1;
     struct heap_stats before, after;
-    EXPECT(0, mount_new(INNER));
+    if (!on_disk)
+        EXPECT(0, mount_new(INNER));
     heap_get_stats(&before);
-    if (test_many_files(m->buf) != 0 || test_nested((char *)m->buf) != 0 ||
-        test_appends(m->buf) != 0 || test_limits() != 0 || test_no_memory(m->data, m->buf) != 0 ||
-        test_random(m, operations) != 0)
+    if (test_many_files(m->buf, MANY / part) != 0 || test_nested((char *)m->buf) != 0 ||
+        test_appends(m->buf, APPENDS / part) != 0)
         return -1;
-    /* Everything was removed: only the two empty file systems may be left. */
+    if (!on_disk && (test_limits() != 0 || test_no_memory(m->data, m->buf) != 0))
+        return -1;
+    if (test_random(m, operations) != 0)
+        return -1;
+    /* Everything was removed: only the empty file systems may be left. */
     heap_get_stats(&after);
     if (after.allocations != before.allocations || after.used_bytes != before.used_bytes)
         FAIL("removed files kept %d bytes in %d blocks\n",
@@ -1054,7 +1103,7 @@ static int run_tests(struct model *m, uint32_t operations)
     return 0;
 }
 
-int fs_stress_test(uint32_t operations)
+static int stress_test(int disk, uint32_t operations)
 {
     struct heap_stats start;
     heap_check();
@@ -1065,7 +1114,7 @@ int fs_stress_test(uint32_t operations)
     struct model *m = kzalloc(sizeof(*m));
     if (!m)
         FAIL("no memory for the model\n");
-    if (set_up() != 0) {
+    if (set_up(disk) != 0) {
         kfree(m);
         return -1;
     }
@@ -1075,6 +1124,16 @@ int fs_stress_test(uint32_t operations)
         return -1;
     kprintf("fstest: passed\n");
     return 0;
+}
+
+int fs_stress_test(uint32_t operations)
+{
+    return stress_test(0, operations);
+}
+
+int fs_disk_test(uint32_t operations)
+{
+    return stress_test(1, operations);
 }
 
 /* ---------- out of memory ---------- */
@@ -1173,7 +1232,7 @@ int fs_oom_test(void)
     heap_trim();
     heap_get_stats(&start);
 
-    if (set_up() != 0)
+    if (set_up(0) != 0)
         return -1;
     uint8_t *buf = kmalloc(CHUNK);
     int fd[2] = { vfs_open(BASE "/0", VFS_READ | VFS_WRITE | VFS_CREATE),

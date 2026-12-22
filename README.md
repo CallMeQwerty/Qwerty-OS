@@ -20,9 +20,9 @@ repository. A Multiboot boot loader (GRUB, or QEMU's `-kernel` option) starts it
 brings up a 1024x768 desktop with a mouse, draggable windows, a start menu, a taskbar and a
 terminal that runs its own shell.
 
-It is small and emulator-first. Everything runs in kernel mode, files live in memory only, and
-there are no processes yet. The [roadmap](ROADMAP.md) adds disks and processes one milestone at
-a time. See [Limits](#limits) before you try it outside QEMU.
+It is small and emulator-first. Everything runs in kernel mode, and there are no processes yet.
+The [roadmap](ROADMAP.md) adds them, one milestone at a time. See [Limits](#limits) before you
+try it outside QEMU.
 
 ![The Qwerty OS desktop in QEMU right after boot: the Terminal window with the boot messages, the Welcome window beside it, and the taskbar with the Qwerty OS start button, a button per window and a clock](docs/assets/desktop.png)
 
@@ -45,6 +45,8 @@ a time. See [Limits](#limits) before you try it outside QEMU.
 - Virtual file system with mount points, and a RAM file system at `/`, checked by a self-test at
   boot; the [shell](#shell) has the usual commands for files, and the Files app shows them on
   the desktop
+- FAT32 disks at `/disk`: files stay after a restart, also when the QEMU window is just closed, and
+  other systems can read the same disk image
 - Initial files: the kernel unpacks a tar archive that the boot loader brings along into `/`; a
   damaged one never stops the boot
 - Text console with `kprintf`, mirrored to the serial port
@@ -54,7 +56,7 @@ a time. See [Limits](#limits) before you try it outside QEMU.
 | Device | What the driver does |
 | --- | --- |
 | PIT | 100 Hz system tick and sleeping |
-| CMOS real-time clock | Wall-clock time for the taskbar and the System window |
+| CMOS real-time clock | Wall-clock time for the taskbar, the System window and the files on a disk |
 | PS/2 keyboard | US layout with Shift, Ctrl and Caps Lock |
 | PS/2 mouse | Movement, at an adjustable speed, and three buttons |
 | COM1 serial port | Console mirror and shell input |
@@ -75,8 +77,8 @@ a time. See [Limits](#limits) before you try it outside QEMU.
   or the keyboard (arrows, Enter, Backspace, Delete). No app opens a file from it yet; the
   text editor comes later in v0.4.0
 - Settings: the theme, the accent color, the wallpaper (with a preview), the mouse speed and
-  a 12- or 24-hour clock, applied as they change. They are not saved yet: that comes with the
-  file system in v0.4.0
+  a 12- or 24-hour clock, applied as they change. They are not saved yet: that comes later
+  in v0.4.0
 - Start menu that launches the apps, or brings an open one to the front, with the mouse or
   the keyboard (the Windows key or Ctrl+Esc opens it, then arrows, Enter, Escape)
 - Drag windows by the title bar and click to bring one to the front; minimize, maximize
@@ -111,7 +113,7 @@ a time. See [Limits](#limits) before you try it outside QEMU.
 | `rm [-r] <path>...` | Remove files, or with `-r` also directories and everything in them, for good |
 | `cp [-r] <from>... <to>` | Copy a file to another name, or files into a directory; with `-r` also directories. An existing file is replaced |
 | `mv <from>... <to>` | Rename a file or directory, or move some into a directory, also to another file system. An existing file is replaced |
-| `fstest [n\|oom\|files\|shell]` | Stress-test the file systems with n random calls, 20,000 by default, and more, or with `oom` fill memory with files; use that with a small `-m`, because the desktop stands still while it runs. With `files`, list every file with its checksum and size, and with `shell`, test the file commands |
+| `fstest [/disk\|n\|oom\|files\|shell]` | Stress-test the file systems with n random calls, 20,000 by default, and more, with `/disk` in a directory of its own on the hard disk, or with `oom` fill memory with files; use that with a small `-m`, because the desktop stands still while it runs. With `files`, list every file with its checksum and size, and with `shell`, test the file commands |
 | `color <fg> [bg]` | Set the text colors, 0-15 |
 | `theme light\|dark` | Switch the desktop to the light or dark theme |
 | `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |
@@ -120,7 +122,7 @@ a time. See [Limits](#limits) before you try it outside QEMU.
 | `mouse <1-10>` | Set the mouse speed: 5, the default, moves the pointer one pixel per count of the mouse, 1 a fifth of that and 10 twice as far |
 | `widgets` | Open the Widgets window, which shows every kind of widget |
 | `sleep <ms>` | Wait, at most 60 seconds |
-| `disks` | List the disks with their model and size |
+| `disks` | List the disks with their model and size, and the space on the one at `/disk` |
 | `disktest <disk>` | Check that a disk can be read, and how fast; `write <n>` and `check <n>` after it work only on [test disks](docs/architecture/shell.md#disk-commands) |
 | `crash [null\|heap]` | Divide by zero, with `null` read address 0, or with `heap` free a block twice, to show the panic screen |
 | `reboot` | Restart the machine |
@@ -148,8 +150,8 @@ make guitest  # drives the desktop and compares screenshots with the references
 ```
 
 `make run-term` runs the shell in your terminal instead of a window. Quit with Ctrl+A,
-then X. The first run makes a blank hard disk, `disk.img`, which keeps its contents from then on
-([The hard disk](docs/building.md#the-hard-disk)).
+then X. The first run makes a hard disk, `disk.img`. In Qwerty OS it is `/disk`, and what you
+save there is kept ([The hard disk](docs/building.md#the-hard-disk)).
 
 ### Windows
 
@@ -191,14 +193,14 @@ troubleshooting.
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O, reboot and power-off |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA, IDE disks; and the block device interface to the disks |
 | `src/kernel/` | `kernel_main`, the console, what the boot loader reported, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
-| `src/fs/` | The virtual file system, the RAM file system, helpers for paths and whole directory trees, the unpacking of the initial files, and their tests |
+| `src/fs/` | The virtual file system, the RAM file system, FAT32, helpers for paths and whole directory trees, the unpacking of the initial files, and their tests |
 | `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`) and its clock format (`clock`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
 | `src/apps/` | The apps, each with its window: Terminal, Files, System, Welcome, Widgets and Settings |
 | `src/shell/` | Line editor, the built-in commands and the disk test |
 | `src/lib/` | Freestanding helpers: string functions, the `printf` engine and lists of change listeners |
 | `initrd/` | The files that are in `/` when Qwerty OS starts |
 | `tests/` | The smoke test behind `make test`, the GUI tests and their reference screenshots behind `make guitest`, and the host tests behind `make hosttest` |
-| `tools/` | The release tool, which opens the release pull requests and tags the releases, and its tests |
+| `tools/` | The release tool, which opens the release pull requests and tags the releases, and its tests; and the script that makes the disk image |
 | `docs/` | Documentation and images |
 | `.github/` | CI and release workflows, issue and pull request templates |
 | `.githooks/` | Commit message check for Conventional Commits |

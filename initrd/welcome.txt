@@ -11,5 +11,6 @@ More to read:
   /docs/desktop.txt    windows, keys and settings
   /docs/files.txt      where these files come from, and how paths work
 
-These files live in memory. Change or delete what you like: the next start
-brings the originals back, and what you added next to them is gone.
+To keep a file, save it in /disk: that is the hard disk. Everything else
+lives in memory. Change or delete what you like there: the next start brings
+the originals back, and what you added next to them is gone.

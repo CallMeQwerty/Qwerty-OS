@@ -9,6 +9,7 @@
 #include "fs/fs_test.h"
 #include "fs/initrd.h"
 #include "fs/ramfs.h"
+#include "fs/storage.h"
 #include "fs/vfs.h"
 #include "gui/gui.h"
 #include "kernel/bootinfo.h"
@@ -81,6 +82,7 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
     heap_get_stats(&heap);
     kprintf("Kernel heap at %p, self-test passed.\n", (void *)heap.start);
     initrd_unpack(mbi, gui_heap_bytes());       /* prints only if something is wrong */
+    storage_init();                             /* last, so no initial file lands on a disk */
 
     if (gui_run(mbi) == 0)                      /* returns only if the desktop cannot run */
         kprintf("No Bochs/QEMU display adapter found, staying in text mode.\n");
