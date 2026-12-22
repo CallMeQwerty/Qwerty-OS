@@ -612,7 +612,8 @@ def places():
     removed = b"\xe5" + short_slot(b"REMOVED TXT", 3, 99)[1:]
     before = [b"", removed * 3, long_slots("part of a name without a file", b"OLDNAM~1TXT")]
     neighbor = short_slot(b"BEHIND  TXT")
-    after = [b"", neighbor, removed * 4 + neighbor, bytes(32) + short_slot(b"JUNK    TXT", 3, 9) * 20]
+    after = [b"", neighbor, removed * 4 + neighbor,
+             bytes(32) + short_slot(b"JUNK    TXT", 3, 9) * 20]
     cases = [(fill, x, y, old, new) for fill in range(17) for x in before for y in after
              for old in (1, 2, 6) for new in (0, 1, 2, 6, 13)]
     sectors = 0
@@ -652,8 +653,8 @@ def places():
                     image[sector * 512:sector * 512 + 512] = written
                 check_image(image, tree, clean=x is not before[2])
             except AssertionError as e:
-                raise AssertionError(f"{step}, {fill} entries, {before.index(x)}, {after.index(y)}, "
-                                     f"{old} to {new}: {e}") from None
+                raise AssertionError(f"{step}, {fill} entries, {before.index(x)}, "
+                                     f"{after.index(y)}, {old} to {new}: {e}") from None
         first.unmount()
     return f"700 places, {sectors} sectors"
 
@@ -1049,12 +1050,14 @@ def foreign_images():
 def attributes():
     """Read-only files, and the times and attributes in entries."""
     m = Machine()
-    b = Builder(100)
+    b = Builder(100, junk=True)
     b.add(b"LOCKED  TXT", b"locked", attributes=0x21)
     b.add(b"HIDDEN  SYS", b"hidden", attributes=0x06)
     m.load(b.finish())
     check(m.mount() is None)
-    m.write("/free.txt", 0, b"free")
+    m.write("/free.txt", 0, b"fr, and more that is cut off")
+    m.truncate("/free.txt", 2)
+    m.write("/free.txt", 2, b"ee")
     for name, call in [("write", lambda: m.write("/locked.txt", 0, b"x")),
                        ("truncate", lambda: m.truncate("/locked.txt", 0)),
                        ("empty", lambda: m.write("/locked.txt", 0, b"x", "TRUNCATE")),
@@ -1080,8 +1083,10 @@ def attributes():
     check(raw[22:26] == now and raw[14:18] == b"\0" * 4, "the times", raw)
     raw = entries["/still locked.txt"].raw
     check(raw[22:26] == struct.pack("<HH", 0x6000, 0x5A21), "a rename keeps the time")
+    behind = volume.read_clusters([entries["/free.txt"].first])[4:]
+    check(not any(behind), "what was cut off or removed is still behind the end of the file")
     m.unmount()
-    return "7 rules"
+    return "8 rules"
 
 
 # ---------- names ----------

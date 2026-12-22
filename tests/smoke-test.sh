@@ -84,6 +84,15 @@ boot() {
     exec 3> "$WORK/$name.in"
 }
 
+# Ends QEMU at once, in the middle of whatever it does. QEMU_PID is that of timeout, which would
+# leave QEMU running if it was killed itself.
+kill_qemu() {
+    pkill -KILL -P "$QEMU_PID"
+    wait "$QEMU_PID" 2>/dev/null
+    QEMU_PID=
+    exec 3>&-
+}
+
 qemu_running() {
     kill -0 "$QEMU_PID" 2>/dev/null
 }
@@ -660,9 +669,71 @@ check_written() {
     done < "$WORK/areas"
 }
 
+# The commands for files on a disk, where names keep their spelling but upper and lower case are
+# the same. The session starts with the initial files in / and leaves $WORK/on-disk on the disk.
+disk_session() {
+    session disk <<'EOF'
+> cd /disk
+> ls
+> mkdir Notes
+> touch Notes/Plan.txt
+> ls NOTES/PLAN.TXT
+         0  NOTES/PLAN.TXT
+> mkdir NOTES
+mkdir: NOTES: already exists
+> cp Notes/Plan.txt notes/plan.txt
+cp: notes/plan.txt: is the source itself
+> mv Notes/Plan.txt notes/PLAN.txt
+> mv Notes notes
+> ls . notes
+.:
+         -  notes/
+
+notes:
+         0  PLAN.txt
+> touch what?
+touch: what?: the name has characters that are not allowed
+# From memory to the disk and on the disk.
+> cp -r /docs .
+> cp docs/files.txt "notes/A long name, with spaces.text"
+> mv /welcome.txt notes
+> cp NOTES/WELCOME.TXT welcome.txt
+> cp -r docs gone
+> mv docs/commands.txt gone
+> cp gone/commands.txt docs
+> rm -r gone
+> rm GONE
+rm: GONE: no such file or directory
+> cd /
+EOF
+}
+
 # new_disk IMAGE SIZE: a disk image as 'make run' makes it, which the kernel formats.
 new_disk() {
     sh "$ROOT/tools/make-disk.sh" "$1" "$2" > /dev/null || error "no image $1"
+}
+
+# check_disk_files IMAGE DIR: the files on the disk must be those in DIR, when the reader above
+# copies them and, where it is installed, mtools does.
+check_disk_files() {
+    rm -rf "$WORK/copied"
+    if python3 "$ROOT/tests/host/fat32_image.py" "$1" get "$WORK/copied" 2> /dev/null &&
+        diff -r "$2" "$WORK/copied"; then
+        echo "ok    the disk has the $(find "$2" -type f | wc -l) files, with the right contents"
+    else
+        error "the files on the disk are not those in $(basename "$2") (< expected, > found)"
+    fi
+    if ! command -v mcopy > /dev/null; then
+        echo "skip  mcopy (mtools) is not installed"
+        return
+    fi
+    rm -rf "$WORK/copied"
+    mkdir "$WORK/copied"
+    if mcopy -s -Q -i "$1" '::*' "$WORK/copied" && diff -r "$2" "$WORK/copied"; then
+        echo "ok    mtools reads the same files"
+    else
+        error "mtools does not read the files in $(basename "$2") (< expected, > found)"
+    fi
 }
 
 # check_volume IMAGE [clean]: a reader of FAT32 that shares nothing with the kernel must find
@@ -690,8 +761,9 @@ check_volume() {
 # last disk takes 12 s for every read, longer than the driver waits (10 s). Every failure must
 # come back as an error, and the disk before it on the same cable must still work after the
 # driver has reset the slow one. The first disk gets a file system, away from its bad sector:
-# then the kernel does not look for one on the others, the slow one among them. Because of that wait it runs in the background, beside the
-# other boots, with a folder and a QEMU of its own. Its output is printed at the end.
+# then the kernel does not look for one on the others, the slow one among them. Because of that
+# wait it runs in the background, beside the other boots, with a folder and a QEMU of its own.
+# Its output is printed at the end.
 bad_disk() { # INDEX FILE KIND [SECTOR]: a disk with errors in reads, writes or flushes
     inject=file.inject-error.0
     printf '%s' "-drive if=ide,index=$1,media=disk,format=raw,file.driver=blkdebug,"
@@ -1302,18 +1374,25 @@ else
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "seventeenth boot"
 
-# Eleventh boot: a new disk, which the kernel formats and mounts at /disk, and one of zeros,
+# Eighteenth boot: a new disk, which the kernel formats and mounts at /disk, and one of zeros,
 # which it must not touch. 'fstest /disk' runs the random calls there and removes everything
-# again, and 'halt' leaves the volume clean.
+# again, the session leaves some files, and 'halt' leaves the volume clean.
 new_disk "$WORK/files.img" 512M
 truncate -s 64M "$WORK/zeros.img"
+mkdir -p "$WORK/on-disk/notes"
+cp -r "$ROOT/initrd/docs" "$ROOT/initrd/welcome.txt" "$WORK/on-disk"
+cp "$ROOT/initrd/welcome.txt" "$WORK/on-disk/notes"
+cp "$ROOT/initrd/docs/files.txt" "$WORK/on-disk/notes/A long name, with spaces.text"
+: > "$WORK/on-disk/notes/PLAN.txt"
 fast=,cache=unsafe # no fsync on the machine that runs the test: the page cache is enough here
 # shellcheck disable=SC2046
-boot files $(disk 0 "$WORK/zeros.img") $(disk 1 "$WORK/files.img$fast")
+boot files -m 64M -initrd "$INITRD" $(disk 0 "$WORK/zeros.img") \
+    $(disk 1 "$WORK/files.img$fast")
 wait_for_shell &&
     run 'disks' &&
     run 'fstest /disk 3000' &&
     run 'fstest /disks' &&
+    disk_session &&
     type_line 'halt' &&
     wait_until "QEMU to power off after 'halt'" qemu_stopped
 stop_qemu
@@ -1328,46 +1407,92 @@ if seen "Read-only" || seen "KERNEL PANIC"; then
     error "the new disk is read-only, or the kernel panicked"
 fi
 check_volume "$WORK/files.img" clean
+# The number of free clusters in FSInfo, 1,000 bytes from the start, is all ones during a session.
+if [ "$(od -An -tu4 -j 1000 -N 4 "$WORK/files.img" | tr -d ' ')" != 4294967295 ]; then
+    echo "ok    'halt' put the number of free clusters back"
+else
+    error "'halt' did not bring the disk up to date"
+fi
+check_disk_files "$WORK/files.img" "$WORK/on-disk"
 if cmp -s -n 67108864 "$WORK/zeros.img" /dev/zero; then
     echo "ok    the disk of zeros did not change"
 else
     error "the kernel wrote to a disk without the mark"
 fi
-[ "$boot_failed" -eq 0 ] || dump_log "eleventh boot"
+[ "$boot_failed" -eq 0 ] || dump_log "eighteenth boot"
 
-# Twelfth boot: QEMU is killed in the middle of the random calls, as when its window is closed.
-# Then the thirteenth must find a sound volume, and it can be written.
+# Nineteenth boot: QEMU is killed in the middle of the random calls, as when its window is
+# closed. The volume must be sound.
 # shellcheck disable=SC2046
-boot files-killed $(disk 0 "$WORK/files.img$fast")
+boot files-killed -m 64M $(disk 0 "$WORK/files.img$fast")
 wait_for_shell &&
     type_line 'fstest /disk 10000000' &&
     wait_until "the random calls to start" seen "^fstest: [0-9]* appends"
 sleep 2
-kill -9 "$QEMU_PID" 2>/dev/null
-stop_qemu
+kill_qemu
 check_volume "$WORK/files.img"
-if [ -s "$WORK/files" ]; then
-    echo "ok    it has $(wc -l < "$WORK/files") files and directories of the test"
+if grep -q '^/fstest/.' "$WORK/files"; then
+    echo "ok    the test was cut off with $(grep -c '^/fstest/.' "$WORK/files") files and directories"
 else
-    error "there is nothing on the disk, so the test did not stop in the middle"
+    error "nothing of the test is on the disk, so it did not stop in the middle"
 fi
-[ "$boot_failed" -eq 0 ] || dump_log "twelfth boot"
+[ "$boot_failed" -eq 0 ] || dump_log "nineteenth boot"
 
+# Twentieth boot: what was on the disk before must still be there, and the disk can be written.
+# The rest of the test that was cut off must be in the way of another one, until it is removed.
 # shellcheck disable=SC2046
-boot files-again $(disk 0 "$WORK/files.img$fast")
+boot files-again -m 64M $(disk 0 "$WORK/files.img$fast")
 wait_for_shell &&
-    run 'disks' &&
     run 'fstest /disk' &&
+    run 'rm -r /disk/fstest' &&
+    run 'fstest files' &&
+    run 'fstest /disk 100' &&
+    run 'disks' &&
     type_line 'halt' &&
     wait_until "QEMU to power off after 'halt'" qemu_stopped
 stop_qemu
-check "^  FAT32 at /disk, 51[01]\.[0-9] MiB, 51[01]\.[0-9] MiB free"
+
+mkdir "$WORK/mounted"
+cp -r "$WORK/on-disk" "$WORK/mounted/disk"
 check "^fstest: FAILED: /disk/fstest: already exists"
+check_files "$WORK/mounted"
+check "^fstest: 100 random calls"
+check "^  FAT32 at /disk, 51[01]\.[0-9] MiB, 5[01][0-9]\.[0-9] MiB free"
 if seen "Read-only"; then
     error "the volume is read-only after QEMU was killed"
 fi
 check_volume "$WORK/files.img"
-[ "$boot_failed" -eq 0 ] || dump_log "thirteenth boot"
+check_disk_files "$WORK/files.img" "$WORK/on-disk"
+[ "$boot_failed" -eq 0 ] || dump_log "twentieth boot"
+
+# Twenty-first boot: a disk with a partition, made without Qwerty OS, with its files in pieces.
+# They must all be in /disk. The archive with the initial files has a directory disk too, and
+# nothing of that may get onto the disk: a session that only reads must not change a byte.
+mkdir -p "$WORK/other/disk/Příliš žluťoučký kůň" "$WORK/archive/disk/new"
+cp -r "$ROOT/initrd/." "$WORK/other/disk"
+head -c 70000 /dev/urandom > "$WORK/other/disk/Příliš žluťoučký kůň/random numbers.bin"
+echo "from the archive" > "$WORK/archive/disk/welcome.txt"
+echo "from the archive" > "$WORK/archive/disk/new.txt"
+tar --format=ustar -cf "$WORK/archive.tar" -C "$WORK/archive" disk
+python3 "$ROOT/tests/host/fat32_image.py" "$WORK/other.img" make "$WORK/other/disk" ||
+    error "no image with files"
+cp "$WORK/other.img" "$WORK/other.orig"
+# shellcheck disable=SC2046
+boot other-disk -m 64M -initrd "$WORK/archive.tar" $(disk 0 "$WORK/other.img")
+wait_for_shell &&
+    run 'fstest files' &&
+    run 'disks'
+stop_qemu
+
+check_files "$WORK/other"
+no_complaint
+check "^  FAT32 at /disk, 0\.4 MiB, 0\.[0-9] MiB free"
+if cmp "$WORK/other.img" "$WORK/other.orig"; then
+    echo "ok    reading and the initial files did not change the disk"
+else
+    error "the disk changed in a session that only read"
+fi
+[ "$boot_failed" -eq 0 ] || dump_log "twenty-first boot"
 
 # The boot with the bad disks, which ran beside the others.
 wait "$BAD_DISKS_PID" || failed=1

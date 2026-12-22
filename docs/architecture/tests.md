@@ -121,8 +121,23 @@ system can be tested without a display:
     write to it.
 20. Boot a seventeenth time, a new virtual machine with the same two disks, and read back what the
     sixteenth boot wrote.
-21. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
-    a flush return an error, and a `null-co` disk takes 12 seconds for each read, longer than the
+21. Boot an eighteenth time with a [new disk](fat32.md#formatting) and one of zeros, and the
+    initial files. The new one must be formatted and mounted at `/disk`, and the other one must
+    not change. Run `fstest /disk` and a session with files on the disk, where upper and lower
+    case are the same, and `halt`. `tests/host/fat32_image.py`, a reader that shares no code with
+    the kernel, must find nothing wrong with the volume and the right contents in every file. So
+    must `fsck.fat` and `mcopy`; if they are not installed, the script says that it skips them.
+22. Boot a nineteenth time with the same disk, start `fstest /disk` and kill QEMU in the middle of
+    it. The volume must be sound.
+23. Boot a twentieth time. The files of the eighteenth boot must be there. `fstest /disk` must
+    refuse to start because of what is left of the last one, and pass after
+    `rm -r /disk/fstest`.
+24. Boot a twenty-first time with a disk that `fat32_image.py` made, with a partition and with
+    files in pieces, and with an archive that has a directory `disk`. The files on the disk must
+    be in `/disk`, those of the archive must not, and the image must not change at all.
+25. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
+    a flush return an error (the first of these disks has a file system, away from the bad
+    sector), and a `null-co` disk takes 12 seconds for each read, longer than the
     driver waits. Each must end in the right error, and the other disk on the slow one's channel
     must still work after the reset. What was written to the disk whose flush fails must be in
     the image after QEMU was stopped. Because of the wait this boot runs in the background,
@@ -266,11 +281,14 @@ speed moves the mouse with `nudge` until it sets the speed back.
 ## Host tests
 
 `make hosttest` compiles kernel code for the machine it is built on and runs it there, for what
-QEMU cannot show. It takes a few seconds and needs only `gcc`. The code is compiled with the
-address and undefined behavior sanitizers. `tests/host/include/` has the headers that take the
-place of the kernel's own: port access goes to the test instead of to the hardware.
+QEMU cannot show. It takes about ten seconds and needs only `gcc` and Python. The code is
+compiled with the address and undefined behavior sanitizers. `tests/host/include/` has the
+headers that take the place of the kernel's own: port access goes to the test instead of to the
+hardware.
 
-`tests/host/ata_test.c` is the only one so far. It runs `drivers/ata.c` and `drivers/block.c`
+### IDE disks
+
+`tests/host/ata_test.c` runs `drivers/ata.c` and `drivers/block.c`
 with a simulated IDE channel and two drives that have a clock of their own, so a drive can take
 a minute to answer without anyone waiting for it. The drives are slow at boot, slow to come back
 from a reset, idle but not ready for a command yet, still have data from before the boot, stop
@@ -279,3 +297,38 @@ of a transfer with and without the offer to go on. In every case a call that ret
 done its work on the right drive, a disk must be registered with its own name and size, and every
 call and the search at boot must end in time. Each test runs 40 times with other random numbers,
 always the same 40. A failed check prints the seed and the line.
+
+### FAT32
+
+`tests/host/fat32_test.py` loads the [FAT32 driver](fat32.md) and the VFS as a library
+(`fat32_lib.c`) and gives them a disk in memory. `fat32_image.py` has a reader and a writer of
+FAT32 images that share nothing with the driver but the format. The reader is strict: each cluster
+must belong to one file, each name must be there once, and nothing may be left over after a call
+that returned.
+
+- **Stopping after each write.** The disk records every sector that the driver writes. After each
+  of them the test looks at the image as if the machine had been switched off there. The volume
+  must be sound, and the file that was changed must be as before or as after; every other file
+  must be as it was. For a part of these images a second copy of the driver mounts the disk, adds
+  a file and must find everything else in place. This runs for random calls, compared with a model,
+  for a file whose clusters are all over the disk, and for entries at each place in a sector.
+- **A disk that fails.** Each read, write and flush fails in turn, once or for good, and so does
+  each allocation. The files must be intact, and what the driver shows must be what is on the disk.
+- **Damaged disks.** 1,200 images with random damage where it hurts, and chains and directories
+  that lead into themselves. Every call must return, and none may go past the end of the disk.
+- **Never formatted.** 48 disks that are almost new, among them zeros, a mark with one byte
+  changed, and a mark with something behind it. The driver must not write a single sector to any of
+  them. Formatting must write the first sector last, and when it is stopped before that, the next
+  try must give the same volume as one that was never stopped.
+- **Tools of others.** `fsck.fat` checks volumes that the driver made and changed, mtools read
+  every file in them, and the driver reads and changes a volume of `mkfs.fat`. Without dosfstools
+  and mtools this test says that it was skipped. CI has both.
+
+At most three tests run at the same time (`JOBS`). Words after the library's name choose tests:
+`python3 tests/host/fat32_test.py build/hosttest/fat32.so names`.
+
+### The disk image
+
+`tests/host/make_disk_test.sh` checks `tools/make-disk.sh`: a new image and one of zeros get the
+mark that lets the kernel format them, and an image with a single other byte anywhere never does.
+It also checks that the mark is the same in the kernel, in that script and in `run-windows.ps1`.

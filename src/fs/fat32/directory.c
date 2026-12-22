@@ -390,7 +390,8 @@ static int clear_behind_end(struct fat_volume *v, struct fat_node *dir, uint32_t
                             uint32_t slots)
 {
     int r = fat_find_end(v, dir), ends = 0;
-    for (uint32_t at = slot; r == 0 && at <= slot + slots && at < slots_in(v, dir->clusters); at++) {
+    uint32_t all = r == 0 ? slots_in(v, dir->clusters) : 0;
+    for (uint32_t at = slot; r == 0 && at <= slot + slots && at < all; at++) {
         uint8_t *raw;
         r = get_slot(v, dir, at, &raw);
         if (r != 0)

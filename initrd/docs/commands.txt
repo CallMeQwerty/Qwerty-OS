@@ -23,6 +23,8 @@ character, Ctrl+C drops the line, and Ctrl+L clears the screen.
   mv b.txt c.txt    rename a file, or move it into another directory
   rm c.txt          remove a file for good; "rm -r" removes directories too
 
+Only what is in /disk is still there after a restart: cp a.txt /disk
+
 cp and mv replace a file that is there already, without asking. A name with
 spaces needs quotes: cat "to do.txt". "help files" lists these commands.
 
@@ -31,6 +33,7 @@ spaces needs quotes: cat "to do.txt". "help files" lists these commands.
   mem               the memory that the boot loader reported
   free              how much memory is used and free
   vm                which addresses are mapped to which memory
+  disks             the hard disks, and how much space is left on them
 
 4. Changing the desktop
 
@@ -48,6 +51,7 @@ The Settings app in the start menu changes most of these too.
 
   heaptest          many random requests for memory, all checked
   fstest            many random changes to files, all checked
+  fstest /disk      the same on the hard disk; it leaves your files alone
   fstest files      every file, with its checksum and its size
   fstest shell      the commands for files, also when the memory runs out
 

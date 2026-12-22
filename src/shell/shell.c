@@ -344,8 +344,8 @@ static void cmd_fstest(const char *args)
         args += len + (args[len] == ' ');
     }
     if (*args && (parse_uint(args, &operations) || operations == 0 || operations > FSTEST_MAX)) {
-        kprintf("usage: fstest [" STORAGE_PATH "] [operations, 1 to %u], fstest oom, files or shell\n",
-                FSTEST_MAX);
+        kprintf("usage: fstest [" STORAGE_PATH "] [operations, 1 to %u], "
+                "fstest oom, files or shell\n", FSTEST_MAX);
         return;
     }
     if (disk)
@@ -439,7 +439,7 @@ static const struct command commands[] = {
     { "free",      "used and free memory, and the kernel heap",                     cmd_free      },
     { "vm",        "paging state and the page map",                                 cmd_vm        },
     { "heaptest",  "heaptest [n|oom] - stress-test the kernel heap",                cmd_heaptest  },
-    { "fstest",    "fstest [/disk|n|oom|files|shell] - test file systems, list files",  cmd_fstest    },
+    { "fstest",    "fstest [/disk|n|oom|files|shell] - test or list files",         cmd_fstest    },
     { "color",     "color <fg> [bg] - set text colors",                             cmd_color     },
     { "theme",     "theme light|dark - set the desktop theme",                      cmd_theme     },
     { "accent",    "accent <name> - set the accent color",                          cmd_accent    },

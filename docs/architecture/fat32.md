@@ -1,0 +1,162 @@
+# FAT32 disks
+
+Part of the [architecture guide](../architecture.md). File paths are relative to `src/`
+unless they say otherwise.
+
+At boot the kernel mounts the first disk with a FAT32 volume at `/disk`. What is saved there
+survives a restart, and Windows, Linux and macOS can read the same disk image. Everything else
+in the tree lives in memory ([File systems](filesystem.md)). Without such a disk there is no
+`/disk`, and the rest works as before.
+
+| File | What is in it |
+| --- | --- |
+| `fs/storage.c` | Which disk is mounted at `/disk`, and what `disks` prints about it |
+| `fs/fat32/fat32.c` | The operations that the VFS calls, and the files in use |
+| `fs/fat32/boot.c` | The boot sector and the partition table, and formatting a new disk |
+| `fs/fat32/volume.c` | The cache of sectors, the FSInfo sector, and the FAT with its chains of clusters |
+| `fs/fat32/directory.c` | Finding, writing and deleting entries |
+| `fs/fat32/names.c` | Long and short names, and comparing them |
+| `fs/fat32/file.c` | Reading, writing and resizing files |
+| `fs/fat32/rename.c` | Renaming, also when it was cut off |
+
+The driver reaches the disk through the [block device interface](drivers.md#disks).
+
+## Which disks
+
+`storage_init` runs at boot, after the initial files were unpacked, so that none of them can
+land on a disk. It prints nothing. The shell's `disks` command says for each disk how much space
+there is, or why it is not mounted:
+
+```text
+> disks
+Disk 0: QEMU HARDDISK, 512.0 MiB (1048576 sectors), primary master
+  FAT32 at /disk, 510.9 MiB, 510.9 MiB free
+```
+
+- **With and without partitions.** The volume can fill the whole disk, or be the first FAT32
+  partition of an MBR partition table. GPT is not supported yet.
+- **Refused.** FAT12, FAT16, sectors of another size than 512 bytes, and a volume whose numbers
+  contradict each other or do not fit on the disk.
+- **Read-only.** A volume that can be read, but not changed safely, is mounted read-only:
+  without a valid FSInfo sector, or when the last reserved sector is in use, which is needed
+  [for renaming](#renaming). It also becomes read-only when the driver finds damage, or when
+  writing anything but the contents of a file fails, because then nobody knows what the disk
+  holds. `disks` prints the reason.
+
+## Formatting
+
+**The kernel formats a disk only if a script has just made it.** `make run` and
+`run-windows.ps1` start a new image with this line, and the rest of the first sector is zero:
+
+```text
+QWERTY OS NEW DISK: FORMAT ME AS FAT32
+```
+
+`fat32_format_new` compares the whole first sector, all 512 bytes. Every other disk stays as it
+is, also one that is empty or full of zeros. Images from before there was a mark are zeros
+throughout. The scripts read such an image from start to end and add the mark only if there is
+no other byte in it.
+
+The boot sector takes the place of the mark at the very end, after everything else was written
+and flushed. So if formatting is interrupted, the mark is still there, and the next boot formats
+the disk again from the start. Nothing can be lost, because a disk with the mark has never had a
+file system.
+
+The clusters have the sizes that Windows uses: 512 bytes up to 260 MiB, and 4 KiB up to 8 GiB.
+A disk needs at least 33 MiB, because with fewer clusters other systems would take it for FAT16.
+
+## The order of writes
+
+The owner ends a session by closing the QEMU window, so every sector can be the last one. The
+driver writes through: when a call returns, the disk has everything. And within a call it orders
+the sectors so that the volume is sound after each of them. The worst that can happen is that some
+clusters belong to no file. That space is lost until a tool such as `fsck.fat` or `chkdsk`
+frees it, but no file is damaged and no two files share a cluster.
+
+| Change | Order |
+| --- | --- |
+| A file grows | The contents, then the chain, then the entry with the size. The new clusters are linked from the last one back, and the end of the old chain points to them last |
+| A file shrinks | The entry with the size, then the end of the chain, then the clusters that are free now |
+| New file | The sectors with the start of a long name, then the one with the short name, which makes it a file |
+| New directory | Its cluster with `.` and `..`, then its entry |
+| A directory grows | The new clusters are filled with zeros, then linked |
+| Removed | The short name, then the rest of the long name. The clusters come free when the last descriptor is closed |
+| Any change of the FAT | The first FAT, then the second |
+
+- **Overwriting.** A write inside a file replaces its sectors one by one. If it is cut off, some
+  of them are new and some are old. Programs that need all or nothing write a second file and
+  rename it ([Using files](filesystem.md#using-files)).
+- **Two FATs.** They can differ by the one sector that was written last. Everyone reads the first
+  one. The next session that changes something copies it over the second one before that.
+- **FSInfo.** This sector has the number of free clusters, which would be wrong most of the
+  time. The first change of a session sets it to "unknown", which every system understands.
+  `halt` and `reboot` put the number back. The driver itself never believes it, and counts.
+  "Unknown" at the start of a session means that the last one was cut off.
+- **Flushes.** The disk has its own cache, which only a power cut can empty, not the end of QEMU.
+  `halt`, `reboot`, formatting and renaming flush it.
+
+### Renaming
+
+If the old and the new entry are in the same sector, one write does it. If they are not, there is
+a moment with either two entries for the same clusters or none. Two would be dangerous: whoever
+removes one of them frees the clusters of the other.
+
+So the driver writes down first what it is going to do, in the last reserved sector before the
+FATs, which is empty on every volume that common tools make. Then the old entry goes, the new one
+comes, and the record is cleared. If the session is cut off in between, the next mount finds the
+record and finishes the rename.
+
+**The limit of this:** if QEMU is closed between those two writes, and the image is then opened on
+another system before Qwerty OS has mounted it again, the file is missing there. Its clusters are
+unharmed, but a repair tool would free them or save them under another name. The driver
+notices: a record is followed only if FSInfo still says "unknown" and both entries and the
+cluster are as the record has them. Otherwise it is dropped.
+
+## Names
+
+- **Case.** Names keep the case they were given, and are found in any. This holds for the Latin,
+  Greek and Cyrillic alphabets, with accents. Every other character is equal only to itself. So
+  `Notes.txt` and `NOTES.TXT` are the same file, and `mv notes.txt Notes.txt` changes the
+  spelling.
+- **Characters.** The kernel uses UTF-8 and the disk UTF-16. Any Unicode character is allowed
+  apart from control characters and `" * / : < > ? \ |`. A dot or a space at the end is not
+  allowed either, because Windows cuts it off. Such names, and text that is not valid UTF-8, give
+  `VFS_ERR_NAME`.
+- **Length.** FAT32 has room for 255 UTF-16 units and the VFS for 255 bytes, which is less for
+  names with accents. A longer name gives `VFS_ERR_NAME_TOO_LONG`. A file that another system gave
+  a name of more than 255 bytes, or one that no path could contain, is listed under its short
+  name and can be opened with it.
+- **Short names.** Each file also has a name in the old 8.3 form, such as `ALONGN~1.TXT`. The
+  file can be opened with either, and a new name must differ from both of every other file.
+
+When a file is renamed onto one that exists, the entry keeps the spelling of the name that was
+there.
+
+## Nothing on the disk is trusted
+
+Chains that lead into themselves, out of the volume or to a free cluster, files longer than their
+chain, directories that contain themselves and impossible values in the boot sector: each of these
+is found before it does harm. The call returns `VFS_ERR_DAMAGED`, and the volume becomes read-only,
+so that what is damaged does not get worse. Every loop over a chain or a directory has an end.
+
+The other codes that only a disk returns are `VFS_ERR_IO` (the disk failed), `VFS_ERR_NO_SPACE`
+and `VFS_ERR_READ_ONLY`, also for changing or removing a file with the read-only attribute.
+
+## Cache
+
+`fat_sector` keeps 32 pieces of 4 KiB, 128 KiB in all, with directories, the FAT and parts of
+files. A sector in it is never newer than the disk. When a write fails, its sectors leave the
+cache, because the disk may have either version. Whole sectors of files go straight between the
+disk and the caller's buffer, up to 64 KiB at once.
+
+## Tests
+
+- **[Host tests](tests.md#host-tests)** (`tests/host/fat32_test.py`) run the driver on Linux with
+  a disk in memory. They record each sector it writes, and after each of them they check the image
+  with a reader of their own, `tests/host/fat32_image.py`, which shares no code with the driver.
+- **`fstest /disk [n]`** runs the parts of [`fstest`](filesystem.md#tests) that suit a disk in the
+  directory `/disk/fstest`, with the same random calls and the same model, 5,000 by default. It
+  removes everything again. If it was cut off, the directory is still there and the test refuses to
+  start: `rm -r /disk/fstest` removes it.
+- **The [smoke test](tests.md#smoke-test)** formats a disk, kills QEMU in the middle of a write and
+  goes on with the same disk, and reads a disk that was made without Qwerty OS.

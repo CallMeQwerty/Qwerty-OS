@@ -29,7 +29,8 @@ class Entry:
         self.short = short
         self.attributes = raw[11]
         self.is_dir = bool(raw[11] & 0x10)
-        self.first = struct.unpack_from("<H", raw, 20)[0] << 16 | struct.unpack_from("<H", raw, 26)[0]
+        high, low = struct.unpack_from("<HxxxxH", raw, 20)
+        self.first = high << 16 | low
         self.size = struct.unpack_from("<I", raw, 28)[0]
         self.raw = raw
         self.at = (sector, offset)
@@ -430,7 +431,8 @@ def make(path, folder):
             slots += long_slots(entry.name, short) + short_slot(short, b.chain(data), len(data))
         return slots
 
-    b.slots[None] += add_files(folder)
+    files = add_files(folder)                   # adds the directories to b.slots
+    b.slots[None] += files
     with open(path, "wb") as f:
         f.write(b.finish())
 

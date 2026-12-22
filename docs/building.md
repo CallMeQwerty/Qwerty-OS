@@ -199,26 +199,33 @@ what the Terminal can show.
 ## The hard disk
 
 `make run`, `make run-term`, `make run-iso` and `run-windows.ps1` attach the same hard disk, the
-file `disk.img` in the repository folder. The first of them to run makes it: 512 MiB, blank.
-After that it keeps its contents. No make target changes its size, replaces it or deletes it,
-`make clean` included, and git ignores it. The shell's `disks` command shows it.
+file `disk.img` in the repository folder. The first of them to run makes it, with 512 MiB, and
+Qwerty OS formats it as FAT32 when it starts. In Qwerty OS it is the directory `/disk`. After that
+it keeps its contents. No make target changes its size, replaces it or deletes it, `make clean`
+included, and git ignores it. The shell's `disks` command shows it.
 
-The disk is still blank, because Qwerty OS has no file system for it yet; that comes later in
-v0.4.0.
+Qwerty OS formats only such a new image. The scripts mark it with a line of text in its first
+sector, `QWERTY OS NEW DISK: FORMAT ME AS FAT32`, and the kernel never formats a disk without it
+([Formatting](architecture/fat32.md#formatting)). An image from before v0.4.0 that is still blank
+gets the line at the next start, but only if every byte in it is zero.
 
-- **Keep a copy.** From v0.4.0 on your files are in this one file. Close QEMU and copy it to
+- **Closing the window is safe.** What was saved is in the image as soon as the command is done.
+- **Keep a copy.** Your files are in this one file. Close QEMU and copy it to
   back it up. `git clean -x` deletes ignored files, this one too, and so does deleting the
   repository folder. Each clone and each git worktree has a disk of its own.
 - **Another disk.** `make run DISK=other.img` uses another file and makes it if there is none;
-  add `DISK_SIZE=2G` for another size. `make run DISK=` runs without a disk. To start over with a
-  blank disk, delete or rename `disk.img` yourself.
+  add `DISK_SIZE=2G` for another size, at least 33M. `make run DISK=` runs without a disk. To start
+  over with an empty disk, delete or rename `disk.img` yourself.
 - **One QEMU at a time.** Two virtual machines that write to one disk destroy its contents. On
   Linux, QEMU locks the image, and the second one stops with `Failed to get "write" lock`. QEMU
   for Windows has no such lock, so `run-windows.ps1` checks that nothing else has the image open
   before it starts. Nothing checks between Windows and WSL: do not use `make run` in WSL while
   `run-windows.ps1` is running, or the other way round.
-- **Format.** The image is raw: byte for byte what is on the disk, so other tools can read it.
-  It takes up to 512 MiB on your drive.
+- **Other systems.** The image is raw: byte for byte what is on the disk, a FAT32 volume without
+  a partition table. On Linux, `sudo mount -o loop disk.img /mnt` opens it, and with
+  [mtools](https://www.gnu.org/software/mtools/) `mdir -i disk.img ::` works without root. On
+  Windows, 7-Zip opens it to copy files out. Close QEMU first. It takes up to 512 MiB on your
+  drive.
 
 `make test` and `make guitest` never use it. The smoke test makes disks of its own in a temporary
 folder.
