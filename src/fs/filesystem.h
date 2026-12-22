@@ -55,8 +55,9 @@ struct fs_ops {
      * space, so that a full file system can be emptied. */
     int (*remove)(struct vnode *dir, struct vnode *node);
     /* Moves node from from_dir to to_dir under name. replaced is the file that has that name
-     * now, to be taken out as remove does, or NULL. If node has that name already, for example
-     * in other letter case, only the spelling changes. */
+     * now, to be taken out as remove does, or NULL. The new entry may keep the spelling that the
+     * name of replaced had. If node has that name already, for example in other letter case, only
+     * the spelling changes. */
     int (*rename)(struct vnode *node, struct vnode *from_dir, struct vnode *to_dir,
                   const struct vfs_name *name, struct vnode *replaced);
     /* Fills in the entry at *pos and moves *pos past it. Returns 1, or 0 at the end. *pos is 0
@@ -77,6 +78,8 @@ struct fs_ops {
     void (*release)(struct vnode *node);
     /* Frees fs, which is not mounted and of which nobody holds a vnode. */
     void (*destroy)(struct filesystem *fs);
+    /* Has the device write out its cache. NULL if there is none. */
+    int (*sync)(struct filesystem *fs);
 };
 
 struct filesystem {

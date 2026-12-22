@@ -200,12 +200,17 @@ file system and the desktop's windows.
 
 ### Disk commands
 
-`disks` lists the [disks](drivers.md#disks) with their model, size and place:
+`disks` lists the [disks](drivers.md#disks) with their model, size and place. The second line
+says how much space there is for files, or why the disk is not mounted
+([FAT32 disks](fat32.md#which-disks)):
 
 ```text
 > disks
 Disk 0: QEMU HARDDISK, 512.0 MiB (1048576 sectors), primary master
+  FAT32 at /disk, 510.9 MiB, 510.9 MiB free
 ```
+
+`halt` and `reboot` have the disks write out their own caches first.
 
 `disktest` (`shell/disktest.c`) checks a disk through the block device interface.
 

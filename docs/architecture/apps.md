@@ -197,7 +197,7 @@ lives in the module that uses it:
   and a slow speed loses no movement. A new speed clears the remainders. The scaling is in
   the reader, not in the IRQ handler, so the handler and the queue stay as they were.
 - **Not saved.** The settings are kept in memory only and are back to their defaults at the
-  next boot. Saving them needs the file system (v0.4.0).
+  next boot. Saving them to a file comes later in v0.4.0.
 - **Screen resolution.** The one setting that can fail, and that applies between two events
   instead of at once; see [Resolution](graphics.md#resolution). After a failure the list goes
   back to the resolution in use, and the line below it says why. No shell command changes it.

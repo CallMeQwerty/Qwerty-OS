@@ -896,7 +896,7 @@ Shared rules:
 - **Use.** The Settings app, in the start menu with a gear icon, changes the theme, the accent
   color, the wallpaper, the resolution, the mouse speed and the clock format. A change applies at
   once, so there is no Apply or Cancel button. Nothing is saved yet: every setting is back
-  to its default at the next boot, until the file system (v0.4.0) can keep them. A muted
+  to its default at the next boot, until a file keeps them (later in v0.4.0). A muted
   note at the bottom of the window says so: "Changes apply at once. Saving comes with the
   file system."
 - **Size.** 488 x 220 content, opened at (264, 244). It cannot be resized: the layout is
