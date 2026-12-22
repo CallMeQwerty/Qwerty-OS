@@ -108,4 +108,8 @@ void terminal_sync(void)
         term_window, rect_make(0, first * GFX_GLYPH_H, TERM_W, (last - first + 1) * GFX_GLYPH_H));
 }
 
-const struct app terminal_app = { .name = "Terminal", .icon = icon_terminal, .open = terminal_open };
+const struct app terminal_app = {
+    .name = "Terminal",
+    .icon = icon_terminal,
+    .open = terminal_open,
+};

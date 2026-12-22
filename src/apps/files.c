@@ -484,8 +484,7 @@ static void arrange(void)
     } else {
         int text_w = (int)strlen(prompt.text) * GFX_GLYPH_W, field_x = PAD + text_w + GAP;
         widget_set_rect(&prompt, rect_make(PAD, TOOLS_Y + TEXT_Y, text_w, GFX_GLYPH_H));
-        widget_set_rect(&name_field,
-                        rect_make(field_x, TOOLS_Y, yes_x - GAP - field_x, CONTROL_H));
+        widget_set_rect(&name_field, rect_make(field_x, TOOLS_Y, yes_x - GAP - field_x, CONTROL_H));
     }
     widget_set_rect(&yes, rect_make(yes_x, TOOLS_Y, BUTTON_W, CONTROL_H));
     widget_set_rect(&no, rect_make(no_x, TOOLS_Y, BUTTON_W, CONTROL_H));

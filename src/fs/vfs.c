@@ -32,8 +32,8 @@ struct mount {
 
 static struct mount mounts[VFS_MOUNT_MAX];
 
-/* Goes up before each call to a file system that changes something, whatever becomes of the
- * call: one that fails can have done a part of it. */
+/* Goes up with each call that has a file system change something, whatever becomes of it: one
+ * that fails can have done a part of it. */
 static uint32_t changes;
 
 uint32_t vfs_changes(void)

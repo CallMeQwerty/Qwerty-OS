@@ -4,8 +4,9 @@
 #include <stdint.h>
 
 /* The desktop's icons, as docs/design/README.md describes them: 1-bit bitmaps on the pixel
- * grid, which gfx_bitmap draws in one theme color. An app's icon, and one in a list, is ICON_SIZE x ICON_SIZE,
- * two bytes a row, the leftmost pixel in the top bit of the first byte. */
+ * grid, which gfx_bitmap draws in one theme color. An app's icon, and one in a list, is
+ * ICON_SIZE x ICON_SIZE, two bytes a row, the leftmost pixel in the top bit of the first
+ * byte. */
 
 #define ICON_SIZE 16
 
