@@ -131,4 +131,4 @@ struct window *system_open(void)
     return sys_window;
 }
 
-const struct app system_app = { "System", icon_system, system_open };
+const struct app system_app = { .name = "System", .icon = icon_system, .open = system_open };
