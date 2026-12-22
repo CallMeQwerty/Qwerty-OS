@@ -94,7 +94,15 @@ input and compares screenshots pixel by pixel with the PNGs in `tests/gui/refere
 
 - **Kernel.** The tests boot their own kernel, `build/guitest/kernel.elf`, built with the
   version `0.0.0`: the version is on the desktop, and a release must not change the
-  screenshots.
+  screenshots. QEMU loads a copy of it from the run's temporary directory and opens nothing in
+  the checkout. In WSL the checkout is usually on the Windows drive, and killing QEMUs while
+  they read from there, as Ctrl+C does, can hang the drive for everything in WSL.
+- **Parallel runs.** Each scenario has a QEMU of its own, and several run at the same time: two
+  per CPU, at most 8, or as many as `JOBS` says (`JOBS=2 make guitest`). They mostly wait, so
+  the CPUs have room for more than one each. The scenarios with the most checks start first, so
+  that no long one runs alone at the end. The runner prints each scenario in one piece, in the
+  order they started, with its time. Ctrl+C, SIGTERM and SIGHUP stop every QEMU and delete the
+  temporary directory.
 - **Input.** Over QMP, QEMU's monitor protocol on a Unix socket, the runner sends the monitor
   commands `mouse_move`, `mouse_button` and `sendkey`, which reach the kernel as PS/2 input.
   Mouse moves go in steps of at most 100 pixels, because QEMU puts at most 127 into a PS/2
@@ -126,8 +134,8 @@ input and compares screenshots pixel by pixel with the PNGs in `tests/gui/refere
 - **Failures.** For each failed check the runner prints how many pixels differ and their
   bounding box, and writes `NAME.expected.png`, `NAME.actual.png` and `NAME.diff.png` to
   `build/guitest/images/`. The diff shows the expected screen dimmed, the masks hatched in
-  blue, the changed pixels in magenta and a yellow frame around them. When the CI job fails,
-  it uploads these images as an artifact.
+  blue, the changed pixels in magenta and a yellow frame around them. The end of the output
+  lists all failures again. When the CI job fails, it uploads these images as an artifact.
 
 Each scenario in `tests/gui/scenarios.py` boots the kernel once and runs its steps: `click`,
 `double_click` (two clicks about 0.1 seconds apart), `drag`, `press` and `release` (the
@@ -184,6 +192,8 @@ deletes it; other files in `reference/` stay.
 **Adding a scenario.** Add an entry to `SCENARIOS` in `tests/gui/scenarios.py`, run
 `make guitest-update SCENARIOS=<name>` and commit its references. `SCENARIOS` also limits
 `make guitest` to the scenarios it names. Check names are lower case: `a-z`, `0-9` and `-`.
+Every scenario needs a check, and each check is a step of its own. Scenarios run at the same
+time, so none may depend on another.
 If a window opens elsewhere, change its corner (`TERMINAL_AT`, `SYSTEM_AT`), and its masks
 move with it. If a step moves a window, pass its masks moved with it, as `terminal-dragged`
 does with `TERMINAL_FREE_FRAMES.moved(100, 150)`. The runner moves the mouse in PS/2 counts

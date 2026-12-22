@@ -79,6 +79,7 @@ Set variables on the command line, for example `make run QEMUFLAGS="-m 512M"`.
 | `QEMU` | `qemu-system-i386` | QEMU binary for `run`, `run-term`, `test` and `guitest` |
 | `QEMUFLAGS` | `-m 3G -rtc base=localtime` | QEMU options for `run`, `run-term` and `test`: 3 GiB of RAM and the clock in local time |
 | `SCENARIOS` | empty | The GUI test scenarios that `guitest` and `guitest-update` run, such as `"windows dark"`; all when empty |
+| `JOBS` | empty | How many GUI test scenarios run at the same time. When empty, two per CPU, at most 8. `JOBS=2 make guitest` works too |
 
 Two things to know:
 

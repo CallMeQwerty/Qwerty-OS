@@ -44,6 +44,8 @@ GUITEST_KERNEL  := $(GUITEST_DIR)/kernel.elf
 GUITEST_VERSION := 0.0.0
 # Scenarios to run, e.g. make guitest SCENARIOS="windows dark"; all when empty.
 SCENARIOS :=
+# How many scenarios run at the same time, e.g. JOBS=2 make guitest; from the CPUs when empty.
+JOBS ?=
 
 .PHONY: all run run-term iso test guitest guitest-update guitest-kernel release-test clean
 
@@ -85,11 +87,11 @@ test: $(KERNEL)
 # with tests/gui/reference/. guitest-update writes the screenshots as the new references.
 guitest: guitest-kernel
 	python3 tests/gui/guitest.py --qemu $(QEMU) --kernel $(GUITEST_KERNEL) \
-	    --out $(GUITEST_DIR)/images $(SCENARIOS)
+	    --out $(GUITEST_DIR)/images $(if $(JOBS),--jobs $(JOBS)) $(SCENARIOS)
 
 guitest-update: guitest-kernel
 	python3 tests/gui/guitest.py --qemu $(QEMU) --kernel $(GUITEST_KERNEL) \
-	    --out $(GUITEST_DIR)/images --update $(SCENARIOS)
+	    --out $(GUITEST_DIR)/images $(if $(JOBS),--jobs $(JOBS)) --update $(SCENARIOS)
 
 guitest-kernel:
 	@$(MAKE) --no-print-directory BUILD=$(GUITEST_DIR) VERSION=$(GUITEST_VERSION) $(GUITEST_KERNEL)
