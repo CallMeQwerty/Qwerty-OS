@@ -736,6 +736,20 @@ check_disk_files() {
     fi
 }
 
+disk() { # INDEX FILE: the QEMU option for a disk; 0 to 3 is primary master to secondary slave
+    echo "-drive if=ide,index=$1,media=disk,format=raw,file=$2"
+}
+
+# check_up_to_date IMAGE COMMAND: COMMAND ended the session and must have flushed the volume. The
+# number of free clusters in FSInfo, 1,000 bytes from the start, is all ones during a session.
+check_up_to_date() {
+    if [ "$(od -An -tu4 -j 1000 -N 4 "$1" | tr -d ' ')" != 4294967295 ]; then
+        echo "ok    '$2' put the number of free clusters back"
+    else
+        error "'$2' did not bring the disk up to date"
+    fi
+}
+
 # check_volume IMAGE [clean]: a reader of FAT32 that shares nothing with the kernel must find
 # nothing wrong on the disk. A session that was cut off may leave lost clusters and the like;
 # with clean there must be none, and fsck.fat has to agree.
@@ -986,14 +1000,30 @@ fi
 
 # Third boot: 'reboot' must reset the machine. -action reboot=reset overrides
 # -no-reboot for this boot, so the kernel must start again and reach the shell; a
-# power-off or a crash would end QEMU instead.
-boot reboot -action reboot=reset
+# power-off or a crash would end QEMU instead. Of two new disks the kernel formats the first and
+# must not touch the second, also when it starts again. 'reboot' brings the first up to date.
+new_disk "$WORK/first.img" 64M
+new_disk "$WORK/second.img" 64M
+cp --sparse=always "$WORK/second.img" "$WORK/second.orig"
+# shellcheck disable=SC2046 # split into two words on purpose
+boot reboot -action reboot=reset $(disk 0 "$WORK/first.img") $(disk 1 "$WORK/second.img")
 wait_for_shell &&
+    run 'mkdir /disk/new' &&
+    run 'disks' &&
     type_line 'reboot' &&
-    wait_until "the shell to start again after 'reboot'" prompts_at_least 2
+    wait_until "the shell to start again after 'reboot'" prompts_at_least $((prompts + 1))
 stop_qemu
 
 check "Rebooting..."
+check "^  FAT32 at /disk, 62\.9 MiB, 62\.9 MiB free"
+check "^  Not mounted: another disk is, at /disk\."
+check_volume "$WORK/first.img" clean
+check_up_to_date "$WORK/first.img" reboot
+if grep -q '^/new' "$WORK/files" && cmp "$WORK/second.img" "$WORK/second.orig"; then
+    echo "ok    only the first of two new disks was formatted"
+else
+    error "the first new disk has no directory, or the second one changed"
+fi
 [ "$boot_failed" -eq 0 ] || dump_log "third boot"
 
 # Fourth boot: on a PC without ACPI, 'halt' cannot power off. It must say so and
@@ -1310,9 +1340,6 @@ cp "$WORK/data.img" "$WORK/data.orig"
 head -c 16M /dev/urandom > "$WORK/small.img"
 mark_test_disk "$WORK/small.img"
 cp "$WORK/small.img" "$WORK/small.expected"
-disk() { # INDEX FILE: the QEMU option for a disk; 0 to 3 is primary master to secondary slave
-    echo "-drive if=ide,index=$1,media=disk,format=raw,file=$2"
-}
 # shellcheck disable=SC2046 # split into two words on purpose, here and below
 boot disks $(disk 0 "$WORK/large.img") $(disk 1 "$WORK/data.img") -cdrom "$WORK/module.bin" \
     $(disk 3 "$WORK/small.img")
@@ -1407,12 +1434,7 @@ if seen "Read-only" || seen "KERNEL PANIC"; then
     error "the new disk is read-only, or the kernel panicked"
 fi
 check_volume "$WORK/files.img" clean
-# The number of free clusters in FSInfo, 1,000 bytes from the start, is all ones during a session.
-if [ "$(od -An -tu4 -j 1000 -N 4 "$WORK/files.img" | tr -d ' ')" != 4294967295 ]; then
-    echo "ok    'halt' put the number of free clusters back"
-else
-    error "'halt' did not bring the disk up to date"
-fi
+check_up_to_date "$WORK/files.img" halt
 check_disk_files "$WORK/files.img" "$WORK/on-disk"
 if cmp -s -n 67108864 "$WORK/zeros.img" /dev/zero; then
     echo "ok    the disk of zeros did not change"

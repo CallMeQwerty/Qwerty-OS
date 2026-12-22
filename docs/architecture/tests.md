@@ -59,7 +59,9 @@ system can be tested without a display:
    archive. Then run `crash` and check for the divide-by-zero panic screen.
 6. Boot a third time with `-action reboot=reset`, which overrides `-no-reboot`, and run
    `reboot`. The kernel must start again and reach the shell prompt; a power-off or a crash
-   would end QEMU instead.
+   would end QEMU instead. This machine has two new disks. The kernel must format the first and
+   leave the second as it is, byte for byte, in both starts. A directory made on the first must be
+   there after `reboot`, and the number of free clusters must be back in FSInfo.
 7. Boot a fourth time on a PC without ACPI (`-machine pc,acpi=off`), with the clock 30
    seconds after midnight (`-rtc base=2026-01-01T00:00:30`), and run `clock 12` and `halt`.
    `clock` must show the time as `12:0x:xx AM`. `halt` must print that it is safe to turn
