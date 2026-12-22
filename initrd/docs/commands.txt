@@ -11,13 +11,28 @@ character, Ctrl+C drops the line, and Ctrl+L clears the screen.
   uptime            how long the system has been running
   clear             clear the screen
 
-2. Looking inside
+2. Working with files
+
+  ls                what is here, with sizes; a directory ends with a slash
+  cat welcome.txt   print a file
+  mkdir notes       make a directory
+  cd notes          go into it; "cd .." goes up, and "cd" alone to the top
+  pwd               where you are
+  touch a.txt       make an empty file
+  cp a.txt b.txt    copy a file; "cp -r" copies directories too
+  mv b.txt c.txt    rename a file, or move it into another directory
+  rm c.txt          remove a file for good; "rm -r" removes directories too
+
+cp and mv replace a file that is there already, without asking. A name with
+spaces needs quotes: cat "to do.txt". "help files" lists these commands.
+
+3. Looking inside
 
   mem               the memory that the boot loader reported
   free              how much memory is used and free
   vm                which addresses are mapped to which memory
 
-3. Changing the desktop
+4. Changing the desktop
 
   theme dark        dark windows; "theme light" goes back
   accent purple     another color for buttons and title bars
@@ -29,13 +44,14 @@ character, Ctrl+C drops the line, and Ctrl+L clears the screen.
 
 The Settings app in the start menu changes most of these too.
 
-4. Testing the system
+5. Testing the system
 
   heaptest          many random requests for memory, all checked
   fstest            many random changes to files, all checked
   fstest files      every file, with its checksum and its size
+  fstest shell      the commands for files, also when the memory runs out
 
-5. Trying the panic screen
+6. Trying the panic screen
 
 These stop the system on purpose. Restart the machine afterwards.
 
@@ -43,7 +59,7 @@ These stop the system on purpose. Restart the machine afterwards.
   crash null        read from address 0
   crash heap        free the same memory twice
 
-6. Leaving
+7. Leaving
 
   reboot            restart the machine
   halt              power off
