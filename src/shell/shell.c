@@ -14,6 +14,7 @@
 #include "gui/settings_file.h"
 #include "gui/theme.h"
 #include "gui/wallpaper.h"
+#include "gui/widget.h"
 #include "gui/wm.h"
 #include "kernel/console.h"
 #include "kernel/heap.h"
@@ -401,6 +402,8 @@ static void cmd_crash(const char *args)
                       : : : "eax", "ecx", "edx");
 }
 
+#define UNSAVED_NAME_MAX 60                     /* so the message takes two lines at most */
+
 /* May halt or reboot, which command says, end the session? Not while a window holds something
  * unsaved, unless the argument is "now". Says why not. */
 static int may_end(const char *command, const char *args)
@@ -415,7 +418,9 @@ static int may_end(const char *command, const char *args)
     const struct window *w = wm_unsaved(&what);
     if (!w)
         return 1;
-    kprintf("%s is not saved in the %s. Save it, or use \"%s now\".\n", what, w->title, command);
+    char name[UNSAVED_NAME_MAX + 1];
+    widget_shorten(name, what, UNSAVED_NAME_MAX);
+    kprintf("%s is not saved in the %s. Save it, or use \"%s now\".\n", name, w->title, command);
     return 0;
 }
 
