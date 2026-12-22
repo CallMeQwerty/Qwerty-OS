@@ -17,8 +17,8 @@ system can be tested without a display:
 2. Type commands into the serial port through a FIFO, and wait for the `> ` prompt before
    each one. The kernel clears the UART FIFO when it sets up COM1, so nothing is typed before
    the first prompt.
-3. Run `help`, `echo`, `mem`, `vm`, `free`, `heaptest`, `free` again, `uptime`, a bad
-   `color`, switches of the theme and the accent, a bad `theme` and `accent`, a switch of
+3. Run `help`, `echo`, `mem`, `vm`, `free`, `heaptest`, `free` again, `fstest`, `uptime`, a
+   bad `color`, switches of the theme and the accent, a bad `theme` and `accent`, a switch of
    the wallpaper, a bad `wallpaper`, `clock 12`, `clock 24` and a bad `clock`, `mouse 8`,
    a bad `mouse` and `mouse 5`, `widgets`, an unknown command and `halt`, and wait for QEMU
    to power off.
@@ -44,7 +44,7 @@ system can be tested without a display:
    boundary), and free must drop by just as much, after the trimmed pages came back.
    `wallpaper`, `clock` and `mouse` must not say that the desktop is missing. `clock` must
    print the time from the RTC in the new format: an hour from 1 to 12 with AM or PM, then
-   an hour from 00 to 23 without.
+   an hour from 00 to 23 without. `fstest` must print `fstest: passed`.
 5. Boot a second time with a 64 KiB Multiboot module (`-initrd`). The allocator's self-test
    must pass with it, and the free frames must drop by the module's 16 frames (up to 2 more
    for its list entry and command line). Then run `crash` and check for the divide-by-zero
@@ -66,10 +66,11 @@ system can be tested without a display:
 9. Boot a sixth time and run `crash heap`, which frees a block twice. It must end in the
    panic `Kernel heap: double free` with the `kfree(...)` line naming the block and the
    caller's address. If the heap missed it, the command would say so and return.
-10. Boot a seventh time with `-m 16M` and run `heaptest oom`. The heap must start at
-    `0x01000000`, right above RAM, and the out-of-memory test must pass: failed
+10. Boot a seventh time with `-m 16M` and run `heaptest oom` and `fstest oom`. The heap must
+    start at `0x01000000`, right above RAM, and the out-of-memory test must pass: failed
     allocations give their frames back, and filling and freeing the heap leaves it as it
-    was.
+    was. The same must hold for files that fill the memory
+    ([File systems](filesystem.md#tests)).
 11. Boot an eighth time with `-m 4M`, where the RAM map has no 4 MiB page, and run `vm`,
     `free`, `heaptest oom`, `wallpaper dusk`, `clock 12` and `mouse 8`. The paging
     self-test must pass and the heap must start at `0x00400000`. The back buffer does not
@@ -77,10 +78,10 @@ system can be tested without a display:
     mode. `vm` must show 4 KiB pages right above the first 4 MiB, where the heap is, not a
     4 MiB page of RAM. `free`
     must show as much free as the `Page frames:` line did, so the failed back buffer gave
-    back every frame it took. Then `heaptest oom` must pass. The heap still has the short free end
-    that its self-test leaves, so this checks that the test trims the heap before it
-    compares the heap (#81). Last, `wallpaper`, `clock` and `mouse` must say that they
-    apply to the desktop only, and `widgets` that the desktop is not running.
+    back every frame it took. Then `heaptest oom` must pass. The heap has the short free end
+    that the root file system leaves of its first 64 KiB, so this checks that the test trims
+    the heap before it compares the heap (#81). Last, `wallpaper`, `clock` and `mouse` must
+    say that they apply to the desktop only, and `widgets` that the desktop is not running.
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs the same test on

@@ -53,8 +53,8 @@ boot messages appear in the Terminal window. `console_use_vga` switches back.
   v0.5.0.
 
 Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `heaptest`,
-`color`, `theme`, `accent`, `wallpaper`, `clock`, `mouse`, `widgets`, `sleep`, `crash`,
-`reboot`, `halt`. The [README](../../README.md#shell) describes each one.
+`fstest`, `color`, `theme`, `accent`, `wallpaper`, `clock`, `mouse`, `widgets`, `sleep`,
+`crash`, `reboot`, `halt`. The [README](../../README.md#shell) describes each one.
 
 ### Memory statistics
 
@@ -85,16 +85,16 @@ Memory map:
 > free
 RAM below 4 GiB, in page frames:
   total        3145212 KiB  3071.4 MiB
-  used            4080 KiB     3.9 MiB
-    reserved      1000 KiB     0.9 MiB  at boot
+  used            4164 KiB     4.0 MiB
+    reserved      1084 KiB     1.0 MiB  at boot
     allocated     3080 KiB     3.0 MiB  since boot
-  free         3141132 KiB  3067.5 MiB
+  free         3141048 KiB  3067.4 MiB
 Kernel heap (counted in allocated): 3149824 bytes mapped
-  3146096 bytes in use in 4 allocations, 3728 bytes free
+  3146208 bytes in use in 5 allocations, 3616 bytes free
 ```
 
 The allocator's total is 3 KiB lower than the usable RAM of `mem`: QEMU's first usable entry
 ends at 639 KiB, and the allocator counts only the 159 whole frames in it. Both read
 3071.4 MiB. The allocated memory is the heap's 3076 KiB, almost all of it the desktop's
-3 MiB back buffer, and the page table that maps it. The other three allocations are the
-desktop's windows.
+3 MiB back buffer, and the page table that maps it. The other four allocations are the root
+file system and the desktop's windows.

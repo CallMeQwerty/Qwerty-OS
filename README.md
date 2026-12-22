@@ -20,9 +20,9 @@ repository. A Multiboot boot loader (GRUB, or QEMU's `-kernel` option) starts it
 brings up a 1024x768 desktop with a mouse, draggable windows, a start menu, a taskbar and a
 terminal that runs its own shell.
 
-It is small and emulator-first. Everything runs in kernel mode, and there is no file system
-or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
-[Limits](#limits) before you try it outside QEMU.
+It is small and emulator-first. Everything runs in kernel mode, files live in memory only, and
+there are no processes yet. The [roadmap](ROADMAP.md) adds disks and processes one milestone at
+a time. See [Limits](#limits) before you try it outside QEMU.
 
 ![The Qwerty OS desktop in QEMU right after boot: the Terminal window with the boot messages, the System window with memory, screen, uptime and clock, the Welcome window, and the taskbar with the Qwerty OS start button, a button per window and a clock](docs/assets/desktop.png)
 
@@ -42,6 +42,8 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 - Kernel heap: `kmalloc`, `kzalloc`, `krealloc` and `kfree` with 16-byte alignment, growing
   and shrinking with use; it panics on a double free or a damaged block, and a self-test
   runs at boot
+- Virtual file system with mount points, and a RAM file system at `/`, checked by a self-test at
+  boot; the commands and apps that work with files come later in v0.4.0
 - Text console with `kprintf`, mirrored to the serial port
 
 ### Drivers
@@ -93,6 +95,7 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
 | `free` | Total, used and free memory from the page frame allocator, with the used memory split into reserved at boot and allocated since; then the kernel heap's mapped size, bytes in use and bytes free |
 | `vm` | Whether paging is on, and which addresses are mapped where |
 | `heaptest [n\|oom]` | Stress-test the kernel heap with n random calls, 20,000 by default, or with `oom` run it out of memory |
+| `fstest [n\|oom]` | Stress-test the file systems with n random calls, 20,000 by default, and more, or with `oom` fill memory with files |
 | `color <fg> [bg]` | Set the text colors, 0-15 |
 | `theme light\|dark` | Switch the desktop to the light or dark theme |
 | `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |
@@ -154,6 +157,7 @@ troubleshooting.
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O, reboot and power-off |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA |
 | `src/kernel/` | `kernel_main`, the console, what the boot loader reported, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
+| `src/fs/` | The virtual file system, the RAM file system and their tests |
 | `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`) and its clock format (`clock`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
 | `src/apps/` | The apps, each with its window: Terminal, System, Welcome, Widgets and Settings |
 | `src/shell/` | Line editor and the built-in commands |
@@ -172,7 +176,7 @@ troubleshooting.
 
 | Document | What it covers |
 | --- | --- |
-| [Architecture](docs/architecture.md) | Boot flow, memory layout, interrupts, drivers, graphics and the window manager |
+| [Architecture](docs/architecture.md) | Boot flow, memory layout, interrupts, file systems, drivers, graphics and the window manager |
 | [Building and running](docs/building.md) | Toolchain, make targets and variables, QEMU on Linux, WSL and Windows, the ISO |
 | [Releasing](docs/releasing.md) | How versions, the changelog and GitHub releases are produced |
 | [Design guidelines](docs/design/) | How the desktop and its apps look and behave |

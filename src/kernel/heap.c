@@ -47,6 +47,7 @@ static uint32_t used_bytes, free_bytes, allocations;
  * for the panic message. The heap is never entered twice at once: no interrupt handler
  * uses it, and there is one CPU. */
 static const void *caller;
+static int blocks_left = -1;                    /* set by heap_fail_after; -1: no limit */
 
 /* ---------- blocks ---------- */
 
@@ -386,12 +387,14 @@ void heap_init(void)
 static void *alloc(size_t size)
 {
     uint32_t need = block_size_for(size);
-    if (!need)
+    if (!need || blocks_left == 0)
         return NULL;
     struct block *b = find_fit(need);
     if (!b && !(b = grow(need)))
         return NULL;
 
+    if (blocks_left > 0)
+        blocks_left--;
     list_remove(b, "kmalloc");
     /* b was free, so the block after it is in use: the rest needs no merging. */
     struct block *rest = split(b, need);
@@ -528,6 +531,11 @@ void heap_get_stats(struct heap_stats *s)
     s->used_bytes = used_bytes;
     s->free_bytes = free_bytes;
     s->allocations = allocations;
+}
+
+void heap_fail_after(int n)
+{
+    blocks_left = n;
 }
 
 /* Walks the heap. Returns NULL, or what is wrong, with the block (*bad) and the

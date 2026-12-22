@@ -1,0 +1,202 @@
+# File systems
+
+Part of the [architecture guide](../architecture.md). File paths are relative to `src/`
+unless they say otherwise.
+
+Everything that uses files goes through the virtual file system (VFS), whichever file system
+they are in. Today there is one kind, the RAM file system, and one of it is mounted at `/` at
+boot. It starts empty, and what is in it is gone after a reboot.
+
+| File | What is in it |
+| --- | --- |
+| `fs/vfs.h` | The API for callers: the shell and the apps |
+| `fs/vfs.c` | Paths, the mount table, open files and descriptors |
+| `fs/filesystem.h` | What a file system implements: `struct vnode`, `struct fs_ops`, `struct filesystem` |
+| `fs/ramfs.c` | The RAM file system |
+| `fs/fs_selftest.c`, `fs/fs_stress.c` | The self-test at boot, and the `fstest` command |
+
+## Using files
+
+```c
+int fd = vfs_open("/notes.txt", VFS_WRITE | VFS_CREATE | VFS_TRUNCATE);
+if (fd < 0) {
+    kprintf("/notes.txt: %s\n", vfs_error_text(fd));
+    return;
+}
+int32_t n = vfs_write(fd, text, len);
+if (n < 0)
+    kprintf("/notes.txt: %s\n", vfs_error_text(n));
+else if ((uint32_t)n < len)
+    kprintf("/notes.txt: only %d of %u bytes fit\n", n, len);
+vfs_close(fd);
+```
+
+| Calls | What they do |
+| --- | --- |
+| `vfs_open`, `vfs_close`, `vfs_dup` | Descriptors. The flags are `VFS_READ`, `VFS_WRITE`, `VFS_CREATE`, `VFS_EXCLUSIVE`, `VFS_TRUNCATE` and `VFS_APPEND` |
+| `vfs_read`, `vfs_write`, `vfs_seek`, `vfs_truncate`, `vfs_fstat` | An open file |
+| `vfs_readdir` | The next entry of a directory opened with `VFS_READ`, with its name, type and size |
+| `vfs_stat`, `vfs_mkdir`, `vfs_unlink`, `vfs_rmdir`, `vfs_rename` | Files and directories by path |
+| `vfs_mount`, `vfs_unmount` | File systems |
+| `vfs_error_text` | Words for an error code |
+
+- **Errors.** A call returns 0 or a count, or a negative `VFS_ERR_` code. `vfs_error_text`
+  turns the code into words that fit after the path, such as `no such file or directory`. A
+  call that fails changes nothing.
+- **Short writes.** `vfs_write` is the one call that can stop halfway, when memory or space
+  runs out. It returns how many bytes it wrote, the file holds just those, and the next
+  `vfs_write` returns the error. Only a result equal to the length is a complete write.
+- **Saving safely.** `vfs_rename` replaces an existing file in one step. A program that saves
+  over a file writes the new contents under another name in the same directory, checks that
+  everything was written, and renames that file over the old one. If memory runs out, the old
+  file is still there.
+- **Sizes.** Sizes are 32-bit, as on FAT32: a file has at most 4 GiB minus one byte.
+- **No interrupts, no lock.** The VFS uses the kernel heap, so an interrupt handler must never
+  call it. Like the heap, it has no lock. When the scheduler arrives (v0.5.0), it needs one.
+
+## Paths
+
+A path is absolute. `find_place` in `fs/vfs.c` follows it name by name from the root, up to its
+last name, which the calls then look up, create or remove.
+
+- `/` is the only separator, repeated slashes count as one, `.` stays and `..` goes up. `..` in
+  the root is the root. From the root of a mounted file system, `..` goes to the directory
+  above the mount point.
+- `..` is followed, not cut out of the text: in `/a/../b`, `/a` must exist and be a directory.
+- A slash at the end says that the path names a directory. `/notes.txt/` is
+  `VFS_ERR_NOT_DIR` if `/notes.txt` is a file.
+- `vfs_rmdir` and `vfs_rename` refuse a path whose last name is `.` or `..`.
+- There is no current directory. The shell will keep its own and put it in front of relative
+  paths ([#17](https://github.com/CallMeQwerty/Qwerty-OS/issues/17)).
+
+**Names belong to the file system.** The VFS knows `/`, `.` and `..`, and that a name has at
+most 255 bytes (`VFS_NAME_MAX`, which sizes `struct vfs_dirent`). It never compares two names
+and never checks a character. `lookup` finds a name by the file system's own rules, and
+`create` and `rename` refuse the names it does not allow. So FAT32 can ignore letter case and
+forbid `?` while the RAM file system next to it does neither. The VFS recognizes a file by its
+vnode: renaming `/readme` to `/README` on FAT32 finds the same vnode under both names, and
+changes the spelling instead of replacing the file.
+
+## Vnodes, open files and descriptors
+
+```mermaid
+flowchart LR
+    fd0["descriptor 0"] --> open1["open file: position, flags"]
+    fd1["descriptor 1, from vfs_dup"] --> open1
+    fd2["descriptor 2"] --> open2["open file: position, flags"]
+    open1 --> vnode["vnode: type, size, holds"]
+    open2 --> vnode
+    vnode --> data["the file system's data"]
+```
+
+- **Vnode.** A file or directory in use. The file system allocates it, and returns the same one
+  from every lookup of the same file, so every user sees the same size and contents.
+  `vfs_hold` and `vfs_put` count its users. When the last one is gone, the file system's
+  `release` runs.
+- **Open file.** What `vfs_open` makes: a held vnode, the flags and the position. Opening a
+  file twice gives two, each with its own position. `vfs_dup` makes a second descriptor for
+  the same one, so they share the position.
+- **Descriptor table.** 64 pointers to open files. There is one table, the kernel's, and
+  `table` in `fs/vfs.c` points at it. With processes (v0.5.0) each gets its own `struct
+  descriptor_table`, and the pointer follows the running process. The callers do not change.
+
+## In use, moved, removed
+
+| What happens | Result |
+| --- | --- |
+| A file is removed, or replaced by `vfs_rename`, while it is open | Its name goes at once. Its descriptors keep working, and its contents go when the last one is closed |
+| A file or directory is renamed while it is open | Its descriptors follow it |
+| An empty directory is removed while it is open | It goes. Its descriptors list no more entries, and no path leads into it, so nothing can be added |
+| An entry is added, removed or renamed during a listing | That entry may be listed or not. Every other entry is listed once |
+| A directory is moved into itself or below | `VFS_ERR_INTO_ITSELF`. `vfs_rename` walks up from the new place and looks for the directory |
+| Something is moved to another file system | `VFS_ERR_CROSS_FS`: the caller copies and removes |
+| A directory, or anything onto a directory, is moved to a path that exists | `VFS_ERR_EXISTS`. Only a file replaces a file |
+| The root or a mount point is removed or renamed | `VFS_ERR_BUSY` |
+| A directory above a mount point is renamed | The mounted file system moves along: the mount table points at the vnode, not at a path |
+| A file system with open files, or with another one mounted in it, is unmounted | `VFS_ERR_BUSY` |
+
+**When memory runs out,** nothing is left half done. `vfs_open` takes the descriptor and its
+memory before it creates or empties a file. A file system makes every allocation before it
+changes its tree, and removing and truncating need none, so a full one can always be emptied.
+
+## Mounting
+
+`vfs_mount(path, fs)` puts a file system on a directory, and what was in the directory is
+hidden until `vfs_unmount`. The mount table has 8 entries. The first is the root, and each of
+the others holds the vnode of the directory it covers. A lookup that ends on a covered
+directory continues at the mounted file system's root, and `..` goes the other way. A
+directory can have one file system on it. `vfs_unmount` frees the file system.
+
+`kernel_main` mounts an empty RAM file system at `/`, right after the self-test. If there is no
+memory for it, the kernel panics.
+
+## Adding a file system
+
+A file system fills in `struct fs_ops` and returns a `struct filesystem` with its root vnode
+from a create function, as `ramfs_create` does. `fs/filesystem.h` says what each function must
+do. The VFS has checked the arguments before it calls one: `dir` is a directory of that file
+system, a new name does not exist yet, reads end at the end of the file, and a directory never
+moves into itself. What is left to the file system:
+
+- comparing names, and refusing names in `create` and `rename`;
+- returning the same vnode for the same file while anyone holds it. The RAM file system's
+  vnodes are its files, but a disk driver needs a list of the ones in use;
+- keeping `parent` right in the vnode of a directory, and that parent in memory, because `..`
+  and the check for moving into itself follow it;
+- keeping a removed file's contents until `release`. On a disk, the entry goes at once and the
+  clusters at the last close;
+- failing without a trace.
+
+Codes for what only a disk can run into, such as a read error, come with the disk drivers.
+
+## RAM file system
+
+`fs/ramfs.c` keeps everything on the [kernel heap](memory.md#kernel-heap). Names are compared
+byte by byte, and may have any character but `/` and control characters. Only memory limits
+its size.
+
+- **Tree.** Each file and directory is a `struct node` with its vnode inside. A directory's
+  entries are a list in the order they were added, each with a number one higher than the last.
+  A listing's position is the number of the last entry it returned, so it stays valid whatever
+  is removed. A lookup goes through the list.
+- **Contents.** A file is a table of pointers to blocks of 4 KiB. An append writes into the
+  last block or adds one, and never copies the ones before. The table doubles when it is full,
+  which copies 4 bytes for each 4 KiB of the file. The smallest file with contents takes about
+  4 KiB.
+- **Gaps.** A block that was never written has no memory and reads as zeros. `vfs_truncate`
+  can extend a file without using any, and clears what it cuts off inside a block, so old
+  contents never come back when the file grows again.
+- **Out of memory.** The size grows after each block, so a write that fails leaves a file that
+  ends at the last byte written.
+
+## Tests
+
+- **Self-test.** `fs_self_test()` runs at boot, before the root is mounted, so there is no tree
+  to leave traces in. It mounts file systems of its own, takes each call through its main
+  cases and errors, makes the heap fail at each allocation on the way to a new file, and
+  unmounts everything. The heap must then have the same size, blocks and bytes in use as
+  before. A failure panics with what went wrong.
+- **`fstest [n]`** (`fs/fs_stress.c`) mounts a RAM file system at `/fstest` and another at
+  `/fstest/m`, and takes them away at the end, after a failure too. It needs about 5 MiB of
+  free memory and runs:
+
+  | Part | What it checks |
+  | --- | --- |
+  | Many files | 1,000 files in one directory: each has its own contents, and each is listed once while the files are removed during the listing |
+  | Nested directories | 100 inside each other, reached from the top, left again with `..`, renamed at the top, and not moved into themselves |
+  | Appends | 4,000 small ones, read back through another descriptor |
+  | Limits | The longest name, the largest file, a full descriptor table, a full mount table, paths that name no entry, and a text for each error |
+  | No memory | `heap_fail_after(n)` makes the heap fail at the first allocation of a call, then at the second, and so on. After each failure the tree and the heap must be as before; a write must have written just what it counted |
+  | Random calls | `n` calls, 20,000 by default, on paths with detours through `.`, `..` and `//` |
+
+  The random calls are checked against a model that has no tree: a flat list of full paths,
+  each with a plain copy of the contents. The model says what each call must return, errors
+  included, for reads, writes, seeks and truncates through up to 12 descriptors, some of them
+  on removed files, and for names and mount points. Every 64 calls, every listing and every
+  byte is compared. The run is the same every time, and takes about a second under QEMU
+  without KVM. At the end the heap must be as it was.
+- **`fstest oom`** appends to two files in turn until memory runs out. Together they must hold
+  at least nine tenths of what was free, which files that move to grow could not. With the
+  last small blocks taken too, new files, directories and names must fail and leave nothing
+  behind, while the two files can still be read, overwritten, cut and removed. It is meant for
+  a small `-m`: the smoke test runs it with `-m 16M`.

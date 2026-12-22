@@ -22,7 +22,10 @@ flowchart TD
     vmmtest -->|yes| heap["heap_init: the heap's place above RAM"]
     heap --> heaptest{"heap_self_test passed?"}
     heaptest -->|no| heapstop["Panic: print why and halt"]
-    heaptest -->|yes| drivers["timer_init, keyboard_init, mouse_init"]
+    heaptest -->|yes| fstest{"fs_self_test passed?"}
+    fstest -->|no| fsstop["Panic: print why and halt"]
+    fstest -->|yes| root["ramfs_create, vfs_mount: an empty RAM file system at /"]
+    root --> drivers["timer_init, keyboard_init, mouse_init"]
     drivers --> sti["sti, print the boot messages"]
     sti --> gui["gui_run"]
     gui --> bga{"Bochs display adapter?"}
@@ -56,6 +59,8 @@ flowchart TD
    | `vmm_self_test()` | Maps, checks and unmaps a test page. If it fails, `panic` prints why and halts |
    | `heap_init()` | Places the kernel heap at the start of the free window above RAM; see [Kernel heap](memory.md#kernel-heap). Nothing is mapped until something allocates |
    | `heap_self_test()` | Allocates, resizes and frees a few blocks and checks that damage is detected. If it fails, `panic` prints why and halts |
+   | `fs_self_test()` | Mounts, uses and unmounts file systems of its own; see [File systems](filesystem.md#tests). If it fails, `panic` prints why and halts |
+   | `vfs_mount("/", ...)` | Mounts an empty RAM file system as the root. Without memory for it, the kernel panics |
    | `timer_init()` | PIT at 100 Hz, unmasks IRQ 0 |
    | `keyboard_init()` | Drains the PS/2 output buffer, unmasks IRQ 1 |
    | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |

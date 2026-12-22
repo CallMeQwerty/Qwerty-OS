@@ -156,7 +156,7 @@ page_frame_counts() {
 # frames of 4 KiB. It may come out up to 1 MiB lower, because a frame that a memory map
 # entry covers only in part is not RAM to the allocator. The frames in use at boot are
 # low memory (159 frames with QEMU), the kernel image, the Multiboot data and the heap's
-# first page: more than 512 KiB, far less than 64 MiB.
+# first 64 KiB: more than 512 KiB, far less than 64 MiB.
 check_page_frames() {
     usable_kib=$(usable_ram_kib)
     counts=$(page_frame_counts)
@@ -202,11 +202,11 @@ free_row_tenths() {
 # with the usable RAM below 4 GiB of 'mem' (check_page_frames). Its total is the
 # allocator's total in KiB; reserved and allocated add up to used, used and free to the
 # total, in KiB and in MiB. The reserved frames are those in use at boot apart from the
-# few the heap's self-test left mapped and their page table: at most 128 KiB less. The
-# desktop allocates its 3 MiB back buffer after the boot line, partly in heap pages that
-# were mapped already, so free is 2 to 16 MiB lower than then. The heap's mapped bytes
-# are whole pages, its bytes in use and free add up to them, and they are part of the
-# allocated frames.
+# 64 KiB the heap mapped for the root file system and their page table: at most 128 KiB
+# less. The desktop allocates its 3 MiB back buffer after the boot line, partly in heap
+# pages that were mapped already, so free is 2 to 16 MiB lower than then. The heap's
+# mapped bytes are whole pages, its bytes in use and free add up to them, and they are
+# part of the allocated frames.
 check_free() {
     out=$(free_output "$1")
     counts=$(page_frame_counts)
@@ -278,7 +278,7 @@ heap_numbers() {
 # frames go back, so free and allocated together must not change, and neither may the
 # reserved frames. Allocated frames may grow only by page tables for the 4 MiB spans the
 # heap grew into beyond its size before (the heap starts on a 4 MiB boundary), which stay
-# mapped. With -m 3G it grows from 3076 to 4072 KiB, inside the first span.
+# mapped. With -m 3G it grows from 3076 to 4212 KiB, into the second span.
 check_free_after_heaptest() {
     before=$(free_output 1)
     after=$(free_output 2)
@@ -334,6 +334,7 @@ wait_for_shell &&
     run 'free' &&
     run 'heaptest' &&
     run 'free' &&
+    run 'fstest' &&
     run 'uptime' &&
     run 'color 0015' &&
     run 'theme dark' &&
@@ -379,6 +380,10 @@ check "^  uptime  *- time since boot"
 # prints "passed" only if the heap is back to where it started.
 check "^heaptest: [0-9]* operations"
 check "^heaptest: passed"
+# The file system test compares every call with a model, and prints "passed" only if the tree
+# and the heap are back to where they started. The boot self-test panics if it fails.
+check "^fstest: 20000 random calls"
+check "^fstest: passed"
 check "^hello from Qwerty OS"
 check "^30[67][0-9]\.[0-9] MiB of usable memory below 4 GiB\."
 check "Upper memory:"
@@ -535,10 +540,12 @@ check "^System halted."
 # Seventh boot: with 16 MiB of RAM, so that frames run out long before the address space.
 # The heap starts right above the RAM map. 'heaptest oom' makes kmalloc and krealloc fail
 # for want of frames, which must give back every frame they mapped apart from page tables,
-# then fills the heap until kmalloc returns NULL and frees it all again.
+# then fills the heap until kmalloc returns NULL and frees it all again. 'fstest oom' does the
+# same with files, which must stay readable and removable with no memory left.
 boot oom -m 16M
 wait_for_shell &&
-    run 'heaptest oom'
+    run 'heaptest oom' &&
+    run 'fstest oom'
 stop_qemu
 
 check "^Kernel heap at 0x01000000, self-test passed\."
@@ -546,6 +553,8 @@ check "^heaptest: kmalloc([0-9]* KiB) -> NULL, frames back"
 check "^heaptest: krealloc to [0-9]* KiB -> NULL, the block kept its contents"
 check "^heaptest: [0-9]* blocks of 64 KiB filled the heap"
 check "^heaptest: passed"
+check "^fstest: two files hold [0-9]* KiB"
+check "^fstest: passed"
 if seen "KERNEL PANIC"; then
     error "kernel panicked"
 fi
@@ -554,11 +563,11 @@ fi
 # Eighth boot: with 4 MiB of RAM, which the first page table maps alone, so the RAM map has
 # no 4 MiB page. The paging self-test must pass without one, and the heap must start right
 # above RAM, at 4 MiB. The desktop's 3 MiB back buffer does not fit: the kernel must say so,
-# give back the frames it took for it, and start the shell in text mode. Nothing there takes
-# the free block that the heap's self-test leaves at 4 MiB, so 'heaptest oom' starts with a
-# free end shorter than the 64 KiB that kfree unmaps (#81) and must still find the heap as
-# it was. Without a desktop, 'wallpaper', 'clock' and 'mouse' must say that they apply to the
-# desktop only, and 'widgets' that there is no desktop to open its window on.
+# give back the frames it took for it, and start the shell in text mode. The root file system
+# is then all there is in the heap's first 64 KiB, so 'heaptest oom' starts with a free end
+# shorter than the 64 KiB that kfree unmaps (#81) and must still find the heap as it was.
+# Without a desktop, 'wallpaper', 'clock' and 'mouse' must say that they apply to the desktop
+# only, and 'widgets' that there is no desktop to open its window on.
 boot small -m 4M
 wait_for_shell &&
     run 'vm' &&
