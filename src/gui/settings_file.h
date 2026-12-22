@@ -29,13 +29,14 @@ void settings_file_watch(void);
 /* Saves if the settings changed and then stayed the same for this many ticks. The event loop
  * calls it all the time. If saving fails, the next change tries it again. */
 void settings_file_update(uint32_t settle);
-/* Saves at once what is not saved yet, before the machine goes off. Returns 0, also without a
- * disk, or a VFS_ERR_ code. */
+/* Saves at once what is not saved yet, before the machine goes off. Returns -1 if that fails, and
+ * 0 without a disk. */
 int settings_file_save(void);
 
 /* Is there a disk to save on? */
 int settings_file_has_disk(void);
-/* Why the file could not be read or saved the last time, in words, or NULL if it could. */
+/* Why the file could not be read or saved the last time, as "<path>: <reason>", or NULL if it
+ * could. The text is good until the next attempt. */
 const char *settings_file_error(void);
 
 /* Functions called after every attempt to save, up to LISTENERS_MAX (lib/listeners.h): UI

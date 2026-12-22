@@ -335,12 +335,16 @@ static int write_text(int fd)
     return 0;
 }
 
+static const char *error_path;                  /* the file that the last error is about */
+
 /* The old file stays as it is until the last step, which replaces it at once. */
 static int write_file(void)
 {
     int fd = vfs_open(NEW_PATH, VFS_WRITE | VFS_CREATE | VFS_TRUNCATE);
-    if (fd < 0)
-        return fd;                              /* whatever has that name, leave it there */
+    if (fd < 0) {
+        error_path = NEW_PATH;                  /* whatever has that name, leave it there */
+        return fd;
+    }
     int r = write_text(fd);
     vfs_close(fd);
     if (r == 0)
@@ -369,6 +373,7 @@ void settings_file_load(void)
 {
     if (!settings_file_has_disk())
         return;
+    error_path = SETTINGS_PATH;
     error = read_file();                        /* if it fails, the text is empty */
     if (error == VFS_ERR_NOT_FOUND)
         error = 0;
@@ -414,6 +419,7 @@ static void try_to_save(const struct values *now)
     waiting = 0;
     if (!settings_file_has_disk())
         return;
+    error_path = SETTINGS_PATH;
     error = save(now);
     listeners_call(&listeners);
 }
@@ -436,12 +442,16 @@ int settings_file_save(void)
     if (same(&now, &saved) || !settings_file_has_disk())
         return 0;
     try_to_save(&now);
-    return error;
+    return error ? -1 : 0;
 }
 
 const char *settings_file_error(void)
 {
-    return error ? vfs_error_text(error) : NULL;
+    static char message[64];
+    if (!error)
+        return NULL;
+    ksnprintf(message, sizeof(message), "%s: %s", error_path, vfs_error_text(error));
+    return message;
 }
 
 int settings_file_add_listener(void (*fn)(void))

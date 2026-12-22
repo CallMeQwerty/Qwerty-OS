@@ -126,7 +126,7 @@ static void show_note(void)
 {
     const char *error = settings_file_error();
     if (error)
-        ksnprintf(note_text, sizeof(note_text), "Not saved. " SETTINGS_PATH ": %s.", error);
+        ksnprintf(note_text, sizeof(note_text), "Not saved. %s.", error);
     else if (settings_file_has_disk())
         ksnprintf(note_text, sizeof(note_text),
                   "Changes apply at once and are saved in " SETTINGS_PATH ".");

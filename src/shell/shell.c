@@ -403,9 +403,8 @@ static void cmd_crash(const char *args)
 /* The last choice may be too fresh to be on the disk. */
 static void save_settings(void)
 {
-    int r = settings_file_save();
-    if (r != 0)
-        kprintf("The settings were not saved: " SETTINGS_PATH ": %s.\n", vfs_error_text(r));
+    if (settings_file_save() != 0)
+        kprintf("The settings were not saved. %s.\n", settings_file_error());
 }
 
 /* Before the power may go. The files are on the disks already, but a disk may still have them in

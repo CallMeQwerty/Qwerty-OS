@@ -738,6 +738,8 @@ static void test_next_change(void)
     theme_set_mode(THEME_DARK);
     settle();
     CHECK(settings_file_error() && settings_file_save() != 0, "a full disk is no error");
+    CHECK(strcmp(settings_file_error(), SETTINGS_PATH ": out of memory") == 0, "it says: %s",
+          settings_file_error());
     check_file("theme=light\nclock=24\n");
     works_again();
     clock_set_format(CLOCK_12H);
@@ -844,6 +846,8 @@ static void test_new_file_there(void)
     theme_set_mode(THEME_LIGHT);
     settle();
     CHECK(settings_file_error(), "a directory is no error");
+    CHECK(strcmp(settings_file_error(), NEW_PATH ": is a directory") == 0, "it says: %s",
+          settings_file_error());
     check_file("theme=dark\n");
     CHECK(vfs_stat(NEW_PATH, &st) == 0 && st.type == VFS_DIR, "the directory is gone");
 }
