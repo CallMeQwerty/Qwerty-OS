@@ -283,9 +283,12 @@ static void test_unknown_memory(void)
     check_mode(1024, 768);
 }
 
+/* The oldest adapter answers with the size in its registers, here one that the firmware left. */
 static void test_unknown_limits(void)
 {
     plug_in(0xB0C2, 1024, 768, 4 * MIB);
+    adapter.reg[XRES] = 640;
+    adapter.reg[YRES] = 480;
     CHECK(display_start(), "the display did not start");
     CHECK(display_mode_count() == ALL, "%d modes", display_mode_count());
     check_mode(1024, 768);
@@ -352,12 +355,20 @@ static void test_chosen_not_offered(void)
     check_error(NULL);
 }
 
+/* The adapter would show 640x480, but the list does not have it. */
 static void test_chosen_nonsense(void)
 {
+    static const int sizes[][2] = { { -5, 0x7FFFFFFF }, { 0, 0 }, { 640, 480 }, { 768, 1024 } };
     plug_in(0xB0C5, 16000, 12000, 16 * MIB);
-    choose(-5, 0x7FFFFFFF);
+    choose(640, 480);
     CHECK(display_start(), "the display did not start");
     check_mode(1024, 768);
+    for (int i = 0; i < (int)(sizeof(sizes) / sizeof(sizes[0])); i++) {
+        choose(sizes[i][0], sizes[i][1]);
+        display_update();
+        check_mode(1024, 768);
+        CHECK(display_error(), "%dx%d has no error", sizes[i][0], sizes[i][1]);
+    }
 }
 
 static void test_no_memory_at_start(void)
@@ -474,7 +485,7 @@ static const struct {
     { "no adapter", test_no_adapter },
     { "a mode chosen before the start", test_chosen_before_start },
     { "a mode chosen before the start that is not offered", test_chosen_not_offered },
-    { "nonsense chosen before the start", test_chosen_nonsense },
+    { "sizes that are not in the list", test_chosen_nonsense },
     { "no memory at the start", test_no_memory_at_start },
     { "no memory for a back buffer", test_no_memory },
     { "no room to map the screen", test_no_mapping },
