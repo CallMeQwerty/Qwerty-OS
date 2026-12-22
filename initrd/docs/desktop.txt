@@ -23,6 +23,16 @@ Files
   new folder, and rename or delete what is selected. Deleting asks first,
   because there is no trash to get it back from.
 
+Settings
+
+  Settings in the start menu changes the colors, the wallpaper, the size of
+  the screen, the mouse and the clock. Qwerty OS remembers them in the file
+  /disk/settings.txt, one line for each. To have the normal ones back, type
+  these two lines in the Terminal, also when you cannot see the screen well:
+
+    rm /disk/settings.txt
+    reboot
+
 Keys inside a window
 
   Tab and Shift+Tab   go to the next or the previous control

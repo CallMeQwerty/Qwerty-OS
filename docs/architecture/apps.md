@@ -182,6 +182,8 @@ lives in the module that uses it:
   `on_change`, so a change from the window comes back to it without a loop, and a change
   from the shell's `theme`, `accent`, `wallpaper`, `clock` or `mouse` command shows in the
   window at once. The window adds its listener when it opens and removes it in `destroy`.
+  The line at the bottom says whether the changes are [saved](#saved-settings); `show_note`
+  listens to every attempt.
   The wallpapers' and accents' names are the lower-case names that the shell takes, with
   the first letter in upper case.
 - **Clock format.** `clock_format_time(buf, size, h, m, s)` writes the time from
@@ -196,8 +198,62 @@ lives in the module that uses it:
   its direction. So 5 moves the pointer one pixel per count, as before there was a setting,
   and a slow speed loses no movement. A new speed clears the remainders. The scaling is in
   the reader, not in the IRQ handler, so the handler and the queue stay as they were.
-- **Not saved.** The settings are kept in memory only and are back to their defaults at the
-  next boot. Saving them to a file comes later in v0.4.0.
 - **Screen resolution.** The one setting that can fail, and that applies between two events
   instead of at once; see [Resolution](graphics.md#resolution). After a failure the list goes
   back to the resolution in use, and the line below it says why. No shell command changes it.
+
+### Saved settings
+
+`gui/settings_file.c` keeps the settings in `/disk/settings.txt`, a text file at the top of the
+[disk](fat32.md), where it is easy to find from another system:
+
+```
+# The settings of Qwerty OS. Without a line, a setting has its default.
+theme=dark
+accent=purple
+wallpaper=lagoon
+display=1280x800
+clock=12
+mouse=8
+```
+
+The names and values are those of the shell's commands, plus `display`. The file can be edited
+while Qwerty OS runs, too, but is only read at the start.
+
+- **Reading.** `settings_file_load` runs before the desktop starts, so the first picture has the
+  right colors and the right resolution. Each line counts by itself: a setting whose line is
+  missing, unknown or damaged has its default, and the others are not affected. Capital letters,
+  spaces around the name and the value, and Windows line ends make no difference. Of two lines
+  for the same setting, the last one counts. A resolution that the display does not offer starts
+  the desktop in 1024x768.
+- **When it is saved.** The event loop calls `settings_file_update`, which compares the settings
+  with what they were. Half a second (`SETTINGS_FILE_SETTLE`) after the last change it saves, so
+  dragging the slider writes once, and closing the QEMU window a second after a change loses
+  nothing. `halt` and `reboot` save at once (`settings_file_save`), and text mode after each
+  command. A start writes nothing, and neither does a change back to what the file says.
+- **What is written.** The file is read again, and only the values of the settings that changed
+  since the last save are replaced. Everything else stays byte for byte: comments, the order, the
+  lines of a newer Qwerty OS, and `display=1920x1080` on a display that does not offer it, until
+  the user chooses another resolution. Without a file, a new one gets all the settings.
+- **Safely.** The new text goes to `/disk/settings.new`, which then
+  [takes the place](filesystem.md#using-files) of the old file in one step. If anything fails,
+  the old file stays as it was and the choice stays in effect. The Settings window says why:
+  "Not saved. /disk/settings.txt: read-only." Nothing asks or tries again by itself; the next
+  change, `halt` and `reboot` do.
+- **A file that cannot be read** is never replaced, because its other lines would be lost: one
+  larger than 4 KiB, a directory with that name, or a disk that fails. Every setting then has its
+  default, and Settings says why. Only when there is no file, or an empty one, a new one is made.
+- **Without a disk** the settings last until the restart, and Settings says that.
+
+**Back to the defaults.** Remove the file, or only the line that is in the way. That helps when
+the saved resolution is too large for the monitor. The Terminal has the focus after a start, so
+these two lines work without seeing them:
+
+```
+rm /disk/settings.txt
+reboot
+```
+
+A setting that changes between the two would be saved again. From another system, with Qwerty OS
+off: `mdel -i disk.img ::settings.txt` with mtools, or mount the
+[disk image](../building.md#the-hard-disk) and edit the file.

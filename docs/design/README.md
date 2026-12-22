@@ -895,10 +895,16 @@ Shared rules:
 
 - **Use.** The Settings app, in the start menu with a gear icon, changes the theme, the accent
   color, the wallpaper, the resolution, the mouse speed and the clock format. A change applies at
-  once, so there is no Apply or Cancel button. Nothing is saved yet: every setting is back
-  to its default at the next boot, until a file keeps them (later in v0.4.0). A muted
-  note at the bottom of the window says so: "Changes apply at once. Saving comes with the
-  file system."
+  once, so there is no Apply or Cancel button, and is saved by itself.
+- **Note.** One line at the bottom of the window says what happens to the changes:
+
+  | When | Text | Color |
+  |---|---|---|
+  | Saved | Changes apply at once and are saved in /disk/settings.txt. | `surface-text-muted` |
+  | Without a disk | No disk: changes apply at once and last until the restart. | `surface-text-muted` |
+  | Saving or reading failed | Not saved. /disk/settings.txt: the disk is full. | `surface-text` |
+
+  A failure is no dialog: the choice is in effect, and there is nothing to answer.
 - **Size.** 488 x 220 content, opened at (264, 244). It cannot be resized: the layout is
   fixed, so it has no maximize button.
 - **Layout.** As in the [v0.3.0 mockup](#target-look-for-v030): a list of the pages, 136 px

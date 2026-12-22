@@ -406,6 +406,13 @@ lost. From 1920x1080, every resolution that is not larger must work without memo
 back buffer. Then it switches 100 times and compares the memory in use, the picture and the
 pointer.
 
+`tests/host/settings_test.c` runs `gui/settings_file.c` with the real VFS and a RAM file system in
+the place of the disk. Every call to that disk, and every allocation, fails once in turn: the file
+must be the old one or the new one, never a part, and Settings must know which. It also checks
+what each kind of line means, that a save changes nothing else in the file, when it writes and
+when it does not, and files that cannot be read. Then come thousands of files with random lines,
+whose meaning the test knows, and with random bytes.
+
 ### FAT32
 
 `tests/host/fat32_test.py` loads the [FAT32 driver](fat32.md) and the VFS as a library

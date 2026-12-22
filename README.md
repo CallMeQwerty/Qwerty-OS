@@ -77,9 +77,9 @@ try it outside QEMU.
 - Files: browse the folders, make new ones, rename, and delete after a question, with the mouse
   or the keyboard (arrows, Enter, Backspace, Delete). No app opens a file from it yet; the
   text editor comes later in v0.4.0
-- Settings: the theme, the accent color, the wallpaper (with a preview), the mouse speed and
-  a 12- or 24-hour clock, applied as they change. They are not saved yet: that comes later
-  in v0.4.0
+- Settings: the theme, the accent color, the wallpaper (with a preview), the resolution, the
+  mouse speed and a 12- or 24-hour clock, applied as they change and
+  [saved](docs/architecture/apps.md#saved-settings) in `/disk/settings.txt`
 - Start menu that launches the apps, or brings an open one to the front, with the mouse or
   the keyboard (the Windows key or Ctrl+Esc opens it, then arrows, Enter, Escape)
 - Drag windows by the title bar and click to bring one to the front; minimize, maximize
@@ -195,7 +195,7 @@ troubleshooting.
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA, IDE disks; and the block device interface to the disks |
 | `src/kernel/` | `kernel_main`, the console, what the boot loader reported, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
 | `src/fs/` | The virtual file system, the RAM file system, FAT32, helpers for paths and whole directory trees, the unpacking of the initial files, and their tests |
-| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`) and its clock format (`clock`), the screen resolution (`display`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
+| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`) and its clock format (`clock`), the screen resolution (`display`), the file with the saved settings (`settings_file`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
 | `src/apps/` | The apps, each with its window: Terminal, Files, System, Welcome, Widgets and Settings |
 | `src/shell/` | Line editor, the built-in commands and the disk test |
 | `src/lib/` | Freestanding helpers: string functions, the `printf` engine and lists of change listeners |
