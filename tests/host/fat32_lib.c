@@ -7,6 +7,7 @@
 #include "drivers/rtc.h"
 #include "drivers/timer.h"
 #include "fs/fat32/fat32.h"
+#include "fs/fat32/volume.h"
 #include "fs/vfs.h"
 #include "kernel/heap.h"
 #include "kernel/panic.h"
@@ -182,6 +183,13 @@ const char *disk_mount(void)
     if (mounted && vfs_mount("/", mounted) != 0)
         abort();
     return mounted ? NULL : why;
+}
+
+/* The mounted volume, for the functions of fs/fat32/volume.h. */
+struct fat_volume *disk_volume(void);
+struct fat_volume *disk_volume(void)
+{
+    return (struct fat_volume *)mounted;
 }
 
 int disk_format(const char **why);

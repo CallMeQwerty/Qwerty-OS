@@ -85,6 +85,7 @@ class Machine:
         os.unlink(f.name)
         for name in ("disk_mount", "vfs_error_text"):
             getattr(self.lib, name).restype = ctypes.c_char_p
+        self.lib.disk_volume.restype = ctypes.c_void_p
         self.lib.disk_log_sectors.restype = ctypes.POINTER(ctypes.c_uint32)
         self.lib.disk_log_data.restype = ctypes.c_void_p
         self.lib.vfs_seek.restype = ctypes.c_int64
@@ -904,6 +905,96 @@ def loops():
     return f"{len(found) + 3} kinds"
 
 
+def attempt(call):
+    """What the call returns, or the name of its error."""
+    try:
+        return call()
+    except Error as e:
+        return str(e)
+
+
+def check_places(b, log):
+    """The driver may write FSInfo, the sector for renames, the FATs and clusters, and nothing
+    else on the disk."""
+    allowed = {b.start + 1, b.start + b.reserved - 1, *range(b.start + b.reserved,
+                                                             b.start + b.total)}
+    wrong = [sector for sector, _ in log if sector not in allowed]
+    check(not wrong, "sectors", wrong[:5], "were written")
+
+
+def impossible_first():
+    """The first cluster in an entry is none of the volume. Whatever is done with that file, no
+    other file changes. Theirs are full of numbers that could be clusters."""
+    m = Machine()
+    b = Builder(300, start=5)
+    numbers = struct.pack("<128I", *(3 + i % 90 for i in range(128)))
+    for i in range(30):
+        b.add(b"FILE%04d   " % i, numbers * (1 + i % 4))
+    entries, last = b.slots[None], 301
+    # The FAT sectors of these are in the data, behind the volume, or nowhere.
+    in_data = [(b.data - b.reserved + i) * 128 + j for i in range(0, 90, 7) for j in (0, 3, 127)]
+    behind = [b.total * 128, 0x0FFFFFF7, 0x0FFFFFFF, 0x10000003, 0xFFFFFFFF]
+    count = 0
+    for first in [1, last + 1, 383, 384, *in_data, *behind]:
+        b.slots[None] = entries + short_slot(b"WRONG   BIN", first, 1300)
+        image = b.finish()
+        expected = {p: d for p, d in Volume(image).tree().items() if p != "/WRONG.BIN"}
+        for name, call in [
+                ("read", lambda: m.read("/WRONG.BIN")),
+                ("remove", lambda: m.call("vfs_unlink", "/WRONG.BIN")),
+                ("empty", lambda: m.truncate("/WRONG.BIN", 0)),
+                ("cut", lambda: m.truncate("/WRONG.BIN", 600)),
+                ("extend", lambda: m.truncate("/WRONG.BIN", 9000)),
+                ("write", lambda: m.write("/WRONG.BIN", 0, b"x" * 2000)),
+                ("append", lambda: m.write("/WRONG.BIN", 1300, b"x" * 2000)),
+                ("rename", lambda: m.call("vfs_rename", "/WRONG.BIN", "/Renamed.bin")),
+                ("replace", lambda: m.call("vfs_rename", "/FILE0001", "/WRONG.BIN"))]:
+            m.load(image)
+            check(m.mount() is None)
+            done = attempt(call)
+            attempt(lambda: m.write("/after.txt", 0, b"after" * 200))
+            m.unmount()
+            found = Volume(m.image()).tree()
+            for path, data in expected.items():
+                if path != "/FILE0001" or name != "replace":
+                    check(found.get(path) == data, name, "with cluster", hex(first), "->", done,
+                          "changed", path)
+            check_places(b, m.log())
+            count += 1
+    return f"{count} calls"
+
+
+def lowest_layer():
+    """The functions for the FAT refuse numbers of clusters that the volume does not have, though
+    nobody should pass them one. A sector of the FAT for such a number is in somebody's file."""
+    m = Machine()
+    b = Builder(300, start=5)
+    b.add(b"FILE    BIN", struct.pack("<128I", *range(3, 131)) * 200)
+    image = b.finish()                          # FILE.BIN has clusters 3 to 202
+    out = [ctypes.byref(ctypes.c_uint32()) for _ in range(2)]
+    count = 0
+    for wrong in (1, 302, 383, 384, 128 * b.fat_sectors, 128 * (b.data - b.reserved) + 5,
+                  0x0FFFFFF7, 0x10000003, 0xFFFFFFFF):
+        for name, *args in (("fat_next", wrong, out[0]), ("fat_link", wrong, 5),
+                            ("fat_link", 202, wrong), ("fat_cut", 0, wrong),
+                            ("fat_cut", wrong, 150), ("fat_cut", 149, wrong),
+                            ("fat_extend", wrong, 3, *out)):
+            m.load(image)
+            check(m.mount() is None)
+            volume = ctypes.c_void_p(m.lib.disk_volume())
+            code = getattr(m.lib, name)(volume, *map(as_c, args))
+            check(code == ERRORS["DAMAGED"], name, *args, "->", code)
+            check(m.read_only(), name, *args, "left the disk writable")
+            check(not m.log(), name, *args, "wrote something")
+            m.unmount()
+            count += 1
+    return f"{count} calls"
+
+
+def as_c(value):
+    return ctypes.c_uint32(value) if isinstance(value, int) else value
+
+
 def refused_disks():
     """What must not be mounted, and what is read-only."""
     m = Machine()
@@ -1417,7 +1508,32 @@ def stale_rename():
         used[31 * 512 + 30] ^= 1
         check(mounted(used) == Volume(state).tree(), "a damaged record was followed")
     check(before != after)
-    return f"{len(states) * 4} disks"
+    # The number that ".." gets in a directory that moves is none of the volume. The sum is
+    # right, so only that number says that something is wrong.
+    b = Builder(100)
+    b.add_directory(b"DIR        ")
+    b.add_directory(b"MOVED      ")
+    image = b.finish()
+    m.unmount()
+    m.load(image)
+    check(m.mount() is None)
+    m.call("vfs_rename", "/moved", "/dir/moved")
+    cut = bytearray(image)
+    for sector, data in m.log():
+        cut[sector * 512:sector * 512 + 512] = data
+        if any(Volume(cut).record):
+            break
+    for wrong in (1, 5000, 0x0FFFFFFF):
+        used = bytearray(cut)
+        record = used[31 * 512:32 * 512]
+        record[40:44] = struct.pack("<I", wrong)
+        total = 0
+        for byte in record[:508]:
+            total = ((total >> 1 | total << 31) + byte) & 0xFFFFFFFF
+        record[508:] = struct.pack("<I", total)
+        used[31 * 512:32 * 512] = record
+        check(mounted(used) == Volume(image).tree(), "a record with cluster", wrong, "was followed")
+    return f"{len(states) * 4 + 3} disks"
 
 
 def big_file():
@@ -1524,6 +1640,8 @@ TESTS = [
     ("damaged disks 2", damaged, 2, 400),
     ("damaged disks 3", damaged, 3, 400),
     ("chains in circles", loops),
+    ("impossible first clusters", impossible_first),
+    ("numbers that no cluster has", lowest_layer),
     ("disks that are refused", refused_disks),
     ("disks of others", foreign_images),
     ("attributes and times", attributes),

@@ -16,4 +16,8 @@ int32_t fat_write_file(struct fat_volume *v, struct fat_node *n, uint32_t offset
                        uint32_t len);
 int fat_resize_file(struct fat_volume *v, struct fat_node *n, uint32_t size);
 
+/* Goes along the file's chain, which must have an end and be long enough for the file. A file
+ * must pass this before its clusters are freed. */
+int fat_check_chain(struct fat_volume *v, struct fat_node *n);
+
 #endif

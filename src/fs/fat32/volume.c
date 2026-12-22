@@ -190,12 +190,30 @@ static void set_entry(uint8_t *p, uint32_t cluster, uint32_t value)
     fat_put32(entry, (fat_get32(entry) & ~ENTRY_MASK) | value);
 }
 
+/* Numbers of clusters are checked where they are read from the disk. But the sector of the FAT
+ * for one that is too high would be in somebody's file, so every function here that is given a
+ * number checks it once more. */
+static int check_cluster(struct fat_volume *v, uint32_t cluster)
+{
+    return fat_is_cluster(v, cluster) ? 0 : fat_damaged(v, "a cluster is not in the volume");
+}
+
+/* The FAT is only read and written through these two. *p is the sector with the entry of
+ * cluster, in the cache. */
+static int read_entries(struct fat_volume *v, uint32_t cluster, uint8_t **p)
+{
+    int r = check_cluster(v, cluster);
+    return r ? r : fat_sector(v, v->fat + cluster / ENTRIES, p);
+}
+
 /* p is the cached sector with the entry of cluster. Readers go by the first FAT, so between
  * the two writes the volume is already in its new state. */
 static int write_entries(struct fat_volume *v, uint32_t cluster, const uint8_t *p)
 {
     uint32_t sector = v->fat + cluster / ENTRIES;
-    int r = fat_write_meta(v, sector, p);
+    int r = check_cluster(v, cluster);
+    if (r == 0)
+        r = fat_write_meta(v, sector, p);
     if (r == 0 && v->copies == 2)
         r = fat_write_meta(v, sector + v->fat_sectors, p);
     return r;
@@ -204,7 +222,7 @@ static int write_entries(struct fat_volume *v, uint32_t cluster, const uint8_t *
 int fat_next(struct fat_volume *v, uint32_t cluster, uint32_t *next)
 {
     uint8_t *p;
-    int r = fat_sector(v, v->fat + cluster / ENTRIES, &p);
+    int r = read_entries(v, cluster, &p);
     if (r != 0)
         return r;
     uint32_t value = get_entry(p, cluster);
@@ -226,7 +244,7 @@ int fat_count_free(struct fat_volume *v)
     uint8_t *p = NULL;
     for (uint32_t c = FAT_FIRST_CLUSTER; c <= v->last_cluster; c++) {
         if (!p || c % ENTRIES == 0) {
-            int r = fat_sector(v, v->fat + c / ENTRIES, &p);
+            int r = read_entries(v, c, &p);
             if (r != 0)
                 return r;
         }
@@ -243,7 +261,7 @@ static int find_free(struct fat_volume *v, uint32_t from, uint32_t to, uint32_t 
     *found = 0;
     for (uint32_t c = from; c <= to; c++) {
         if (!p || c % ENTRIES == 0) {
-            int r = fat_sector(v, v->fat + c / ENTRIES, &p);
+            int r = read_entries(v, c, &p);
             if (r != 0)
                 return r;
         }
@@ -262,7 +280,7 @@ static int count_run(struct fat_volume *v, uint32_t first, uint32_t want, uint32
     uint32_t n = 1;
     for (; n < want && first + n <= v->last_cluster; n++) {
         if (!p || (first + n) % ENTRIES == 0) {
-            int r = fat_sector(v, v->fat + (first + n) / ENTRIES, &p);
+            int r = read_entries(v, first + n, &p);
             if (r != 0)
                 return r;
         }
@@ -276,7 +294,9 @@ static int count_run(struct fat_volume *v, uint32_t first, uint32_t want, uint32
 int fat_extend(struct fat_volume *v, uint32_t last, uint32_t want, uint32_t *first,
                uint32_t *count)
 {
-    int r = find_free(v, v->next_free, v->last_cluster, first);
+    int r = last ? check_cluster(v, last) : 0;
+    if (r == 0)
+        r = find_free(v, v->next_free, v->last_cluster, first);
     if (r == 0 && !*first)
         r = find_free(v, FAT_FIRST_CLUSTER, v->next_free - 1, first);
     if (r == 0 && !*first)
@@ -295,7 +315,7 @@ int fat_extend(struct fat_volume *v, uint32_t last, uint32_t want, uint32_t *fir
         uint32_t from = s == bottom ? *first : s * ENTRIES;
         uint32_t to = s == top ? end : s * ENTRIES + ENTRIES - 1;
         uint8_t *p;
-        r = fat_sector(v, v->fat + s, &p);
+        r = read_entries(v, from, &p);
         if (r != 0)
             return r;
         for (uint32_t c = from; c <= to; c++)
@@ -316,7 +336,9 @@ int fat_extend(struct fat_volume *v, uint32_t last, uint32_t want, uint32_t *fir
 int fat_link(struct fat_volume *v, uint32_t last, uint32_t first)
 {
     uint8_t *p;
-    int r = fat_sector(v, v->fat + last / ENTRIES, &p);
+    int r = first == NEW_END ? 0 : check_cluster(v, first);
+    if (r == 0)
+        r = read_entries(v, last, &p);
     if (r != 0)
         return r;
     set_entry(p, last, first);
@@ -326,7 +348,11 @@ int fat_link(struct fat_volume *v, uint32_t last, uint32_t first)
 int fat_cut(struct fat_volume *v, uint32_t last, uint32_t first)
 {
     uint8_t *p;
-    int r;
+    int r = check_cluster(v, first);
+    if (r == 0 && last)
+        r = check_cluster(v, last);
+    if (r != 0)
+        return r;
     /* First the rest of the chain gets its end. Then what was cut off belongs to nobody, and
      * it does not matter where the freeing stops. */
     if (last && last / ENTRIES != first / ENTRIES) {
@@ -337,7 +363,7 @@ int fat_cut(struct fat_volume *v, uint32_t last, uint32_t first)
     }
     for (uint32_t c = first; c;) {
         uint32_t s = c / ENTRIES, from = c, next;
-        r = fat_sector(v, v->fat + s, &p);
+        r = read_entries(v, c, &p);
         if (r != 0)
             return r;
         if (last)

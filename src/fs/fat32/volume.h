@@ -122,6 +122,8 @@ int fat_sync(struct fat_volume *v);
 
 /* ---------- clusters ---------- */
 
+/* Is there a cluster with this number? Every number that comes from the disk must pass this
+ * before it is used. The functions below refuse any other with VFS_ERR_DAMAGED. */
 int fat_is_cluster(const struct fat_volume *v, uint32_t cluster);
 uint32_t fat_cluster_sector(const struct fat_volume *v, uint32_t cluster);
 /* The cluster after cluster in its chain, or 0 at the end. */

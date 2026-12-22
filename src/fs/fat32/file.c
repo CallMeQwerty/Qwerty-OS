@@ -119,8 +119,7 @@ static uint32_t clusters_for(const struct fat_volume *v, uint32_t size)
     return size / v->cluster_size + (size % v->cluster_size != 0);
 }
 
-/* Finds the end of the chain, which must be long enough for the file. */
-static int check_chain(struct fat_volume *v, struct fat_node *n)
+int fat_check_chain(struct fat_volume *v, struct fat_node *n)
 {
     int r = fat_find_end(v, n);
     if (r == 0 && n->clusters < clusters_for(v, n->v.size))
@@ -132,7 +131,7 @@ static int check_chain(struct fat_volume *v, struct fat_node *n)
  * what fits; if that is not more than least, nothing changes. */
 static int grow_chain(struct fat_volume *v, struct fat_node *n, uint32_t least, uint32_t *end)
 {
-    int r = check_chain(v, n);
+    int r = fat_check_chain(v, n);
     uint32_t want = clusters_for(v, *end);
     if (r != 0 || want <= n->clusters)
         return r;
@@ -246,7 +245,7 @@ int fat_resize_file(struct fat_volume *v, struct fat_node *n, uint32_t size)
         if (r == 0)
             r = put_bytes(v, n, old, NULL, size - old, old, &done);
     } else {
-        r = check_chain(v, n);
+        r = fat_check_chain(v, n);
     }
     if (r == 0) {
         n->v.size = size;

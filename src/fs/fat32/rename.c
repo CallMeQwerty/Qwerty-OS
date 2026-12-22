@@ -1,4 +1,5 @@
 #include "fs/fat32/rename.h"
+#include "fs/fat32/file.h"
 #include "lib/kstring.h"
 
 #include <stddef.h>
@@ -142,7 +143,9 @@ static int replace(struct fat_volume *v, struct fat_node *n, const uint8_t *was,
                    struct fat_node *replaced)
 {
     uint8_t *p, becomes[FAT_SLOT];
-    int r = fat_sector(v, replaced->sector, &p);
+    int r = fat_check_chain(v, replaced);       /* it is freed later */
+    if (r == 0)
+        r = fat_sector(v, replaced->sector, &p);
     if (r != 0)
         return r;
     memcpy(becomes, slot_in(p, replaced->slot), FAT_SLOT);
@@ -239,7 +242,8 @@ static int slot_is(struct fat_volume *v, uint32_t sector, uint32_t slot, const u
 static int can_finish(struct fat_volume *v, const uint8_t *record)
 {
     const uint8_t *was_old = record + RECORD_WAS_OLD, *becomes = record + RECORD_BECOMES;
-    uint32_t first = fat_entry_first(becomes), above = fat_get32(record + RECORD_ABOVE), next;
+    uint32_t first = fat_entry_first(becomes), above = fat_get32(record + RECORD_ABOVE);
+    uint32_t parent = fat_get32(record + RECORD_ABOVE_TO), next;
     uint8_t *p;
     if (!v->copy_unsure ||
         fat_get32(record + RECORD_OLD_LONG) > fat_get32(record + RECORD_OLD_SLOT) ||
@@ -252,7 +256,7 @@ static int can_finish(struct fat_volume *v, const uint8_t *record)
         v->read_only = NULL;                    /* freed by another system: no damage */
         return 0;
     }
-    return !above || (fat_is_cluster(v, first) &&
+    return !above || (fat_is_cluster(v, first) && (!parent || fat_is_cluster(v, parent)) &&
                       above == fat_cluster_sector(v, first) - v->start &&
                       fat_sector(v, v->start + above, &p) == 0 && fat_is_dot_entry(p + FAT_SLOT));
 }

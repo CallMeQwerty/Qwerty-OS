@@ -139,6 +139,12 @@ chain, directories that contain themselves and impossible values in the boot sec
 is found before it does harm. The call returns `VFS_ERR_DAMAGED`, and the volume becomes read-only,
 so that what is damaged does not get worse. Every loop over a chain or a directory has an end.
 
+The number of a cluster is checked where it is read: in an entry when the file is looked up, in
+the FAT on the way along a chain. The functions that change the FAT check it again. For a number
+that is too high, the sector of the FAT would be one inside somebody's file. Before a file is
+removed or replaced, the driver goes along its whole chain: if that is broken, the file stays and
+none of its clusters is freed, because it may lead into the chain of another file.
+
 The other codes that only a disk returns are `VFS_ERR_IO` (the disk failed), `VFS_ERR_NO_SPACE`
 and `VFS_ERR_READ_ONLY`, also for changing or removing a file with the read-only attribute.
 

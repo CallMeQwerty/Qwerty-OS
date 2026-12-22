@@ -53,16 +53,24 @@ static struct vnode *use_node(struct fat_volume *v, struct fat_node *n, struct f
     return vfs_hold(&n->v);
 }
 
-/* A directory must start at a cluster that is not that of a directory it is in, or a path could
- * go on for ever. */
-static int check_directory(struct fat_volume *v, const struct fat_node *dir, const uint8_t *raw)
+/* Checks the first cluster in an entry of dir before there is a node for it, so that of a node
+ * is always one of the volume, or 0 for an empty file. */
+static int check_first(struct fat_volume *v, const struct fat_node *dir, const uint8_t *raw)
 {
-    uint32_t first = fat_entry_first(raw);
-    if (!(raw[ENTRY_ATTRIBUTES] & ATTR_DIRECTORY))
+    uint32_t first = fat_entry_first(raw), next;
+    int is_dir = raw[ENTRY_ATTRIBUTES] & ATTR_DIRECTORY;
+    if (!first && !is_dir)
         return 0;
     if (!fat_is_cluster(v, first))
-        return fat_damaged(v, "a directory starts at an impossible cluster");
-    for (const struct vnode *up = &dir->v; up; up = up->parent)
+        return fat_damaged(v, is_dir ? "a directory starts at an impossible cluster"
+                                     : "a file starts at an impossible cluster");
+    /* If it is free, the next new file could get it. Then nothing must be written any more, but
+     * what is there can still be read. */
+    int r = fat_next(v, first, &next);
+    if (r != 0 && r != VFS_ERR_DAMAGED)
+        return r;
+    /* A directory in itself would make a path that goes on for ever. */
+    for (const struct vnode *up = is_dir ? &dir->v : NULL; up; up = up->parent)
         if (((const struct fat_node *)up)->first == first)
             return fat_damaged(v, "a directory contains itself");
     return 0;
@@ -122,7 +130,7 @@ static int fat32_lookup(struct vnode *dir, const struct vfs_name *name, struct v
         *out = vfs_hold(&n->v);
         return 0;
     }
-    r = check_directory(v, d, e.raw);
+    r = check_first(v, d, e.raw);
     if (r != 0)
         return r;
     n = kzalloc(sizeof(*n));
@@ -229,7 +237,7 @@ static int fat32_remove(struct vnode *dir, struct vnode *node)
     if (r == 0)
         r = node->type == VFS_DIR                ? check_empty(v, n)
             : n->attributes & ATTR_READ_ONLY ? VFS_ERR_READ_ONLY
-                                             : 0;
+                                             : fat_check_chain(v, n);
     if (r == 0)
         r = fat_delete_entry(v, n);
     if (r != 0)
