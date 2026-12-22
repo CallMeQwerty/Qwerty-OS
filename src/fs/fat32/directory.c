@@ -343,6 +343,8 @@ int fat_grow_directory(struct fat_volume *v, struct fat_node *dir, uint32_t clus
         if (r == 0)
             r = fat_zero(v, fat_cluster_sector(v, first), count * v->cluster_sectors);
         if (r == 0)
+            r = fat_flush(v);                   /* what was in there must not become entries */
+        if (r == 0)
             r = fat_link(v, dir->last, first);
         if (r != 0)
             break;
@@ -385,7 +387,7 @@ static void delete_slots(const struct fat_node *n, uint8_t *p)
 
 int fat_clear_behind_end(struct fat_volume *v, struct fat_node *dir, uint32_t slot, uint32_t slots)
 {
-    int r = fat_find_end(v, dir), ends = 0;
+    int r = fat_find_end(v, dir), ends = 0, wrote = 0;
     uint32_t all = r == 0 ? slots_in(v, dir->clusters) : 0;
     for (uint32_t at = slot; r == 0 && at <= slot + slots && at < all; at++) {
         uint8_t *raw;
@@ -399,10 +401,11 @@ int fat_clear_behind_end(struct fat_volume *v, struct fat_node *dir, uint32_t sl
                 return r;
             raw[0] = 0;
             r = fat_write_meta(v, sector, raw - at % FAT_SECTOR_SLOTS * FAT_SLOT);
+            wrote = 1;
         }
         ends |= at < slot + slots && raw[0] == 0;
     }
-    return r;
+    return r ? r : wrote;
 }
 
 int fat_write_entry(struct fat_volume *v, struct fat_node *dir, uint32_t slot,
@@ -410,9 +413,16 @@ int fat_write_entry(struct fat_volume *v, struct fat_node *dir, uint32_t slot,
                     uint32_t *sector)
 {
     int r = fat_clear_behind_end(v, dir, slot, entry->slots);
+    if (r == 1)
+        r = fat_flush(v);
     for (uint32_t i = 0; r == 0 && i < entry->slots;) {
         uint8_t *p, *raw;
-        r = fat_slot_sector(v, dir, slot + i, sector);
+        /* The short name comes last. Without the sector before it, it could stand behind the end
+         * of the directory, where nobody sees it, or stay without its long name. */
+        if (i > 0)
+            r = fat_flush(v);
+        if (r == 0)
+            r = fat_slot_sector(v, dir, slot + i, sector);
         if (r == 0)
             r = fat_sector(v, *sector, &p);
         if (r != 0)

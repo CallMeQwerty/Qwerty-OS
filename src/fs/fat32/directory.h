@@ -82,11 +82,13 @@ int fat_grow_directory(struct fat_volume *v, struct fat_node *dir, uint32_t clus
 
 /* Behind the end of a directory there should be zeros. If an entry in these slots would go over
  * the end mark and there are not, this clears them, so that they do not show up between two
- * writes. fat_write_entry does it too. */
+ * writes. Returns 1 if it wrote something, which has to be flushed before the entry is written,
+ * 0 if not, or an error. fat_write_entry does all of this too. */
 int fat_clear_behind_end(struct fat_volume *v, struct fat_node *dir, uint32_t slot, uint32_t slots);
-/* Writes the entry, the sector with the short name last: until then it is not there. That write
- * also deletes the slots of beside, if it is not NULL, in the same sector. *sector becomes that
- * of the short name. */
+/* Writes the entry, the sector with the short name last: until then it is not there. The sectors
+ * before it are flushed first, so a power cut cannot change that. The last write also deletes the
+ * slots of beside, if it is not NULL, in the same sector. *sector becomes that of the short
+ * name. */
 int fat_write_entry(struct fat_volume *v, struct fat_node *dir, uint32_t slot,
                     const struct fat_new_entry *entry, const struct fat_node *beside,
                     uint32_t *sector);

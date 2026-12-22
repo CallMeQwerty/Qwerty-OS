@@ -12,6 +12,7 @@ runs only the tests with one of the words in their names; -x stops at the first 
 import ctypes
 import faulthandler
 import itertools
+import math
 import multiprocessing
 import os
 import random
@@ -291,22 +292,29 @@ def below(tree, path):
     return {p: d for p, d in tree.items() if p == path or p.startswith(path + "/")}
 
 
-def power_cuts(image, log, flushes, rng, count):
-    """Some images that a power cut can leave. The disk has what was written before one of the
-    flushes. Of what came after that it has any part, because it saves its cache in any order: a
-    sector is as it was before or has any of its later contents."""
-    for _ in range(count):
-        last, cut, later = rng.choice(sorted(set(flushes))), bytearray(image), {}
+def power_cuts(image, log, flushes, rng, most):
+    """The images that a power cut can leave. The disk has what was written before one of the
+    flushes. Of what came until the next one it has any part, because it saves its cache in any
+    order: a sector is as it was before or has any of its later contents. Between two flushes these
+    are all combinations, or some if there are more than most."""
+    saved = bytearray(image)
+    for last in sorted(set(flushes)):
+        later = {}
         for (sector, data), before in zip(log, flushes):
-            if before < last:
-                cut[sector * 512:sector * 512 + 512] = data
-            elif before == last:
-                later.setdefault(sector, []).append(data)
+            if before == last:
+                later.setdefault(sector, [None]).append(data)
+        if math.prod(len(contents) for contents in later.values()) <= most:
+            combinations = itertools.product(*later.values())
+        else:
+            combinations = ([rng.choice(c) for c in later.values()] for _ in range(most))
+        for contents in combinations:
+            cut = bytearray(saved)
+            for sector, data in zip(later, contents):
+                if data:
+                    cut[sector * 512:sector * 512 + 512] = data
+            yield cut
         for sector, contents in later.items():
-            data = rng.choice([None, *contents])
-            if data:
-                cut[sector * 512:sector * 512 + 512] = data
-        yield cut
+            saved[sector * 512:sector * 512 + 512] = contents[-1]
 
 
 def counted(image):
@@ -918,8 +926,8 @@ def walk_some(m, limit=200):
 
 
 def broken_chains():
-    """A file whose chain is broken or too short for its size is not removed or replaced, and nothing
-    is freed: the chain may lead into another file."""
+    """A file whose chain is broken or too short for its size is not removed or replaced, and
+    nothing is freed: the chain may lead into another file."""
     m = Machine()
     n = 0
     for what, value in (("into a circle", 3), ("to a free cluster", 60),
@@ -2175,6 +2183,60 @@ def count_unknown():
     return f"{n} power cuts"
 
 
+def names_over_sectors():
+    """A power cut while an entry is written that lies in one, two or three sectors, for a rename, a
+    new file and a new directory. The name must be there in full or not at all, and with a rename
+    the old one instead. With one sector per cluster the directory has to grow in some cases."""
+    m, second, rng = Machine(), Machine(), random.Random(4)
+    removed = b"\xe5" + short_slot(b"REMOVED TXT", 3, 99)[1:]
+    n = 0
+    for (sectors, start, slots), place in itertools.product(
+            ((1, 5, 2), (1, 15, 2), (1, 15, 20), (4, 9, 8), (4, 15, 2), (4, 13, 20)),
+            ("end", "old entries behind the end", "gap")):
+        b = Builder(60, cluster_sectors=sectors, junk=True)
+        b.add(b"FILE    TXT", b"contents" * 100)
+        b.add_directory(b"MOVED      ", short_slot(b"INSIDE  TXT"))
+        first = b.chain(b"beside" * 50)
+        # The slots of /DIR: ".", "..", files up to start, and there the place for the new entry.
+        inside = b"".join(short_slot(b"FILL%04d   " % i) for i in range(start - 2))
+        old = short_slot(b"BESIDE  TXT", first, 300)
+        if place == "gap":                      # BESIDE.TXT is in the sector with the short name
+            inside += removed * slots + old
+        else:
+            inside = old + inside[32:]
+            if place != "end":
+                inside += bytes(32) + short_slot(b"JUNK    TXT", 3, 9) * 30
+        b.add_directory(b"DIR        ", inside)
+        image = b.finish()
+        new = "/DIR/" + "a long name".ljust(13 * slots - 15, "x")
+        for what, *call in (("a file moves", "vfs_rename", "/FILE.TXT", new),
+                            ("a directory moves", "vfs_rename", "/MOVED", new),
+                            ("a file gets another name", "vfs_rename", "/DIR/BESIDE.TXT", new),
+                            ("a new directory", "vfs_mkdir", new), ("a new file", None)):
+            m.load(image)
+            check(m.mount() is None)
+            before = m.tree()
+            m.log()
+            if call[0]:
+                m.call(*call)
+            else:
+                m.write(new, 0, b"")
+            log, after = m.log(), m.tree()
+            check(new in after)
+            m.unmount()
+            for cut in power_cuts(image, log, m.flushes, rng, 100):
+                second.load(cut)
+                check(second.mount() is None)
+                tree = second.tree()
+                about = f"{what}, {slots} slots from {start}, {place}, {sectors} sectors:"
+                check(tree in (before, after), about, tree.keys() ^ after.keys())
+                check(second.read_only() is None, about, second.read_only())
+                second.unmount()
+                check_image(second.image(), tree, clean=False)
+                n += 1
+    return f"{n} power cuts"
+
+
 # ---------- a rename that was cut off ----------
 
 def renames(m):
@@ -2481,6 +2543,7 @@ TESTS = [
     ("formatting 512 MiB", formatting, 512 * 2048),
     ("never formatted", never_formatted),
     ("a power cut in the first change", count_unknown),
+    ("a power cut in a long name", names_over_sectors),
     ("a rename that was cut off", cut_renames),
     ("a file of 4 GiB", big_file),
     ("tools of others", other_tools),

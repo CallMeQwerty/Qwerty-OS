@@ -191,7 +191,7 @@ static int give_entry(struct fat_volume *v, struct fat_node *n, const uint8_t *w
         /* Behind the end of the directory there can be an old name of this very file. The next
          * mount must not take that for the new one. */
         r = fat_clear_behind_end(v, to, slot, entry.slots);
-        if (r == 0)
+        if (r >= 0)
             r = fat_slot_sector(v, to, last, &sector);
         if (r == 0)
             r = write_record(v, n, was, sector, last,

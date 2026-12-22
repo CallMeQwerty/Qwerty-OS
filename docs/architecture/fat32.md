@@ -96,8 +96,19 @@ a cluster.
   something changes, because until then the two FATs may differ. A session that only reads writes
   nothing at all.
 - **Flushes.** The disk has its own cache, which only a power cut can empty, not the end of QEMU.
-  `halt`, `reboot`, formatting and renaming flush it, and so does the first change of a session,
-  after "unknown". For other changes a power cut may lose any of the sectors since the last flush.
+  It saves the sectors in any order. So the driver flushes it where one of them relies on another:
+  - at `halt` and `reboot`, before the last sector of formatting, between the steps of a rename,
+    and after the first change of a session has set the count to "unknown";
+  - after a new directory and the new clusters of one that grows were filled, before anything leads
+    there. What was in the clusters before would show up as files;
+  - between the sectors of an entry whose long name does not fit into one. The short name comes
+    last. If only that was saved, the file would have lost its long name. At the end of a directory
+    it would not be there at all, because the end mark is in the sector before. And after a rename
+    the next mount would find both names and remove the old one, the only one that anybody sees.
+- **After a power cut** a file that was just written, cut or removed can still be damaged: its
+  contents and clusters are not flushed, which would make every write slow. It then has wrong
+  contents, or a chain that does not fit, and in that case the volume becomes read-only when the
+  file is opened. Other files are as they were.
 
 ### Renaming
 

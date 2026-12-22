@@ -179,7 +179,8 @@ static int make_directory(struct fat_volume *v, const struct fat_node *dir, uint
     memcpy(p + FAT_SLOT, p, FAT_SLOT);
     p[0] = p[FAT_SLOT] = p[FAT_SLOT + 1] = '.';
     fat_set_entry_first(p + FAT_SLOT, dir == &v->root ? 0 : dir->first);
-    return fat_write_meta(v, fat_cluster_sector(v, first), p);
+    r = fat_write_meta(v, fat_cluster_sector(v, first), p);
+    return r ? r : fat_flush(v);                /* before an entry leads there */
 }
 
 static int fat32_create(struct vnode *dir, const struct vfs_name *name, enum vfs_type type,
