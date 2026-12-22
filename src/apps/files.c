@@ -120,7 +120,7 @@ struct listing {
 static struct path folder;                      /* the one that is shown */
 static struct listing shown;
 static uint32_t seen;                           /* vfs_changes() before it was read */
-static int old;                                 /* it could not be read again: try later */
+static int old;                                 /* no memory to read it again: try later */
 /* The path field's text. The end of a path that is too long for it. */
 static char path_buf[1024];
 
@@ -226,13 +226,18 @@ static int listing_read(struct listing *l, const char *path)
     return r;
 }
 
-/* The item called name, or fallback if there is none. */
+/* The item called name, or else the first with that name in other letter case, as in a path
+ * that was typed for a file system where case does not matter, or fallback if there is none. */
 static int find_item(const char *name, int fallback)
 {
-    for (uint32_t i = 0; name && i < shown.count; i++)
-        if (strcmp(name_at((int)i), name) == 0)
-            return (int)i;
-    return fallback;
+    int similar = -1;
+    for (int i = 0; name && i < (int)shown.count; i++) {
+        if (strcmp(name_at(i), name) == 0)
+            return i;
+        if (similar < 0 && strcasecmp(name_at(i), name) == 0)
+            similar = i;
+    }
+    return similar >= 0 ? similar : fallback;
 }
 
 static void show_path(void)
@@ -313,7 +318,7 @@ static void refresh(const char *name)
      * a name must never stand for something else than it did in the list. */
     if (r == 0 && about_list)
         message = NULL;
-    old = r != 0;
+    old = r == VFS_ERR_NO_MEMORY;               /* a disk that failed can take seconds each time */
     if (r == 0 || climbed)
         show_listing(&l, climbed ? NULL : name, climbed ? 0 : list.value);
     if (r != 0) {
@@ -322,8 +327,8 @@ static void refresh(const char *name)
     }
 }
 
-/* Reads the folder again if anything in the tree changed since the last time, or if it could
- * not be read then. */
+/* Reads the folder again if anything in the tree changed since the last time, or if there was
+ * no memory for it then. */
 static void follow_changes(void)
 {
     if (old || vfs_changes() != seen)

@@ -115,8 +115,9 @@ renames and deletes. How it looks and answers is in the
   there takes its place, and the status line says which one was not found.
 - **Out of memory.** A new listing replaces the old one only when it is complete. If there is no
   memory for it, the old one stays with an error in the status line, and the app tries again
-  every second. The exception is a folder that went away: a list of names from there would stand
-  for other files in the folder above, so the list is empty then.
+  every second. After any other error it waits for the next change instead, because each try on a
+  disk that has failed can take seconds. The old list does not stay for a folder that went away:
+  its names would stand for other files in the folder above, so the list is empty then.
 - **Paths.** The folder is a `struct path` (`fs/path.h`), which has no limit. The path field
   takes 1,023 characters and shows the end of a longer path.
 - **Names.** The name for a new folder or for renaming must not have a `/`; every other rule is
