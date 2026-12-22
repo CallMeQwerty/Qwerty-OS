@@ -153,7 +153,8 @@ every pull request, after building with `-Werror`; see [Building and running](..
 
 `make guitest` runs `tests/gui/guitest.py` (Python 3, standard library only). It checks the
 desktop as a user sees it: it boots the kernel in QEMU without a display, drives it with real
-input and compares screenshots pixel by pixel with the PNGs in `tests/gui/reference/`.
+input and compares parts of the screen pixel by pixel with the PNGs in
+`tests/gui/reference/`.
 
 - **Kernel.** The tests boot their own kernel, `build/guitest/kernel.elf`, built with the
   version `0.0.0`: the version is on the desktop, and a release must not change the
@@ -174,58 +175,66 @@ input and compares screenshots pixel by pixel with the PNGs in `tests/gui/refere
   takes the default mouse speed, 5, at which the pointer moves one pixel per count. Lines
   typed into the serial port reach the shell whichever window has the focus.
 - **Screenshots.** QMP's `screendump` writes the screen as a PPM file. A check takes one every
-  50 ms and passes once the screen has matched its reference outside the masks for 1.2
+  50 ms and passes once its regions have matched their reference outside the masks for 1.2
   seconds (`HOLD`). That is longer than a tick of the clock, so a repaint that comes with the
   next second, such as the System window's, cannot undo the match unseen. A check fails once
-  the screen has stayed the same for 3 seconds without a match, or after `GUITEST_TIMEOUT`
+  its regions have stayed the same for 3 seconds without a match, or after `GUITEST_TIMEOUT`
   seconds (default 30).
+- **Regions.** A check compares only the parts of the screen that show what it tests, so a
+  change elsewhere leaves its reference alone. `tests/gui/places.py` has them by name: the
+  windows (`TERMINAL`, `WELCOME.title_bar`), the taskbar and its buttons, the start menu and
+  its rows. They are where the kernel should put things, not where it did, so a window that
+  opens in the wrong place fails. A reference shows its regions one below the other, without
+  their place on the screen. A region that is empty, not all on the screen or all masked is an
+  error before anything boots. See [Choosing the regions](#choosing-the-regions).
 - **Determinism.** QEMU runs with `-m 3G -rtc base=2026-01-01T12:00:00,clock=vm`, so the clock
   starts at 12:00:00 in every run. Masks hide the text that still differs from run to run, or
-  with the size of the kernel image; every other pixel must match exactly. They are listed
-  in `tests/gui/scenarios.py`, those in a window from the corner where the kernel opens it:
+  with the size of the kernel image; every other pixel of a region must match exactly. A mask
+  belongs to a region and moves with it:
 
-  | Mask | Covers |
+  | Region | Its masks cover |
   | --- | --- |
-  | `TASKBAR_CLOCK` | The minutes and seconds of the taskbar clock |
-  | `TASKBAR_CLOCK_12H` | The same with the 12-hour clock, 24 pixels to the left; `DESKTOP_12H` has it instead of `TASKBAR_CLOCK` |
-  | `SHELL_CLOCK_LINES` | The minutes and seconds of the time that the shell's `clock` command prints, in the rows where `settings-shell` has it |
-  | `SYSTEM_UPTIME`, `SYSTEM_CLOCK` | The minutes and seconds of the System window's `Uptime` and `Clock` |
-  | `SYSTEM_MEMORY` | The System window's `Used` and `Free` figures |
-  | `TERMINAL_FREE_FRAMES` | The free frames on the boot log's `Page frames:` line |
-  | `PANIC_REGISTERS` | The three register lines of the panic screen |
+  | `CLOCK`, `TASKBAR` | The minutes and seconds of the taskbar clock |
+  | `CLOCK_12H` | The same with the 12-hour clock, 24 pixels to the left |
+  | `SYSTEM` | The System window's `Used` and `Free` figures, and the minutes and seconds of its `Uptime` and `Clock` |
+  | `TERMINAL`, only in `desktop` | `TERMINAL_FREE_FRAMES`: the free frames on the boot log's `Page frames:` line |
+  | `TERMINAL`, only in `panic-page-fault` | `PANIC_REGISTERS`: the three register lines of the panic screen |
 
 - **Failures.** For each failed check the runner prints how many pixels differ and their
-  bounding box, and writes `NAME.expected.png`, `NAME.actual.png` and `NAME.diff.png` to
-  `build/guitest/images/`. The diff shows the expected screen dimmed, the masks hatched in
-  blue, the changed pixels in magenta and a yellow frame around them. The end of the output
-  lists all failures again. When the CI job fails, it uploads these images as an artifact.
+  bounding box on the screen, and writes four images to `build/guitest/images/`:
+  `NAME.expected.png` and `NAME.actual.png` show the regions, and `NAME.screen.png` and
+  `NAME.diff.png` the whole screen. The diff shows it dimmed, with a green line around each
+  region, the masks hatched in blue, the changed pixels in magenta and a yellow frame around
+  them. The end of the output lists all failures again. When the CI job fails, it uploads these
+  images as an artifact.
 
 Each scenario in `tests/gui/scenarios.py` boots the kernel once and runs its steps: `click`,
 `double_click` (two clicks about 0.1 seconds apart), `drag`, `press` and `release` (the
 left button held down and let go), `move` (without a button it hovers), `keys` (text,
 through `sendkey`), `key` (keys by their `sendkey` names, such as `tab`, `shift-tab` or
-`left`), `serial`, `nudge`, and `check("name")`, which compares the screen with
-`reference/name.png`. `serial(line, until=text)` waits for the command's output before the
+`left`), `serial`, `nudge`, and `check("name", region, ...)`, which compares the regions with
+`reference/name.png`. The mouse steps take a region, for its middle, or x and y, as in
+`click(SYSTEM.close)`. `serial(line, until=text)` waits for the command's output before the
 next step, so that keys sent next reach the window the command opened, not the one that had
 the focus before. `nudge(dx, dy)` moves the mouse by dx, dy counts at another mouse speed:
 the pointer goes as far as the speed takes it, and the runner forgets where it is, so the
 scenario sets the speed back with `mouse 5` before it moves the mouse otherwise.
-`scenarios.py` also names where the title-bar and taskbar buttons are at boot, the start
-menu's rows, and the Settings window's pages and controls.
+`plain_terminal()` replaces the boot messages in the Terminal with one line, before the first
+check that shows the Terminal's text, so that a new boot message changes only `desktop`.
 
 | Scenario | Checks |
 | --- | --- |
 | `windows` | `desktop` after boot, `system-focused` after a click on System's title bar, `welcome-closed` after Welcome's close button destroys it, its taskbar button too, `welcome-reopened` after the start menu opens it again, `terminal-dragged` after dragging the Terminal 100 pixels right and 150 down |
-| `minimize` | `system-minimized` after System's minimize button, `taskbar-button-hover` with the pointer on its taskbar button, `system-unminimized` after a click on it |
+| `minimize` | `system-minimized` after System's minimize button, which gives the Terminal the focus, `taskbar-button-hover` with the pointer on its taskbar button, `system-unminimized` after a click on it, `system-minimized-from-taskbar` after another click on it, which minimizes the focused window |
 | `maximize` | `welcome-maximized` and `welcome-unmaximized` after Welcome's maximize and restore buttons; `welcome-maximized-by-double-click` and `welcome-unmaximized-by-double-click` after double clicks on its title bar |
 | `resize` | `system-resized-corner` after dragging System's bottom right corner, `welcome-resized-edge` after dragging Welcome's left edge, `welcome-min-size` after dragging Welcome's corner past the minimum size, `system-min-width-left-edge` after dragging System's left edge past the minimum width, `welcome-left-edge-at-screen-edge` after widening Welcome, dragging it right and its left edge to the screen's right edge, where 60 pixels of its title bar stay |
 | `left-edge` | `welcome-dragged-left-edge` after widening Welcome and dragging its title bar past the screen's left edge, where 60 pixels of title bar stay beside its buttons; `welcome-resized-left-edge` after widening it again and dragging its bottom right corner past that edge, where its right edge stops at the same place |
 | `title-buttons` | `close-hover` with the pointer on the close button of a window without the focus, `minimize-hover` on the focused Terminal's minimize button, `maximize-pressed` while System's maximize button is held down, `maximize-released-elsewhere` after letting go away from it, which does nothing |
 | `terminal-close` | `terminal-closed` after the Terminal's close button hides it and its taskbar button goes, `terminal-reopened` after the start menu shows it again |
-| `start-menu` | `start-hover` and `start-pressed`, the start button under the pointer and held down; `start-menu`, the menu open after the release; `start-menu-hover` with a row under the pointer; `start-menu-closed` after a click on Welcome's close button, which only closes the menu; `start-menu-launched` after Widgets is clicked in the menu, `start-menu-app-closed` after its close button, `start-menu-relaunched` after the menu opens it again |
+| `start-menu` | `start-hover` and `start-pressed`, the start button under the pointer and held down; `start-menu`, the menu open after the release; `start-menu-hover` with a row under the pointer; `start-menu-closed` after a click on Welcome's close button, which only closes the menu; `start-menu-launched` after Widgets is clicked in the menu, `start-menu-app-closed` after its close button, `start-menu-relaunched` after the menu opens it again, and the pointer goes over its OK button and out of the window |
 | `start-menu-keys` | `start-menu-keys` after Down twice in the open menu; `start-menu-escape` after Escape; `start-menu-enter` after End, Up, Up and Enter, which raise Welcome; `start-menu-dark`, the menu in the dark theme after Home |
-| `start-menu-shortcut` | Without the mouse: `start-menu-shortcut`, the menu opened with the Windows key, with the first row selected, after the Windows key with Down, which does not open it; `start-menu-shortcut-closed` after the other Windows key: the desktop as after boot; `start-menu-shortcut-launched` after Ctrl+Esc, Down three times and Enter, which open Widgets, "hi" typed into its text field, and the menu opened and closed over it with Ctrl+Esc and with Escape; `start-menu-shortcut-terminal` after the Windows key and Enter, which raise the Terminal, and `theme dark` typed there |
-| `start-menu-shortcut-drag` | `start-menu-shortcut-drag`, the menu opened with the Windows key while the Terminal is dragged by its title bar, after the pointer went on to the menu's System row and the button was let go there: the Terminal stays where the drag had it, and nothing is launched; `start-menu-shortcut-drag-ended` after the Windows key closes the menu and the pointer moves on, which does not take the drag up again |
+| `start-menu-shortcut` | Without the mouse: `start-menu-shortcut`, the menu opened with the Windows key, with the first row selected, after the Windows key with Down, which does not open it; `start-menu-shortcut-closed` after the other Windows key, which closes it; `start-menu-shortcut-launched` after Ctrl+Esc, Down three times and Enter, which open Widgets, "hi" typed into its text field, and the menu opened and closed over it with Ctrl+Esc, with an "x" in between that must not reach the field, and with Escape; `start-menu-shortcut-terminal` after the Windows key and Enter, which raise the Terminal, and `theme dark` typed there |
+| `start-menu-shortcut-drag` | `start-menu-shortcut-dragged`, the Terminal while it is dragged by its title bar; `start-menu-shortcut-drag`, the menu opened with the Windows key during the drag, after the pointer went on to the menu's System row and the button was let go there: the Terminal stays where the drag had it, and nothing is launched; `start-menu-shortcut-drag-ended` after the Windows key closes the menu and the pointer moves on, which does not take the drag up again |
 | `start-menu-launch-hover` | `start-menu-launch-hover`, the Terminal launched from the menu after it was dragged so that its minimize button is on the menu's Terminal row, and minimized: the button comes up under the pointer and is hovered at once, without another move |
 | `dark` | `theme-dark`, after typing `theme dark` on the keyboard, and `theme-dark-hover` with the pointer on System's minimize button |
 | `accent` | `accent-orange`, after typing `accent orange` into the serial port |
@@ -236,17 +245,17 @@ menu's rows, and the Settings window's pages and controls.
 | `widgets-list` | `widgets-list-clicked` after a click on a row, with the pointer on another; `widgets-list-keys` after Down past the last row, which scrolls; `widgets-list-paged` after End, Up and a click on the track above the thumb, which pages up and leaves the selection out of view, with the pointer on the thumb; `widgets-list-dragging` with the thumb dragged; `widgets-list-scrolled-back` after Down, which scrolls the selection back into view; `widgets-scrollbar-paged` after two clicks on the standalone scrollbar's track; `widgets-scrollbar-dragged` after dragging its thumb; `widgets-scrollbar-keys-dark` after Down, End and Down, in the dark theme |
 | `widgets-swatches` | `widgets-swatch-clicked` after a click on a swatch, with the pointer on another; `widgets-swatch-pressed` with a third held down; `widgets-swatch-keys` after letting go of it elsewhere, which chooses nothing, and Right; `widgets-swatch-keys-dark` after End, Right, which stops at the end, and Left, in the dark theme |
 | `settings-mouse` | `settings`, the Settings window as the start menu opens it; `settings-dark` after a click on Dark; `settings-purple` after a click on the purple swatch, with its name beside the swatches; `settings-wallpaper` after a click on the Wallpaper page and on lagoon, with the desktop and the preview; `settings-clock-12h` after the Clock page and 12-hour, with the taskbar's clock and the System window's in the 12-hour format; `settings-speed` after the Mouse page and a click on the slider, which sets the speed to 8 |
-| `settings-keys` | `settings-keys-pages` after End and Enter in the start menu, which open Settings, Tab and Down on the list of pages; `settings-keys-wallpaper` after Tab and Down three times on the wallpapers; `settings-keys-appearance-dark` after Shift+Tab and Up back to Appearance, Tab and Right on the theme, Tab, End and Left on the swatches; `settings-keys-clock` after the Clock page and Right on the format; `settings-keys-speed` after the Mouse page and End on the slider: speed 10; `settings-pointer-fast` after two nudges of 100 counts right and up, which move the pointer 400 pixels each way; `settings-pointer-slow` after `mouse 1` over the serial port, which the slider follows, and a nudge of 25 counts, which moves it 5 pixels |
+| `settings-keys` | `settings-keys-pages` after End and Enter in the start menu, which open Settings, Tab and Down on the list of pages; `settings-keys-wallpaper` after Tab and Down three times on the wallpapers; `settings-keys-appearance-dark` after Shift+Tab and Up back to Appearance, Tab and Right on the theme, Tab, End and Left on the swatches; `settings-keys-clock` after the Clock page and Right on the format; `settings-keys-speed` after the Mouse page and End on the slider: speed 10; `settings-pointer-fast` after two nudges of 100 counts right and up, which move the pointer 400 pixels each way, off the start button; `settings-pointer-slow` after `mouse 1` over the serial port, which the slider follows, and a nudge of 25 counts, which moves it 5 pixels |
 | `settings-shell` | `settings-shell-appearance` after `theme dark` and `accent green` over the serial port while Settings is open; `settings-shell-wallpaper` after the Wallpaper page and `wallpaper pegboard`; `settings-shell-speed` after the Mouse page and `mouse 8`; `settings-shell-clock-12h` after the Clock page and `clock 12`; `settings-shell-clock-24h` after `clock 24`; `settings-closed` after the window is closed on its Wallpaper page and `wallpaper dusk`, which would repaint the preview through the freed window if the window's listeners stayed |
-| `panic` | `panic-page-fault`, the panic screen after `crash null` with the start menu open, which the panic closes |
+| `panic` | `panic-page-fault`, the panic screen after `crash null` with the Terminal minimized and the start menu open: the panic closes the menu and shows the Terminal |
 | `panic-taskbar` | `panic-taskbar-hover-cleared`, the panic screen after `crash null` with the pointer on System's taskbar button, which the panic draws without the hover |
 
 **Updating the references.** A change that is meant to look different runs
-`make guitest-update`. Each check waits until the screen has stayed the same for 1.5 seconds,
-longer than a check holds its match. A screenshot that differs from its reference outside the
-masks becomes the new reference: the runner prints how many pixels changed, and where, and
-writes `NAME.diff.png`. A new reference is compared with the scenario's check before it, so a
-screen the input did not change stands out. Copies with the masks in red go to
+`make guitest-update`. Each check waits until its regions have stayed the same for 1.5
+seconds, longer than a check holds its match. Regions that differ from their reference outside
+the masks become the new reference: the runner prints how many pixels changed, and where, and
+writes `NAME.diff.png`. A new reference is compared with the screen at the scenario's check
+before it, so input that changed nothing stands out. Copies with the masks in red go to
 `build/guitest/images/NAME.masks.png`. Look at the new PNGs, check that the masks still cover
 the right text, and commit the PNGs with the change; the pull request shows them as changed
 images. A reference that no check uses fails `make guitest`, and `make guitest-update`
@@ -256,12 +265,51 @@ deletes it; other files in `reference/` stay.
 `make guitest-update SCENARIOS=<name>` and commit its references. `SCENARIOS` also limits
 `make guitest` to the scenarios it names. Check names are lower case: `a-z`, `0-9` and `-`.
 Every scenario needs a check, and each check is a step of its own. Scenarios run at the same
-time, so none may depend on another.
-If a window opens elsewhere, change its corner (`TERMINAL_AT`, `SYSTEM_AT`), and its masks
-move with it. If a step moves a window, pass its masks moved with it, as `terminal-dragged`
-does with `TERMINAL_FREE_FRAMES.moved(100, 150)`. The runner moves the mouse in PS/2 counts
-and assumes that the pointer moves 1:1, the default mouse speed; a scenario that changes the
-speed moves the mouse with `nudge` until it sets the speed back.
+time, so none may depend on another. The runner moves the mouse in PS/2 counts and assumes
+that the pointer moves 1:1, the default mouse speed; a scenario that changes the speed moves
+the mouse with `nudge` until it sets the speed back.
+
+A new app needs its window and its place in `START_MENU_APPS` in `tests/gui/places.py`, and
+another window at boot an entry in `OPEN_AT_BOOT`; the menu's rows and the taskbar's buttons
+follow. A window that a step moves or resizes is `TERMINAL.moved(100, 150)` or
+`SYSTEM.resized(right=16, bottom=48)`, masks included, and `.on_screen()` is the part of it
+that shows when it is dragged past an edge of the desktop.
+
+### Choosing the regions
+
+- Take the smallest regions that prove what the check is for: `check("close-hover",
+  SYSTEM.title_bar)`. Take everything that the step should change, and what it must leave
+  alone if it is close by: a click that gives a window the focus changes two title bars and
+  the taskbar.
+- Take the place where something was as well as where it went: a window's old place after a
+  drag, and `CLOSED_START_MENU` after the menu closes. What is left behind shows there.
+- **A step that moves the focus** compares the title bar and the taskbar button of the window
+  that lost it, and of the one that got it. That can be a window the step does not touch: when
+  one is closed or minimized, the next one gets the focus.
+- **A step that makes something smaller, or removes it,** compares the area that it used to
+  cover: a window's old frame, its taskbar button, the start menu, the 12-hour clock.
+- **A step that moves the pointer off something that was hovered** compares the place it left: a
+  title-bar button, a button on the taskbar, or a widget, whose highlight must go.
+- These three rules may be left out only where the step prepares a check of something else, and
+  another check does the same kind of step and compares it all. Opening the window whose widgets
+  a scenario tests is such a step: `widgets` shows what the command changes.
+- Compare the whole screen, `screen(...)`, for what a region cannot show: something drawn
+  where it should not be. It takes the windows that are open, for their masks. Every change
+  to the look of the desktop changes these references, so there is one for each thing that
+  could reach the rest of the screen:
+
+  | Check | What it watches the whole screen for |
+  | --- | --- |
+  | `desktop`, `theme-dark`, `panic-page-fault` | The desktop after boot, in the dark theme and in a panic |
+  | `terminal-dragged` | A window moved, over others |
+  | `welcome-closed` | A window closed |
+  | `welcome-unmaximized`, `welcome-unmaximized-by-double-click` | A window that covered the others, restored; the second leaves out the taskbar |
+  | `start-menu` | The menu open over the desktop |
+  | `settings-dark`, `widgets-disabled-dark` | An app's window after a full repaint |
+  | `widgets-enter` | Many keys and changed widgets, without a full repaint |
+
+  A new app gets one such check, after `theme dark`: what a window draws outside its frame is
+  clipped when it opens, and shows once the whole screen is repainted.
 
 ## Host tests
 
