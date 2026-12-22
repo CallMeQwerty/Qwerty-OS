@@ -16,6 +16,13 @@ Start menu
   an app with the mouse, or with the arrow keys and Enter. Escape closes
   the menu.
 
+Files
+
+  The Files app in the start menu shows one folder at a time. A double click
+  or Enter opens a folder, and Backspace goes back up. The buttons make a
+  new folder, and rename or delete what is selected. Deleting asks first,
+  because there is no trash to get it back from.
+
 Keys inside a window
 
   Tab and Shift+Tab   go to the next or the previous control
