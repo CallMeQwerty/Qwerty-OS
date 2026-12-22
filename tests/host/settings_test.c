@@ -1,0 +1,1051 @@
+/* Runs the settings file, src/gui/settings_file.c, on the host, with the VFS and a RAM file system
+ * in the place of the disk. Each call to that disk can fail, run full or stop halfway, and the
+ * file can hold anything: the settings must come back after a restart, no other line may change,
+ * and a save that fails must leave the old file.
+ *
+ * Each test runs in a process of its own, because the modules have no way to start over. */
+#include "drivers/mouse.h"
+#include "drivers/timer.h"
+#include "fs/filesystem.h"
+#include "fs/ramfs.h"
+#include "fs/vfs.h"
+#include "gui/clock.h"
+#include "gui/display.h"
+#include "gui/gfx.h"
+#include "gui/settings_file.h"
+#include "gui/theme.h"
+#include "gui/wallpaper.h"
+#include "kernel/heap.h"
+#include "kernel/panic.h"
+
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define NEW_PATH  "/disk/settings.new"
+#define FILE_MAX  4096                          /* the largest file that is read */
+#define INTRO     "# The settings of Qwerty OS. Without a line, a setting has its default.\n"
+#define DEFAULTS  "theme=light\naccent=blue\nwallpaper=horizon\ndisplay=1024x768\nclock=24\nmouse=5\n"
+
+#define CHECK(ok, ...)                           \
+    do {                                         \
+        if (!(ok)) {                             \
+            printf("      line %d: ", __LINE__); \
+            printf(__VA_ARGS__);                 \
+            printf("\n");                        \
+            exit(1);                             \
+        }                                        \
+    } while (0)
+
+/* ---------- what the code needs of the kernel ---------- */
+
+static int heap_left = -1;                      /* allocations until it fails, -1: never */
+static int allocations;                         /* in use */
+
+void *kmalloc(size_t size)
+{
+    if (heap_left == 0)
+        return NULL;
+    if (heap_left > 0)
+        heap_left--;
+    allocations++;
+    return malloc(size);
+}
+
+void *kzalloc(size_t size)
+{
+    void *p = kmalloc(size);
+    return p ? memset(p, 0, size) : NULL;
+}
+
+void *krealloc(void *p, size_t size)
+{
+    if (!p)
+        return kmalloc(size);
+    if (heap_left == 0)
+        return NULL;
+    if (heap_left > 0)
+        heap_left--;
+    return realloc(p, size);
+}
+
+void kfree(void *p)
+{
+    allocations -= p != NULL;
+    free(p);
+}
+
+void panic(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    printf("      panic: ");
+    vprintf(fmt, ap);
+    printf("\n");
+    exit(1);
+}
+
+int parse_uint(const char *s, unsigned *out)    /* as in lib/kstring.c */
+{
+    unsigned long long v = 0;
+    if (!*s)
+        return -1;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9' || (v = v * 10 + (unsigned)(*s - '0')) > UINT32_MAX)
+            return -1;
+    }
+    *out = (unsigned)v;
+    return 0;
+}
+
+static uint32_t ticks;
+
+uint32_t timer_ticks(void)
+{
+    return ticks;
+}
+
+static int speed = MOUSE_SPEED_DEFAULT;
+
+int mouse_get_speed(void)
+{
+    return speed;
+}
+
+void mouse_set_speed(int s)
+{
+    CHECK(s >= MOUSE_SPEED_MIN && s <= MOUSE_SPEED_MAX, "mouse speed %d", s);
+    speed = s;
+}
+
+void gfx_fill(int x, int y, int w, int h, uint32_t color)
+{
+    (void)x, (void)y, (void)w, (void)h, (void)color;
+}
+
+/* The display: it offers these, and starts in the default if another one was chosen. */
+static const struct display_mode offered[] = { { 800, 600 }, { 1024, 768 }, { 1920, 1080 } };
+static int num_offered = 3;
+static struct display_mode chosen, on_screen;
+static int text_mode;
+
+int gfx_width(void)
+{
+    return on_screen.w;
+}
+
+int gfx_height(void)
+{
+    return on_screen.h;
+}
+
+void display_choose(struct display_mode m)
+{
+    chosen = m;
+}
+
+static void switch_display(void)
+{
+    if (text_mode)
+        return;
+    for (int i = 0; i < num_offered; i++)
+        if (offered[i].w == chosen.w && offered[i].h == chosen.h)
+            on_screen = chosen;
+}
+
+/* ---------- the disk ---------- */
+
+static struct filesystem *disk;
+static const struct fs_ops *ramfs;
+static struct fs_ops failing;
+
+/* The calls that change the disk or read contents. The one with the number fail_at fails, and
+ * with fail_all every one after it. */
+static int calls, changes, fail_at = -1, fail_all;
+static int fail_with = VFS_ERR_NO_MEMORY;
+static uint32_t space = UINT32_MAX;             /* bytes that can still be written */
+
+static int fails(void)
+{
+    int n = calls++;
+    return fail_at >= 0 && (n == fail_at || (fail_all && n > fail_at));
+}
+
+static int disk_create(struct vnode *dir, const struct vfs_name *name, enum vfs_type type,
+                       struct vnode **out)
+{
+    if (fails())
+        return fail_with;
+    changes++;
+    return ramfs->create(dir, name, type, out);
+}
+
+static int disk_remove(struct vnode *dir, struct vnode *node)
+{
+    if (fails())
+        return fail_with;
+    changes++;
+    return ramfs->remove(dir, node);
+}
+
+static int disk_rename(struct vnode *node, struct vnode *from, struct vnode *to,
+                       const struct vfs_name *name, struct vnode *replaced)
+{
+    if (fails())
+        return fail_with;
+    changes++;
+    return ramfs->rename(node, from, to, name, replaced);
+}
+
+static int32_t disk_read(struct vnode *node, uint32_t offset, void *buf, uint32_t len)
+{
+    if (fails()) {
+        memset(buf, 'x', len);                  /* what is in buf then has no meaning */
+        return fail_with;
+    }
+    return ramfs->read(node, offset, buf, len);
+}
+
+/* One that fails has written half of the bytes, if there is more than one. */
+static int32_t disk_write(struct vnode *node, uint32_t offset, const void *buf, uint32_t len)
+{
+    if (fails())
+        len /= 2;
+    if (len > space)
+        len = space;
+    if (len == 0)
+        return fail_with;
+    changes++;
+    space -= len;
+    return ramfs->write(node, offset, buf, len);
+}
+
+static int disk_truncate(struct vnode *node, uint32_t size)
+{
+    if (fails())
+        return fail_with;
+    changes++;
+    return ramfs->truncate(node, size);
+}
+
+static void plug_in(void)
+{
+    disk = ramfs_create();
+    ramfs = disk->ops;
+    failing = *ramfs;
+    failing.create = disk_create;
+    failing.remove = disk_remove;
+    failing.rename = disk_rename;
+    failing.read = disk_read;
+    failing.write = disk_write;
+    failing.truncate = disk_truncate;
+    disk->ops = &failing;
+    CHECK(vfs_mkdir("/disk") == 0 && vfs_mount("/disk", disk) == 0, "no disk");
+}
+
+static void works_again(void)
+{
+    fail_at = -1;
+    fail_all = 0;
+    space = UINT32_MAX;
+    heap_left = -1;
+}
+
+static void put_bytes(const char *path, const void *data, uint32_t len)
+{
+    int fd = vfs_open(path, VFS_WRITE | VFS_CREATE | VFS_TRUNCATE);
+    CHECK(fd >= 0 && vfs_write(fd, data, len) == (int32_t)len, "cannot write %s", path);
+    vfs_close(fd);
+}
+
+static void put_file(const char *text)
+{
+    put_bytes(SETTINGS_PATH, text, (uint32_t)strlen(text));
+}
+
+static char contents[2 * FILE_MAX + 1];
+
+/* Returns the length of the settings file, or an error. */
+static int get_file(void)
+{
+    int fd = vfs_open(SETTINGS_PATH, VFS_READ);
+    contents[0] = '\0';
+    if (fd < 0)
+        return fd;
+    int n = vfs_read(fd, contents, sizeof(contents) - 1);
+    vfs_close(fd);
+    if (n >= 0)
+        contents[n] = '\0';
+    return n;
+}
+
+static void check_file(const char *text)
+{
+    int n = get_file();
+    CHECK(n == (int)strlen(text) && strcmp(contents, text) == 0,
+          "the file has %d bytes:\n%s\ninstead of:\n%s", n, contents, text);
+}
+
+static void check_no_new_file(void)
+{
+    struct vfs_stat st;
+    CHECK(vfs_stat(NEW_PATH, &st) == VFS_ERR_NOT_FOUND, NEW_PATH " was left behind");
+}
+
+/* ---------- the machine ---------- */
+
+/* All the settings, as the desktop would show them. */
+struct state {
+    int theme, accent, wallpaper, w, h, clock, mouse;
+};
+
+static const struct state normal = { THEME_LIGHT, 0, 0, 1024, 768, CLOCK_24H, 5 };
+
+static struct state state_now(void)
+{
+    return (struct state){ theme_get_mode(),
+                           (int)(theme_get_accent() - theme_accents),
+                           (int)(wallpaper_get() - wallpapers),
+                           on_screen.w,
+                           on_screen.h,
+                           clock_get_format(),
+                           speed };
+}
+
+static void set_state(struct state s)
+{
+    theme_set_mode((enum theme_mode)s.theme);
+    theme_set_accent(&theme_accents[s.accent]);
+    wallpaper_set(&wallpapers[s.wallpaper]);
+    clock_set_format((enum clock_format)s.clock);
+    mouse_set_speed(s.mouse);
+    display_choose((struct display_mode){ s.w, s.h });
+    switch_display();
+}
+
+static void check_state(struct state want)
+{
+    struct state is = state_now();
+    CHECK(memcmp(&is, &want, sizeof(is)) == 0,
+          "theme %d, accent %d, wallpaper %d, display %dx%d, clock %d, mouse %d instead of "
+          "%d, %d, %d, %dx%d, %d, %d; the file is:\n%s", is.theme, is.accent, is.wallpaper, is.w,
+          is.h, is.clock, is.mouse, want.theme, want.accent, want.wallpaper, want.w, want.h,
+          want.clock, want.mouse, get_file() >= 0 ? contents : "not there");
+}
+
+/* A start with the disk as it is. Everything in memory has its default until the file is read. */
+static void start(void)
+{
+    struct state s = normal;
+    on_screen = (struct display_mode){ 1024, 768 };
+    set_state(s);
+    settings_file_load();
+    CHECK(on_screen.w == 1024, "the display was switched while loading");
+    if (text_mode)
+        on_screen = (struct display_mode){ 0, 0 };
+    else
+        switch_display();
+    settings_file_watch();
+}
+
+/* What the event loop does in this many ticks. */
+static void run(int n)
+{
+    for (; n > 0; n--) {
+        ticks++;
+        settings_file_update(SETTINGS_FILE_SETTLE);
+    }
+}
+
+/* Runs until everything must be saved, a second. */
+static void settle(void)
+{
+    run(TIMER_HZ);
+}
+
+/* ---------- the tests ---------- */
+
+static void test_no_disk(void)
+{
+    start();
+    CHECK(!settings_file_has_disk(), "there is a disk");
+    set_state((struct state){ THEME_DARK, 1, 1, 800, 600, CLOCK_12H, 9 });
+    settle();
+    CHECK(settings_file_save() == 0 && !settings_file_error(), "an error without a disk");
+    /* A directory with that name in memory is no disk: it is gone after the restart. */
+    CHECK(vfs_mkdir("/disk") == 0, "no directory");
+    put_file("mouse=9\n");
+    start();
+    check_state(normal);
+    CHECK(!settings_file_has_disk(), "a directory is taken for a disk");
+    theme_set_mode(THEME_DARK);
+    settle();
+    check_file("mouse=9\n");
+}
+
+static void test_first_save(void)
+{
+    plug_in();
+    start();
+    settle();
+    CHECK(settings_file_has_disk() && !settings_file_error(), "no disk, or an error");
+    CHECK(get_file() == VFS_ERR_NOT_FOUND && changes == 0, "a start wrote something");
+    theme_set_mode(THEME_DARK);
+    settle();
+    check_file(INTRO "theme=dark\naccent=blue\nwallpaper=horizon\ndisplay=1024x768\nclock=24\n"
+                     "mouse=5\n");
+    check_no_new_file();
+    CHECK(!settings_file_error(), "%s", settings_file_error());
+}
+
+/* Every value of every setting comes back. */
+static void test_round_trip(void)
+{
+    plug_in();
+    start();
+    for (int i = 0; i < 60; i++) {
+        struct state s = { i % 2, i % THEME_NUM_ACCENTS, i / 2 % WALLPAPER_COUNT,
+                           offered[i % 3].w, offered[i % 3].h, i / 3 % 2,
+                           i % MOUSE_SPEED_MAX + 1 };
+        set_state(s);
+        settle();
+        CHECK(!settings_file_error(), "%s", settings_file_error());
+        start();
+        check_state(s);
+        int before = changes;
+        settle();
+        CHECK(settings_file_save() == 0 && changes == before, "a start wrote something");
+    }
+    set_state(normal);
+    settle();
+    check_file(INTRO DEFAULTS);
+}
+
+/* Each line of a file, and what it makes of the settings. */
+static void test_reading(void)
+{
+    static const struct {
+        const char *text;
+        struct state s;
+    } cases[] = {
+        { "", { 0, 0, 0, 1024, 768, 0, 5 } },
+        { "\n\n\n", { 0, 0, 0, 1024, 768, 0, 5 } },
+        { "theme=dark", { 1, 0, 0, 1024, 768, 0, 5 } },
+        { "theme=dark\r\nmouse=8\r\n", { 1, 0, 0, 1024, 768, 0, 8 } },
+        { "  Theme \t=  DARK \t\n\tMouse=1", { 1, 0, 0, 1024, 768, 0, 1 } },
+        { "\xEF\xBB\xBFtheme=dark\nmouse=2\n", { 1, 0, 0, 1024, 768, 0, 2 } },
+        { "mouse=2\n\xEF\xBB\xBFtheme=dark\n", { 0, 0, 0, 1024, 768, 0, 2 } },
+        /* the last line counts, also if it makes no sense */
+        { "mouse=2\nmouse=3\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 3 } },
+        { "mouse=2\nmouse=fast\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        /* one line that makes no sense, next to one that does */
+        { "theme=drak\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "theme=\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "theme\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "=dark\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "theme==dark\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "theme=dark=light\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "theme=dark light\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "#theme=dark\n# theme=dark\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "theme dark\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "themes=dark\nthem=dark\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "accent=0\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "clock=13\nmouse=6\n", { 0, 0, 0, 1024, 768, 0, 6 } },
+        { "mouse=0\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "mouse=11\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "mouse=-1\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "mouse=4294967298\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "display=800x600\n", { 0, 0, 0, 800, 600, 0, 5 } },
+        { "display=800X600\n", { 0, 0, 0, 800, 600, 0, 5 } },
+        { "display=1920x1080\n", { 0, 0, 0, 1920, 1080, 0, 5 } },
+        { "display=640x480\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "display=x\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "display=800x\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "display=x600\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "display=800\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "display=800x600x32\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "display=0x0\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "display=66336x600\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "display=799x66136\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "display=4294967295x4294967295\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+    };
+    plug_in();
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        put_file(cases[i].text);
+        start();
+        check_state(cases[i].s);
+        CHECK(!settings_file_error(), "%s", settings_file_error());
+        int before = changes;
+        settle();
+        CHECK(changes == before, "a start wrote something");
+    }
+    /* A byte 0 does not end the word. */
+    put_bytes(SETTINGS_PATH, "theme=dark\0er\nclock=12\n", 23);
+    start();
+    check_state((struct state){ 0, 0, 0, 1024, 768, 1, 5 });
+}
+
+/* A save changes the value in the line and nothing else in the file. The change is always from
+ * what the file says to the dark theme and mouse speed 7. */
+static void test_other_lines(void)
+{
+    static const struct {
+        const char *before, *after;
+    } cases[] = {
+        { "theme=light\nmouse=5\n", "theme=dark\nmouse=7\n" },
+        { "mouse=5", "mouse=7\ntheme=dark\n" },
+        { "mouse=5\r\n", "mouse=7\r\ntheme=dark\r\n" },
+        { "clock=24\r\nmouse=5", "clock=24\r\nmouse=7\r\ntheme=dark\r\n" },
+        { "clock=24\nmouse=5\r\n", "clock=24\nmouse=7\r\ntheme=dark\n" },
+        { " Theme =  Light \t\r\n\n\tmouse = 5 # not a comment\n",
+          " Theme =  dark \t\r\n\n\tmouse = 7\n" },
+        { "# mine\n\n  # theme=light\nfont=big\nfont=small\nmouse=5\n;end",
+          "# mine\n\n  # theme=light\nfont=big\nfont=small\nmouse=7\n;end\ntheme=dark\n" },
+        /* of two lines, the one that counts */
+        { "theme=light\nmouse=3\ntheme=light\nmouse=2\n",
+          "theme=light\nmouse=3\ntheme=dark\nmouse=7\n" },
+        /* values of a newer version stay, unless the user chooses another one */
+        { "theme=sepia\naccent=gold\ndisplay=3840x2160\nmouse=5\n",
+          "theme=dark\naccent=gold\ndisplay=3840x2160\nmouse=7\n" },
+        /* no value, with spaces and a Windows line end */
+        { "theme=\nmouse=  \r\n", "theme=dark\nmouse=7  \r\n" },
+        /* the file says it already, in its own spelling */
+        { "Theme = Dark\nMOUSE=7\n", "Theme = Dark\nMOUSE=7\n" },
+        { "\n", "\ntheme=dark\nmouse=7\n" },
+        { "\xEF\xBB\xBFtheme=light\nmouse=5\n", "\xEF\xBB\xBFtheme=dark\nmouse=7\n" },
+        /* emptied by hand: as good as none */
+        { "", INTRO "theme=dark\naccent=blue\nwallpaper=horizon\ndisplay=1024x768\nclock=24\n"
+                    "mouse=7\n" },
+    };
+    plug_in();
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        put_file(cases[i].before);
+        start();
+        theme_set_mode(THEME_DARK);
+        mouse_set_speed(7);
+        settle();
+        CHECK(!settings_file_error(), "%s", settings_file_error());
+        check_file(cases[i].after);
+        check_no_new_file();
+    }
+}
+
+/* The file is edited or removed while the system runs. */
+static void test_edited_meanwhile(void)
+{
+    plug_in();
+    put_file("theme=light\ndisplay=1920x1080\nmouse=5\n");
+    start();
+    put_file("theme=dark\ndisplay=1920x1080\nmouse=5\nnew=1\n");
+    mouse_set_speed(7);
+    settle();
+    check_file("theme=dark\ndisplay=1920x1080\nmouse=7\nnew=1\n");
+    /* Removing it is enough to get rid of the large mode, also if something else changes. */
+    CHECK(vfs_unlink(SETTINGS_PATH) == 0, "cannot remove it");
+    mouse_set_speed(8);
+    settle();
+    start();
+    check_state((struct state){ 0, 0, 0, 1024, 768, 0, 8 });
+    /* So is removing the line. */
+    put_file("display=1920x1080\nmouse=8\n");
+    start();
+    put_file("mouse=8\n");
+    mouse_set_speed(9);
+    settle();
+    check_file("mouse=9\n");
+}
+
+/* The adapter does not offer the mode of the file: the line stays, until another is chosen. */
+static void test_mode_not_offered(void)
+{
+    plug_in();
+    put_file("display=1920x1080\nclock=24\n");
+    num_offered = 2;
+    start();
+    check_state(normal);
+    settle();
+    CHECK(settings_file_save() == 0, "cannot save");
+    clock_set_format(CLOCK_12H);
+    settle();
+    check_file("display=1920x1080\nclock=12\n");
+    num_offered = 3;
+    start();
+    check_state((struct state){ 0, 0, 0, 1920, 1080, 1, 5 });
+    num_offered = 2;
+    start();
+    display_choose((struct display_mode){ 800, 600 });
+    switch_display();
+    settle();
+    check_file("display=800x600\nclock=12\n");
+}
+
+/* Without the desktop, a setting is saved as soon as the command is done, and the resolution in
+ * the file stays. */
+static void test_text_mode(void)
+{
+    plug_in();
+    put_file("display=1920x1080\nclock=24\n");
+    text_mode = 1;
+    start();
+    settings_file_update(0);
+    CHECK(settings_file_save() == 0, "cannot save");
+    check_file("display=1920x1080\nclock=24\n");
+    clock_set_format(CLOCK_12H);
+    settings_file_update(0);
+    check_file("display=1920x1080\nclock=12\n");
+}
+
+/* When it is written: once, after the last of many changes, and not later than a second. */
+static void test_when(void)
+{
+    plug_in();
+    ticks = UINT32_MAX - 40;                    /* the counter starts over during the test */
+    start();
+    settle();
+    ticks = UINT32_MAX - 40;
+    for (int i = 0; i < 30; i++) {              /* a slider, dragged for 3 seconds */
+        mouse_set_speed(i % MOUSE_SPEED_MAX + 1);
+        run(TIMER_HZ / 10);
+    }
+    CHECK(changes == 0, "it was written during the drag");
+    theme_set_mode(THEME_DARK);
+    run(1);
+    run(SETTINGS_FILE_SETTLE - 1);
+    CHECK(changes == 0, "it was written before the settings settled");
+    run(TIMER_HZ - SETTINGS_FILE_SETTLE);
+    CHECK(changes > 0, "it was not written within a second");
+    int before = changes, read = calls;
+    run(10 * TIMER_HZ);
+    CHECK(settings_file_save() == 0 && changes == before && calls == read,
+          "the disk was used again without a change");
+
+    /* There and back: nothing to write. */
+    theme_set_mode(THEME_LIGHT);
+    run(10);
+    theme_set_mode(THEME_DARK);
+    settle();
+    CHECK(changes == before, "it was written for no change");
+
+    /* Off at once. */
+    theme_set_mode(THEME_LIGHT);
+    CHECK(settings_file_save() == 0, "cannot save");
+    CHECK(changes > before, "it was not written before the end");
+    before = changes;
+    settle();
+    CHECK(changes == before, "it was written twice");
+    start();
+    check_state((struct state){ 0, 0, 0, 1024, 768, 0, 10 });
+}
+
+static int told;
+
+static void listener(void)
+{
+    told++;
+}
+
+/* Each call to the disk fails in turn, alone or with all that follow, and so does each
+ * allocation. The file is the old one or the new one, never anything else, and Settings knows
+ * which. */
+static void test_failures(void)
+{
+    static const char *const old[] = { "theme=light\nfont=big\n", NULL };
+    plug_in();
+    CHECK(settings_file_add_listener(listener) == 0, "no listener");
+    for (int kind = 0; kind < 6; kind++) {
+        const char *before = old[kind % 2];
+        int worked = 0;
+        for (int n = 0; !worked; n++) {
+            CHECK(n < 100, "it never works");
+            works_again();
+            vfs_unlink(SETTINGS_PATH);
+            vfs_unlink(NEW_PATH);
+            if (before)
+                put_file(before);
+            start();
+            int in_use = allocations;
+            theme_set_mode(THEME_DARK);
+            calls = told = 0;
+            if (kind < 4) {
+                fail_at = n;
+                fail_all = kind >= 2;
+            } else {
+                heap_left = n;
+            }
+            settle();
+            CHECK(told == 1, "Settings was told %d times", told);
+            int tried = calls;
+            const char *why = settings_file_error();
+            run(100 * TIMER_HZ);
+            CHECK(calls == tried && told == 1, "it tries again and again");
+            CHECK(theme_get_mode() == THEME_DARK, "the choice is gone");
+            worked = kind < 4 ? calls <= n : heap_left > 0;
+
+            int left = heap_left;
+            fail_at = heap_left = -1;
+            int is = get_file();
+            if (why) {
+                CHECK(before ? strcmp(contents, before) == 0 : is == VFS_ERR_NOT_FOUND,
+                      "kind %d, call %d: it failed (%s), and the file is:\n%s", kind, n, why,
+                      contents);
+            } else {
+                CHECK(strstr(contents, "theme=dark\n") && (!before || strstr(contents, "font=big\n")),
+                      "kind %d, call %d: it did not fail, and the file is:\n%s", kind, n, contents);
+                check_no_new_file();
+            }
+            CHECK(!worked || !why, "nothing failed, and it says: %s", why);
+            heap_left = left;
+
+            /* Once more at the end, and then it is fine. */
+            works_again();
+            CHECK(settings_file_save() == 0 && !settings_file_error(), "it does not recover");
+            start();
+            CHECK(theme_get_mode() == THEME_DARK, "it was not saved in the end");
+            check_no_new_file();
+            CHECK(allocations <= in_use + 4, "%d allocations instead of %d", allocations, in_use);
+        }
+    }
+}
+
+/* A failed save is tried again with the next change, which saves both. */
+static void test_next_change(void)
+{
+    plug_in();
+    put_file("theme=light\nclock=24\n");
+    start();
+    space = 0;
+    theme_set_mode(THEME_DARK);
+    settle();
+    CHECK(settings_file_error() && settings_file_save() != 0, "a full disk is no error");
+    check_file("theme=light\nclock=24\n");
+    works_again();
+    clock_set_format(CLOCK_12H);
+    settle();
+    CHECK(!settings_file_error(), "%s", settings_file_error());
+    check_file("theme=dark\nclock=12\n");
+}
+
+/* A disk with room for some of the bytes. */
+static void test_full(void)
+{
+    plug_in();
+    put_file("theme=light\nfont=big\n");
+    start();
+    for (uint32_t room = 0; room < 20; room++) {
+        space = room;
+        theme_set_mode(room % 2 ? THEME_LIGHT : THEME_DARK);
+        mouse_set_speed((int)room % MOUSE_SPEED_MAX + 1);
+        settle();
+        CHECK(settings_file_error(), "%u bytes are enough", room);
+        check_file("theme=light\nfont=big\n");
+        check_no_new_file();
+    }
+}
+
+/* The file is there, but it cannot be read: nothing may take its place. */
+static void test_cannot_read(void)
+{
+    static char large[FILE_MAX + 1];
+    plug_in();
+
+    memset(large, '\n', sizeof(large));
+    memcpy(large, "theme=dark\n", 11);
+    put_bytes(SETTINGS_PATH, large, sizeof(large));
+    start();
+    check_state(normal);
+    CHECK(settings_file_error(), "a file that is too large is no error");
+    mouse_set_speed(7);
+    settle();
+    CHECK(settings_file_error(), "a file that is too large is no error");
+    CHECK(get_file() == FILE_MAX + 1 && memcmp(contents, large, sizeof(large)) == 0,
+          "the large file changed");
+
+    /* The largest one is read, and changed as long as it does not grow. */
+    put_bytes(SETTINGS_PATH, large, FILE_MAX);
+    start();
+    CHECK(theme_get_mode() == THEME_DARK && !settings_file_error(), "4096 bytes are too many");
+    mouse_set_speed(7);
+    settle();
+    CHECK(settings_file_error() && get_file() == FILE_MAX, "it grew");
+    check_no_new_file();
+    mouse_set_speed(5);
+    theme_set_mode(THEME_LIGHT);                /* one byte more */
+    settle();
+    CHECK(settings_file_error() && get_file() == FILE_MAX, "it grew");
+    put_bytes(SETTINGS_PATH, large, FILE_MAX - 1);
+    theme_set_mode(THEME_DARK);
+    settle();
+    theme_set_mode(THEME_LIGHT);
+    settle();
+    CHECK(!settings_file_error() && get_file() == FILE_MAX, "it does not take the last byte");
+
+    put_file("theme=dark\n");
+    calls = 0;
+    fail_at = 0;
+    start();
+    check_state(normal);
+    CHECK(settings_file_error(), "a read error is no error");
+    calls = 0;
+    mouse_set_speed(7);
+    settle();
+    CHECK(settings_file_error(), "a read error is no error");
+    works_again();
+    check_file("theme=dark\n");
+
+    CHECK(vfs_unlink(SETTINGS_PATH) == 0 && vfs_mkdir(SETTINGS_PATH) == 0, "no directory");
+    start();
+    check_state(normal);
+    CHECK(settings_file_error(), "a directory is no error");
+    mouse_set_speed(7);
+    settle();
+    struct vfs_stat st;
+    CHECK(settings_file_error() && vfs_stat(SETTINGS_PATH, &st) == 0 && st.type == VFS_DIR,
+          "the directory is gone");
+    CHECK(vfs_rmdir(SETTINGS_PATH) == 0, "the directory is in use, or something is in it");
+}
+
+/* The name for the new file is taken. */
+static void test_new_file_there(void)
+{
+    plug_in();
+    put_file("theme=light\n");
+    static const char left_behind[] = "a longer file, from a save that was cut off\n";
+    put_bytes(NEW_PATH, left_behind, sizeof(left_behind) - 1);
+    start();
+    theme_set_mode(THEME_DARK);
+    settle();
+    CHECK(!settings_file_error(), "%s", settings_file_error());
+    check_file("theme=dark\n");
+    check_no_new_file();
+
+    struct vfs_stat st;
+    CHECK(vfs_mkdir(NEW_PATH) == 0, "no directory");
+    theme_set_mode(THEME_LIGHT);
+    settle();
+    CHECK(settings_file_error(), "a directory is no error");
+    check_file("theme=dark\n");
+    CHECK(vfs_stat(NEW_PATH, &st) == 0 && st.type == VFS_DIR, "the directory is gone");
+}
+
+/* ---------- random files ---------- */
+
+static uint32_t seed;
+
+static uint32_t random_below(uint32_t n)
+{
+    seed = seed * 1664525u + 1013904223u;
+    return (seed >> 8) % n;
+}
+
+/* A line for the file, and which setting it is for, or -1. value is what it says, or -1 if that
+ * makes no sense. */
+struct line {
+    char text[40];
+    int setting, value;
+};
+
+static const char *const names[] = { "theme", "accent", "wallpaper", "display", "clock", "mouse" };
+
+/* The words for a setting's values. */
+static int word_for(int setting, int value, char *out, size_t size)
+{
+    static const char *const modes[] = { "800x600", "1024x768", "1920x1080" };
+    static const int counts[] = { 2, THEME_NUM_ACCENTS, WALLPAPER_COUNT, 3, 2, 10 };
+    if (value >= counts[setting])
+        return 0;
+    switch (setting) {
+    case 0: snprintf(out, size, "%s", value ? "dark" : "light"); break;
+    case 1: snprintf(out, size, "%s", theme_accents[value].name); break;
+    case 2: snprintf(out, size, "%s", wallpapers[value].name); break;
+    case 3: snprintf(out, size, "%s", modes[value]); break;
+    case 4: snprintf(out, size, "%s", value ? "12" : "24"); break;
+    default: snprintf(out, size, "%d", value + 1); break;
+    }
+    return 1;
+}
+
+static void set_one(struct state *s, int setting, int value)
+{
+    switch (setting) {
+    case 0: s->theme = value; break;
+    case 1: s->accent = value; break;
+    case 2: s->wallpaper = value; break;
+    case 3: s->w = offered[value].w; s->h = offered[value].h; break;
+    case 4: s->clock = value; break;
+    default: s->mouse = value + 1; break;
+    }
+}
+
+static struct line random_line(void)
+{
+    static const char *const others[] = { "", "# a comment", "=", "font=big", "themes=dark",
+                                          "theme", "\x01\x02\xFF\xFE", "a=b=c", "#mouse=2",
+                                          "theme dark" };
+    static const char *const spaces[] = { "", "", "", " ", "\t", "  " };
+    static const char *const wrong[] = { "", "x", "-1", "darkk", "0", "99999999999", "1 2", "=" };
+    struct line l = { "", -1, -1 };
+    char word[24];
+    if (random_below(3) == 0) {
+        snprintf(l.text, sizeof(l.text), "%s", others[random_below(10)]);
+        return l;
+    }
+    l.setting = (int)random_below(6);
+    l.value = (int)random_below(12);
+    if (!word_for(l.setting, l.value, word, sizeof(word))) {
+        l.value = -1;
+        snprintf(word, sizeof(word), "%s", wrong[random_below(8)]);
+    }
+    snprintf(l.text, sizeof(l.text), "%s%s%s=%s%s%s", spaces[random_below(6)], names[l.setting],
+             spaces[random_below(6)], spaces[random_below(6)], word, spaces[random_below(6)]);
+    return l;
+}
+
+/* Files of random lines, each change saved and read back. The test knows what each line means,
+ * and that only the lines of what changed may be other ones afterwards. */
+static void test_random_lines(void)
+{
+    plug_in();
+    for (seed = 1; seed < 4000000000u; seed += 400000) {
+        struct line lines[12];
+        char file[1024] = "";
+        int count = (int)random_below(12), last[6] = { -1, -1, -1, -1, -1, -1 };
+        const char *end = random_below(2) ? "\r\n" : "\n";
+        struct state want = normal;
+        uint32_t again = seed;
+        for (int i = 0; i < count; i++) {
+            lines[i] = random_line();
+            strcat(strcat(file, lines[i].text), end);
+            if (lines[i].setting >= 0)
+                last[lines[i].setting] = i;
+        }
+        for (int s = 0; s < 6; s++)
+            if (last[s] >= 0 && lines[last[s]].value >= 0)
+                set_one(&want, s, lines[last[s]].value);
+        put_file(file);
+        start();
+        check_state(want);
+
+        int s = (int)random_below(6), value = (int)random_below(2);
+        struct state changed = want;
+        set_one(&changed, s, value);
+        int differs = memcmp(&changed, &want, sizeof(want)) != 0;
+        set_state(changed);
+        settle();
+        CHECK(!settings_file_error(), "%s", settings_file_error());
+        check_no_new_file();
+        get_file();
+        if (!differs)
+            CHECK(strcmp(contents, file) == 0, "seed %u: changed for nothing:\n%s", again, contents);
+        /* Every line but the one that counts for s is where it was. */
+        const char *at = contents;
+        for (int i = 0; count > 0 && i < count; i++) {
+            const char *stop = strstr(at, end);
+            CHECK(stop, "seed %u: line %d is missing in:\n%s", again, i, contents);
+            size_t len = (size_t)(stop - at);
+            CHECK(i == last[s] || (len == strlen(lines[i].text) && !memcmp(at, lines[i].text, len)),
+                  "seed %u: line %d changed in:\n%s", again, i, contents);
+            at = stop + strlen(end);
+        }
+        CHECK(count == 0 || *at == '\0' || (differs && last[s] < 0),
+              "seed %u: more lines than needed in:\n%s", again, contents);
+        start();
+        check_state(changed);
+        seed = again;
+    }
+}
+
+static int count_lines(const char *data, int size)
+{
+    int n = 0;
+    for (int i = 0; i < size; i++)
+        n += data[i] == '\n';
+    return n;
+}
+
+/* Files of random bytes, some of them with pieces that could be lines. No line goes, and what is
+ * saved comes back. */
+static void test_random_bytes(void)
+{
+    static const char *const pieces[] = { "theme=", "dark", "\n", "=", "display=", "1920x1080",
+                                          "mouse", "accent=red", "\r\n", " ", "clock=12\n", "\0" };
+    static char file[FILE_MAX];
+    plug_in();
+    for (uint32_t round = 0; round < 20000; round++) {
+        seed = round * 7919 + 1;
+        uint32_t size = random_below(round % 50 ? 200 : FILE_MAX - 100), n = 0;
+        while (n < size) {
+            const char *p = pieces[random_below(12)];
+            size_t len = *p ? strlen(p) : 1;
+            if (random_below(3) && n + len <= size) {
+                memcpy(file + n, p, len);
+                n += (uint32_t)len;
+            } else {
+                file[n++] = (char)random_below(256);
+            }
+        }
+        put_bytes(SETTINGS_PATH, file, size);
+        start();
+        struct state s = state_now();
+        s.theme = !s.theme;
+        s.wallpaper = (s.wallpaper + 1) % WALLPAPER_COUNT;
+        s.mouse = s.mouse % MOUSE_SPEED_MAX + 1;
+        set_state(s);
+        settle();
+        CHECK(!settings_file_error(), "round %u: %s", round, settings_file_error());
+        start();
+        check_state(s);
+        int now = count_lines(contents, get_file()), before = count_lines(file, (int)size);
+        CHECK(now >= before && (size == 0 || now <= before + 4), "round %u: %d lines instead of %d",
+              round, now, before);
+    }
+}
+
+/* ---------- running them ---------- */
+
+static const struct {
+    const char *name;
+    void (*run)(void);
+} tests[] = {
+    { "no disk", test_no_disk },
+    { "the first save", test_first_save },
+    { "every value comes back after a restart", test_round_trip },
+    { "each line is checked by itself", test_reading },
+    { "a save changes nothing but the values", test_other_lines },
+    { "a file that is edited or removed meanwhile", test_edited_meanwhile },
+    { "a resolution that is not offered stays in the file", test_mode_not_offered },
+    { "without the desktop", test_text_mode },
+    { "when it is saved", test_when },
+    { "every call to the disk and every allocation fails", test_failures },
+    { "after a failure, the next change saves everything", test_next_change },
+    { "a full disk", test_full },
+    { "a file that cannot be read is never replaced", test_cannot_read },
+    { "the name for the new file is taken", test_new_file_there },
+    { "random lines", test_random_lines },
+    { "random bytes", test_random_bytes },
+};
+
+int main(void)
+{
+    int failed = 0;
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        fflush(stdout);
+        pid_t child = fork();
+        if (child == 0) {
+            CHECK(vfs_mount("/", ramfs_create()) == 0, "no root");
+            tests[i].run();
+            fflush(stdout);
+            _exit(0);
+        }
+        int status = 1;
+        waitpid(child, &status, 0);
+        printf("%s  %s\n", status == 0 ? "ok  " : "FAIL", tests[i].name);
+        failed += status != 0;
+    }
+    if (failed)
+        printf("settings_test: %d of the tests failed\n", failed);
+    return failed != 0;
+}
