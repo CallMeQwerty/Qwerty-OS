@@ -1,0 +1,115 @@
+#include "gui/display.h"
+#include "drivers/bga.h"
+#include "gui/gfx.h"
+#include "lib/listeners.h"
+#include "lib/printf.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* Widths are multiples of 8: the adapter rounds others down, so there is no 1366x768. */
+static const struct display_mode common[DISPLAY_MODES_MAX] = {
+    { 800, 600 },  { 1024, 768 }, { 1152, 864 }, { 1280, 720 },  { 1280, 800 },  { 1280, 1024 },
+    { 1360, 768 }, { 1440, 900 }, { 1600, 900 }, { 1680, 1050 }, { 1920, 1080 },
+};
+
+static struct display_mode modes[DISPLAY_MODES_MAX];    /* the ones that the adapter offers */
+static int num_modes;
+
+static struct display_mode chosen = { DISPLAY_DEFAULT_W, DISPLAY_DEFAULT_H };
+static int waiting;                             /* chosen waits for display_update */
+static char error[DISPLAY_ERROR_LEN + 1];       /* empty if the last switch worked */
+static struct listeners listeners;
+
+static int find(struct display_mode m)
+{
+    for (int i = 0; i < num_modes; i++)
+        if (modes[i].w == m.w && modes[i].h == m.h)
+            return i;
+    return -1;
+}
+
+/* Lists the modes that fit into the adapter's limits. One that it does not tell is no limit:
+ * the switch checks what the adapter made of the mode. */
+static void list_modes(void)
+{
+    struct bga_limits limits;
+    bga_get_limits(&limits);
+    num_modes = 0;
+    for (int i = 0; i < DISPLAY_MODES_MAX; i++) {
+        struct display_mode m = common[i];
+        if ((!limits.width || m.w <= limits.width) && (!limits.height || m.h <= limits.height) &&
+            (!limits.memory || (uint32_t)m.w * (uint32_t)m.h * 4 <= limits.memory))
+            modes[num_modes++] = m;
+    }
+}
+
+/* Switches to m and keeps the reason if it fails. Returns 1 on success. */
+static int switch_to(struct display_mode m)
+{
+    enum gfx_result result = find(m) < 0 ? GFX_REFUSED : gfx_set_mode(m.w, m.h);
+    error[0] = '\0';
+    if (result == GFX_NO_MEMORY)
+        ksnprintf(error, sizeof(error), "Not enough memory for %dx%d.", m.w, m.h);
+    else if (result != GFX_OK)
+        ksnprintf(error, sizeof(error), "The display does not support %dx%d.", m.w, m.h);
+    return result == GFX_OK;
+}
+
+int display_start(void)
+{
+    static const struct display_mode normal = { DISPLAY_DEFAULT_W, DISPLAY_DEFAULT_H };
+    if (!gfx_detect())
+        return 0;
+    list_modes();
+    waiting = 0;
+    return switch_to(chosen) || switch_to(normal);
+}
+
+int display_mode_count(void)
+{
+    return num_modes;
+}
+
+struct display_mode display_mode_at(int i)
+{
+    return modes[i];
+}
+
+int display_current(void)
+{
+    return find((struct display_mode){ gfx_width(), gfx_height() });
+}
+
+void display_choose(struct display_mode mode)
+{
+    chosen = mode;
+    waiting = 1;
+}
+
+void display_update(void)
+{
+    if (!waiting)
+        return;
+    waiting = 0;
+    if (chosen.w == gfx_width() && chosen.h == gfx_height())
+        error[0] = '\0';                        /* chosen, and back again before the switch */
+    else
+        switch_to(chosen);
+    listeners_call(&listeners);
+}
+
+const char *display_error(void)
+{
+    return error[0] ? error : NULL;
+}
+
+int display_add_listener(void (*fn)(void))
+{
+    return listeners_add(&listeners, fn);
+}
+
+void display_remove_listener(void (*fn)(void))
+{
+    listeners_remove(&listeners, fn);
+}

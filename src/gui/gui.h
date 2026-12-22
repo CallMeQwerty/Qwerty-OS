@@ -8,10 +8,10 @@
 /* How much of the kernel heap the desktop needs to start, or 0 without a display adapter. */
 uint32_t gui_heap_bytes(void);
 
-/* Switches to 1024x768 graphics and runs the desktop forever. Returns, still in text
- * mode, only if it cannot: 0 if there is no display adapter, -1 if there is one but
- * gfx_init failed (the framebuffer could not be mapped, the heap had no back buffer, or
- * the mode switch failed). */
+/* Switches to graphics (display_start) and runs the desktop forever. Returns, still in text
+ * mode, only if it cannot: 0 if there is no display adapter, -1 if there is one but it could
+ * not be used (the framebuffer could not be mapped, the heap had no back buffer, or the mode
+ * switch failed). */
 int gui_run(const struct multiboot_info *mbi);
 
 #endif

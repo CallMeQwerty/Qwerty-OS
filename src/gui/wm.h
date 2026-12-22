@@ -92,15 +92,19 @@ struct window {
     void *data;                                 /* the app's, for its callbacks */
 
     /* Read these, but change them only through wm_move, wm_resize, wm_maximize,
-     * wm_restore, wm_raise and wm_hide, which repaint what changed. */
+     * wm_restore, wm_raise and wm_hide, which repaint what changed. A new screen size
+     * (wm_screen_changed) changes them too. */
     int x, y;                                   /* outer frame, screen coordinates */
     int content_w, content_h;                   /* the theme sets the frame around it */
     int visible;                                /* 0 while minimized or hidden */
     int maximized;
     /* Hidden by wm_hide_closed: closed, though not destroyed. wm_raise clears it. */
     int closed;
-    /* While maximized: the frame's x and y, and the content size, to restore. */
-    struct rect normal;
+    /* Where the user or the app put the window, maximized or not: the frame's x and y, and the
+     * content size. On a desktop smaller than home_w x home_h, the one it was put on, the window
+     * is moved in and made smaller as far as it takes; on a larger one it is back at home. */
+    struct rect home;
+    int home_w, home_h;
 
     /* Set these right after wm_create, which makes a window resizable down to
      * WM_MIN_W x WM_MIN_H. A window that is not resizable has no maximize button. */
@@ -118,8 +122,9 @@ struct window {
 #define WM_MIN_H 64
 
 /* Opens a window with its frame's top left corner at (x, y), on top of the others and
- * with the focus, and a content area of at least WM_MIN_W x WM_MIN_H. Returns NULL if the
- * heap is out of memory. data is stored in w->data. */
+ * with the focus, and a content area of at least WM_MIN_W x WM_MIN_H. The place is one on the
+ * desktop of the default mode; on a smaller desktop the window is moved in. Returns NULL if
+ * the heap is out of memory. data is stored in w->data. */
 struct window *wm_create(const struct window_class *cls, const char *title, int x, int y,
                          int content_w, int content_h, void *data);
 /* Closes w for good: calls its destroy callback, repaints what it covered and frees it.
@@ -148,6 +153,11 @@ void wm_resize(struct window *w, int content_w, int content_h);
  * where it was. A maximized window cannot be moved or resized with the mouse. */
 void wm_maximize(struct window *w);
 void wm_restore(struct window *w);
+
+/* The screen has another size now, and the pointer is at (x, y): closes the popup, ends what the
+ * mouse holds with WM_MOUSE_CANCEL, puts every window, hidden ones too, where it can be reached
+ * (see home in struct window) and invalidates the whole screen. */
+void wm_screen_changed(int x, int y);
 
 /* The window with the focus: the top window that is shown. NULL if none is. */
 struct window *wm_focused(void);

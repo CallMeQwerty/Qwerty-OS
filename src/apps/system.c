@@ -3,6 +3,7 @@
 #include "drivers/timer.h"
 #include "gui/app.h"
 #include "gui/clock.h"
+#include "gui/display.h"
 #include "gui/gfx.h"
 #include "gui/icons.h"
 #include "gui/theme.h"
@@ -83,8 +84,8 @@ static void system_every_second(struct window *w)
     update_lines();
 }
 
-/* The clock format changed: show the clock line in the new one at once. */
-static void clock_changed(void)
+/* The clock format or the resolution changed: show it at once. */
+static void setting_changed(void)
 {
     update_lines();
 }
@@ -93,7 +94,8 @@ static void system_destroy(struct window *w)
 {
     (void)w;
     sys_window = NULL;
-    clock_remove_listener(clock_changed);
+    clock_remove_listener(setting_changed);
+    display_remove_listener(setting_changed);
     widget_panel_init(&panel, NULL);            /* forget the window and the widgets */
 }
 
@@ -126,8 +128,8 @@ struct window *system_open(void)
                      sys_window->content_w - 2 * t->content_pad, texts[i]);
     }
     update_lines();
-    if (clock_add_listener(clock_changed))
-        panic("System: the list of clock format listeners is full");
+    if (clock_add_listener(setting_changed) || display_add_listener(setting_changed))
+        panic("System: a list of setting listeners is full");
     return sys_window;
 }
 

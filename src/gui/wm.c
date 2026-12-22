@@ -2,6 +2,7 @@
 #include "drivers/keyboard.h"
 #include "drivers/timer.h"
 #include "gui/desktop.h"
+#include "gui/display.h"
 #include "gui/gfx.h"
 #include "gui/taskbar.h"
 #include "gui/theme.h"
@@ -214,6 +215,41 @@ static void clamp_position(const struct window *w, int content_w, int *x, int *y
         *y = max_y;
 }
 
+/* Moves pos in from the far end of a desktop that is to long, for a window that is size long
+ * there and whose far end was at end on a desktop from long. What hung over the far end may
+ * still do so, and the window starts no further out than it did. */
+static int fit_position(int pos, int size, int end, int from, int to)
+{
+    int limit = to + (end > from ? end - from : 0) - size;
+    int least = pos < 0 ? pos : 0;
+    if (pos > limit)
+        pos = limit;
+    return pos < least ? least : pos;
+}
+
+/* Where w goes on the desktop as it is now, not maximized: its frame's x and y and its content
+ * size. That is its home, unless the desktop is smaller than the one that home is on. */
+static struct rect fit_home(const struct window *w)
+{
+    const struct theme *t = theme_current();
+    struct rect d = desktop_rect();
+    struct rect r = w->home;
+    int extra_w = 2 * t->border, extra_h = t->title_h + t->border;     /* the frame */
+    int right = r.x + r.w + extra_w, bottom_y = r.y + r.h + extra_h;
+    if (d.w < w->home_w) {
+        if (w->resizable && r.w > d.w - extra_w)
+            r.w = d.w - extra_w > w->min_w ? d.w - extra_w : w->min_w;
+        r.x = fit_position(r.x, r.w + extra_w, right, w->home_w, d.w);
+    }
+    if (d.h < w->home_h) {
+        if (w->resizable && r.h > d.h - extra_h)
+            r.h = d.h - extra_h > w->min_h ? d.h - extra_h : w->min_h;
+        r.y = fit_position(r.y, r.h + extra_h, bottom_y, w->home_h, d.h);
+    }
+    clamp_position(w, r.w, &r.x, &r.y);
+    return r;
+}
+
 /* ---------- lists ---------- */
 
 static void stack_on_top(struct window *w)
@@ -349,9 +385,14 @@ struct window *wm_create(const struct window_class *cls, const char *title, int 
     /* Smaller, the title-bar buttons would not fit in the frame. */
     w->content_w = content_w > WM_MIN_W ? content_w : WM_MIN_W;
     w->content_h = content_h > WM_MIN_H ? content_h : WM_MIN_H;
-    clamp_position(w, w->content_w, &x, &y);
-    w->x = x;
-    w->y = y;
+    w->home = rect_make(x, y, w->content_w, w->content_h);
+    w->home_w = DISPLAY_DEFAULT_W;
+    w->home_h = DISPLAY_DEFAULT_H - theme_current()->taskbar_h;
+    struct rect r = fit_home(w);
+    w->x = r.x;
+    w->y = r.y;
+    w->content_w = r.w;
+    w->content_h = r.h;
     w->visible = 1;
 
     w->prev = newest;
@@ -458,16 +499,34 @@ static void set_geometry(struct window *w, int x, int y, int content_w, int cont
         w->cls->resize(w);
 }
 
+/* Puts w where it belongs on the desktop as it is now: all over it, or at home. */
+static void place(struct window *w)
+{
+    const struct theme *t = theme_current();
+    struct rect r = fit_home(w);
+    if (w->maximized) {
+        struct rect d = desktop_rect();
+        r = rect_make(d.x, d.y, d.w - 2 * t->border, d.h - t->title_h - t->border);
+    }
+    set_geometry(w, r.x, r.y, r.w, r.h);
+}
+
+/* Makes r, the frame's x and y and the content size, w's home. While w is maximized, that is
+ * where it goes when it is restored. */
+static void set_home(struct window *w, struct rect r)
+{
+    struct rect d = desktop_rect();
+    w->home = r;
+    w->home_w = d.w;
+    w->home_h = d.h;
+    place(w);
+}
+
 void wm_move(struct window *w, int x, int y)
 {
-    if (w->maximized) {                         /* for when it is restored */
-        clamp_position(w, w->normal.w, &x, &y);
-        w->normal.x = x;
-        w->normal.y = y;
-        return;
-    }
-    clamp_position(w, w->content_w, &x, &y);
-    set_geometry(w, x, y, w->content_w, w->content_h);
+    struct rect r = fit_home(w);
+    clamp_position(w, r.w, &x, &y);
+    set_home(w, rect_make(x, y, r.w, r.h));
 }
 
 void wm_resize(struct window *w, int content_w, int content_h)
@@ -476,30 +535,21 @@ void wm_resize(struct window *w, int content_w, int content_h)
         content_w = w->min_w;
     if (content_h < w->min_h)
         content_h = w->min_h;
-    if (w->maximized) {                         /* for when it is restored */
-        w->normal.w = content_w;
-        w->normal.h = content_h;
-        clamp_position(w, content_w, &w->normal.x, &w->normal.y);
-        return;
-    }
-    int x = w->x, y = w->y;                     /* a narrower window may need to move in */
-    clamp_position(w, content_w, &x, &y);
-    set_geometry(w, x, y, content_w, content_h);
+    struct rect r = fit_home(w);                /* a narrower window may need to move in */
+    clamp_position(w, content_w, &r.x, &r.y);
+    set_home(w, rect_make(r.x, r.y, content_w, content_h));
 }
 
 void wm_maximize(struct window *w)
 {
-    const struct theme *t = theme_current();
     if (w->maximized || !w->resizable)
         return;
     if (grab.win == w && (grab.kind == GRAB_MOVE || grab.kind == GRAB_RESIZE)) {
         grab.kind = GRAB_NONE;                  /* the drag ends where the window was */
         grab.win = NULL;
     }
-    w->normal = rect_make(w->x, w->y, w->content_w, w->content_h);
     w->maximized = 1;
-    struct rect d = desktop_rect();
-    set_geometry(w, d.x, d.y, d.w - 2 * t->border, d.h - t->title_h - t->border);
+    place(w);
 }
 
 void wm_restore(struct window *w)
@@ -507,9 +557,7 @@ void wm_restore(struct window *w)
     if (!w->maximized)
         return;
     w->maximized = 0;
-    int x = w->normal.x, y = w->normal.y;
-    clamp_position(w, w->normal.w, &x, &y);
-    set_geometry(w, x, y, w->normal.w, w->normal.h);
+    place(w);
 }
 
 /* ---------- painting ---------- */
@@ -859,7 +907,7 @@ static void resize_to(int x, int y)
         if (y1 < y0 + min_h)
             y1 = y0 + min_h;
     }
-    set_geometry(w, x0, y0, x1 - x0 - 2 * t->border, y1 - y0 - t->title_h - t->border);
+    set_home(w, rect_make(x0, y0, x1 - x0 - 2 * t->border, y1 - y0 - t->title_h - t->border));
 }
 
 /* The left button went up at (x, y). A title-bar button acts if the pointer is still
@@ -921,6 +969,22 @@ void wm_mouse(int x, int y, int buttons)
         release(x, y);
         track_pointer(x, y, 0);
     }
+}
+
+void wm_screen_changed(int x, int y)
+{
+    mouse_x = x;
+    mouse_y = y;
+    wm_close_popup();
+    if (grab.kind != GRAB_NONE)
+        end_grab(WM_MOUSE_CANCEL);              /* a drag ends where the window is */
+    click_win = NULL;                           /* the next press is not where the last one was */
+    drop_hover();
+    for (struct window *w = oldest; w; w = w->next)
+        place(w);
+    num_damage = 0;                             /* it may lie outside the screen, and ... */
+    wm_invalidate(screen_rect());               /* ... this takes it in */
+    track_pointer(x, y, 0);
 }
 
 void wm_cancel_mouse(void)

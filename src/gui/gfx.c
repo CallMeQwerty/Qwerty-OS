@@ -10,7 +10,7 @@
 static uint32_t *backbuf;                       /* width * height pixels, from the heap */
 static uint8_t *lfb;
 static uint32_t pitch;                          /* bytes per screen row */
-static int width, height;
+static int width, height;                       /* 0 in text mode */
 static struct rect clip;                        /* screen coordinates */
 static int origin_x, origin_y;                  /* added to every drawing call's coordinates */
 static const uint8_t *font;
@@ -33,29 +33,39 @@ int gfx_detect(void)
     return bga_detect();
 }
 
-int gfx_init(int w, int h)
+enum gfx_result gfx_set_mode(int w, int h)
 {
     if (!gfx_detect() || w <= 0 || h <= 0 || (uint64_t)w * (uint64_t)h > GFX_MAX_PIXELS)
-        return 0;
-    /* Map the framebuffer and get the back buffer first, so that a failure leaves the
-     * card in text mode. The adapter's virtual width is the width we set, so a row is
-     * w * 4 bytes. */
+        return GFX_REFUSED;
+    /* Map the framebuffer and get the back buffer first, so that running out of memory leaves
+     * the adapter alone. Its virtual width is the width we set, so a row is w * 4 bytes. */
     uint32_t bytes = (uint32_t)w * (uint32_t)h * 4;
     uintptr_t fb = vmm_map_device(bga_framebuffer(), bytes);
     uint32_t *buf = fb ? kmalloc(bytes) : NULL;
-    if (!buf || !bga_set_mode(w, h, 32)) {
+    if (!buf)
+        return GFX_NO_MEMORY;
+    if (!bga_set_mode(w, h, 32)) {
         kfree(buf);
-        return 0;
+        if (backbuf) {                          /* the mode before, with what it showed */
+            bga_set_mode(width, height, 32);
+            gfx_present(rect_make(0, 0, width, height));
+        }
+        return GFX_REFUSED;
     }
 
-    kfree(backbuf);                             /* from an earlier mode, if any */
+    uint32_t *old = backbuf;
     backbuf = buf;
     width  = w;
     height = h;
     pitch  = (uint32_t)bga_virtual_width() * 4;
     lfb    = (uint8_t *)fb;
     clip   = rect_make(0, 0, w, h);
-    return 1;
+    if (cursor_x > w - 1)
+        cursor_x = w - 1;
+    if (cursor_y > h - 1)
+        cursor_y = h - 1;
+    kfree(old);                                 /* last: if it panics, the new mode shows it */
+    return GFX_OK;
 }
 
 int gfx_width(void)  { return width; }

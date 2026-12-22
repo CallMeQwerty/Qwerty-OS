@@ -65,8 +65,18 @@ static inline int rect_contains(struct rect r, int x, int y)
 
 /* Is a Bochs/QEMU display adapter with 32-bit support present? */
 int  gfx_detect(void);
-/* Switches to w x h x 32. Returns 1 on success. */
-int  gfx_init(int w, int h);
+
+enum gfx_result {
+    GFX_OK,
+    GFX_NO_MEMORY,                              /* no back buffer, or no room to map the screen */
+    GFX_REFUSED,                                /* the adapter does not do it */
+};
+
+/* Switches to w x h x 32, from text mode or from another mode. If it cannot, everything stays
+ * as it was, screen included. After a switch the back buffer holds nothing: repaint the whole
+ * screen. The cursor stays where it is, or at the nearest edge of a smaller screen. */
+enum gfx_result gfx_set_mode(int w, int h);
+/* The size of the screen, 0 in text mode. */
 int  gfx_width(void);
 int  gfx_height(void);
 uint32_t gfx_framebuffer(void);
