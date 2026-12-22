@@ -1,6 +1,7 @@
 #ifndef QWERTY_GUI_WM_H
 #define QWERTY_GUI_WM_H
 
+#include "drivers/timer.h"
 #include "gui/gfx.h"
 
 /* The window manager: windows created at run time, their stacking order and focus, the
@@ -32,6 +33,10 @@ enum wm_mouse_action {
      * over it: whatever shows the pointer over the content (hover) should go. */
     WM_MOUSE_LEAVE,
 };
+
+/* Two presses in the same place at most this many timer ticks apart are a double click. Half a
+ * second is the usual default. */
+#define WM_DOUBLE_CLICK_TICKS (TIMER_HZ / 2)
 
 struct wm_mouse_event {
     enum wm_mouse_action action;

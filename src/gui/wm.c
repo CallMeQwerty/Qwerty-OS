@@ -20,10 +20,9 @@
 #define RESIZE_EDGE   4
 #define RESIZE_CORNER 12
 
-/* Two presses on the same title bar or content area at most this far apart, in time and in
- * pixels, are a double click. Half a second is the usual default. */
-#define DOUBLE_CLICK_TICKS (TIMER_HZ / 2)
-#define DOUBLE_CLICK_SLOP  4
+/* Two presses on the same title bar or content area within WM_DOUBLE_CLICK_TICKS and at most
+ * this many pixels apart are a double click. */
+#define DOUBLE_CLICK_SLOP 4
 
 /* The damage is up to this many rectangles; more get merged. */
 #define DAMAGE_MAX 8
@@ -747,7 +746,7 @@ static int count_clicks(struct window *w, int title, int x, int y)
 {
     uint32_t now = timer_ticks();
     int dx = x - click_x, dy = y - click_y;
-    if (w == click_win && title == click_title && now - click_tick <= DOUBLE_CLICK_TICKS &&
+    if (w == click_win && title == click_title && now - click_tick <= WM_DOUBLE_CLICK_TICKS &&
         dx * dx + dy * dy <= DOUBLE_CLICK_SLOP * DOUBLE_CLICK_SLOP) {
         click_win = NULL;
         return 2;

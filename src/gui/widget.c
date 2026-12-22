@@ -1,5 +1,6 @@
 #include "gui/widget.h"
 #include "drivers/keyboard.h"
+#include "drivers/timer.h"
 #include "gui/gfx.h"
 #include "gui/icons.h"
 #include "gui/theme.h"
@@ -846,8 +847,9 @@ void widget_panel_init(struct widget_panel *p, struct window *win)
 {
     p->win = win;
     p->first = p->last = NULL;
-    p->focus = p->hot = p->pressed = NULL;
+    p->focus = p->hot = p->pressed = p->clicked = NULL;
     p->focus_shown = 0;
+    p->settling = 0;
     p->hot_part = p->pressed_part = PART_NONE;
     p->grab = 0;
 }
@@ -861,10 +863,10 @@ void widget_panel_draw(struct widget_panel *p, struct rect damage)
 
 /* What a press on part of wd, with the event e, does at once, besides showing it pressed: a
  * slider's thumb jumps under the pointer, a text field's caret goes there, a list chooses the
- * item, or submits it at the second press of a double click, and a scrollbar's track scrolls a
- * page that way. The last thing the input path does. */
+ * item, or submits it at the second press of a double click (twice), and a scrollbar's track
+ * scrolls a page that way. The last thing the input path does. */
 static void press(struct widget_panel *p, struct widget *wd, int part,
-                  const struct wm_mouse_event *e)
+                  const struct wm_mouse_event *e, int twice)
 {
     struct bar b;
     int x = e->x, y = e->y;
@@ -879,24 +881,50 @@ static void press(struct widget_panel *p, struct widget *wd, int part,
     } else if (part == PART_TRACK && bar_of(wd, &b)) {
         user_scroll(wd, b.pos + (y < thumb_rect(&b).y ? -b.page : b.page));
     } else if (wd->kind == WIDGET_LIST && part >= 0) {
-        /* The first press chose the item. If it is another one now, the pointer moved to it, or
-         * the items changed in between. */
-        if (e->clicks == 2 && part == wd->value && wd->on_submit)
+        /* The first press chose the item. If it is another one now, the pointer moved to it. */
+        if (twice && part == wd->value && wd->on_submit)
             submit_item(wd);
         else
             user_change(wd, part);
     }
 }
 
+void widget_panel_settle(struct widget_panel *p)
+{
+    if (p->pressed)
+        repaint(p->pressed);
+    p->pressed = NULL;
+    p->settling = 1;
+    p->settle_tick = timer_ticks();
+}
+
+/* Is a press now too soon after widget_panel_settle, or after another one that was? */
+static int too_soon(struct widget_panel *p)
+{
+    uint32_t now = timer_ticks();
+    if (p->settling && now - p->settle_tick > WM_DOUBLE_CLICK_TICKS)
+        p->settling = 0;
+    p->settle_tick = now;
+    return p->settling;
+}
+
 void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
 {
-    int part;
+    int part, twice;
     struct widget *wd = widget_at(p, e->x, e->y, &part);
     struct widget *held = p->pressed;
     struct bar b;
 
     switch (e->action) {
     case WM_MOUSE_DOWN:
+        if (too_soon(p))
+            return;
+        /* The second press of a double click belongs to what got the first one. If that has gone
+         * or has other items now, it can still choose in a list, but it does nothing else. */
+        twice = e->clicks == 2 && wd == p->clicked;
+        if (e->clicks == 2 && !twice && !(wd && wd->kind == WIDGET_LIST))
+            return;
+        p->clicked = wd;
         /* A click moves the focus to the widget, or clears it between widgets, and hides
          * the ring. */
         set_focus(p, wd, 0);
@@ -905,7 +933,7 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
         p->pressed = wd;
         p->pressed_part = part;
         set_hot(p, wd, part);
-        press(p, wd, part, e);
+        press(p, wd, part, e, twice);
         return;
 
     case WM_MOUSE_MOVE:
@@ -1090,6 +1118,8 @@ int widget_panel_key(struct widget_panel *p, int c)
         set_focus(p, f, 1);                     /* also for a key that the window uses itself */
     if (f && f->kind == WIDGET_TEXTFIELD && edit_text(f, c))
         return 1;
+    if ((c == ' ' || c == '\n') && keyboard_repeated())
+        return 1;                               /* what it did can have put something else here */
 
     switch (c) {
     case '\t':
@@ -1380,6 +1410,8 @@ void widget_set_items(struct widget *wd, const char *const *items, int count, in
     if (wd->scroll < 0)
         wd->scroll = 0;
     moved_under_pointer(wd);
+    if (wd->panel && wd->panel->clicked == wd)
+        wd->panel->clicked = NULL;
     repaint(wd);
 }
 

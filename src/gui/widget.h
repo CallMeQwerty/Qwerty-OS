@@ -118,6 +118,9 @@ struct widget_panel {
     struct widget *pressed;                     /* got the press and holds the mouse */
     int pressed_part;
     int grab;                                   /* a dragged thumb: pointer y - its top */
+    struct widget *clicked;                     /* got the last press; NULL once its items change */
+    int settling;                               /* takes no press yet (widget_panel_settle) */
+    uint32_t settle_tick;                       /* since then, or since the last such press */
 };
 
 /* ---------- panels ---------- */
@@ -132,8 +135,13 @@ void widget_panel_draw(struct widget_panel *p, struct rect damage);
 void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e);
 /* Tab, Shift+Tab, Enter, Space, the arrows, Home and End, and in a text field the characters,
  * Backspace and Delete, from a window's key callback. Returns 1 if a widget used the key, 0 if
- * the window may use it for something else. */
+ * the window may use it for something else. Enter and Space act once for each press: while they
+ * are held down, their repeats do nothing outside a text field. */
 int widget_panel_key(struct widget_panel *p, int c);
+/* For a question that has appeared or changed, so that it gets an answer of its own: a button
+ * that is held loses its press, and no press counts until the time of a double click has passed
+ * without one. Give the focus to the safe answer as well. */
+void widget_panel_settle(struct widget_panel *p);
 
 /* Window callbacks for a window whose data is its panel. */
 void widget_window_draw(struct window *w, struct rect damage);
@@ -198,8 +206,8 @@ void widget_on_click(struct widget *wd, widget_fn fn, void *user);
  * widget_set_text. */
 void widget_on_change(struct widget *wd, widget_fn fn, void *user);
 /* fn runs when Enter is pressed in the text field, or in the list, which has the item in
- * wd->value; a double click on an item does the same. Without it, Enter runs the window's
- * primary button, as it does elsewhere. */
+ * wd->value; a double click on an item does the same, unless the items changed between its two
+ * presses. Without it, Enter runs the window's primary button, as it does elsewhere. */
 void widget_on_submit(struct widget *wd, widget_fn fn, void *user);
 /* fn says what the rows of a list show, instead of an array of texts: for icons and a second
  * column, or items that the app keeps in its own way. Give widget_list NULL for the items, and a

@@ -110,10 +110,9 @@ void appearance_open(void)
   selection changed, not after a scroll. `widget_on_submit(wd, fn, user)` sets what Enter
   runs in a text field or a list; without it, Enter there runs the primary button. In a list
   a double click on an item runs it too, and `wd->value` is the item: the first press
-  selected it. If the second press finds another item selected, because the items changed in
-  between, it selects like a first one. Each gets the
-  widget and the `user` pointer given with it. A callback is the last thing an input path
-  does, so it may change widgets and hide or destroy its window.
+  selected it. If the items changed in between, the second press selects like a first one.
+  Each gets the widget and the `user` pointer given with it. A callback is the last thing an
+  input path does, so it may change widgets and hide or destroy its window.
 - **Changes from the app.** `widget_set_text`, `widget_set_style` (`WIDGET_HEADING` and
   `WIDGET_MUTED` for labels, `WIDGET_PRIMARY` for the one default button),
   `widget_set_value` (kept in range, without `on_change`; a list scrolls the item into
@@ -144,7 +143,15 @@ void appearance_open(void)
   or choice only over the widget and part that got the press. `WM_MOUSE_CANCEL` ends the
   press without one. When a list scrolls or a scrollbar moves, the hover of that widget
   goes until the next move, because a different item or no thumb is under the pointer
-  now.
+  now. The second press of a double click belongs to the widget that got the first
+  (`clicked`): if another one is there by then, such as the button that took the place of a
+  question's, the press does nothing.
+- **Questions.** A window whose question appears, or changes while it is open, calls
+  `widget_panel_settle`, so that the question gets an answer of its own. A button that is held
+  loses its press, and presses do nothing until the time of a double click
+  (`WM_DOUBLE_CLICK_TICKS`, half a second) has passed without one. Counting clicks would not do,
+  because a third quick press counts as a first one. The window also moves the focus to the
+  safe answer.
 - **Hover.** A move without a button, or a release, makes the widget under the pointer
   hovered. `WM_MOUSE_LEAVE`, which the window manager sends when the pointer leaves the
   content area or the window is hidden under it, ends the hover; `WM_MOUSE_CANCEL` ends
@@ -158,7 +165,9 @@ void appearance_open(void)
   the focused button, else the primary button (a disabled one takes Enter and does nothing),
   else acts like Space; the arrows, Home and End step
   through the values of the focused radio group, segmented control, slider, list,
-  scrollbar or swatch group, and stop at the ends. The design guidelines'
+  scrollbar or swatch group, and stop at the ends. Enter and Space act once for each press:
+  outside a text field, their repeats while they are held down (`keyboard_repeated`) do
+  nothing, because the first one can have put something else under the focus. The design guidelines'
   [shared rules](../design/README.md#components) list them by widget.
 - **Focus ring.** Each panel has one focused widget. Its ring shows once a key has been
   used and while the window has the focus: `draw` checks `wm_focused()`, and a focus change
