@@ -89,6 +89,14 @@ int fat_flush(struct fat_volume *v)
     return block_flush(v->dev) ? VFS_ERR_IO : 0;
 }
 
+int fat_flush_entry(struct fat_volume *v)
+{
+    int r = fat_flush(v);
+    if (r != 0 && !v->read_only)
+        v->read_only = "the disk failed while it was written";
+    return r;
+}
+
 int fat_damaged(struct fat_volume *v, const char *why)
 {
     if (!v->read_only)
@@ -317,10 +325,11 @@ int fat_extend(struct fat_volume *v, uint32_t last, uint32_t want, uint32_t *fir
     if (r != 0)
         return r;
 
-    /* From the end of the run to its start, so that whatever is linked already is whole. The
-     * end of the old chain comes last, or goes along if it is in the same sector. */
+    /* From the end of the run to its start. If this stops halfway, the clusters are lost, but
+     * what is there does not lead to free ones, which a file could get. */
     uint32_t end = *first + *count - 1, top = end / ENTRIES, bottom = *first / ENTRIES;
     uint32_t free = v->free;
+    int along = last && top == bottom && last / ENTRIES == top;
     v->free = FAT_FREE_UNKNOWN;                 /* it is, if this stops halfway */
     for (uint32_t s = top + 1; s-- > bottom;) {
         uint32_t from = s == bottom ? *first : s * ENTRIES;
@@ -331,17 +340,15 @@ int fat_extend(struct fat_volume *v, uint32_t last, uint32_t want, uint32_t *fir
             return r;
         for (uint32_t c = from; c <= to; c++)
             set_entry(p, c, c == end ? NEW_END : c + 1);
-        if (s == bottom && last && last / ENTRIES == s) {
+        if (along)
             set_entry(p, last, *first);
-            last = 0;
-        }
         r = write_entries(v, from, p);
         if (r != 0)
             return r;
     }
     v->free = free == FAT_FREE_UNKNOWN ? free : free - *count;
     v->next_free = end < v->last_cluster ? end + 1 : FAT_FIRST_CLUSTER;
-    return last ? fat_link(v, last, *first) : 0;
+    return along;
 }
 
 int fat_link(struct fat_volume *v, uint32_t last, uint32_t first)
@@ -364,8 +371,10 @@ int fat_cut(struct fat_volume *v, uint32_t last, uint32_t first)
         r = check_cluster(v, last);
     if (r != 0)
         return r;
-    /* First the rest of the chain gets its end. Then what was cut off belongs to nobody, and
-     * it does not matter where the freeing stops. */
+    /* First the rest of the chain gets its end, along with what is in the same sector. Once the
+     * disk has that, the clusters belong to nobody, and it does not matter where the freeing
+     * stops. */
+    int has_rest = last != 0;
     if (last && last / ENTRIES != first / ENTRIES) {
         r = fat_link(v, last, NEW_END);
         if (r != 0)
@@ -374,7 +383,12 @@ int fat_cut(struct fat_volume *v, uint32_t last, uint32_t first)
     }
     for (uint32_t c = first; c;) {
         uint32_t s = c / ENTRIES, from = c, next;
-        r = read_entries(v, c, &p);
+        if (has_rest && !last) {
+            r = fat_flush(v);
+            has_rest = 0;
+        }
+        if (r == 0)
+            r = read_entries(v, c, &p);
         if (r != 0)
             return r;
         if (last)
