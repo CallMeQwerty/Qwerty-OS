@@ -127,7 +127,7 @@ where it can. Virtual addresses are `uintptr_t`, physical addresses `uint32_t`.
 | `0x00001000`-`0x003FFFFF` | The same physical addresses: low memory and the start of the kernel | 4 KiB pages in `low_table`, a page table in `.bss` |
 | `0x00400000` to the end of RAM, rounded up to 4 MiB | The same physical addresses: the rest of the kernel and all RAM | 4 MiB pages, one page directory entry each and no page tables |
 | From there up to the framebuffer: the free window | The kernel heap's pages from the bottom up, each backed by any free frame; the rest is not mapped | 4 KiB pages through `vmm_map`, with page tables from `pmm_alloc_frame` |
-| The framebuffer, rounded out to 4 MiB | The same physical addresses | 4 MiB pages, uncached, mapped by `gfx_init` through `vmm_map_device` |
+| The framebuffer, rounded out to 4 MiB | The same physical addresses | 4 MiB pages, uncached, mapped by `gfx_set_mode` through `vmm_map_device` |
 | Above the framebuffer | Not mapped | |
 
 With `-m 3G`, RAM is mapped up to `0xC0000000`, the heap from there, and the framebuffer

@@ -198,7 +198,7 @@ input and compares parts of the screen pixel by pixel with the PNGs in
   | `CLOCK_12H` | The same with the 12-hour clock, 24 pixels to the left |
   | `SYSTEM` | The System window's `Used` and `Free` figures, and the minutes and seconds of its `Uptime` and `Clock` |
   | `TERMINAL`, only in `desktop` | `TERMINAL_FREE_FRAMES`: the free frames on the boot log's `Page frames:` line |
-  | `TERMINAL`, only in `panic-page-fault` | `PANIC_REGISTERS`: the three register lines of the panic screen |
+  | `TERMINAL`, only in `panic-page-fault` and `resolution-panic` | `PANIC_REGISTERS`: the three register lines of the panic screen |
 
 - **Failures.** For each failed check the runner prints how many pixels differ and their
   bounding box on the screen, and writes four images to `build/guitest/images/`:
@@ -226,6 +226,16 @@ scenario sets the speed back with `mouse 5` before it moves the mouse otherwise.
 check that shows the Terminal's text, so that a new boot message changes only `desktop`.
 System is not open at boot, so the scenarios that need it open it with `*OPEN_SYSTEM`.
 
+Screens are 1024x768 unless a scenario changes the resolution. After the step that does,
+`switched_to(SMALL)` waits until the screenshots have the new size, here 800x600, and every check
+from then on says which resolution it is for: `check("name", screen(on=SMALL), on=SMALL)`.
+`SMALL.low(START_BUTTON)` is where something at the bottom left of the screen is there, and
+`LARGE.maximized` a maximized window's frame. A second check with the name of an earlier one and
+`again=True` says that everything looks as it did then; `make guitest-update` compares it too,
+instead of writing the reference again. `remember_heap()` and `same_heap()` compare the bytes and
+blocks in use that the shell's `free` prints. `MACHINES` gives a scenario other QEMU options, such
+as less memory.
+
 | Scenario | Checks |
 | --- | --- |
 | `windows` | `desktop` after boot, `system-opened` after the start menu opens System, `terminal-focused` after a click on the Terminal's title bar, `welcome-closed` after Welcome's close button destroys it, its taskbar button too, `welcome-reopened` after the start menu opens it again, `terminal-dragged` after dragging the Terminal 100 pixels right and down, over Welcome and System |
@@ -251,6 +261,11 @@ System is not open at boot, so the scenarios that need it open it with `*OPEN_SY
 | `settings-mouse` | `settings`, the Settings window as the start menu opens it, over the Terminal and System; `settings-dark` after a click on Dark; `settings-purple` after a click on the purple swatch, with its name beside the swatches; `settings-wallpaper` after a click on the Wallpaper page and on lagoon, with the desktop and the preview; `settings-clock-12h` after the Clock page and 12-hour, with the taskbar's clock and the System window's in the 12-hour format; `settings-speed` after the Mouse page and a click on the slider, which sets the speed to 8 |
 | `settings-keys` | `settings-keys-pages` after End and Enter in the start menu, which open Settings, Tab and Down on the list of pages; `settings-keys-wallpaper` after Tab and Down three times on the wallpapers; `settings-keys-appearance-dark` after Shift+Tab and Up back to Appearance, Tab and Right on the theme, Tab, End and Left on the swatches; `settings-keys-clock` after the Clock page and Right on the format; `settings-keys-speed` after the Mouse page and End on the slider: speed 10; `settings-pointer-fast` after two nudges of 100 counts right and up, which move the pointer 400 pixels each way, off the start button; `settings-pointer-slow` after `mouse 1` over the serial port, which the slider follows, and a nudge of 25 counts, which moves it 5 pixels |
 | `settings-shell` | `settings-shell-appearance` after `theme dark` and `accent green` over the serial port while Settings is open; `settings-shell-wallpaper` after the Wallpaper page and `wallpaper pegboard`; `settings-shell-speed` after the Mouse page and `mouse 8`; `settings-shell-clock-12h` after the Clock page and `clock 12`; `settings-shell-clock-24h` after `clock 24`; `settings-closed` after the window is closed on its Wallpaper page and `wallpaper dusk`, which would repaint the preview through the freed window if the window's listeners stayed |
+| `resolution-keys` | Without the mouse, from the start menu to the arrow keys: `resolution-page`, the Display page of Settings; `resolution-1920` after End on its list; `resolution-1920-menu`, the start menu in 1920x1080, after Settings was closed; `resolution-back` after Settings was opened again and Up nine times, through all the resolutions in between, to 1024x768 |
+| `resolution-edges` | `resolution-edges`, Welcome over the right edge, the Terminal as low as it goes, and Files larger than 800x600; `resolution-edges-800`, all of them moved in, and Files smaller; then `resolution-edges` again, after ten switches there and back, also to 1920x1080 with the pointer in its far corner, and with the same memory in use as before |
+| `resolution-maximized` | `resolution-800-maximized`, Welcome maximized and 800x600 chosen with the mouse; `resolution-1920-maximized`, the same window in 1920x1080; `resolution-1920-restored` after its restore button |
+| `resolution-800` | `resolution-800-drag` after a switch to 800x600 during a drag, which ends it, with Welcome minimized; `resolution-800-windows` after Welcome was raised, which is on the screen, and System opened, which is moved in and shows the new size; `resolution-800-moved` after System was dragged over the edges, where it stays; `resolution-800-back` in 1024x768, with Welcome back in its place, and System where it was dragged to |
+| `resolution-memory` | With 10 MiB of RAM: `resolution-no-memory` after choosing 1920x1080, which fails: the list has 1024x768 selected again, and the line below says why; `resolution-after-no-memory` after 800x600, which works; `resolution-panic`, the panic screen there after `crash null` |
 | `files-mouse` | `files`, the Files window as the start menu opens it, with folders and files that the shell made before: folders first, and names in order whatever their letter case; `files-clicked` after a click on a folder, which only selects it, with the pointer on another row; `files-no-app` after a double click on a file, which no app opens yet; `files-folder` after a double click on a folder with a name in it that is too long for its row; `files-up` after a click on a file and on Up, with the folder selected again; `files-list-changed` after a double click on a row that got another folder between the two presses, which selects that folder and does not open it |
 | `files-keys` | Without the mouse, up to the last check: `files-keys-empty` after Enter on an empty folder; `files-keys-up` after Backspace, with that folder selected; `files-keys-path` after a path with `..` and `//` typed into the path field; `files-keys-bad-path` after one that does not exist; `files-keys-escape-dark` after a click below the list while Backspace is held down in the path field, which does not go up, and Escape, which brings the old path back, in the dark theme |
 | `files-names` | `files-new-folder`, the question for a name, with Create disabled while there is none; `files-new-folder-typed` after Escape, the same question again with Space held down on New folder, which puts no spaces into the name, and a name; `files-new-folder-created` after Enter held down, with the new folder selected in its place and not opened; `files-rename-exists` after renaming a file to a name that another one has, which is refused; `files-renamed` after another name, with both files there; `files-rename-dark`, the question in the dark theme; `files-rename-escaped-dark` after Escape, which leaves the file its name |
@@ -330,6 +345,8 @@ that shows when it is dragged past an edge of the desktop.
   | `start-menu` | The menu open over the desktop |
   | `settings-dark`, `widgets-disabled-dark`, `files-min-size-dark` | An app's window after a full repaint |
   | `widgets-enter` | Many keys and changed widgets, without a full repaint |
+  | `resolution-1920`, `resolution-1920-restored`, `resolution-800-maximized`, `resolution-800-drag`, `resolution-800-windows`, `resolution-edges-800`, `resolution-panic` | A resolution other than the default, where any part of the screen may be wrong |
+  | `resolution-back`, `resolution-edges`, `resolution-800-back` | What another resolution left behind |
 
   A new app gets one such check, after `theme dark`: what a window draws outside its frame is
   clipped when it opens, and shows once the whole screen is repainted.
@@ -357,3 +374,10 @@ arrows depending on Num Lock, both keys of a pair held together, bytes of the mo
 the number pad's digits, and a full queue. It also checks which keys count as repeats of one that
 is held down, also with other keys tapped in between, and that a key whose release got lost works
 again.
+
+`tests/host/display_test.c` runs `gui/display.c`, `gui/gfx.c` and `drivers/bga.c` with a simulated
+display adapter, whose framebuffer it looks at. It has what QEMU's adapter does not do: little
+video memory, a small largest mode, not telling its limits, refusing a mode, or setting another
+one than it was asked for. The memory for the back buffer or for the mapping can run out at any
+switch. Every time the old mode and its picture must be there again, with a reason, and no memory
+lost. Then it switches 100 times and compares the memory in use, the picture and the pointer.

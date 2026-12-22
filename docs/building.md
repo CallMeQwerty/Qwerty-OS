@@ -59,7 +59,7 @@ This uses `i686-elf-gcc` and `i686-elf-ld`; NASM stays the same. The
 | `make run` | Boots the kernel in a QEMU window: the desktop |
 | `make run-term` | Boots without a window, with the shell on the serial port in your terminal. Quit with Ctrl+A, then X |
 | `make test` | Boots without a display, types shell commands over the serial port and checks the output |
-| `make hosttest` | Runs the IDE driver on your machine, without QEMU, with simulated drives that are slow or stop, and the keyboard driver with the scan codes of real keyboards ([Host tests](architecture/tests.md#host-tests)) |
+| `make hosttest` | Runs the IDE driver on your machine, without QEMU, with simulated drives that are slow or stop, the keyboard driver with the scan codes of real keyboards, and the change of the screen resolution with a simulated display adapter ([Host tests](architecture/tests.md#host-tests)) |
 | `make guitest` | Boots without a display, clicks and types through the QEMU monitor and compares screenshots with `tests/gui/reference/` ([GUI tests](architecture/tests.md#gui-tests)) |
 | `make guitest-update` | Like `make guitest`, but writes the screenshots that changed as the new references |
 | `make disk` | Makes the [disk image](#the-hard-disk), `disk.img`, if there is none. `run`, `run-term` and `run-iso` do the same |

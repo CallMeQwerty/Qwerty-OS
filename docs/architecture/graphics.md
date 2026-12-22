@@ -7,10 +7,12 @@ unless they say otherwise.
 
 `gui/gfx.c` draws; `drivers/bga.c` sets the video mode.
 
-1. **Mode set.** `gfx_init(1024, 768)` maps the framebuffer from `bga_framebuffer`, allocates
-   the back buffer, then calls `bga_set_mode(1024, 768, 32)` and takes the pitch (bytes per
-   row) from the adapter's virtual width times 4. If any step fails, the card stays in text
-   mode. Pixels are `0x00RRGGBB`.
+1. **Mode set.** `gfx_set_mode(w, h)` maps the framebuffer from `bga_framebuffer`, allocates
+   the new back buffer, then calls `bga_set_mode(w, h, 32)` and takes the pitch (bytes per
+   row) from the adapter's virtual width times 4. The old back buffer is freed last. If the
+   memory does not suffice (`GFX_NO_MEMORY`), the adapter has not been touched; if the adapter
+   refuses (`GFX_REFUSED`), the old mode is set again and its picture presented, or the card
+   stays in text mode at boot. Pixels are `0x00RRGGBB`.
 2. **Back buffer.** All drawing goes to `backbuf`, width x height 32-bit pixels from the
    kernel heap, sized to the mode: 3 MiB at 1024x768. `GFX_MAX_PIXELS` (4096 x 4096) only
    keeps the size sane. `gfx_fill` fills rows with `rep stosl`. `gfx_char` and `gfx_text` draw
@@ -37,6 +39,30 @@ unless they say otherwise.
 
 `gfx_bitmap` draws the set pixels of a 1-bit bitmap in one color, for small icons such as the
 widgets' check mark: each row is `(w + 7) / 8` bytes, the leftmost pixel in the top bit.
+
+### Resolution
+
+`gui/display.c` has the list of resolutions and the one in use.
+
+- **Modes.** `display_start` asks the adapter for its limits and lists those of eleven common
+  sizes, from 800x600 to 1920x1080, that fit into them and into the video memory. A limit that
+  the adapter does not tell is none: the switch checks what the adapter made of the mode. The
+  widths are multiples of 8, because the adapter rounds others down, so there is no 1366x768.
+- **Choosing.** `display_choose(mode)` only notes the mode. Before `display_start` it is the
+  one that the desktop starts in, or 1024x768 if the adapter does not offer it or the switch
+  fails: this is where a saved resolution goes in. Later the event loop calls `display_update`
+  between two events, which switches, so a mouse or key callback can choose a mode without the
+  windows moving while one of them handles its input.
+- **After a switch** the listeners run, first the desktop's (`apply_display`): it keeps the
+  pointer on the screen and calls `wm_screen_changed`, which
+  [places the windows](window-manager.md#window-manager) and repaints everything.
+- **Failures.** The screen stays as it was, and the listeners run too. `display_error` says why
+  in a sentence for the user: "Not enough memory for 1920x1080." `display_current` is always
+  the mode on the screen, not the one that was asked for, so it is the one to save.
+
+A switch needs both back buffers for a moment. The heap may keep the hole that the old one
+leaves mapped, but it does not grow with more switches: `free` shows the same bytes in use every
+time the screen has the same resolution.
 
 `gfx.h` also names the glyph size, `GFX_GLYPH_W` by `GFX_GLYPH_H` (8x16), which the window
 manager uses for text layout.

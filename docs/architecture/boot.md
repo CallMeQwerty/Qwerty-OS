@@ -32,7 +32,7 @@ flowchart TD
     messages --> initrd["initrd_unpack: the initial files into /"]
     initrd --> gui["gui_run"]
     gui --> bga{"Bochs display adapter?"}
-    bga -->|yes| desktop["1024x768 desktop and event loop, never returns"]
+    bga -->|yes| desktop["Desktop and event loop, never returns"]
     bga -->|no| text["Text mode: shell_init, then read keys forever"]
 ```
 
@@ -77,8 +77,9 @@ flowchart TD
 
 5. **`gui_run`** (`gui/gui.c`) checks for the Bochs display adapter. If there is one, it moves
    the console into a RAM buffer (keeping the boot messages), copies the 8x16 font out of VGA
-   memory while the card is still in text mode, maps the framebuffer (`vmm_map_device`),
-   allocates the back buffer from the heap and switches to 1024x768x32. If any of that
+   memory while the card is still in text mode, and calls `display_start`, which maps the
+   framebuffer (`vmm_map_device`), allocates the back buffer from the heap and switches to
+   1024x768x32, or to a [resolution](graphics.md#resolution) chosen before. If that
    fails, it moves the console back to the VGA text screen and returns. Otherwise it applies
    the theme (cursor colors), registers the apps and opens the Terminal and Welcome
    windows, installs the repaint hooks for theme switches and for panics, prints the

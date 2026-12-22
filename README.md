@@ -59,13 +59,14 @@ a time. See [Limits](#limits) before you try it outside QEMU.
 | PS/2 mouse | Movement, at an adjustable speed, and three buttons |
 | COM1 serial port | Console mirror and shell input |
 | PCI | Configuration space access and device lookup |
-| Bochs display adapter (BGA) | 1024x768 at 32 bits per pixel, linear framebuffer |
+| Bochs display adapter (BGA) | 800x600 to 1920x1080 at 32 bits per pixel, linear framebuffer |
 | VGA text mode | Boot console, hardware cursor and the 8x16 font |
 | IDE disks | Reading and writing sectors (PIO, up to 128 GiB of each disk), behind a block device interface for file systems |
 
 ### Desktop
 
-- 1024x768 graphics with a back buffer; only the areas that change are repainted
+- 1024x768 graphics, or another resolution chosen in Settings, with a back buffer; only the
+  areas that change are repainted
 - Six wallpapers, gradients and patterns, and a mouse cursor
 - Light and dark themes with six accent colors
 - Six apps: Terminal (the shell), Files, System (usable, used and free memory, updated live;
@@ -192,7 +193,7 @@ troubleshooting.
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA, IDE disks; and the block device interface to the disks |
 | `src/kernel/` | `kernel_main`, the console, what the boot loader reported, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
 | `src/fs/` | The virtual file system, the RAM file system, helpers for paths and whole directory trees, the unpacking of the initial files, and their tests |
-| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`) and its clock format (`clock`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
+| `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`) and its clock format (`clock`), the screen resolution (`display`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
 | `src/apps/` | The apps, each with its window: Terminal, Files, System, Welcome, Widgets and Settings |
 | `src/shell/` | Line editor, the built-in commands and the disk test |
 | `src/lib/` | Freestanding helpers: string functions, the `printf` engine and lists of change listeners |
@@ -246,8 +247,8 @@ v1.0.0. See [ROADMAP.md](ROADMAP.md) and the
   can take the whole system down. Do not use it for anything that matters.
 - **Pentium Pro or newer.** The kernel is built for i686 and its paging uses 4 MiB pages, so
   a Pentium or older CPU cannot run it.
-- **One of everything.** One CPU core, one fixed resolution, a US keyboard layout, and only
-  PS/2 input: there is no USB driver.
+- **One of everything.** One CPU core, one screen, a US keyboard layout, and only PS/2 input:
+  there is no USB driver.
 - **One thing at a time.** There is no scheduler yet, so a long shell command such as
   `sleep` freezes the desktop until it returns.
 
