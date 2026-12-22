@@ -17,6 +17,11 @@ const char *fs_self_test(void);
  * Prints what it did and "fstest: passed", or what failed. Returns 0 if it passed. */
 int fs_stress_test(uint32_t operations);
 
+/* fstest /disk: what of that suits a disk, in the directory /disk/fstest, which it makes and
+ * removes. The rest of the disk stays as it is. If a check fails, the directory stays, and has
+ * to be removed before the test can run again. */
+int fs_disk_test(uint32_t operations);
+
 /* fstest oom: fills two files until memory runs out, checks that nothing is lost and that what
  * was there can still be read, overwritten and removed, and that all memory comes back. Meant
  * for a small -m. Returns 0 if it passed. */

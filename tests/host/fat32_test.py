@@ -1,0 +1,1598 @@
+"""Tests the FAT32 driver in src/fs/fat32 on the host: python3 tests/host/fat32_test.py LIBRARY
+
+LIBRARY is tests/host/fat32_lib.c with the driver and the VFS. fat32_image.py, which shares no
+code with the driver, reads the disk after every step and says what it holds. Three tests at a
+time run side by side, or as many as JOBS says, each in a process of its own. They always do the
+same. A disk only takes memory where something is written, so large ones cost little.
+
+    python3 tests/host/fat32_test.py LIBRARY [-x] [WORD...]
+
+runs only the tests with one of the words in their names; -x stops at the first that fails.
+"""
+import ctypes
+import faulthandler
+import multiprocessing
+import os
+import random
+import re
+import resource
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+
+from fat32_image import FREE_UNKNOWN, Builder, Volume, long_slots, short_slot
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+LIBRARY = None                                  # set by main
+TIME_LIMIT = 60                                 # seconds for one test
+
+
+def read_header(path, pattern):
+    with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+        return {name: int(value, 0) for name, value in re.findall(pattern, f.read())}
+
+
+ERRORS = read_header("src/fs/vfs.h", r"VFS_ERR_(\w+) = (-\d+)")
+FLAGS = read_header("src/fs/vfs.h", r"#define VFS_(\w+)\s+(0x\d\d)\b")
+NAMES = {value: name for name, value in ERRORS.items()}
+
+
+class Error(Exception):
+    """A VFS_ERR_ code. str() is its name."""
+
+
+def check(ok, *what):
+    if not ok:
+        raise AssertionError(" ".join(str(w) for w in what))
+
+
+def result(code):
+    if code < 0:
+        raise Error(NAMES.get(code, str(code)))
+    return code
+
+
+# ---------- the driver ----------
+
+class Disk(ctypes.Structure):
+    _fields_ = [("data", ctypes.c_void_p)] + \
+        [(n, ctypes.c_uint32) for n in ("sectors", "written", "reads", "writes", "flushes")] + \
+        [(n, ctypes.c_int32) for n in ("fail_read", "fail_write", "fail_flush", "fail_all")]
+
+
+class Dirent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("size", ctypes.c_uint32), ("name", ctypes.c_char * 256)]
+
+
+class Space(ctypes.Structure):
+    _fields_ = [("kib", ctypes.c_uint32), ("free_kib", ctypes.c_uint32),
+                ("read_only", ctypes.c_char_p)]
+
+
+class Machine:
+    """A copy of the driver with a disk of its own, mounted at /."""
+
+    def __init__(self):
+        with tempfile.NamedTemporaryFile(suffix=".so", delete=False) as f:
+            pass
+        shutil.copy(LIBRARY, f.name)            # the same file twice would share its variables
+        self.lib = ctypes.CDLL(f.name)
+        os.unlink(f.name)
+        for name in ("disk_mount", "vfs_error_text"):
+            getattr(self.lib, name).restype = ctypes.c_char_p
+        self.lib.disk_log_sectors.restype = ctypes.POINTER(ctypes.c_uint32)
+        self.lib.disk_log_data.restype = ctypes.c_void_p
+        self.lib.vfs_seek.restype = ctypes.c_int64
+        self.lib.vfs_seek.argtypes = [ctypes.c_int, ctypes.c_int64, ctypes.c_int]
+        self.lib.vfs_truncate.argtypes = [ctypes.c_int, ctypes.c_uint32]
+        self.disk = Disk.in_dll(self.lib, "disk")
+
+    # The disk.
+
+    def load(self, image, sectors=0):
+        """A disk with image at its start, and zeros behind it up to sectors."""
+        self.lib.disk_make(sectors or len(image) // 512)
+        ctypes.memmove(self.disk.data, bytes(image), len(image))
+
+    def image(self):
+        return bytearray(ctypes.string_at(self.disk.data, self.disk.sectors * 512))
+
+    def __len__(self):
+        return self.disk.sectors * 512
+
+    def __getitem__(self, part):
+        """Volume can read a machine's disk without a copy of it."""
+        return ctypes.string_at(self.disk.data + part.start, part.stop - part.start)
+
+    def log(self):
+        """The sectors written since the last call: (number, data)."""
+        n = self.disk.written
+        sectors = self.lib.disk_log_sectors()
+        data = ctypes.string_at(self.lib.disk_log_data(), n * 512) if n else b""
+        self.disk.written = 0
+        return [(sectors[i], data[i * 512:i * 512 + 512]) for i in range(n)]
+
+    def fail(self, kind=None, at=-1, every=0):
+        for k in ("read", "write", "flush"):
+            setattr(self.disk, f"fail_{k}", at if k == kind else -1)
+        self.disk.fail_all = every
+        self.disk.reads = self.disk.writes = self.disk.flushes = 0
+
+    def mount(self):
+        why = self.lib.disk_mount()
+        return why.decode() if why else None
+
+    def unmount(self):
+        result(self.lib.vfs_unmount(b"/"))
+        check(self.lib.heap_allocations() == 0, "memory was not given back")
+
+    def space(self):
+        space = Space()
+        result(self.lib.disk_space(ctypes.byref(space)))
+        return space
+
+    def read_only(self):
+        space = Space()
+        self.lib.disk_space(ctypes.byref(space))
+        return space.read_only.decode() if space.read_only else None
+
+    # Files. path is text, or bytes if it is not valid UTF-8.
+
+    def call(self, name, *args):
+        return result(getattr(self.lib, name)(
+            *(a.encode() if isinstance(a, str) else a for a in args)))
+
+    def open(self, path, *flags):
+        return self.call("vfs_open", path, sum(FLAGS[f] for f in flags))
+
+    def close(self, fd):
+        self.call("vfs_close", fd)
+
+    def write_at(self, fd, offset, data):
+        self.call("vfs_seek", fd, offset, 0)
+        return self.call("vfs_write", fd, bytes(data), len(data))
+
+    def write(self, path, offset, data, *flags):
+        fd = self.open(path, "WRITE", "CREATE", *flags)
+        try:
+            return self.write_at(fd, offset, data)
+        finally:
+            self.close(fd)
+
+    def truncate(self, path, size):
+        fd = self.open(path, "WRITE")
+        try:
+            self.call("vfs_truncate", fd, size)
+        finally:
+            self.close(fd)
+
+    def read_fd(self, fd, size, piece=1 << 14):
+        buf = ctypes.create_string_buffer(piece)
+        data = bytearray()
+        self.call("vfs_seek", fd, 0, 0)
+        while len(data) < size:
+            n = self.call("vfs_read", fd, buf, piece)
+            if n == 0:
+                break
+            data += buf[:n]
+        return bytes(data)
+
+    def read(self, path, size=1 << 32, piece=1 << 14):
+        fd = self.open(path, "READ")
+        try:
+            return self.read_fd(fd, size, piece)
+        finally:
+            self.close(fd)
+
+    def list(self, path):
+        fd = self.open(path, "READ")
+        entry, entries = Dirent(), []
+        try:
+            while self.call("vfs_readdir", fd, ctypes.byref(entry)):
+                entries.append((entry.name.decode(), bool(entry.type), entry.size))
+        finally:
+            self.close(fd)
+        return entries
+
+    def tree(self):
+        """What Volume.tree() returns, as the driver sees it."""
+        tree, todo = {}, [""]
+        while todo:
+            directory = todo.pop()
+            for name, is_dir, size in self.list(directory or "/"):
+                path = f"{directory}/{name}"
+                check(path not in tree, path, "is listed twice")
+                if is_dir:
+                    tree[path] = None
+                    todo.append(path)
+                else:
+                    tree[path] = self.read(path)
+                    check(len(tree[path]) == size, path, "has another size than listed")
+        return tree
+
+
+# ---------- what must be true of an image ----------
+
+def new_mark():
+    """The first sector of a new disk."""
+    with open(os.path.join(ROOT, "src/fs/fat32/fat32.h"), encoding="utf-8") as f:
+        text = re.search(r'FAT32_NEW_DISK "(.*)\\n"', f.read())
+    return (text[1].encode() + b"\n").ljust(512, b"\0")
+
+
+def check_image(image, tree=None, clean=True):
+    """Reads the image. After a call that returned, nothing may be left over."""
+    volume = Volume(image)
+    check(not volume.errors, "the image is damaged:", *volume.errors[:5])
+    check(not clean or not volume.leftovers, "left over:", *volume.leftovers[:5])
+    if tree is not None:
+        compare(volume.tree(), tree)
+    return volume
+
+
+def compare(found, expected):
+    for path in sorted(found.keys() | expected.keys()):
+        check(path in found, path, "is missing")
+        check(path in expected, path, "should not be there")
+        a, b = found[path], expected[path]
+        check((a is None) == (b is None), path, "is a file and not a directory, or the other way")
+        if a != b:
+            at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            check(False, f"{path} has {len(a)} bytes, not {len(b)}, or differs at {at}")
+
+
+def in_between(found, before, after):
+    """Is the file as before, as after, or with a part of its sectors written?"""
+    if found == before or found == after:
+        return True
+    if None in (found, before, after) or len(found) not in (len(before), len(after)):
+        return False
+    if len(found) == len(after) != len(before):
+        return False                            # the size comes last
+    return all(found[i:i + 512] in (before[i:i + 512], after[:len(before)][i:i + 512])
+               for i in range(0, len(found), 512))
+
+
+ABSENT = object()
+
+
+def check_states(second, before, log, old, new, moved=None, every=1, rng=random):
+    """Checks the image after each of the sectors in log, written over the image before. old and
+    new are the trees before and after the call. moved is the path that a rename moves."""
+    image = bytearray(before)
+    for i, (sector, data) in enumerate(log[:-1]):
+        image[sector * 512:sector * 512 + 512] = data
+        try:
+            check_state(second, image, old, new, moved, rng.random() < 1 / every)
+        except AssertionError as e:
+            raise AssertionError(f"after {i + 1} of {len(log)} sectors: {e}") from None
+
+
+def check_state(second, image, old, new, moved, deep):
+    volume = check_image(image, clean=False)
+    check(len(volume.fat_differences) <= 1, "the FATs differ in more than a sector")
+    tree = volume.tree()
+    if moved:
+        lost = {p: d for p, d in old.items() if p != moved and not p.startswith(moved + "/")}
+        check(tree in (old, new) or (tree == lost and any(volume.record)),
+              "a rename that was cut off: neither before nor after")
+    else:
+        for path in tree.keys() | old.keys() | new.keys():
+            found, a, b = (t.get(path, ABSENT) for t in (tree, old, new))
+            # A write to a new file makes an empty one first.
+            check(found is a or found is b or
+                  (found is not ABSENT and in_between(found, b"" if a is ABSENT else a,
+                                                      b"" if b is ABSENT else b)),
+                  path, "is neither before nor after")
+    if not deep:
+        return
+    # The next session: everything is there, and new files take nobody's place.
+    second.load(image)
+    check(second.mount() is None, "cannot be mounted")
+    found = second.tree()
+    if moved:
+        check(found in (old, new), "the rename was not finished")
+    else:
+        compare(found, tree)
+    size = volume.cluster_size * 3
+    data = bytes(range(256)) * (size // 256)
+    try:
+        written = second.write("/a new file", 0, data)
+        found["/a new file"] = data[:written]
+    except Error as e:
+        check(str(e) == "NO_SPACE", e)
+        if "/a new file" in second.tree():
+            found["/a new file"] = b""
+    second.unmount()
+    volume = check_image(second.image(), found, clean=False)
+    check(not volume.fat_differences and not any(volume.record), "not repaired")
+    check(volume.free_count == volume.free, "the free clusters were not counted")
+
+
+# ---------- random calls ----------
+
+FILE_NAMES = ["a", "B.TXT", "readme.md", "Notes.txt", "A long name with spaces.text",
+              "A long name with spaces.html", "Žluťoučký kůň.txt", "日本語のファイル名.txt",
+              "with.many.dots.in it", "\U0001F600 smile", "x" * 100, ".hidden", "+,;=[] signs"]
+DIR_NAMES = ["dir", "Sub", "A directory with a long name", "Šuplík"]
+
+
+def other_case(rng, name):
+    return rng.choice([name, name, name, name.upper(), name.lower(), name.swapcase()])
+
+
+class Model:
+    """What the tree must be: {path in capitals: (path, contents or None)}."""
+
+    def __init__(self, tree=()):
+        self.nodes = {p.upper(): (p, d) for p, d in dict(tree).items()}
+
+    def copy(self):
+        model = Model()
+        model.nodes = dict(self.nodes)
+        return model
+
+    def tree(self):
+        return dict(self.nodes.values())
+
+    def get(self, path):
+        return self.nodes.get(path.upper(), (None, ABSENT))[1]
+
+    def set(self, path, data):
+        """Changes what is there, or adds it."""
+        old = self.nodes.get(path.upper())
+        self.nodes[path.upper()] = (old[0] if old else self.spelled(path), data)
+
+    def spelled(self, path):
+        """path with its directory spelled as it is on the disk."""
+        above, _, name = path.rpartition("/")
+        return (self.nodes[above.upper()][0] if above else "") + "/" + name
+
+    def remove(self, path):
+        del self.nodes[path.upper()]
+
+    def below(self, path):
+        return [k for k in self.nodes if k.startswith(path.upper() + "/")]
+
+    def move(self, path, to):
+        """Returns the path as it was spelled before."""
+        old, data = self.nodes.pop(path.upper())
+        there = self.nodes.get(to.upper())
+        spelled = there[0] if there else self.spelled(to)
+        self.nodes[to.upper()] = (spelled, data)
+        for key in self.below(path):
+            name, data = self.nodes.pop(key)
+            name = spelled + name[len(old):]
+            self.nodes[name.upper()] = (name, data)
+        return old
+
+
+class Calls:
+    """Makes random calls on a machine and on a model, and compares them."""
+
+    def __init__(self, machine, model, rng, largest):
+        self.m, self.model, self.rng, self.largest = machine, model, rng, largest
+        self.moved = None
+
+    def dirs(self):
+        return [""] + [p for p, d in self.model.nodes.values() if d is None]
+
+    def files(self):
+        return [p for p, d in self.model.nodes.values() if d is not None]
+
+    def some_path(self, names):
+        return other_case(self.rng, self.rng.choice(self.dirs())) + "/" + \
+            other_case(self.rng, self.rng.choice(names))
+
+    def some_file(self):
+        files = self.files()
+        if files and self.rng.random() < 0.9:
+            return other_case(self.rng, self.rng.choice(files))
+        return self.some_path(FILE_NAMES)
+
+    def some_bytes(self):
+        n = self.rng.choice([1, 13, 512, self.rng.randrange(1, 1500),
+                             self.rng.randrange(1, self.largest)])
+        return self.rng.randbytes(n)
+
+    def step(self):
+        """One call. The model changes only as far as it succeeded."""
+        self.moved = None
+        kind = self.rng.choices(["write", "truncate", "mkdir", "unlink", "rmdir", "rename"],
+                                [40, 10, 10, 12, 6, 22])[0]
+        before = self.model.copy()
+        try:
+            text = getattr(self, kind)()
+        except Error as e:
+            if str(e) != "NO_SPACE":
+                raise AssertionError(f"{kind} failed: {e}") from None
+            text = f"{kind}: {e}"
+            self.model = before
+            self.moved = None
+        return text
+
+    def expect(self, name, call, *args):
+        """The call must fail with the error name, or succeed if that is None."""
+        try:
+            value = call(*args)
+        except Error as e:
+            if str(e) == name or (name is None and str(e) == "NO_SPACE"):
+                raise
+            raise AssertionError(f"{args[0]}: {e}, not {name}") from None
+        check(name is None, args[0], "should have been", name)
+        return value
+
+    def refused(self, name, call, *args):
+        try:
+            self.expect(name, call, *args)
+        except Error as e:
+            check(str(e) == name, args[0], e)
+        return f"{args}: {name}"
+
+    def write(self):
+        path, data = self.some_file(), self.some_bytes()
+        old = self.model.get(path)
+        if old is None:
+            return self.refused("IS_DIR", self.m.write, path, 0, data)
+        old = b"" if old is ABSENT else old
+        offset = self.rng.choice([0, len(old), len(old), self.rng.randrange(len(old) + 1),
+                                  len(old) + self.rng.randrange(self.largest // 2)])
+        fd = self.m.open(path, "WRITE", "CREATE")
+        self.model.set(path, old)
+        try:
+            n = self.m.write_at(fd, offset, data)
+        except Error as e:
+            check(str(e) == "NO_SPACE", path, e)
+            n = 0
+        finally:
+            self.m.close(fd)
+        if n < len(data):
+            check(self.m.space().free_kib == 0 or n == 0, "a short write on a disk with space")
+        if n:
+            new = old[:offset].ljust(offset, b"\0") + data[:n] + old[offset + n:]
+            self.model.set(path, new)
+        return f"write {path} {len(old)} bytes, {len(data)} at {offset}: {n}"
+
+    def truncate(self):
+        path = self.some_file()
+        old = self.model.get(path)
+        if old is None or old is ABSENT:
+            return self.refused("IS_DIR" if old is None else "NOT_FOUND", self.m.truncate, path, 0)
+        size = self.rng.choice([0, len(old), self.rng.randrange(len(old) + 1),
+                                len(old) + self.rng.randrange(self.largest)])
+        self.expect(None, self.m.truncate, path, size)
+        self.model.set(path, old[:size].ljust(size, b"\0"))
+        return f"truncate {path} from {len(old)} to {size}"
+
+    def mkdir(self):
+        path = self.some_path(DIR_NAMES)
+        if self.model.get(path) is not ABSENT:
+            return self.refused("EXISTS", self.m.call, "vfs_mkdir", path)
+        self.expect(None, self.m.call, "vfs_mkdir", path)
+        self.model.set(path, None)
+        return f"mkdir {path}"
+
+    def unlink(self):
+        path = self.some_file()
+        if self.model.get(path) is ABSENT:
+            return self.refused("NOT_FOUND", self.m.call, "vfs_unlink", path)
+        if self.model.get(path) is None:
+            return self.refused("IS_DIR", self.m.call, "vfs_unlink", path)
+        self.expect(None, self.m.call, "vfs_unlink", path)
+        self.model.remove(path)
+        return f"unlink {path}"
+
+    def rmdir(self):
+        path = self.some_path(DIR_NAMES)
+        if self.model.get(path) is ABSENT:
+            return self.refused("NOT_FOUND", self.m.call, "vfs_rmdir", path)
+        if self.model.below(path):
+            return self.refused("NOT_EMPTY", self.m.call, "vfs_rmdir", path)
+        self.expect(None, self.m.call, "vfs_rmdir", path)
+        self.model.remove(path)
+        return f"rmdir {path}"
+
+    def rename(self):
+        is_dir = self.rng.random() < 0.3
+        path = self.some_path(DIR_NAMES) if is_dir else self.some_file()
+        names = DIR_NAMES if is_dir else FILE_NAMES
+        to = self.rng.choice([self.some_path(names), self.some_path(names), self.some_file(),
+                              path.rpartition("/")[0] + "/" + self.rng.choice(names),
+                              other_case(self.rng, path)])
+        old, there = self.model.get(path), self.model.get(to)
+        if old is ABSENT:
+            return self.refused("NOT_FOUND", self.rename_call, path, to)
+        if (to.upper().rpartition("/")[0] + "/").startswith(path.upper() + "/"):
+            return self.refused("INTO_ITSELF", self.rename_call, path, to)
+        same = path.upper() == to.upper()
+        if there is not ABSENT and not same and None in (old, there):
+            return self.refused("EXISTS", self.rename_call, path, to)
+        self.expect(None, self.rename_call, path, to)
+        self.moved = self.move_in_model(path, to, same)
+        return f"rename {path} to {to}"
+
+    def move_in_model(self, path, to, same):
+        if not same:
+            return self.model.move(path, to)
+        old, data = self.model.nodes.pop(path.upper())
+        spelled = self.model.spelled(to)
+        self.model.nodes[path.upper()] = (spelled, data)
+        for key in self.model.below(path):
+            name, data = self.model.nodes.pop(key)
+            name = spelled + name[len(old):]
+            self.model.nodes[name.upper()] = (name, data)
+        return old
+
+    def rename_call(self, path, to):
+        self.m.call("vfs_rename", path, to)
+
+
+def random_calls(seed, steps, clusters, cluster_sectors, largest, every, fats=2):
+    """Random calls, with the image checked after each sector of each of them."""
+    rng = random.Random(seed)
+    first, second = Machine(), Machine()
+    image = Builder(clusters, cluster_sectors, fats, junk=True).finish()
+    first.load(image)
+    check(first.mount() is None)
+    calls = Calls(first, Model(), rng, largest)
+    sectors = 0
+    for i in range(steps):
+        old = calls.model.tree()
+        text = calls.step()
+        log, new = first.log(), calls.model.tree()
+        sectors += len(log)
+        try:
+            check_states(second, image, log, old, new, calls.moved, every, rng)
+            for sector, data in log:
+                image[sector * 512:sector * 512 + 512] = data
+            check_image(image, new)
+            if i % 20 == 0:
+                compare(first.tree(), new)
+        except AssertionError as e:
+            raise AssertionError(f"call {i}, {text}: {e}") from None
+    compare(first.tree(), calls.model.tree())
+    first.unmount()
+    check(check_image(first.image(), calls.model.tree()).free_count != FREE_UNKNOWN)
+    return f"{steps} calls, {sectors} sectors"
+
+
+def scattered():
+    """A file with each cluster in another sector of the FAT than the one before. It is cut and
+    extended, and the image is checked after each sector."""
+    first, second = Machine(), Machine()
+    b = Builder(600, junk=True)
+    b.order = iter([c for row in zip(range(130, 160), range(3, 33), range(390, 420),
+                                     range(260, 290)) for c in row])
+    data = bytes(range(255)) * 60
+    b.add(b"PIECES  BIN", data)
+    b.add(b"OTHER   BIN", data[7:])
+    image = b.finish()
+    first.load(image)
+    check(first.mount() is None)
+    old = Volume(image).tree()
+    sectors = 0
+    for size in (15000, 12800, 12801, 9000, 9728, 9216, 5000, 14000, 5120, 1, 8000, 512, 513, 0,
+                 7000, None):
+        new = dict(old)
+        if size is None:
+            first.call("vfs_unlink", "/pieces.bin")
+            del new["/PIECES.BIN"]
+        else:
+            first.truncate("/pieces.bin", size)
+            new["/PIECES.BIN"] = old["/PIECES.BIN"][:size].ljust(size, b"\0")
+        log = first.log()
+        try:
+            check_states(second, image, log, old, new)
+            for sector, written in log:
+                image[sector * 512:sector * 512 + 512] = written
+            check_image(image, new)
+        except AssertionError as e:
+            raise AssertionError(f"to {size}: {e}") from None
+        old = new
+        sectors += len(log)
+    first.unmount()
+    return f"16 calls, {sectors} sectors"
+
+
+def places():
+    """A file is made, renamed and removed in a directory, with its entry at each place in a
+    sector, between entries, removed ones, parts of names without a file, and what is left
+    behind the end of a directory."""
+    rng = random.Random(9)
+    first, second = Machine(), Machine()
+
+    def name(word, slots):
+        return word.upper() + ".TXT" if slots == 1 else (word + " long").ljust(13 * slots - 15, "x")
+
+    removed = b"\xe5" + short_slot(b"REMOVED TXT", 3, 99)[1:]
+    before = [b"", removed * 3, long_slots("part of a name without a file", b"OLDNAM~1TXT")]
+    neighbor = short_slot(b"BEHIND  TXT")
+    after = [b"", neighbor, removed * 4 + neighbor, bytes(32) + short_slot(b"JUNK    TXT", 3, 9) * 20]
+    cases = [(fill, x, y, old, new) for fill in range(17) for x in before for y in after
+             for old in (1, 2, 6) for new in (0, 1, 2, 6, 13)]
+    sectors = 0
+    for case in rng.sample(cases, 700):
+        fill, x, y, old_slots, new_slots = case
+        b = Builder(60, junk=True)
+        old, short = name("old", old_slots), b"OLD     TXT" if old_slots == 1 else b"OLDNAM~1TXT"
+        # Without slots: the file gets its own short name as its only one.
+        new = name("new", new_slots) if new_slots else \
+            short[:8].decode().rstrip() + "." + short[8:].decode()
+        for i in range(fill):
+            b.add(b"FILL%04d   " % i)
+        b.slots[None] += x
+        b.add(short, b"old" * 300, old if old_slots > 1 else None)
+        b.slots[None] += y
+        image = b.finish()
+        first.load(image)
+        check(first.mount() is None)
+        tree = Volume(image).tree()
+        for step in ("make", "rename", "remove"):
+            was, tree, moved = tree, dict(tree), None
+            if step == "make":
+                first.write("/" + name("made", old_slots), 0, b"")
+                tree["/" + name("made", old_slots)] = b""
+            elif step == "rename":
+                first.call("vfs_rename", "/" + old, "/" + new)
+                tree["/" + new] = tree.pop("/" + old)
+                moved = "/" + old
+            else:
+                first.call("vfs_unlink", "/" + new)
+                del tree["/" + new]
+            log = first.log()
+            sectors += len(log)
+            try:
+                check_states(second, image, log, was, tree, moved, 8, rng)
+                for sector, written in log:
+                    image[sector * 512:sector * 512 + 512] = written
+                check_image(image, tree, clean=x is not before[2])
+            except AssertionError as e:
+                raise AssertionError(f"{step}, {fill} entries, {before.index(x)}, {after.index(y)}, "
+                                     f"{old} to {new}: {e}") from None
+        first.unmount()
+    return f"700 places, {sectors} sectors"
+
+
+# ---------- the disk fails, memory runs out ----------
+
+def script(m):
+    """Calls that use every operation. Yields what each one does and the paths it changes."""
+    big = bytes(range(251)) * 40
+    yield "make", lambda: m.call("vfs_mkdir", "/dir")
+    yield "write", lambda: m.write("/dir/A long name in a directory.txt", 0, big)
+    yield "append", lambda: m.write("/dir/A long name in a directory.txt", len(big), big)
+    yield "second", lambda: m.write("/SECOND.TXT", 700, b"second")
+    yield "rename", lambda: m.call("vfs_rename", "/SECOND.TXT", "/A second long name, elsewhere")
+    yield "move", lambda: m.call("vfs_rename", "/A second long name, elsewhere", "/dir/2")
+    yield "make 2", lambda: m.call("vfs_mkdir", "/other directory")
+    yield "move dir", lambda: m.call("vfs_rename", "/dir", "/other directory/dir")
+    yield "replace", lambda: m.call("vfs_rename", "/other directory/dir/2", "/keep.txt")
+    yield "cut", lambda: m.truncate("/other directory/dir/A long name in a directory.txt", 600)
+    yield "grow", lambda: m.truncate("/keep.txt", 5000)
+    yield "remove", lambda: m.call("vfs_unlink", "/keep.txt")
+    yield "read", lambda: m.tree()
+    yield "sync", lambda: m.call("vfs_sync")
+
+
+def script_image():
+    b = Builder(200)
+    b.add(b"UNTOUCH TXT", b"never changed" * 100)
+    b.add(b"KEEP    TXT", b"kept" * 300, "keep.txt")
+    for i in range(20):                         # so that the root has more than one sector
+        b.add(b"FILL%04d   " % i, b"%d" % i)
+    return b.finish()
+
+
+def run_script(m):
+    """Runs the calls as far as they go. Returns the errors."""
+    errors = []
+    for name, call in script(m):
+        try:
+            call()
+        except Error as e:
+            errors.append(f"{name}: {e}")
+    return errors
+
+
+def device_errors(kind, every):
+    """The disk fails at each of its calls in turn, once or from then on."""
+    m, second = Machine(), Machine()
+    image = script_image()
+    untouched = {p: d for p, d in Volume(image).tree().items() if p != "/keep.txt"}
+    at = failed = 0
+    while True:
+        m.load(image)
+        m.fail(kind, at, every)
+        mounted = m.mount() is None
+        errors = run_script(m) if mounted else []
+        calls = getattr(m.disk, kind + "s" if kind != "flush" else "flushes")
+        left = m.image()
+        if mounted:
+            m.fail()
+            try:
+                compare(m.tree(), Volume(left).tree())
+            except AssertionError as e:
+                raise AssertionError(f"{kind} {at}: the disk has something else: {e}") from None
+            m.unmount()
+        check(m.lib.heap_allocations() == 0, "memory was not given back")
+        try:
+            check(set(e.split(": ")[1] for e in errors) <=
+                  {"IO", "READ_ONLY", "NOT_FOUND", "EXISTS", "NOT_EMPTY"}, errors)
+            for image_left in (left, m.image()):
+                tree = check_image(image_left, clean=False).tree()
+                for path, data in untouched.items():
+                    check(tree.get(path) == data, path, "was changed")
+            second.load(m.image())
+            renaming = any(Volume(m.image()).record)
+            check(second.mount() is None)
+            found = second.tree()
+            if renaming:                        # the next session finishes it
+                gone = [d for p, d in tree.items() if p not in found]
+                check(all(d in found.values() for d in gone), "a rename lost a file")
+                tree = {p: found[p] if p == "/keep.txt" else d for p, d in tree.items()
+                        if p in found}
+                found = {p: d for p, d in found.items() if p in tree}
+            compare(found, tree)
+            check(second.read_only() is None, second.read_only())
+            second.write("/after", 0, b"after" * 1000)
+            second.unmount()
+            check_image(second.image(), clean=False)
+        except AssertionError as e:
+            raise AssertionError(f"{kind} {at}{' and later' if every else ''}: {e}") from None
+        failed += bool(errors) or not mounted
+        if calls <= at:
+            break
+        at += 1
+    return f"{at} calls, {failed} with an error"
+
+
+def memory_errors():
+    """The heap runs out at each allocation in turn. That changes nothing at all."""
+    m = Machine()
+    image = script_image()
+    m.load(image)
+    for n in range(2):
+        m.lib.heap_fail_after(n)
+        why = m.mount()
+        m.lib.heap_fail_after(-1)
+        check(why == "there is not enough memory", why)
+        check(m.lib.heap_allocations() == 0)
+    check(m.mount() is None)
+    refused = 0
+    for name, call in script(m):
+        for n in range(500):
+            before = m.image()
+            m.lib.heap_fail_after(n)
+            try:
+                call()
+                done = True
+            except Error as e:
+                check(str(e) == "NO_MEMORY", name, e)
+                done = False
+                refused += 1
+            m.lib.heap_fail_after(-1)
+            if done:
+                break
+            compare(Volume(m.image()).tree(), Volume(before).tree())
+        check(done, name, "never worked")
+        check_image(m.image())
+    m.unmount()
+    return f"{refused} calls refused"
+
+
+# ---------- damaged disks ----------
+
+def damaged(seed, count):
+    """Images with a few wrong bytes where it hurts. The driver may refuse them, but it must
+    come back, and files that the damage does not touch stay as they are on a disk that is not
+    written."""
+    rng = random.Random(seed)
+    m = Machine()
+    b = Builder(300, reserved=8)
+    b.add(b"SMALL   TXT", b"small")
+    b.add(b"BIG     BIN", rng.randbytes(20000), "A big file.bin")
+    b.add_directory(b"SUB        ", b"".join(
+        long_slots(f"a file {i}", b"AFILE~%02d   " % i) + short_slot(b"AFILE~%02d   " % i)
+        for i in range(12)), "Sub directory")
+    good = b.finish()
+    fat, root = b.reserved * 512, b.data * 512
+    refused = failed = 0
+    for i in range(count):
+        image = bytearray(good)
+        for _ in range(rng.choice([1, 1, 2, 5, 40])):
+            at = rng.choice([rng.randrange(11, 90), rng.randrange(484, 512) + 512,
+                             fat + rng.randrange(400), fat + b.fat_sectors * 512 +
+                             rng.randrange(400), root + rng.randrange(1024),
+                             root + 512 * 41 + rng.randrange(2048)])
+            image[at] = rng.choice([0, 1, 2, 5, 0xE5, 0xFF, rng.randrange(256),
+                                    image[at] ^ 1 << rng.randrange(8)])
+        m.load(image)
+        m.disk.reads = 0
+        why = m.mount()
+        if why:
+            refused += 1
+            check(bytes(m.image()) == bytes(image), "a refused disk was written")
+            continue
+        errors = []
+        for name, call in [("list", lambda: walk_some(m)), *script(m)]:
+            try:
+                call()
+            except Error as e:
+                errors.append(str(e))
+        failed += "DAMAGED" in errors
+        check(set(errors) <= {"DAMAGED", "READ_ONLY", "NO_SPACE", "NOT_FOUND", "EXISTS", "IS_DIR",
+                              "NOT_DIR", "NOT_EMPTY", "NAME_TOO_LONG", "IO"}, i, errors)
+        check("IO" not in errors, i, "went past the end of the disk")
+        check(m.disk.reads < 200000, i, "read", m.disk.reads, "times")
+        m.unmount()
+    return f"{count} disks, {refused} refused, {failed} found damaged"
+
+
+def walk_some(m, limit=200):
+    todo, n = [""], 0
+    while todo and n < limit:
+        directory = todo.pop()
+        for name, is_dir, _ in m.list(directory or "/"):
+            n += 1
+            path = f"{directory}/{name}"
+            if is_dir:
+                if len(path) < 2000:
+                    todo.append(path)
+            else:
+                m.read(path, 1 << 16)
+
+
+def loops():
+    """Chains and directories that lead back into themselves."""
+    def build(change):
+        b = Builder(100)
+        b.add(b"LOOP    BIN", b"x" * 512 * 5)   # clusters 3 to 7
+        b.add_directory(b"DIR        ")         # cluster 8
+        b.finish()
+        change(b)
+        return b.finish()
+    m = Machine()
+    found = []
+    for name, change, call in [
+            ("a file in a circle", lambda b: b.fat.__setitem__(7, 4),
+             lambda: m.write("/LOOP.BIN", 5 * 512, b"more")),
+            ("removing it", lambda b: b.fat.__setitem__(7, 4),
+             lambda: (m.call("vfs_unlink", "/LOOP.BIN"), m.write("/NEW", 0, b"new"))),
+            ("a chain too short", lambda b: b.fat.__setitem__(4, 0x0FFFFFFF),
+             lambda: m.read("/LOOP.BIN")),
+            ("a free cluster in a chain", lambda b: b.fat.__setitem__(4, 0),
+             lambda: m.read("/LOOP.BIN")),
+            ("a cluster past the end", lambda b: b.fat.__setitem__(4, 5000),
+             lambda: m.read("/LOOP.BIN")),
+            ("the root in a circle", lambda b: b.fat.__setitem__(2, 2), lambda: m.list("/")),
+            ("a directory in a circle", lambda b: b.fat.__setitem__(8, 8),
+             lambda: m.list("/DIR"))]:
+        m.load(build(change))
+        check(m.mount() is None, name)
+        try:
+            call()
+            check(False, name, "went unnoticed")
+        except Error as e:
+            check(str(e) in ("DAMAGED", "READ_ONLY"), name, e)
+        check(m.read_only(), name, "left the disk writable")
+        try:
+            m.write("/other", 0, b"x")
+            check(False, name, "can still be written")
+        except Error as e:
+            check(str(e) in ("READ_ONLY", "DAMAGED"), name, e)
+        m.unmount()
+        found.append(name)
+    b = Builder(100)
+    b.add_directory(b"DIR        ", short_slot(b"ROOT       ", 2, 0, 0x10) +
+                    short_slot(b"SELF       ", 3, 0, 0x10) +
+                    short_slot(b"FREE       ", 0, 0, 0x10))
+    m.load(b.finish())
+    check(m.mount() is None)
+    for name in ("ROOT", "SELF", "FREE"):
+        try:
+            m.list(f"/DIR/{name}")
+            check(False, name, "went unnoticed")
+        except Error as e:
+            check(str(e) == "DAMAGED", name, e)
+    m.unmount()
+    return f"{len(found) + 3} kinds"
+
+
+def refused_disks():
+    """What must not be mounted, and what is read-only."""
+    m = Machine()
+
+    def try_image(image, expected, read_only=None):
+        m.load(image)
+        why = m.mount()
+        check(why == expected, repr(why), "instead of", repr(expected))
+        if not why:
+            why = m.read_only()
+            check(why == read_only, repr(why), "instead of", repr(read_only))
+            if read_only:
+                try:
+                    m.write("/x", 0, b"x")
+                    check(False, "written")
+                except Error as e:
+                    check(str(e) == "READ_ONLY", e)
+            m.unmount()
+        check(read_only is None or bytes(m.image()) == bytes(image), "it was written")
+
+    def changed(at, data, **options):
+        image = Builder(200, **options).finish()
+        image[at:at + len(data)] = data
+        return image
+
+    nothing = "there is no FAT32 volume on it"
+    damage = "the boot sector of the volume is damaged"
+    old = "it has a FAT12 or FAT16 volume, not a FAT32 one"
+    larger = "the volume is larger than the disk or its partition"
+    kind = "the volume is of an unknown kind of FAT32"
+    table = "its partition table is damaged"
+    info = "the volume has no valid FSInfo sector"
+    part = 446 + 8
+    for args in [
+            (bytearray(100 * 512), nothing),
+            (changed(0, b"\x00"), nothing),
+            (changed(510, b"\x00"), nothing),
+            (changed(17, b"\x00\x02"), old),
+            (changed(22, b"\x09\x00"), old),
+            (changed(11, b"\x00\x10"), "the volume does not use sectors of 512 bytes"),
+            (changed(13, b"\x03"), nothing),
+            (changed(16, b"\x03"), kind),
+            (changed(42, b"\x01"), kind),
+            (changed(32, struct.pack("<I", 5000)), larger),
+            (changed(32, struct.pack("<I", 0xFFFFFFFF)), larger),
+            (changed(32, struct.pack("<I", 30)), damage),
+            (changed(36, struct.pack("<I", 0)), damage),
+            (changed(36, struct.pack("<I", 1)), damage),
+            (changed(36, struct.pack("<I", 0x80000001)), damage),
+            (changed(44, struct.pack("<I", 0)), damage),
+            (changed(44, struct.pack("<I", 1)), damage),
+            (changed(44, struct.pack("<I", 5000)), damage),
+            (changed(40, b"\x82"), damage),
+            (changed(48, b"\x00\x00"), None, info),
+            (changed(48, b"\xff\xff"), None, info),
+            (changed(512, b"X"), None, info),
+            (changed(31 * 512, b"boot code"), None,
+             "the volume has no free sector to write a rename down"),
+            (changed(446 + 4, b"\xee", start=64), "its partition table is a GPT, which Qwerty OS "
+                                                  "cannot read yet"),
+            (changed(446 + 4, b"\x83", start=64), nothing),
+            (changed(part, struct.pack("<I", 0), start=64), table),
+            (changed(part, struct.pack("<I", 50000), start=64), table),
+            (changed(part + 4, struct.pack("<I", 50000), start=64), table),
+            (changed(part + 4, struct.pack("<I", 100), start=64), larger),
+            (changed(64 * 512, b"\0" * 512, start=64), "its partition is not formatted")]:
+        try_image(*args)
+    m.load(bytearray(100 * 512))
+    m.fail("read", 0, 1)
+    check(m.mount() == "its first sector cannot be read")
+    return "30 disks"
+
+
+# ---------- images of others ----------
+
+def foreign_images():
+    """Everything an image may have that ours do not: partitions, one FAT or another active one,
+    files in pieces, short names only, and names that Qwerty OS would not write."""
+    rng = random.Random(7)
+    n = 0
+    for options in [{}, {"start": 63}, {"start": 2048, "cluster_sectors": 8}, {"fats": 1},
+                    {"active": 0}, {"active": 1}, {"cluster_sectors": 128, "clusters": 40},
+                    {"reserved": 9}, {"label": b""}, {"clusters": 5000, "extra": 77}]:
+        b = Builder(**options)
+        order = list(range(3, b.clusters + 2))
+        rng.shuffle(order)
+        b.order = iter(order)
+        size = b.cluster_sectors * 512
+        b.add(b"EMPTY   TXT")
+        b.add(b"PIECES  BIN", rng.randbytes(size * 7 + 13))
+        b.add(b"LOWER   TXT", b"lower case", case=0x18)
+        b.add(b"MIXED   TXT", b"mixed case", case=0x08)
+        b.add(b"\x05TART      ", b"starts with E5")
+        b.add(b"\x90T\x90     TXT", b"code page 437")
+        b.add(b"LONGNA~1TXT", b"long", "Long name with 26 letters.")
+        b.add(b"X" * 8 + b"XXX", b"exact", "exactly thir")
+        b.add(b"HIDDEN  SYS", b"hidden", attributes=0x26)
+        b.add_directory(b"SUBDIR     ", short_slot(b"INSIDE     "), "sub directory")
+        image = b.finish()
+        tree = Volume(image).tree()
+        # A name that ends in a dot cannot be used in Windows: it goes by its short name.
+        tree["/LONGNA~1.TXT"] = tree.pop("/Long name with 26 letters.")
+        m = Machine()
+        m.load(image)
+        why = m.mount()
+        check(why is None, why)
+        compare(m.tree(), tree)
+        for path in ("/lower.txt", "/LOWER.TXT", "/Mixed.Txt", "/\u00c9t\u00e9.txt",
+                     "/\u03c3tart", "/EXACTLY THIR", "/xxxxxxxx.xxx", "/SubDir/inside",
+                     "/SUB DIRECTORY/INSIDE", "/longna~1.txt"):
+            check(m.read(path) is not None)
+        for piece in (1 if size == 512 else 100, 511, 512, 513, 5000, size + 1):
+            check(m.read("/PIECES.BIN", piece=piece) == tree["/PIECES.BIN"], "pieces of", piece)
+        check(bytes(m.image()) == bytes(image), "reading wrote to the disk")
+        # Now change it, and read it with the other reader again.
+        m.call("vfs_unlink", "/longna~1.txt")
+        del tree["/LONGNA~1.TXT"]
+        m.write("/PIECES.BIN", 100, b"changed")
+        data = bytearray(tree["/PIECES.BIN"])
+        data[100:107] = b"changed"
+        tree["/PIECES.BIN"] = bytes(data)
+        m.call("vfs_rename", "/xxxxxxxx.xxx", "/sub directory/Renamed.txt")
+        tree["/sub directory/Renamed.txt"] = tree.pop("/exactly thir")
+        m.call("vfs_unlink", "/\u03c3tart")
+        del tree["/\u03c3TART"]
+        m.write("/new", 0, b"new" * size)
+        tree["/new"] = b"new" * size
+        compare(m.tree(), tree)
+        m.unmount()
+        after = m.image()
+        volume = check_image(after, tree)
+        check(volume.free_count == volume.free)
+        if b.active is not None:
+            other = b.start + b.reserved + (1 - b.active) * b.fat_sectors
+            check(after[other * 512:(other + b.fat_sectors) * 512] ==
+                  image[other * 512:(other + b.fat_sectors) * 512], "the unused FAT was written")
+        first = b.start * 512
+        check(after[first:first + 512] == image[first:first + 512], "the boot sector was written")
+        check(after[:first] == image[:first], "the partition table was written")
+        n += 1
+    return f"{n} images"
+
+
+def attributes():
+    """Read-only files, and the times and attributes in entries."""
+    m = Machine()
+    b = Builder(100)
+    b.add(b"LOCKED  TXT", b"locked", attributes=0x21)
+    b.add(b"HIDDEN  SYS", b"hidden", attributes=0x06)
+    m.load(b.finish())
+    check(m.mount() is None)
+    m.write("/free.txt", 0, b"free")
+    for name, call in [("write", lambda: m.write("/locked.txt", 0, b"x")),
+                       ("truncate", lambda: m.truncate("/locked.txt", 0)),
+                       ("empty", lambda: m.write("/locked.txt", 0, b"x", "TRUNCATE")),
+                       ("unlink", lambda: m.call("vfs_unlink", "/LOCKED.TXT")),
+                       ("replace", lambda: m.call("vfs_rename", "/free.txt", "/Locked.txt"))]:
+        try:
+            call()
+            check(False, name, "worked")
+        except Error as e:
+            check(str(e) == "READ_ONLY", name, e)
+    check(m.read_only() is None)
+    m.call("vfs_rename", "/locked.txt", "/still locked.txt")
+    m.write("/hidden.sys", 0, b"HID")
+    volume = check_image(m.image(), {"/free.txt": b"free", "/still locked.txt": b"locked",
+                                     "/HIDDEN.SYS": b"HIDden"})
+    entries = dict(volume.files())
+    check(entries["/still locked.txt"].attributes == 0x21)
+    check(entries["/HIDDEN.SYS"].attributes == 0x26, "changed, and still hidden")
+    now = struct.pack("<HH", 18 << 11 | 30 << 5 | 29, (2026 - 1980) << 9 | 12 << 5 | 24)
+    raw = entries["/free.txt"].raw
+    check(raw[14:18] == now and raw[22:26] == now and raw[18:20] == now[2:], "the times", raw)
+    raw = entries["/HIDDEN.SYS"].raw
+    check(raw[22:26] == now and raw[14:18] == b"\0" * 4, "the times", raw)
+    raw = entries["/still locked.txt"].raw
+    check(raw[22:26] == struct.pack("<HH", 0x6000, 0x5A21), "a rename keeps the time")
+    m.unmount()
+    return "7 rules"
+
+
+# ---------- names ----------
+
+def names():
+    """Case, characters outside ASCII, what is forbidden, and lengths."""
+    m = Machine()
+    lib = m.lib
+    units = ctypes.c_uint16 * 1
+    # The letters compare as Python has them in the blocks that names.c promises, and nothing
+    # else is equal to anything but itself.
+    blocks = [range(0x20, 0x180), range(0x386, 0x3CF), range(0x400, 0x530)]
+    odd = {0xB5, 0xDF, 0x130, 0x131, 0x138, 0x149, 0x17F, 0x390, 0x3B0, 0x3C2}
+    upper = {}
+    for c in range(0x20, 0x10000):
+        if 0xD800 <= c < 0xE000:
+            continue
+        u = chr(c).upper()
+        promised = any(c in b for b in blocks) and c not in odd and len(u) == 1
+        expected = ord(u) if promised else c
+        upper[c] = expected
+        check(lib.fat_names_equal(units(c), 1, units(expected), 1) == 1,
+              f"{c:04x} is not equal to {expected:04x}")
+        if expected == c and promised:
+            for near in (c - 32, c + 32, c - 1, c + 1, c + 80):
+                if 0x20 <= near < 0xD800 and near != c and chr(near).upper() != chr(c):
+                    check(lib.fat_names_equal(units(c), 1, units(near), 1) == 0,
+                          f"{c:04x} is equal to {near:04x}")
+    m.load(Builder(2000).finish())
+    check(m.mount() is None)
+
+    def refused(name, error):
+        for call in (lambda: m.write(b"/" + name, 0, b"x"),
+                     lambda: m.call("vfs_mkdir", b"/" + name),
+                     lambda: m.call("vfs_rename", "/there", b"/" + name)):
+            try:
+                call()
+                check(False, name, "was allowed")
+            except Error as e:
+                check(str(e) == error, name, e)
+
+    m.write("/there", 0, b"there")
+    for c in list(range(1, 32)) + [127] + list(b'"*:<>?\\|'):
+        refused(b"a" + bytes([c]) + b"b", "NAME")
+    for name in (b"dot.", b"space ", b"...", b" ", b"\xff", b"\xc3", b"\xc0\x80", b"\xed\xa0\x80",
+                 b"\xf4\x90\x80\x80", b"a\x80", b"\xef\xbf\xbf", b"\xc1\xa1", b"\xe0\x81\xa1",
+                 b"\xf0\x80\x81\xa1", b"\xe0\x80\xaf"):
+        refused(name, "NAME")
+    refused(b"n" * 256, "NAME_TOO_LONG")
+    refused("\u010d".encode() * 128, "NAME_TOO_LONG")
+    tree = {"/there": b"there"}
+    for name in ("n" * 255, "\u010d" * 127 + "x", "\u65e5" * 85, "\U0001F600" * 63, " leading",
+                 "..two dots", ".x", "a.b.c.d", "x" * 13, "y" * 26, "z" * 12, "AUX", "a~1",
+                 "UPPER.TXT", "Upper2.txt", "TOOLONGNAME.TXT", "SHORT.LONG", "it's", "100%", "`{}"):
+        m.write("/" + name, 0, name.encode())
+        tree["/" + name] = name.encode()
+        check(m.read("/" + name.swapcase()) == name.encode(), name)
+    compare(m.tree(), tree)
+    volume = check_image(m.image(), tree)
+    entries = {p[1:]: e for p, e in volume.files()}
+    check(entries["UPPER.TXT"].short == b"UPPER   TXT")
+    check(entries["Upper2.txt"].short == b"UPPER2  TXT")
+    check(entries["TOOLONGNAME.TXT"].short == b"TOOLON~1TXT", entries["TOOLONGNAME.TXT"].short)
+
+    # The name of the volume is in the root directory too.
+    m.write("/BUILT", 0, b"built")
+    built = dict(check_image(m.image()).files())["/BUILT"]
+    check(built.short == b"BUILT~1    ", built.short)
+
+    # 1100 names that start in the same way get 1100 short names.
+    m.call("vfs_mkdir", "/many")
+    for i in range(1100):
+        m.write(f"/many/the same start {i}", 0, b"")
+    volume = check_image(m.image())
+    shorts = {e.short for p, e in volume.files() if p.startswith("/many/")}
+    check(len(shorts) == 1100 and b"THESAM~1   " in shorts and b"THE~1100   " in shorts)
+    # A new long name never takes the short name of another file.
+    m.write("/THESAM~1.X", 0, b"1")
+    m.write("/the same start.x", 0, b"2")
+    check(m.read("/thesam~1.x") == b"1" and m.read("/thesam~2.x") == b"2")
+    check_image(m.image())
+    m.unmount()
+    return f"{len(tree) + 1102} names"
+
+
+# ---------- open files ----------
+
+def open_files():
+    """Files and directories that change while they are open."""
+    m = Machine()
+    m.load(Builder(400).finish())
+    check(m.mount() is None)
+    data = bytes(range(256)) * 20
+    m.write("/removed", 0, data)
+    fd = m.open("/removed", "READ", "WRITE")
+    m.call("vfs_unlink", "/removed")
+    m.write("/other", 0, b"o" * 5000)
+    check(m.read_fd(fd, len(data)) == data, "a removed file lost its contents")
+    m.write_at(fd, len(data), b"more")
+    check(m.read_fd(fd, 1 << 20) == data + b"more")
+    check(Volume(m.image()).tree() == {"/other": b"o" * 5000})
+    m.close(fd)
+    check_image(m.image(), {"/other": b"o" * 5000})     # its clusters are free again
+
+    fd = m.open("/other", "READ", "WRITE")
+    m.call("vfs_rename", "/other", "/A much longer name than before.txt")
+    m.write_at(fd, 0, b"O")
+    m.call("vfs_mkdir", "/d")
+    m.call("vfs_rename", "/a much longer name than before.txt", "/d/moved")
+    m.write_at(fd, 5000, b"!")
+    moved = b"O" + b"o" * 4999 + b"!"
+    check_image(m.image(), {"/d": None, "/d/moved": moved})
+    m.write("/new", 0, b"new")
+    second = m.open("/new", "READ")
+    m.call("vfs_rename", "/new", "/D/MOVED")
+    check(m.read_fd(second, 10) == b"new" and m.read_fd(fd, 1 << 20) == moved,
+          "both sides of a replaced file stay open")
+    m.close(fd)
+    m.close(second)
+    check_image(m.image(), {"/d": None, "/d/moved": b"new"})
+
+    # The same file through two descriptors, also by its short name.
+    a, b = m.open("/d/moved", "READ", "WRITE"), m.open("/D/MOVED", "READ")
+    m.write_at(a, 3, b"er")
+    check(m.read_fd(b, 100) == b"newer")
+    m.close(a)
+    m.close(b)
+
+    # Remove everything while it is listed.
+    for i in range(60):
+        m.write(f"/d/file with a long name {i}", 0, b"%d" % i)
+    fd, entry, seen = m.open("/d", "READ"), Dirent(), []
+    while m.call("vfs_readdir", fd, ctypes.byref(entry)):
+        seen.append(entry.name.decode())
+        m.call("vfs_unlink", "/d/" + entry.name.decode())
+    check(len(seen) == len(set(seen)) == 61, "listed", len(seen), "of 61")
+    m.call("vfs_rmdir", "/d")
+    check(m.call("vfs_readdir", fd, ctypes.byref(entry)) == 0)
+    m.close(fd)
+    check_image(m.image(), {})
+
+    # A tree deeper than the kernel's stack: its nodes go away in one loop.
+    path = ""
+    for i in range(150):
+        path += "/d"
+        m.call("vfs_mkdir", path)
+    fd = m.open(path, "READ")
+    m.close(fd)
+    check(m.lib.vfs_unmount(b"/") == 0 and m.lib.heap_allocations() == 0)
+    check(len(check_image(m.image()).tree()) == 150)
+    return "5 cases"
+
+
+def full_disk():
+    """Fills the disk, and empties it again."""
+    m = Machine()
+    m.load(Builder(51).finish())
+    check(m.mount() is None)
+    free = m.space().free_kib * 1024
+    check(free == 50 * 512, free)
+    check(m.write("/all", 0, b"a" * (free + 5000)) == free, "a write takes what there is")
+    check(m.space().free_kib == 0)
+    for call in (lambda: m.write("/ALL", free, b"x"), lambda: m.call("vfs_mkdir", "/d"),
+                 lambda: m.truncate("/all", free + 1), lambda: m.write("/b", 0, b"x")):
+        try:
+            call()
+            check(False, "worked on a full disk")
+        except Error as e:
+            check(str(e) == "NO_SPACE", e)
+    tree = {"/all": b"a" * free, "/b": b""}
+    check_image(m.image(), tree)
+    m.write("/all", 0, b"A")
+    m.call("vfs_rename", "/all", "/full")
+    for i in range(10):                         # the root has one free slot in the end
+        m.write(f"/{i}", 0, b"")
+    try:
+        m.write("/one more with a long name", 0, b"")
+        check(False, "the directory grew on a full disk")
+    except Error as e:
+        check(str(e) == "NO_SPACE", e)
+    check_image(m.image())
+    m.call("vfs_unlink", "/full")
+    check(m.space().free_kib * 1024 == free)
+    m.write("/one more with a long name", 0, b"x" * 1000)
+    m.unmount()
+    volume = check_image(m.image())
+    check(volume.free_count == volume.free == 50 - 1 - 2)
+
+    # A new directory needs a cluster, and here its entry needs another one. With one left it
+    # must not take that.
+    m.load(Builder(51).finish())
+    check(m.mount() is None)
+    m.write("/ALL", 0, b"a" * (49 * 512))
+    for i in range(14):
+        m.write(f"/{i}", 0, b"")
+    try:
+        m.call("vfs_mkdir", "/D")
+        check(False, "a directory without room for its entry")
+    except Error as e:
+        check(str(e) == "NO_SPACE", e)
+    check(check_image(m.image()).free == 1)
+    m.unmount()
+    return "50 clusters"
+
+
+# ---------- formatting ----------
+
+def format_disk(m):
+    """Returns the result and the reason."""
+    why = ctypes.c_char_p()
+    code = m.lib.disk_format(ctypes.byref(why))
+    return code, why.value and why.value.decode()
+
+
+def formatting(sectors):
+    """Formats a disk, and does it again after a session that ended in the middle."""
+    m, second = Machine(), Machine()
+    m.load(new_mark(), sectors)
+    check(m.mount() == "there is no FAT32 volume on it")
+    check(format_disk(m)[0] == 1)
+    log = m.log()
+    volume = check_image(m, {})
+    check(volume.free_count == volume.free == volume.clusters - 1)
+    check(volume.label == b"QWERTY OS  ")
+    check(volume.data % 8 == 0 or volume.cluster_sectors == 1, "clusters are not aligned")
+    check(volume.clusters >= 65525, "others would take it for FAT16:", volume.clusters)
+    waste = volume.fat_sectors * 128 - volume.clusters
+    check(waste < 128 * 5, "the FAT is", waste, "entries too long")
+    check(format_disk(m)[0] == 0 and not m.log(), "it was formatted twice")
+    check([s for s, _ in log].index(0) == len(log) - 1, "sector 0 is not last")
+    head = volume.data + volume.cluster_sectors
+    check(max(s for s, _ in log) < head, "it wrote more than it needs")
+    good = m[0:head * 512]
+
+    # Stopped after any sector, the next session finds a new disk again. What was on the disk
+    # before does not matter.
+    rng = random.Random(sectors)
+    for n in rng.sample(range(len(log)), 4) + [len(log) - 1]:
+        part = bytearray(new_mark() + rng.randbytes(512 * (head - 1)))
+        for sector, data in log[:n]:
+            part[sector * 512:sector * 512 + 512] = data
+        second.load(part, sectors)
+        check(format_disk(second)[0] == 1 and second[0:head * 512] == good, "cut off after", n)
+    m.load(new_mark(), sectors)
+    m.fail("write", 3)
+    code, why = format_disk(m)
+    check(code == -1 and why, "it failed without a reason")
+    check(m[0:512] == new_mark(), "a failed format lost the mark")
+    m.fail()
+    check(format_disk(m)[0] == 1)
+    check(m.mount() is None and m.read_only() is None)
+    m.write("/first file.txt", 0, b"hello")
+    m.unmount()
+    check_image(m, {"/first file.txt": b"hello"})
+    return f"{sectors // 2048} MiB, {volume.clusters} clusters"
+
+
+def never_formatted():
+    """Any other disk stays as it is, one with zeros too."""
+    m = Machine()
+    mark = new_mark()
+    end = mark.index(b"\0")
+    images = [bytes(512), mark[:end - 1] + bytes(513 - end), b" " + mark[:511],
+              mark[:end] + b"x" + mark[end + 1:], mark[:511] + b"x", mark.lower(),
+              bytes(512) + mark]
+    images += [mark[:i] + bytes([mark[i] ^ 0x20]) + mark[i + 1:] for i in range(end)]
+    for first in images:
+        m.load(first, 70000)
+        check(format_disk(m)[0] == 0, first)
+        check(m.disk.writes == 0 and m[0:len(first)] == first, first, "was written")
+    m.load(mark, 66599)
+    check(format_disk(m)[0] == -1 and m.disk.writes == 0)
+    m.load(mark, 70000)
+    m.fail("read", 0)
+    check(format_disk(m)[0] == -1 and m.disk.writes == 0)
+    return f"{len(images) + 2} disks"
+
+
+# ---------- a rename that was cut off ----------
+
+def stale_rename():
+    """The record of a rename is not followed on a disk that another system has used since."""
+    m, second = Machine(), Machine()
+    b = Builder(100)
+    b.add_directory(b"DIR        ")
+    b.add(b"FILE    TXT", b"contents" * 100)
+    image = b.finish()
+    m.load(image)
+    check(m.mount() is None)
+    m.call("vfs_rename", "/file.txt", "/dir/moved.txt")
+    log = m.log()
+    before, after = Volume(image).tree(), m.tree()
+    cut = bytearray(image)
+    states = []
+    for sector, data in log:
+        cut[sector * 512:sector * 512 + 512] = data
+        if any(Volume(cut).record):
+            states.append(bytearray(cut))
+    check(len(states) == 3, len(states), "states with a record")
+
+    def mounted(state):
+        second.load(state)
+        check(second.mount() is None)
+        check(second.read_only() is None, second.read_only())
+        tree = second.tree()
+        second.unmount()
+        check_image(second.image(), tree, clean=False)
+        check(not any(Volume(second.image()).record))
+        return tree
+
+    for state in states:
+        check(mounted(state) == after, "not finished")
+        # fsck has counted the free clusters.
+        used = bytearray(state)
+        used[512 + 488:512 + 492] = struct.pack("<I", Volume(state).free)
+        check(mounted(used) == Volume(state).tree(), "followed after another system")
+        # Somebody has removed the file.
+        used = bytearray(state)
+        volume = Volume(state)
+        at = [i for i in range(volume.data * 512, len(state), 32) if state[i + 1:i + 11] in
+              (b"ILE    TXT", b"OVED   TXT")]
+        for i in at:
+            used[i:i + 32] = b"\xe5" + bytes(31)
+        tree = mounted(used)
+        check("/FILE.TXT" not in tree and "/DIR/moved.txt" not in tree, tree.keys())
+        # A damaged record is dropped.
+        used = bytearray(state)
+        used[31 * 512 + 30] ^= 1
+        check(mounted(used) == Volume(state).tree(), "a damaged record was followed")
+    check(before != after)
+    return f"{len(states) * 4} disks"
+
+
+def big_file():
+    """A file of 4 GiB - 1 byte, the most that FAT32 has. Only its ends are written."""
+    m = Machine()
+    clusters = 70000
+    b = Builder(clusters, cluster_sectors=128, head=1)
+    # The file's chain is there, without its contents.
+    last = (1 << 32) // 65536 + 2
+    for c in range(3, last + 1):
+        b.fat[c] = c + 1 if c < last else 0x0FFFFFFF
+    b.slots[None] += short_slot(b"BIG     BIN", 3, 0xFFFFFFFE)
+    b.order = iter(range(last + 1, clusters))
+    m.load(b.finish(), b.total)
+    check(m.mount() is None)
+    fd = m.open("/big.bin", "READ", "WRITE")
+    check(m.write_at(fd, 0xFFFFFFFE, b"xy") == 1, "past the end of a file")
+    try:
+        m.write_at(fd, 0xFFFFFFFF, b"z")
+        check(False, "past the largest size")
+    except Error as e:
+        check(str(e) == "TOO_BIG", e)
+    check(m.write_at(fd, 0xFFFF0000, b"tail") == 4)
+    m.call("vfs_seek", fd, 0xFFFF0000, 0)
+    buf = ctypes.create_string_buffer(70000)
+    check(m.call("vfs_read", fd, buf, 70000) == 65535 and buf.raw[:4] == b"tail" and
+          buf.raw[65534:65535] == b"x")
+    m.close(fd)
+    free = m.space().free_kib
+    m.call("vfs_unlink", "/BIG.BIN")
+    check(m.space().free_kib - free == 1 << 22, "not all of it was given back")
+    m.unmount()
+    return "4294967295 bytes"
+
+
+# ---------- tools of others ----------
+
+def other_tools():
+    """fsck.fat and mtools, where they are installed, read what the driver wrote."""
+    missing = [t for t in ("fsck.fat", "mkfs.fat", "mcopy", "mdir") if not shutil.which(t)]
+    if missing:
+        return "SKIPPED, not installed: " + ", ".join(missing)
+
+    def run(*args, **kwargs):
+        done = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs)
+        check(done.returncode == 0, *args, done.stdout.decode(errors="replace"))
+        return done.stdout
+
+    env = {**os.environ, "MTOOLS_SKIP_CHECK": "1", "LC_ALL": "C.UTF-8"}
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "disk.img")
+        for made_by in ("driver", "mkfs.fat"):
+            m = Machine()
+            if made_by == "driver":
+                m.load(new_mark(), 70000)
+                check(format_disk(m)[0] == 1)
+            else:
+                with open(path, "wb") as f:
+                    f.truncate(70000 * 512)
+                run("mkfs.fat", "-F", "32", "-s", "1", "-n", "MADE", path)
+                with open(os.path.join(folder, "theirs"), "wb") as f:
+                    f.write(b"theirs" * 5000)
+                run("mcopy", "-i", path, f.name, "::/A file of theirs.txt", env=env)
+                with open(path, "rb") as f:
+                    m.load(f.read())
+            check(m.mount() is None and m.read_only() is None, m.read_only())
+            model = Model(m.tree())
+            check(made_by == "driver" or model.tree() == {"/A file of theirs.txt":
+                                                          b"theirs" * 5000})
+            calls = Calls(m, model, random.Random(made_by), 20000)
+            for i in range(400):
+                calls.step()
+            m.unmount()
+            with open(path, "wb") as f:
+                f.write(m.image())
+            check_image(m.image(), model.tree())
+            run("fsck.fat", "-n", "-v", path)
+            for name, data in model.tree().items():
+                if data is not None and "\U0001F600" not in name:
+                    check(run("mtype", "-i", path, "::" + name, env=env) == data, name)
+    return "fsck.fat and mtools agree"
+
+
+# ---------- running them ----------
+
+TESTS = [
+    ("random calls, small clusters", random_calls, 1, 260, 300, 1, 3000, 12),
+    ("random calls, small clusters 2", random_calls, 2, 260, 300, 1, 3000, 12),
+    ("random calls, small clusters 3", random_calls, 3, 260, 300, 1, 1500, 12),
+    ("random calls, a disk that is full", random_calls, 4, 400, 60, 1, 9000, 8),
+    ("random calls, a disk that is full 2", random_calls, 5, 400, 40, 1, 6000, 8),
+    ("random calls, large clusters", random_calls, 6, 300, 60, 8, 20000, 12),
+    ("random calls, one FAT", random_calls, 7, 260, 200, 2, 6000, 12, 1),
+    ("a file in pieces", scattered),
+    ("entries at each place", places),
+    ("read errors", device_errors, "read", 0),
+    ("read errors that stay", device_errors, "read", 1),
+    ("write errors", device_errors, "write", 0),
+    ("write errors that stay", device_errors, "write", 1),
+    ("flush errors", device_errors, "flush", 0),
+    ("flush errors that stay", device_errors, "flush", 1),
+    ("no memory", memory_errors),
+    ("damaged disks", damaged, 1, 400),
+    ("damaged disks 2", damaged, 2, 400),
+    ("damaged disks 3", damaged, 3, 400),
+    ("chains in circles", loops),
+    ("disks that are refused", refused_disks),
+    ("disks of others", foreign_images),
+    ("attributes and times", attributes),
+    ("names", names),
+    ("open files", open_files),
+    ("a full disk", full_disk),
+    ("formatting 33 MiB", formatting, 66600),
+    ("formatting 128 MiB", formatting, 128 * 2048),
+    ("formatting 512 MiB", formatting, 512 * 2048),
+    ("never formatted", never_formatted),
+    ("a rename that was cut off", stale_rename),
+    ("a file of 4 GiB", big_file),
+    ("tools of others", other_tools),
+]
+
+
+def run_test(index):
+    name, function, *args = TESTS[index]
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    faulthandler.register(signal.SIGALRM, chain=True)   # says where a test hangs
+    signal.alarm(TIME_LIMIT)
+    started = time.monotonic()
+    try:
+        text, ok = function(*args), True
+    except BaseException as e:
+        text, ok = "".join(traceback.format_exception(e, limit=-3)).rstrip(), False
+    signal.alarm(0)
+    return index, ok, text, time.monotonic() - started
+
+
+def main():
+    global LIBRARY
+    LIBRARY = os.path.abspath(sys.argv[1])
+    stop = "-x" in sys.argv
+    words = [a for a in sys.argv[2:] if a != "-x"]
+    chosen = [i for i, t in enumerate(TESTS) if not words or any(w in t[0] for w in words)]
+    jobs = int(os.environ.get("JOBS") or min(3, os.cpu_count() or 1))
+    results = {}
+    # A process each: a crash in the driver ends one test and not all.
+    waiting, running = list(chosen), {}
+    context = multiprocessing.get_context("fork")
+    while waiting or running:
+        while waiting and len(running) < jobs:
+            i = waiting.pop(0)
+            receiver, sender = context.Pipe(False)
+            process = context.Process(target=lambda i=i, s=sender: s.send(run_test(i)))
+            process.start()
+            sender.close()
+            running[i] = process, receiver
+        for i, (process, receiver) in list(running.items()):
+            if not receiver.poll(0.02):
+                continue
+            try:
+                results[i] = receiver.recv()[1:]
+            except EOFError:
+                process.join()
+                results[i] = False, f"it ended with {process.exitcode}", 0
+            process.join()
+            del running[i]
+            if stop and not results[i][0]:
+                for process, _ in running.values():
+                    process.kill()
+                    process.join()
+                chosen, waiting, running = sorted(results), [], {}
+                break
+    for i in chosen:
+        ok, text, seconds = results[i]
+        print(f"{'ok  ' if ok else 'FAIL'} fat32: {TESTS[i][0]}: {text} ({seconds:.1f} s)")
+    failed = sum(not results[i][0] for i in chosen)
+    most = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024
+    print(f"fat32: {len(chosen) - failed} of {len(chosen)} tests passed, "
+          f"none took more than {most} MiB of memory")
+    sys.exit(1 if failed or not chosen else 0)
+
+
+if __name__ == "__main__":
+    main()

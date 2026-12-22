@@ -1,4 +1,5 @@
 build/
+__pycache__/
 
 # Disk images hold the files stored in Qwerty OS
 *.img

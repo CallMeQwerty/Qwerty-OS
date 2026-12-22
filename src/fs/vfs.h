@@ -48,6 +48,10 @@ enum vfs_error {
     VFS_ERR_TOO_MANY_MOUNTS = -16,              /* the mount table is full */
     VFS_ERR_TOO_BIG = -17,                      /* a write past VFS_SIZE_MAX */
     VFS_ERR_NO_MEMORY = -18,
+    VFS_ERR_NO_SPACE = -19,                     /* the disk is full */
+    VFS_ERR_READ_ONLY = -20,                    /* a write to a read-only file or file system */
+    VFS_ERR_IO = -21,                           /* the disk failed */
+    VFS_ERR_DAMAGED = -22,                      /* what is on the disk makes no sense */
 };
 
 /* Words for a person, without a capital or a full stop, to put after the path:
@@ -151,5 +155,9 @@ int vfs_mount(const char *path, struct filesystem *fs);
 /* Takes the file system mounted at path out of the tree and frees it. VFS_ERR_BUSY while it
  * has open files or another file system is mounted in it. */
 int vfs_unmount(const char *path);
+/* Has every disk write out its own cache, to be called before the machine is switched off. All
+ * changes are with the disks already, so this matters only if their power goes too. Returns 0
+ * or the first error, after trying them all. */
+int vfs_sync(void);
 
 #endif

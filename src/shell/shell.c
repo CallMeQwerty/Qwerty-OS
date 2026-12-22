@@ -7,6 +7,8 @@
 #include "drivers/rtc.h"
 #include "drivers/timer.h"
 #include "fs/fs_test.h"
+#include "fs/storage.h"
+#include "fs/vfs.h"
 #include "gui/clock.h"
 #include "gui/theme.h"
 #include "gui/wallpaper.h"
@@ -315,8 +317,9 @@ static void cmd_heaptest(const char *args)
     heap_stress_test(operations);
 }
 
-#define FSTEST_DEFAULT 20000u
-#define FSTEST_MAX     10000000u
+#define FSTEST_DEFAULT      20000u
+#define FSTEST_DISK_DEFAULT 5000u
+#define FSTEST_MAX          10000000u
 
 static void cmd_fstest(const char *args)
 {
@@ -333,11 +336,22 @@ static void cmd_fstest(const char *args)
         files_test();
         return;
     }
+    size_t len = strlen(STORAGE_PATH);
+    int disk = strlen(args) >= len && memcmp(args, STORAGE_PATH, len) == 0 &&
+               (args[len] == ' ' || args[len] == '\0');
+    if (disk) {
+        operations = FSTEST_DISK_DEFAULT;
+        args += len + (args[len] == ' ');
+    }
     if (*args && (parse_uint(args, &operations) || operations == 0 || operations > FSTEST_MAX)) {
-        kprintf("usage: fstest [operations, 1 to %u], fstest oom, files or shell\n", FSTEST_MAX);
+        kprintf("usage: fstest [" STORAGE_PATH "] [operations, 1 to %u], fstest oom, files or shell\n",
+                FSTEST_MAX);
         return;
     }
-    fs_stress_test(operations);
+    if (disk)
+        fs_disk_test(operations);
+    else
+        fs_stress_test(operations);
 }
 
 static void cmd_disks(const char *args)
@@ -348,6 +362,7 @@ static void cmd_disks(const char *args)
         uint32_t tenths = memory_mib_tenths(dev->sectors / 2);
         kprintf("Disk %u: %s, %u.%u MiB (%u sectors), %s\n", i, dev->model, tenths / 10,
                 tenths % 10, dev->sectors, dev->location);
+        storage_print(i);
     }
     if (block_count() == 0)
         kprintf("No disks.\n");
@@ -379,9 +394,19 @@ static void cmd_crash(const char *args)
                       : : : "eax", "ecx", "edx");
 }
 
+/* Before the power may go. The files are on the disks already, but a disk may still have them in
+ * its own cache. */
+static void flush_disks(void)
+{
+    int r = vfs_sync();
+    if (r != 0)
+        kprintf("A disk may not have saved everything: %s.\n", vfs_error_text(r));
+}
+
 static void cmd_reboot(const char *args)
 {
     (void)args;
+    flush_disks();
     kprintf("Rebooting...\n");
     power_reboot();
 }
@@ -389,6 +414,7 @@ static void cmd_reboot(const char *args)
 static void cmd_halt(const char *args)
 {
     (void)args;
+    flush_disks();
     kprintf("Powering off.\n");
     power_off();                                /* returns only if it did not work */
     kprintf("It is now safe to turn off your computer.\n");
@@ -413,7 +439,7 @@ static const struct command commands[] = {
     { "free",      "used and free memory, and the kernel heap",                     cmd_free      },
     { "vm",        "paging state and the page map",                                 cmd_vm        },
     { "heaptest",  "heaptest [n|oom] - stress-test the kernel heap",                cmd_heaptest  },
-    { "fstest",    "fstest [n|oom|files|shell] - test file systems or list files", cmd_fstest    },
+    { "fstest",    "fstest [/disk|n|oom|files|shell] - test file systems, list files",  cmd_fstest    },
     { "color",     "color <fg> [bg] - set text colors",                             cmd_color     },
     { "theme",     "theme light|dark - set the desktop theme",                      cmd_theme     },
     { "accent",    "accent <name> - set the accent color",                          cmd_accent    },
@@ -422,7 +448,7 @@ static const struct command commands[] = {
     { "mouse",     "mouse <1-10> - set the mouse speed",                            cmd_mouse     },
     { "widgets",   "open a window with every kind of widget",                       cmd_widgets   },
     { "sleep",     "sleep <ms> - wait",                                             cmd_sleep     },
-    { "disks",     "list the disks",                                                cmd_disks     },
+    { "disks",     "list the disks and their free space",                           cmd_disks     },
     { "disktest",  "disktest <disk> [write|check <n>] - test a disk",               disktest      },
     { "crash",     "crash [null|heap] - divide by 0, read address 0 or free twice", cmd_crash     },
     { "reboot",    "restart the machine",                                           cmd_reboot    },

@@ -660,10 +660,37 @@ check_written() {
     done < "$WORK/areas"
 }
 
+# new_disk IMAGE SIZE: a disk image as 'make run' makes it, which the kernel formats.
+new_disk() {
+    sh "$ROOT/tools/make-disk.sh" "$1" "$2" > /dev/null || error "no image $1"
+}
+
+# check_volume IMAGE [clean]: a reader of FAT32 that shares nothing with the kernel must find
+# nothing wrong on the disk. A session that was cut off may leave lost clusters and the like;
+# with clean there must be none, and fsck.fat has to agree.
+check_volume() {
+    if ! python3 "$ROOT/tests/host/fat32_image.py" "$1" > "$WORK/files" 2> "$WORK/problems"; then
+        error "$1 is damaged: $(head -n 5 "$WORK/problems")"
+    elif [ -n "${2:-}" ] && [ -s "$WORK/problems" ]; then
+        error "$1 is not clean: $(head -n 5 "$WORK/problems")"
+    else
+        echo "ok    the volume on the disk is sound"
+    fi
+    [ -n "${2:-}" ] || return
+    if ! command -v fsck.fat > /dev/null; then
+        echo "skip  fsck.fat (dosfstools) is not installed"
+    elif fsck.fat -n "$1" > "$WORK/fsck" 2>&1; then
+        echo "ok    fsck.fat finds nothing wrong"
+    else
+        error "fsck.fat: $(cat "$WORK/fsck")"
+    fi
+}
+
 # The boot with disks that fail. QEMU's blkdebug makes a read, a write and a flush fail, and the
 # last disk takes 12 s for every read, longer than the driver waits (10 s). Every failure must
 # come back as an error, and the disk before it on the same cable must still work after the
-# driver has reset the slow one. Because of that wait it runs in the background, beside the
+# driver has reset the slow one. The first disk gets a file system, away from its bad sector:
+# then the kernel does not look for one on the others, the slow one among them. Because of that wait it runs in the background, beside the
 # other boots, with a folder and a QEMU of its own. Its output is printed at the end.
 bad_disk() { # INDEX FILE KIND [SECTOR]: a disk with errors in reads, writes or flushes
     inject=file.inject-error.0
@@ -676,7 +703,8 @@ bad_disks() {
     trap 'exit 1' HUP INT TERM
     WORK=$WORK/bad-disks
     mkdir "$WORK" || exit 1
-    for name in bad-read bad-write bad-flush; do
+    new_disk "$WORK/bad-read.img" 40M
+    for name in bad-write bad-flush; do
         make_test_disk "$WORK/$name.img" 16M
     done
     slow=12000000000 # ns
@@ -686,6 +714,7 @@ bad_disks() {
         -blockdev "driver=null-co,node-name=slow,size=16777216,read-zeroes=on,latency-ns=$slow" \
         -device ide-hd,drive=slow,bus=ide.1,unit=1
     wait_for_shell &&
+        run 'disks' &&
         run 'disktest 0' &&
         run 'disktest 1 write 1' &&
         run 'disktest 1' &&
@@ -695,6 +724,8 @@ bad_disks() {
         run 'uptime'
     stop_qemu
 
+    check "^  FAT32 at /disk, 39\.[0-9] MiB, 39\.[0-9] MiB free"
+    check "^  Not mounted: another disk is, at /disk\."
     check "^disktest: sector 3000: the disk reported an error"
     check "^disktest: FAILED: 1 of the first 16384 sectors cannot be read"
     check "^disktest: FAILED: writing sectors 10007 to 10007: the disk reported an error"
@@ -1228,6 +1259,7 @@ stop_qemu
 check "^Disk 0: QEMU HARDDISK, 9216\.0 MiB (18874368 sectors), primary master"
 check "^Disk 1: QEMU HARDDISK, 1\.0 MiB (2048 sectors), primary slave"
 check "^Disk 2: QEMU HARDDISK, 16\.0 MiB (32768 sectors), secondary slave"
+check "^  Not mounted: there is no FAT32 volume on it\."
 check "^disktest: requests past the end refused"
 check "^disktest: read 1024 KiB in [0-9]* ms"
 check "^disktest: passed"
@@ -1269,6 +1301,73 @@ else
     error "a disk lost what the boot before wrote"
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "seventeenth boot"
+
+# Eleventh boot: a new disk, which the kernel formats and mounts at /disk, and one of zeros,
+# which it must not touch. 'fstest /disk' runs the random calls there and removes everything
+# again, and 'halt' leaves the volume clean.
+new_disk "$WORK/files.img" 512M
+truncate -s 64M "$WORK/zeros.img"
+fast=,cache=unsafe # no fsync on the machine that runs the test: the page cache is enough here
+# shellcheck disable=SC2046
+boot files $(disk 0 "$WORK/zeros.img") $(disk 1 "$WORK/files.img$fast")
+wait_for_shell &&
+    run 'disks' &&
+    run 'fstest /disk 3000' &&
+    run 'fstest /disks' &&
+    type_line 'halt' &&
+    wait_until "QEMU to power off after 'halt'" qemu_stopped
+stop_qemu
+
+check "^  Not mounted: there is no FAT32 volume on it\."
+check "^  FAT32 at /disk, 51[01]\.[0-9] MiB, 51[01]\.[0-9] MiB free"
+check "^fstest: 250 files in one directory"
+check "^fstest: 3000 random calls"
+check "^fstest: passed"
+check "^usage: fstest \[/disk\]"
+if seen "Read-only" || seen "KERNEL PANIC"; then
+    error "the new disk is read-only, or the kernel panicked"
+fi
+check_volume "$WORK/files.img" clean
+if cmp -s -n 67108864 "$WORK/zeros.img" /dev/zero; then
+    echo "ok    the disk of zeros did not change"
+else
+    error "the kernel wrote to a disk without the mark"
+fi
+[ "$boot_failed" -eq 0 ] || dump_log "eleventh boot"
+
+# Twelfth boot: QEMU is killed in the middle of the random calls, as when its window is closed.
+# Then the thirteenth must find a sound volume, and it can be written.
+# shellcheck disable=SC2046
+boot files-killed $(disk 0 "$WORK/files.img$fast")
+wait_for_shell &&
+    type_line 'fstest /disk 10000000' &&
+    wait_until "the random calls to start" seen "^fstest: [0-9]* appends"
+sleep 2
+kill -9 "$QEMU_PID" 2>/dev/null
+stop_qemu
+check_volume "$WORK/files.img"
+if [ -s "$WORK/files" ]; then
+    echo "ok    it has $(wc -l < "$WORK/files") files and directories of the test"
+else
+    error "there is nothing on the disk, so the test did not stop in the middle"
+fi
+[ "$boot_failed" -eq 0 ] || dump_log "twelfth boot"
+
+# shellcheck disable=SC2046
+boot files-again $(disk 0 "$WORK/files.img$fast")
+wait_for_shell &&
+    run 'disks' &&
+    run 'fstest /disk' &&
+    type_line 'halt' &&
+    wait_until "QEMU to power off after 'halt'" qemu_stopped
+stop_qemu
+check "^  FAT32 at /disk, 51[01]\.[0-9] MiB, 51[01]\.[0-9] MiB free"
+check "^fstest: FAILED: /disk/fstest: already exists"
+if seen "Read-only"; then
+    error "the volume is read-only after QEMU was killed"
+fi
+check_volume "$WORK/files.img"
+[ "$boot_failed" -eq 0 ] || dump_log "thirteenth boot"
 
 # The boot with the bad disks, which ran beside the others.
 wait "$BAD_DISKS_PID" || failed=1

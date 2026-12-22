@@ -72,6 +72,14 @@ const char *vfs_error_text(int error)
         return "the file is too large";
     case VFS_ERR_NO_MEMORY:
         return "out of memory";
+    case VFS_ERR_NO_SPACE:
+        return "the disk is full";
+    case VFS_ERR_READ_ONLY:
+        return "read-only";
+    case VFS_ERR_IO:
+        return "the disk failed";
+    case VFS_ERR_DAMAGED:
+        return "the file system is damaged";
     }
     return error >= 0 ? "no error" : "unknown error";
 }
@@ -690,4 +698,16 @@ int vfs_unmount(const char *path)
     vfs_put(fs->root);
     fs->ops->destroy(fs);
     return 0;
+}
+
+int vfs_sync(void)
+{
+    int result = 0;
+    for (int i = 0; i < VFS_MOUNT_MAX; i++) {
+        struct filesystem *fs = mounts[i].fs;
+        int r = fs && fs->ops->sync ? fs->ops->sync(fs) : 0;
+        if (result == 0)
+            result = r;
+    }
+    return result;
 }

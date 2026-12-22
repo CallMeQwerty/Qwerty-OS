@@ -3,6 +3,8 @@
 
 /* Takes the place of src/arch/x86/cpu.h in the host tests. */
 
+struct regs;
+
 static inline int irq_enabled(void)
 {
     return 1;
