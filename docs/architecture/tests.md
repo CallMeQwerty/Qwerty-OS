@@ -329,6 +329,8 @@ At most three tests run at the same time (`JOBS`). Words after the library's nam
 
 ### The disk image
 
-`tests/host/make_disk_test.sh` checks `tools/make-disk.sh`: a new image and one of zeros get the
-mark that lets the kernel format them, and an image with a single other byte anywhere never does.
-It also checks that the mark is the same in the kernel, in that script and in `run-windows.ps1`.
+`tests/host/make_disk_test.sh` checks `tools/make-disk.sh` and `run-windows.ps1`. A new image gets
+the mark that lets the kernel format it. An image that exists must stay as it is, byte for byte,
+one of zeros too, and the scripts must not read it: one has 1 TiB, in a sparse file. The mark must
+be the same in the kernel and in both scripts. `run-windows.ps1` runs in PowerShell, without its
+QEMU; if there is no `pwsh`, the test says that it skips it. CI has it.

@@ -53,9 +53,9 @@ QWERTY OS NEW DISK: FORMAT ME AS FAT32
 ```
 
 `fat32_format_new` compares the whole first sector, all 512 bytes. Every other disk stays as it
-is, also one that is empty or full of zeros. Images from before there was a mark are zeros
-throughout. The scripts read such an image from start to end and add the mark only if there is
-no other byte in it.
+is, also one that is empty or full of zeros. The scripts write the mark only into a file that they
+are just making, before it gets its name. They never change an image that exists, because Qwerty OS
+may be running on it.
 
 The boot sector takes the place of the mark at the very end, after everything else was written
 and flushed. So if formatting is interrupted, the mark is still there, and the next boot formats

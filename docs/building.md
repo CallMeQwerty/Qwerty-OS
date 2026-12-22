@@ -207,8 +207,8 @@ included, and git ignores it. The shell's `disks` command shows it.
 
 Qwerty OS formats only such a new image. The scripts mark it with a line of text in its first
 sector, `QWERTY OS NEW DISK: FORMAT ME AS FAT32`, and the kernel never formats a disk without it
-([Formatting](architecture/fat32.md#formatting)). An image from before v0.4.0 that is still blank
-gets the line at the next start, but only if every byte in it is zero.
+([Formatting](architecture/fat32.md#formatting)). If you have a blank image without that line, for
+which `disks` says that there is no FAT32 volume on it, delete the file and start again.
 
 - **Closing the window is safe.** What was saved is in the image as soon as the command is done.
 - **Keep a copy.** Your files are in this one file. Close QEMU and copy it to
