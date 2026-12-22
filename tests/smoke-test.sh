@@ -580,6 +580,25 @@ rm: none: no such file or directory
 > cd
 > pwd
 /
+# In /, and into it: the messages have the path as it was typed.
+> touch f
+> cp f .
+cp: ./f: is the source itself
+> cp f /
+cp: /f: is the source itself
+> cp f t/..
+cp: t/../f: is the source itself
+> cp t f .
+cp: t: is a directory
+cp: ./f: is the source itself
+> mv t/none f ./
+mv: t/none: no such file or directory
+mv: ./f: is the source itself
+> cd t
+> cp /f ..
+cp: ../f: is the source itself
+> cd
+> rm f
 > rm t
 rm: t: is a directory
 > rm -r t
@@ -663,6 +682,7 @@ check "^tab	here.\?$"
 check "^bytes ?\[2J?????\..\?$"
 check "^no end?.\?$"
 check "^cp: /fstest/m/copy0\.tmp: an unfinished copy may be left"
+check "^mv: b: the current directory is gone"
 if [ "$(grep -c '^fstest: passed' "$LOG")" -ne 2 ]; then
     error "'fstest' or 'fstest shell' did not pass"
 fi

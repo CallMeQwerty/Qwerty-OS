@@ -402,6 +402,8 @@ static void transfer(const struct args *a, char *placed, int index, struct path 
     r = path_copy(&t.to, to);
     if (r == 0 && into && !(moving && respells(&t)))
         r = add_name(&t.to, &t.from);
+    if (to->len == 1 && t.to.len > 1)
+        t.to_top = 0;                           /* to is "/": the name follows it without another */
     if (r == 0)
         r = lands_on_source(a, placed, index, to, &t, &why);
     if (r < 0)
@@ -413,6 +415,25 @@ static void transfer(const struct args *a, char *placed, int index, struct path 
     placed[index] = (char)t.placed;
     path_free(&t.from);
     path_free(&t.to);
+}
+
+/* Relative paths need a current directory that is there from the start. If something else has
+ * removed it, "mv /q/docs b /p" could bring it back as /p/docs, and b, which led nowhere, would
+ * be a file that nobody named. Returns 0 after a message for each path that needs it. */
+static int cwd_is_there(const struct args *a)
+{
+    struct vfs_stat st;
+    int there = 1, r = vfs_stat(path_cwd(), &st);
+    if (r == 0 && st.type != VFS_DIR)
+        r = VFS_ERR_NOT_DIR;
+    for (int i = 0; i < a->count && r != 0; i++) {
+        if (*a->word[i] == '/')
+            continue;
+        files_complain(a->word[i],
+                       files_nowhere(r) ? "the current directory is gone" : vfs_error_text(r));
+        there = 0;
+    }
+    return there;
 }
 
 /* mv of several sources cannot take the current directory along, because the paths after it
@@ -438,13 +459,16 @@ static int keeps_cwd(const struct args *a)
 }
 
 /* The target's path is worked out once, before anything changes. What the paths of the sources
- * depend on stays as well: the current directory is the same until the last one is done. */
+ * depend on stays as well: the current directory is there, if they need it, and it is the same
+ * until the last one is done. */
 static void transfer_all(const struct args *a, int moving)
 {
     const char *typed = a->word[a->count - 1];
     char placed[SHELL_LINE_MAX / 2] = { 0 };
     struct vfs_stat st;
     struct path to;
+    if (!cwd_is_there(a))
+        return;
     int r = path_resolve(&to, typed);
     if (r == 0)
         r = vfs_stat(path_text(&to), &st);

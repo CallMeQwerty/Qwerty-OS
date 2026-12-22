@@ -450,6 +450,28 @@ static int test_cwd(void)
     FAILS("cd ..");
     WORKS("ls /fstest/y");
     WORKS("rm -r /fstest/y /fstest/w");
+
+    /* It can come back while a command runs: the first source of mv makes a new p/docs. Then b,
+     * which led nowhere, would be the file in it, and replace p/b. */
+    WORKS("mkdir /fstest/p /fstest/p/docs /fstest/q /fstest/q/docs");
+    CHECK(make("/fstest/q/docs/b", 1) && make("/fstest/p/b", 2));
+    WORKS("cd /fstest/p/docs");
+    CHECK(vfs_rmdir("/fstest/p/docs") == 0);
+    static const char *const gone[] = {
+        "mv /fstest/q/docs b /fstest/p",       "mv b /fstest/q/docs /fstest/p",
+        "cp -r /fstest/q/docs b /fstest/p",    "mv /fstest/q/docs ../docs/b /fstest/p",
+        "cp -r /fstest/q/docs ./b /fstest/p/", "mv /fstest/q/docs .",
+    };
+    for (unsigned i = 0; i < sizeof(gone) / sizeof(gone[0]); i++) {
+        files_quiet(i > 0);                     /* the smoke test looks for the message */
+        int r = run(gone[i]);
+        files_quiet(1);
+        CHECK(r == -1);
+        CHECK(is("/fstest/q/docs/b", 1) && is("/fstest/p/b", 2) && !there("/fstest/p/docs"));
+    }
+    WORKS("mv /fstest/q/docs /fstest/p/b /fstest");     /* absolute paths do not need it */
+    CHECK(is("/fstest/docs/b", 1) && is("/fstest/b", 2));
+    WORKS("rm -r /fstest/p /fstest/q /fstest/docs /fstest/b");
     WORKS("cd /fstest");
     CHECK(count("/fstest") == 1);
     return 0;

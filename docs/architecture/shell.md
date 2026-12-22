@@ -106,6 +106,9 @@ rm: ../papers: is the current directory or contains it
   - It is a path and not a hold on the directory. If something other than the shell removes
     or renames the directory, `pwd` and every relative path say `no such file or directory`
     until the next `cd` with an absolute path. No command falls back to another directory.
+  - `cp` and `mv` with such a relative path do nothing at all and say `the current directory is
+    gone`. Otherwise `mv /q/docs b /p` could bring `/p/docs` back, and `b` would suddenly be a
+    file in it.
 - **`ls`** prints one entry on each line, with the size in bytes, in the file system's order.
   A directory has `-` for its size and a slash after its name. All names are listed, also those
   that start with a dot.
