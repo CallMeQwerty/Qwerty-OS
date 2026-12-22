@@ -848,6 +848,7 @@ void widget_panel_init(struct widget_panel *p, struct window *win)
     p->win = win;
     p->first = p->last = NULL;
     p->focus = p->hot = p->pressed = p->clicked = NULL;
+    p->key_focus = NULL;
     p->focus_shown = 0;
     p->safe = NULL;
     p->hot_part = p->pressed_part = PART_NONE;
@@ -1118,14 +1119,19 @@ static int move_value(struct widget *f, int c)
 int widget_panel_key(struct widget_panel *p, int c)
 {
     struct widget *f = p->focus, *target;
+    int repeated = keyboard_repeated();
 
     c = KEY_PLAIN(c);                           /* no widget selects with Shift, for example */
+    if (!repeated)
+        p->key_focus = f;
     if (f)
         set_focus(p, f, 1);                     /* also for a key that the window uses itself */
-    if (f && f->kind == WIDGET_TEXTFIELD && edit_text(f, c))
-        return 1;
-    if ((c == ' ' || c == '\n') && keyboard_repeated())
-        return 1;                               /* what it did can have put something else here */
+    if (f && f->kind == WIDGET_TEXTFIELD && c != '\t' && c != KEY_BACKTAB) {
+        if (p->key_focus != f)
+            return 1;                           /* pressed before the field got the focus */
+        if (edit_text(f, c))
+            return 1;
+    }
 
     switch (c) {
     case '\t':
@@ -1139,12 +1145,14 @@ int widget_panel_key(struct widget_panel *p, int c)
     case ' ':
         if (!f)
             return 0;
-        activate(f, f->value);
+        if (!repeated)
+            activate(f, f->value);
         return 1;
 
     case '\n':
         if (f && f->kind == WIDGET_LIST && f->on_submit) {
-            submit_item(f);
+            if (!repeated)
+                submit_item(f);
             return 1;
         }
         /* The focused button, else the window's default action, else the focused widget.
@@ -1154,7 +1162,7 @@ int widget_panel_key(struct widget_panel *p, int c)
             target = f;
         if (!target)
             return 0;
-        if (interactive(target))
+        if (!repeated && interactive(target))
             activate(target, target->value);
         return 1;
 

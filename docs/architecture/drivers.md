@@ -28,10 +28,15 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
   the shell ignores as it ignores every non-ASCII byte: the arrows (`KEY_UP`, `KEY_DOWN`,
   `KEY_LEFT`, `KEY_RIGHT`), `KEY_HOME`, `KEY_END`, `KEY_PAGE_UP`, `KEY_PAGE_DOWN` and
   `KEY_DELETE`, which come with the `0xE0` prefix, and Shift+Tab as `KEY_BACKTAB`. The other
-  keys with the prefix (keypad `/` and Enter, and the fake Shift presses and releases that
-  keyboards send around the arrows, depending on Num Lock) are ignored, and so is every key
-  release after it but those of right Ctrl and the Windows keys. The IRQ handler skips bytes
-  that the controller marks as mouse data.
+  keys with the prefix, such as keypad `/` and Enter, are ignored, and so is every key
+  release after it but those of right Ctrl and the Windows keys. The fake Shift presses and
+  releases that keyboards send around the arrows, depending on Num Lock, are dropped before
+  anything else looks at them. The IRQ handler skips bytes that the controller marks as mouse
+  data.
+- **Repeats.** A keyboard repeats a key that is held down by sending its press again. The handler
+  keeps a mark for each key that is down (`down`), so a press of a key that is down already is a
+  repeat, whatever other keys were tapped since. `keyboard_repeated` says whether the key
+  polled last was one.
 - **Shift and Ctrl with the keys that move.** The arrows, Home, End, Page Up and Page Down have
   `KEY_SHIFT` and `KEY_CTRL` added to their code while the key is held, so a program can select
   text with Shift+Right. That is decided when the key is pressed, not when it is read. The
@@ -41,8 +46,7 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
   key sends it on the release, and only if no other key was pressed since it went down, so
   that a later shortcut can combine it with another key; until then the other key arrives as
   if it were pressed alone. For that the handler remembers the key pressed last
-  (`last_pressed`), which also tells a repeat from a press: `keyboard_repeated` says which of
-  the two the key polled last was. Ctrl+Esc sends it on the press of Esc, instead of the Escape character.
+  (`last_pressed`). Ctrl+Esc sends it on the press of Esc, instead of the Escape character.
   What Esc stands for is decided then (`esc_starts`), so while it is held down its repeats do
   nothing, even once Ctrl is let go. Ctrl+Shift+Esc is still Escape. The desktop opens and
   closes the [start menu](apps.md#app-registry-and-start-menu) with the code; in text mode it

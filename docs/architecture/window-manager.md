@@ -163,6 +163,8 @@ of the screen.
   **Resize** above). Releasing the button ends the drag or the resize.
 - **Keyboard.** `wm_key` passes keys from the keyboard to the open popup, if there is one,
   or else to the focused window's `key` callback; the Terminal's passes them to the shell.
+  The repeats of a key that is held down go only to the popup or window that got its press
+  (`key_target`), so Enter held down to open a window does not go on in that window.
   The one exception is `KEY_START`, the Windows key or Ctrl+Esc: `handle_keys` in `gui.c`
   opens or closes the [start menu](apps.md#app-registry-and-start-menu) with it before
   `wm_key`. Serial input always goes to the shell; that is how `make test` drives it.

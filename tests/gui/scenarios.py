@@ -370,7 +370,8 @@ SCENARIOS = {
         key("meta_l", "esc"),                   # opens and closes it
         # Widgets, with "hi" in the field
         check("start-menu-shortcut-launched", WIDGETS, CLOSED_START_MENU, START_BUTTON),
-        key("meta_l", "ret"),                   # Terminal: raised
+        key("meta_l"),
+        hold_key("ret"),                        # Terminal: raised, and it gets no Enter
         keys("theme dark\n"),
         check("start-menu-shortcut-terminal", TERMINAL, CLOSED_START_MENU, START_BUTTON),
     ],
@@ -713,15 +714,17 @@ SCENARIOS = {
         serial("theme dark"),
         check("files-keys-escape-dark", FILES),
     ],
-    # New folder and Rename in the Files window: the question in place of the buttons, the new
-    # folder selected where its name belongs, a name that exists, which is refused, another one
-    # that is not, and Escape.
+    # New folder and Rename in the Files window: the question in place of the buttons, also when
+    # Space is held down to ask it, the new folder selected where its name belongs, a name that
+    # exists, which is refused, another one that is not, and Escape.
     "files-names": [
         shell("mkdir docs music", "touch notes.txt todo.txt"),
         click(START_BUTTON),
         click(menu_row(FILES)),
         click(*FILES_NEW_FOLDER),
         check("files-new-folder", FILES),       # no name yet: Create is disabled
+        key("esc", "shift-tab", "shift-tab", "shift-tab"),  # from the list to New folder
+        hold_key("spc"),                        # asks again, and puts no spaces into the name
         keys("Lists"),
         check("files-new-folder-typed", FILES),
         hold_key("ret"),                        # creates it, but does not open it as well

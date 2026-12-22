@@ -1,4 +1,5 @@
 #include "gui/wm.h"
+#include "drivers/keyboard.h"
 #include "drivers/timer.h"
 #include "gui/desktop.h"
 #include "gui/gfx.h"
@@ -79,6 +80,9 @@ static struct window *click_win;
 static int click_title;                         /* it was on the title bar */
 static uint32_t click_tick;
 static int click_x, click_y;
+
+/* The popup or window that got the last key press, and so the only one that gets its repeats. */
+static const void *key_target;
 
 /* The open popup, or NULL; whether the pointer is over it, and whether it holds the mouse
  * after a press inside it. */
@@ -372,6 +376,8 @@ void wm_destroy(struct window *w)
         hot_win = NULL;
     if (click_win == w)
         click_win = NULL;
+    if (key_target == w)
+        key_target = NULL;
     taskbar_forget(w);
     if (w->cls->destroy)
         w->cls->destroy(w);
@@ -929,14 +935,17 @@ void wm_cancel_mouse(void)
 
 void wm_key(int c)
 {
+    struct window *w = wm_focused();
+    const void *target = popup ? (const void *)popup : w;
+    if (keyboard_repeated() && target != key_target)
+        return;                                 /* its press can have opened this window */
+    key_target = target;
     if (popup) {
         if (popup->key)
             popup->key(popup, c);
-        return;
-    }
-    struct window *w = wm_focused();
-    if (w && w->cls->key)
+    } else if (w && w->cls->key) {
         w->cls->key(w, c);
+    }
 }
 
 void wm_every_second(void)

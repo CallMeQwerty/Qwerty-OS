@@ -112,6 +112,7 @@ struct widget_panel {
     struct widget *first, *last;
     /* The toolkit's own; a NULL widget is none. */
     struct widget *focus;                       /* gets the keys */
+    struct widget *key_focus;                   /* had the focus at the last key press */
     int focus_shown;                            /* the focus ring shows: keys were used */
     struct widget *hot;                         /* under the pointer */
     int hot_part;                               /* and its part there, or -1 */
@@ -135,8 +136,10 @@ void widget_panel_draw(struct widget_panel *p, struct rect damage);
 void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e);
 /* Tab, Shift+Tab, Enter, Space, the arrows, Home and End, and in a text field the characters,
  * Backspace and Delete, from a window's key callback. Returns 1 if a widget used the key, 0 if
- * the window may use it for something else. Enter and Space act once for each press: while they
- * are held down, their repeats do nothing outside a text field. */
+ * the window may use it for something else. KEY_SHIFT and KEY_CTRL make no difference. What a
+ * key does can put the focus on something else, so while it is held down, its repeats do not go
+ * into a text field that did not get the press, and Enter and Space act once for each press
+ * outside a text field. */
 int widget_panel_key(struct widget_panel *p, int c);
 /* For a question that has appeared or changed, so that it gets an answer of its own: a button
  * that is held loses its press, and until the time of a double click has passed without a press,
