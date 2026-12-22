@@ -158,6 +158,7 @@ static void menu_key(struct wm_popup *p, int c)
 {
     (void)p;
     int last = app_count() - 1;
+    c = KEY_PLAIN(c);
     if (c == KEY_ESCAPE) {
         wm_close_popup();
     } else if (last < 0) {

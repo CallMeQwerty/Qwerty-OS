@@ -295,7 +295,7 @@ SCENARIOS = {
               taskbar_button(TERMINAL), taskbar_button(WELCOME)),
         serial("theme dark"),
         click(START_BUTTON),
-        key("home"),                            # Terminal
+        key("shift-home"),                      # Terminal, as without Shift
         check("start-menu-dark", START_MENU, START_BUTTON),
     ],
     # The start menu's shortcuts, from a fresh boot and without the mouse. The Windows key opens
@@ -316,7 +316,7 @@ SCENARIOS = {
         key("tab"),                             # OK, the first widget
         key("shift-tab", "shift-tab", "shift-tab", "shift-tab"),  # round to the text field
         keys("hi"),
-        key("ctrl-esc"),
+        key("ctrl_r-esc"),                      # with the right Ctrl
         keys("x"),                              # goes nowhere: the menu has the keyboard
         key("ctrl-esc"),                        # closes it
         key("meta_l", "esc"),                   # opens and closes it
@@ -440,8 +440,8 @@ SCENARIOS = {
         key("shift-tab", "shift-tab", "shift-tab", "shift-tab"),  # scrollbar, list, text, slider
         key("right", "right", "end"),           # 4, 5, 6, then 10
         check("widgets-focus-slider", WIDGETS),
-        key("shift-tab", "right"),              # segmented control: Week
-        key("shift-tab", "down"),               # radio group: Large
+        key("shift-tab", "shift-right"),        # segmented control: Week, as without Shift
+        key("shift-tab", "ctrl-down"),          # radio group: Large, as without Ctrl
         key("shift-tab", "shift-tab", "spc"),   # Snap to edges: on
         check("widgets-keys", WIDGETS),
         key("ret"),                             # OK, the primary button

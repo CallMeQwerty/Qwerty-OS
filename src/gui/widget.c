@@ -1042,6 +1042,7 @@ int widget_panel_key(struct widget_panel *p, int c)
 {
     struct widget *f = p->focus, *target;
 
+    c = KEY_PLAIN(c);                           /* no widget selects with Shift, for example */
     if (f && f->kind == WIDGET_TEXTFIELD && edit_text(p, f, c))
         return 1;
 
