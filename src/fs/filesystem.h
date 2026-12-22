@@ -34,13 +34,20 @@ struct vfs_name {
     uint32_t len;
 };
 
-/* Each function returns 0 or a VFS_ERR_ code. One that fails must leave the file system as it
- * was. dir is always a directory of this file system. */
+/* Each function returns 0 or a VFS_ERR_ code. dir is always a directory of this file system.
+ *
+ * Success means that the whole change is with the device: contents, size and directory entry.
+ * Nothing may wait in memory for a later call or for release.
+ *
+ * A function that fails must leave the file system as it was. Only if the device fails in the
+ * middle of a change may a part of it be done. The tree must still be usable then, and no
+ * other file damaged, so the order of the steps matters. */
 struct fs_ops {
     /* Finds name in dir and holds it for the caller, or returns VFS_ERR_NOT_FOUND. */
     int (*lookup)(struct vnode *dir, const struct vfs_name *name, struct vnode **out);
     /* Adds an empty file or directory, which lookup did not find, and holds it for the caller.
-     * VFS_ERR_NAME or VFS_ERR_NAME_TOO_LONG if name is not allowed. */
+     * VFS_ERR_NAME or VFS_ERR_NAME_TOO_LONG if name is not allowed. Must leave *out alone when
+     * it fails. */
     int (*create)(struct vnode *dir, const struct vfs_name *name, enum vfs_type type,
                   struct vnode **out);
     /* Takes node out of dir; a directory with entries is VFS_ERR_NOT_EMPTY. The caller holds
@@ -56,7 +63,8 @@ struct fs_ops {
      * at the start; its other values are the file system's. No "." and "..". */
     int (*readdir)(struct vnode *dir, uint64_t *pos, struct vfs_dirent *out);
 
-    /* Reads len bytes at offset, all of them before node->size. Returns how many. */
+    /* Reads len bytes at offset, all of them before node->size. Returns len, or an error if any
+     * of them could not be read, never fewer: callers take that for the end of the file. */
     int32_t (*read)(struct vnode *node, uint32_t offset, void *buf, uint32_t len);
     /* Writes len bytes at offset, which may be past the end; the gap reads as zeros. offset +
      * len is at most VFS_SIZE_MAX. Returns how many it wrote, with node->size to match, or an
@@ -64,7 +72,8 @@ struct fs_ops {
     int32_t (*write)(struct vnode *node, uint32_t offset, const void *buf, uint32_t len);
     int (*truncate)(struct vnode *node, uint32_t size);
 
-    /* Nobody holds node any more. If it was removed, its contents go now. */
+    /* Nobody holds node any more. If it was removed, its contents go now. An error has nobody
+     * to go to: if the device fails here, nothing but the space may be lost. */
     void (*release)(struct vnode *node);
     /* Frees fs, which is not mounted and of which nobody holds a vnode. */
     void (*destroy)(struct filesystem *fs);
@@ -73,7 +82,9 @@ struct fs_ops {
 struct filesystem {
     const struct fs_ops *ops;
     struct vnode *root;
-    uint32_t holds;                             /* on all of its vnodes together */
+    uint32_t holds;                             /* on all of its vnodes together. 0 when it is
+                                                 * mounted, or vfs_mount refuses it: a file
+                                                 * system must not hold its own root */
 };
 
 /* Keeps node in use until vfs_put, and returns it. */

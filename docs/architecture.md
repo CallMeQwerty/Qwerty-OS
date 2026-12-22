@@ -49,15 +49,14 @@ A new subsystem gets a new file there and a line in this list.
 
 Dependencies point one way: `lib/` at the bottom, then `arch/x86/` and `drivers/`, then the
 console and the heap, then `fs/`, then `gui/` and `shell/`, then `apps/` on top, with
-`kernel_main` starting everything. There are three back edges. The exception handler in `arch/x86/idt.c` stops the
-kernel through `panic_regs` in `kernel/panic.c`. `gui/gui.c` registers the apps and opens
-their first windows at boot, and calls `terminal_sync` from the event loop and
-`terminal_window` from the panic hook; the rest of `gui/`, the start menu included, knows
-the apps only through the registry. The
-shell's `widgets` command opens the Widgets window through `apps/widgets`. The shell's
-`theme` and `accent` commands use `gui/theme`, which depends only on `lib/`, its
-`wallpaper` command uses `gui/wallpaper`, which draws through `gfx` but in text mode only
-records the choice, its `clock` command `gui/clock` and its `mouse` command the mouse
-driver.
-Everything that uses files includes `fs/vfs.h`; `fs/filesystem.h` is for file systems only.
-Headers are included by their path from `src/`, for example `#include "drivers/pci.h"`.
+`kernel_main` starting everything. There are three back edges. The exception handler in
+`arch/x86/idt.c` stops the kernel through `panic_regs` in `kernel/panic.c`. `gui/gui.c`
+registers the apps and opens their first windows at boot, and calls `terminal_sync` from the
+event loop and `terminal_window` from the panic hook; the rest of `gui/`, the start menu
+included, knows the apps only through the registry. The shell's `widgets` command opens the
+Widgets window through `apps/widgets`. The shell's `theme` and `accent` commands use
+`gui/theme`, which depends only on `lib/`, its `wallpaper` command uses `gui/wallpaper`,
+which draws through `gfx` but in text mode only records the choice, its `clock` command
+`gui/clock` and its `mouse` command the mouse driver. Everything that uses files includes
+`fs/vfs.h`; `fs/filesystem.h` is for file systems only. Headers are included by their path
+from `src/`, for example `#include "drivers/pci.h"`.

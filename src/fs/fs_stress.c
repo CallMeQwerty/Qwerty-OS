@@ -5,6 +5,7 @@
 #include "kernel/console.h"
 #include "kernel/heap.h"
 #include "kernel/pmm.h"
+#include "kernel/vmm.h"
 #include "lib/kstring.h"
 #include "lib/printf.h"
 
@@ -228,7 +229,8 @@ static int test_appends(uint8_t *buf)
     return 0;
 }
 
-/* Mounts file systems until the mount table is full: INNER, BASE and the root are in it. */
+/* Mounts file systems until the mount table is full. How many fit depends on what else is
+ * mounted. */
 static int test_mount_table(void)
 {
     char path[40];
@@ -242,10 +244,8 @@ static int test_mount_table(void)
         ksnprintf(path, sizeof(path), BASE "/mount%d", count);
         EXPECT(0, vfs_unmount(path));
         EXPECT(0, vfs_rmdir(path));
-        if (r == VFS_ERR_TOO_MANY_MOUNTS && count == VFS_MOUNT_MAX - 4)
-            r = 0;
     }
-    EXPECT(0, r);
+    EXPECT(VFS_ERR_TOO_MANY_MOUNTS, r);
     return 0;
 }
 
@@ -253,8 +253,9 @@ static int test_mount_table(void)
 static int test_limits(void)
 {
     static char path[sizeof(BASE) + 1 + VFS_NAME_MAX + 1];
+    struct heap_stats before, after;
     struct vfs_stat st;
-    int fds[VFS_OPEN_MAX], count = 0, fd;
+    int fds[VFS_OPEN_MAX], count = 0, fd, r;
     char c = 1;
 
     memset(path, 'n', sizeof(path));
@@ -275,12 +276,29 @@ static int test_limits(void)
     EXPECT(VFS_ERR_TOO_BIG, vfs_write(fd, "x", 1));
     EXPECT(VFS_ERR_INVALID, vfs_seek(fd, 1, VFS_SEEK_CURRENT));
     EXPECT(VFS_ERR_INVALID, vfs_seek(fd, -1, VFS_SEEK_START));
+    /* A write far out makes a long table of blocks. It must go when the write fails, and when
+     * the file is cut. */
     EXPECT(1000000, vfs_seek(fd, 1000000, VFS_SEEK_START));
+    heap_get_stats(&before);
+    heap_fail_after(1);
+    r = vfs_write(fd, "x", 1);
+    heap_fail_after(-1);
+    heap_get_stats(&after);
+    EXPECT(VFS_ERR_NO_MEMORY, r);
+    EXPECT(before.used_bytes, after.used_bytes);
     EXPECT(1, vfs_write(fd, "x", 1));
     EXPECT(999999, vfs_seek(fd, 999999, VFS_SEEK_START));
     EXPECT(2, vfs_read(fd, path, 2));
     EXPECT(0, path[0]);
     EXPECT('x', path[1]);
+    EXPECT(0, vfs_seek(fd, 0, VFS_SEEK_START));
+    EXPECT(1, vfs_write(fd, "x", 1));
+    EXPECT(0, vfs_truncate(fd, 1));
+    heap_get_stats(&after);                     /* one block and a short table are left */
+    EXPECT(1, after.used_bytes < before.used_bytes + 4096 + 100);
+    EXPECT(0, vfs_truncate(fd, 0));
+    heap_get_stats(&after);
+    EXPECT(before.used_bytes, after.used_bytes);
     EXPECT(0, vfs_close(fd));
     EXPECT(0, vfs_unlink(BASE "/big"));
 
@@ -1086,13 +1104,27 @@ static int check_fill(int fd, int file, uint32_t size, uint8_t *buf)
     return 0;
 }
 
+/* The memory that the heap can still map: the free frames, or with much RAM the free addresses
+ * above the heap, which run out first. */
+static uint32_t free_memory_kib(void)
+{
+    struct heap_stats heap;
+    uintptr_t start, end;
+    uint32_t frames = pmm_free_frames() * 4;
+    heap_get_stats(&heap);
+    if (vmm_free_window(&start, &end) != 0)
+        return frames;
+    uint32_t addresses = (end - heap.start - heap.size) / 1024;
+    return addresses < frames ? addresses : frames;
+}
+
 /* Appends to two files in turn until memory runs out. A file that had to move to grow would
  * need as much memory again, so together they must hold nearly all there was. Then takes the
  * last small blocks too, linked through *chain, and checks what works without memory. */
 static int fill_memory(const int *fd, uint8_t *buf, void **chain)
 {
     struct vfs_stat st;
-    uint32_t size[2] = { 0, 0 }, free_kib = pmm_free_frames() * 4;
+    uint32_t size[2] = { 0, 0 }, free_kib = free_memory_kib();
     int32_t n = CHUNK;
     for (int file = 0; n == (int32_t)CHUNK; file = !file) {
         for (uint32_t k = 0; k < CHUNK; k++)

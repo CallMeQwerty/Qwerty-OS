@@ -95,7 +95,7 @@ a time. See [Limits](#limits) before you try it outside QEMU.
 | `free` | Total, used and free memory from the page frame allocator, with the used memory split into reserved at boot and allocated since; then the kernel heap's mapped size, bytes in use and bytes free |
 | `vm` | Whether paging is on, and which addresses are mapped where |
 | `heaptest [n\|oom]` | Stress-test the kernel heap with n random calls, 20,000 by default, or with `oom` run it out of memory |
-| `fstest [n\|oom]` | Stress-test the file systems with n random calls, 20,000 by default, and more, or with `oom` fill memory with files |
+| `fstest [n\|oom]` | Stress-test the file systems with n random calls, 20,000 by default, and more, or with `oom` fill memory with files; use that with a small `-m`, because the desktop stands still while it runs |
 | `color <fg> [bg]` | Set the text colors, 0-15 |
 | `theme light\|dark` | Switch the desktop to the light or dark theme |
 | `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |

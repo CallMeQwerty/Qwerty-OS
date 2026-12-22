@@ -13,7 +13,13 @@
  * the file system they are in.
  *
  * Functions return 0 or a count, or one of the negative VFS_ERR_ codes, which
- * vfs_error_text() turns into words. A call that fails changes nothing.
+ * vfs_error_text() turns into words. When a call succeeds, the file system has handed the
+ * whole change to its device: contents, size and directory entry. Nothing waits in kernel
+ * memory, because a session ends whenever the QEMU window is closed.
+ *
+ * A call that fails changes nothing, with one exception: if the device fails in the middle of
+ * a change, a part of it may be done. The tree is still usable then, and no other file is
+ * damaged.
  *
  * Interrupt handlers must never call the VFS: it uses the kernel heap, and like the heap it
  * has no lock. */
@@ -77,17 +83,21 @@ struct vfs_dirent {
  * after the file was renamed, replaced or removed, and a removed file's contents go when its
  * last descriptor is closed. */
 int vfs_open(const char *path, int flags);
+/* Fails only if fd is not an open descriptor. Everything written is with the device already, so
+ * closing cannot lose data and the result needs no check. */
 int vfs_close(int fd);
 /* Returns a second descriptor for the same open file: both share its position. */
 int vfs_dup(int fd);
 
-/* Reads up to len bytes from the position and moves it. Returns how many, fewer than len at
- * the end of the file, and 0 there. */
+/* Reads len bytes, INT32_MAX at most, from the position and moves it. Returns how many. Fewer
+ * than len, or 0, means the end of the file and nothing else: if a part cannot be read, the
+ * call fails. */
 int32_t vfs_read(int fd, void *buf, uint32_t len);
 /* Writes len bytes at the position and moves it; a gap between the end of the file and the
  * position reads as zeros. Returns how many were written. Fewer than len means that memory or
- * space ran out on the way: the file has just those bytes, and the next call returns the
- * error. So only a result equal to len is a complete write. */
+ * space ran out on the way, or that the device failed: the file has just those bytes, and the
+ * next call returns the error if it is still there. So only a result equal to len is a
+ * complete write. */
 int32_t vfs_write(int fd, const void *buf, uint32_t len);
 
 enum vfs_whence { VFS_SEEK_START, VFS_SEEK_CURRENT, VFS_SEEK_END };

@@ -8,9 +8,9 @@
 
 /* A file's contents are blocks of 4 KiB and a table of pointers to them. An append touches the
  * last block only. The table doubles when it is full, so what it copies stays small too: 4
- * bytes for each 4 KiB. A block that was never written is NULL and reads as zeros. The bytes of
- * a block past the end of the file are always zero, so a file can grow without clearing
- * them. */
+ * bytes for each 4 KiB. It ends with the last block again when the file is cut. A block that
+ * was never written is NULL and reads as zeros. The bytes of a block past the end of the file
+ * are always zero, so a file can grow without clearing them. */
 #define BLOCK       4096u
 #define FIRST_TABLE 4u                          /* pointers in a file's first table */
 
@@ -221,6 +221,27 @@ static int grow_table(struct node *n, uint32_t i)
     return 0;
 }
 
+/* Lets the table end with its last block. If there is no memory to move it to a shorter one,
+ * it stays: cutting a file must always work. */
+static void shrink_table(struct node *n)
+{
+    uint32_t capacity = n->capacity;
+    while (capacity && !n->blocks[capacity - 1])
+        capacity--;
+    if (capacity == n->capacity)
+        return;
+    uint8_t **blocks = NULL;
+    if (capacity) {
+        blocks = krealloc(n->blocks, capacity * sizeof(*blocks));
+        if (!blocks)
+            return;
+    } else {
+        kfree(n->blocks);
+    }
+    n->blocks = blocks;
+    n->capacity = capacity;
+}
+
 /* The size follows every block, so a write that runs out of memory leaves a file that ends
  * with the last byte written. */
 static int32_t ramfs_write(struct vnode *node, uint32_t offset, const void *buf, uint32_t len)
@@ -246,6 +267,8 @@ static int32_t ramfs_write(struct vnode *node, uint32_t offset, const void *buf,
         if (at + part > node->size)
             node->size = at + part;
     }
+    if (done < len)
+        shrink_table(n);                        /* it may have grown for a block far out */
     return done || !len ? (int32_t)done : VFS_ERR_NO_MEMORY;
 }
 
@@ -257,6 +280,7 @@ static int ramfs_truncate(struct vnode *node, uint32_t size)
         free_blocks(n, start ? i + 1 : i);
         if (start && i < n->capacity && n->blocks[i])
             memset(n->blocks[i] + start, 0, BLOCK - start);
+        shrink_table(n);
     }
     node->size = size;
     return 0;

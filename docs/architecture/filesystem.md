@@ -42,14 +42,24 @@ vfs_close(fd);
 
 - **Errors.** A call returns 0 or a count, or a negative `VFS_ERR_` code. `vfs_error_text`
   turns the code into words that fit after the path, such as `no such file or directory`. A
-  call that fails changes nothing.
-- **Short writes.** `vfs_write` is the one call that can stop halfway, when memory or space
-  runs out. It returns how many bytes it wrote, the file holds just those, and the next
-  `vfs_write` returns the error. Only a result equal to the length is a complete write.
-- **Saving safely.** `vfs_rename` replaces an existing file in one step. A program that saves
-  over a file writes the new contents under another name in the same directory, checks that
-  everything was written, and renames that file over the old one. If memory runs out, the old
-  file is still there.
+  call that fails changes nothing. The one exception is a device that fails in the middle of a
+  change: a part of it may be done then, but the tree stays usable and no other file is
+  damaged.
+- **Nothing waits.** When a call succeeds, the file system has handed the whole change to its
+  device: contents, size and directory entry. Closing the QEMU window ends a session without
+  warning, so nothing may still be in kernel memory. That is why the example does not check
+  `vfs_close`: with a valid descriptor it cannot fail or lose data. Flushing the drive's own
+  cache comes with the disk drivers.
+- **Short reads.** Fewer bytes than asked for means the end of the file and nothing else. If a
+  part cannot be read, `vfs_read` returns an error.
+- **Short writes.** `vfs_write` can stop halfway, when memory or space runs out or the device
+  fails. It returns how many bytes it wrote, the file holds just those, and the next
+  `vfs_write` returns the error if it is still there. Only a result equal to the length is a
+  complete write.
+- **Saving safely.** To save over a file, write everything to a second name in the same
+  directory, check that every `vfs_write` returned its full length, close it, and only then
+  `vfs_rename` it over the old file, which that replaces in one step. If anything fails
+  before the rename, the old file is untouched.
 - **Sizes.** Sizes are 32-bit, as on FAT32: a file has at most 4 GiB minus one byte.
 - **No interrupts, no lock.** The VFS uses the kernel heap, so an interrupt handler must never
   call it. Like the heap, it has no lock. When the scheduler arrives (v0.5.0), it needs one.
@@ -144,8 +154,12 @@ moves into itself. What is left to the file system:
 - keeping `parent` right in the vnode of a directory, and that parent in memory, because `..`
   and the check for moving into itself follow it;
 - keeping a removed file's contents until `release`. On a disk, the entry goes at once and the
-  clusters at the last close;
-- failing without a trace.
+  clusters at the last close. `release` returns nothing: if freeing them fails, only space is
+  lost;
+- handing every change to the device before the call returns, and never leaving any of it for
+  `release`;
+- failing without a trace, or, when the device fails halfway, with a usable tree and every
+  other file intact.
 
 Codes for what only a disk can run into, such as a read error, come with the disk drivers.
 
@@ -161,8 +175,8 @@ its size.
   is removed. A lookup goes through the list.
 - **Contents.** A file is a table of pointers to blocks of 4 KiB. An append writes into the
   last block or adds one, and never copies the ones before. The table doubles when it is full,
-  which copies 4 bytes for each 4 KiB of the file. The smallest file with contents takes about
-  4 KiB.
+  which copies 4 bytes for each 4 KiB of the file, and shrinks to the last block when the file
+  is cut or a write runs out of memory. The smallest file with contents takes about 4 KiB.
 - **Gaps.** A block that was never written has no memory and reads as zeros. `vfs_truncate`
   can extend a file without using any, and clears what it cuts off inside a block, so old
   contents never come back when the file grows again.
@@ -185,7 +199,7 @@ its size.
   | Many files | 1,000 files in one directory: each has its own contents, and each is listed once while the files are removed during the listing |
   | Nested directories | 100 inside each other, reached from the top, left again with `..`, renamed at the top, and not moved into themselves |
   | Appends | 4,000 small ones, read back through another descriptor |
-  | Limits | The longest name, the largest file, a full descriptor table, a full mount table, paths that name no entry, and a text for each error |
+  | Limits | The longest name, the largest file, the memory a cut file keeps, a full descriptor table, a full mount table, paths that name no entry, and a text for each error |
   | No memory | `heap_fail_after(n)` makes the heap fail at the first allocation of a call, then at the second, and so on. After each failure the tree and the heap must be as before; a write must have written just what it counted |
   | Random calls | `n` calls, 20,000 by default, on paths with detours through `.`, `..` and `//` |
 
@@ -196,7 +210,8 @@ its size.
   byte is compared. The run is the same every time, and takes about a second under QEMU
   without KVM. At the end the heap must be as it was.
 - **`fstest oom`** appends to two files in turn until memory runs out. Together they must hold
-  at least nine tenths of what was free, which files that move to grow could not. With the
+  at least nine tenths of what the heap could still map, which files that move to grow could
+  not. That is the free memory or, with much RAM, the free addresses above the heap. With the
   last small blocks taken too, new files, directories and names must fail and leave nothing
   behind, while the two files can still be read, overwritten, cut and removed. It is meant for
   a small `-m`: the smoke test runs it with `-m 16M`.
