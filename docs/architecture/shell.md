@@ -66,7 +66,8 @@ Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `heap
 `shell/files.c` has the commands for files, on top of `fs/vfs.h`
 ([File systems](filesystem.md)). They have a table of their own, with how many arguments each
 takes and whether it knows `-r`; `files_run` checks both before it calls the command. `cp` and
-`mv` are in `shell/transfer.c`, and `shell/path.c` has the paths and the current directory.
+`mv` are in `shell/transfer.c`, and `shell/path.c` has the current directory. What the apps can
+use too is in `fs/`: `struct path` in `path.c`, and removing a whole tree in `tree.c`.
 
 ```text
 > mkdir docs "my files"

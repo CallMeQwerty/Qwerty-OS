@@ -14,6 +14,8 @@ added later is gone after a reboot.
 | `fs/vfs.c` | Paths, the mount table, open files and descriptors |
 | `fs/filesystem.h` | What a file system implements: `struct vnode`, `struct fs_ops`, `struct filesystem` |
 | `fs/ramfs.c` | The RAM file system |
+| `fs/path.c` | The text of a path, to put together and take apart: `struct path` |
+| `fs/tree.c` | Removing a directory with everything in it |
 | `fs/initrd.c`, `fs/ustar.c` | The initial files: finding the archive at boot, and unpacking it |
 | `fs/fs_selftest.c`, `fs/fs_stress.c`, `fs/fs_files.c` | The self-test at boot, and the `fstest` command |
 

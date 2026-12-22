@@ -28,11 +28,8 @@ void files_fail(const char *typed, int error);
 int files_nowhere(int r);
 /* Is the current directory the directory at path, or below it? One that is gone is nowhere. */
 int files_has_cwd(const char *path);
-/* Removes the file or directory p, which typed leads to, with everything in it. It goes down
- * by adding names to p and up by cutting them off, and starts each directory's listing again
- * when it comes back to it, so the stack and the descriptors it uses do not depend on the depth
- * of the tree. It stops at the first thing that does not go, says what it is and returns -1.
- * typed is NULL if nobody typed the path. */
+/* tree_remove of p, which typed leads to. If something does not go, it says what and returns -1.
+ * p is as it was afterwards. typed is NULL if nobody typed the path. */
 int files_remove_tree(struct path *p, const char *typed, enum vfs_type type);
 
 /* shell/transfer.c */
