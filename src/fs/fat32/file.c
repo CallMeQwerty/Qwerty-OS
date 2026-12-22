@@ -145,12 +145,13 @@ static int grow_chain(struct fat_volume *v, struct fat_node *n, uint32_t least, 
             return VFS_ERR_NO_SPACE;
         *end = (uint32_t)fits;
     }
+    int leads = n->sector && n->first;
     while (n->clusters < want) {
         uint32_t first, count;
         r = fat_extend(v, n->last, want - n->clusters, &first, &count);
         if (r == 0 && n->first) {
-            /* The entry of a file without contents does not lead to its chain yet. */
-            r = n->v.size ? fat_flush(v) : 0;
+            /* Nothing leads to the chain of a new file yet, nor to that of a removed one. */
+            r = leads ? fat_flush(v) : 0;
             if (r == 0)
                 r = fat_link(v, n->last, first);
         }
@@ -164,11 +165,18 @@ static int grow_chain(struct fat_volume *v, struct fat_node *n, uint32_t least, 
     return 0;
 }
 
-/* Gives back what the chain has beyond its first keep clusters. */
+/* Gives back what the chain has beyond its first keep clusters. The first one stays as long as
+ * the entry leads there, which it can do in a file without contents from another system. */
 static int shrink_chain(struct fat_volume *v, struct fat_node *n, uint32_t keep)
 {
     uint32_t last = 0, first = n->first;
+    uint8_t *p;
     int r = fat_find_end(v, n);
+    if (r == 0 && keep == 0 && n->sector) {
+        r = fat_sector(v, n->sector, &p);
+        if (r == 0 && fat_entry_first(p + n->slot % FAT_SECTOR_SLOTS * FAT_SLOT))
+            keep = 1;
+    }
     if (r != 0 || keep >= n->clusters)
         return r;
     if (keep > 0) {

@@ -2060,6 +2060,27 @@ def full_disk():
         check(str(e) == "NO_SPACE", e)
     check(check_image(m.image()).free == 1)
     m.unmount()
+
+    # Another system can leave clusters to a file without contents. If it can't grow, its entry
+    # still leads to the first one, which must not come free.
+    b = Builder(51)
+    b.slots[None] += short_slot(b"ZERO    TXT", b.chain(b"zero" * 200), 0)
+    m.load(b.finish())
+    check(m.mount() is None)
+    m.write("/ALL", 0, b"a" * (48 * 512))
+    for call in (lambda: m.truncate("/ZERO.TXT", 1025), lambda: m.write("/ZERO.TXT", 1024, b"x")):
+        try:
+            call()
+            check(False, "a file grew on a full disk")
+        except Error as e:
+            check(str(e) == "NO_SPACE", e)
+        check_image(m.image(), {"/ALL": b"a" * (48 * 512), "/ZERO.TXT": b""}, clean=False)
+    m.write("/NEW", 0, b"n" * 512)              # it gets the second one
+    m.unmount()
+    check(m.mount() is None)
+    m.write("/ZERO.TXT", 0, b"z" * 512)
+    check_image(m.image(), {"/ALL": b"a" * (48 * 512), "/NEW": b"n" * 512, "/ZERO.TXT": b"z" * 512})
+    m.unmount()
     return "50 clusters"
 
 
@@ -2428,7 +2449,7 @@ def changed_files():
         b = Builder(600, junk=True)
         b.order = iter([c for row in zip(range(130, 160), range(3, 33), range(390, 420),
                                          range(260, 290)) for c in row] if pieces
-                       else range(112, 600))
+                       else range(111, 600))
         b.add(b"FILE    TXT", bytes(range(1, 252)) * 12)
         b.add(b"SMALL   TXT", b"small" * 60)
         b.add(b"EMPTY   TXT")
@@ -2438,6 +2459,8 @@ def changed_files():
                         long_slots(long[5:], b"ALONGN~1TXT") +
                         short_slot(b"ALONGN~1TXT", b.chain(b"old" * 400), 1200))
         b.add(b"OTHER   TXT", b"other" * 200)
+        # Another system can leave a cluster to a file without contents.
+        b.slots[None] += short_slot(b"ZERO    TXT", b.chain(b"zero"), 0)
         free = next(b.order)
         image = b.finish()
         image[1004:1008] = free.to_bytes(4, "little")   # where FSInfo says to look for one
@@ -2457,6 +2480,9 @@ def changed_files():
     changes = {
         "a new file": lambda: m.write("/new.txt", 0, new),
         "contents for an empty file": lambda: m.write("/EMPTY.TXT", 0, new),
+        "contents for an empty file with a cluster": lambda: m.write("/ZERO.TXT", 0, new),
+        "longer, an empty file with a cluster": lambda: m.truncate("/ZERO.TXT", 3000),
+        "removed, an empty file with a cluster": lambda: m.call("vfs_unlink", "/ZERO.TXT"),
         "more at the end": lambda: m.write_at_end("/FILE.TXT", new),
         "more in the last cluster": lambda: m.write_at_end("/SMALL.TXT", b"new"),
         "over the end": lambda: m.write("/FILE.TXT", 2500, new),
