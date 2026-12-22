@@ -11,6 +11,7 @@ runs only the tests with one of the words in their names; -x stops at the first 
 """
 import ctypes
 import faulthandler
+import itertools
 import multiprocessing
 import os
 import random
@@ -914,6 +915,38 @@ def walk_some(m, limit=200):
                     todo.append(path)
             else:
                 m.read(path, 1 << 16)
+
+
+def broken_chains():
+    """A file whose chain is broken or too short for its size is not removed or replaced, and nothing
+    is freed: the chain may lead into another file."""
+    m = Machine()
+    n = 0
+    for what, value in (("into a circle", 3), ("to a free cluster", 60),
+                        ("out of the volume", 5000), ("into another file", 9),
+                        ("nowhere", 0x0FFFFFFF)):
+        b = Builder(100)
+        b.add(b"BROKEN  BIN", b"x" * 512 * 5)   # clusters 3 to 7
+        b.add(b"GOOD    BIN", b"good" * 300)    # 8 to 10
+        for i in range(16):                     # LAST.BIN is in another sector
+            b.add(b"FILL%04d   " % i)
+        b.add(b"LAST    BIN", b"last" * 200)
+        b.fat[4] = value
+        image = b.finish()
+        same = b.data * 512 - b.fat_sectors * 2 * 512, len(image)
+        for name, *call in (("remove", "vfs_unlink", "/BROKEN.BIN"),
+                            ("replace beside", "vfs_rename", "/GOOD.BIN", "/BROKEN.BIN"),
+                            ("replace", "vfs_rename", "/LAST.BIN", "/BROKEN.BIN")):
+            m.load(image)
+            check(m.mount() is None)
+            error = attempt(lambda: m.call(*call))
+            check(error == "DAMAGED", name, "a chain that leads", what, "gave", error)
+            check(m.read_only(), name, what, "left the disk writable")
+            m.unmount()
+            check(m.image()[same[0]:same[1]] == image[same[0]:same[1]], name, "a chain that leads",
+                  what, "changed the disk")
+            n += 1
+    return f"{n} calls"
 
 
 def loops():
@@ -2191,7 +2224,7 @@ def cut_renames():
 
     The other system is the driver too, on a disk without the record."""
     m, second = Machine(), Machine()
-    cases = twice = apart = 0
+    cases = twice = apart = reused = 0
 
     def session(image, *call):
         """What is on the disk after a session that makes a call. Without one it is the next one
@@ -2261,6 +2294,13 @@ def cut_renames():
                 check(found == left, what, "and", name, "was removed:", found.keys())
                 if is_dir:
                     continue
+                # An empty file can get the place of the name that was removed. It stays.
+                state = session(image, "call", "vfs_unlink", name)
+                path = name[:name.rindex("/")] + "/Z.TXT"
+                state = session(state, "write", path, 0, b"")
+                reused += any(p == path and e.at in volume.places for p, e in Volume(state).files())
+                check(Volume(session(state)).tree() == {**left, path: b""}, what, "and", name,
+                      "was removed for", path)
                 # Or it writes to the file.
                 for size, free in ((0, 2), (0, 60), (300, 2), (3000, 2)):
                     data = b"written elsewhere"
@@ -2279,23 +2319,29 @@ def cut_renames():
                         apart += 1
                     check(found == left, what, "and", name, "got", size, "bytes and more:",
                           {p: len(d or b"") for p, d in found.items()})
-    check(twice >= 7 and apart >= 4, "only", twice, "states with two names,", apart, "apart")
-    # Numbers in the record that are none of the volume. The sum is right.
+    check(twice >= 7 and apart >= 4 and reused >= 4, "only", twice, "states with two names,", apart,
+          "apart,", reused, "places used again")
+    # Numbers in the record that cannot be there, and a wrong sum. Nothing may change then.
     *_, (old, new, before, after, states, _) = renames(m)
     for image in states:
         volume = Volume(image)
         if volume.tree() in (before, after) or not volume.places:
             continue
         for at in range(16, 44, 4):
-            for wrong in (1, 5000, 0x0FFFFFFF, 0xFFFFFFFF):
+            for wrong, right_sum in itertools.product((1, 5000, 0x0FFFFFFF, 0xFFFFFFFF), (1, 0)):
                 state = bytearray(image)
                 record = state[31 * 512:32 * 512]
                 record[at:at + 4] = struct.pack("<I", wrong)
+                if record == state[31 * 512:32 * 512]:
+                    continue
                 total = 0
                 for byte in record[:508]:
                     total = ((total >> 1 | total << 31) + byte) & 0xFFFFFFFF
-                record[508:] = struct.pack("<I", total)
+                if right_sum:
+                    record[508:] = struct.pack("<I", total)
                 state[31 * 512:32 * 512] = record
+                # Any number but 0 says that there is a new parent, and 1 can be a number of slots.
+                possible = right_sum and (at == 36 or (at, wrong) == (32, 1))
                 second.load(state)
                 check(second.mount() is None)
                 check(second.disk.writes <= 3, "a record with", wrong, "at", at, "led to",
@@ -2305,7 +2351,8 @@ def cut_renames():
                 data = volume.data * 512
                 changed = [i for i in range(data, len(left), 32)
                            if left[i:i + 32] != image[i:i + 32]]
-                check(len(changed) <= 3, "a record with", wrong, "at", at, "changed", changed)
+                check(len(changed) <= (3 if possible else 0), "a record with", wrong, "at", at,
+                      "" if right_sum else "and a wrong sum", "changed", changed)
                 cases += 1
     return f"{cases} disks, {twice} with two names"
 
@@ -2414,6 +2461,7 @@ TESTS = [
     ("damaged disks 2", damaged, 2, 400),
     ("damaged disks 3", damaged, 3, 400),
     ("chains in circles", loops),
+    ("broken chains", broken_chains),
     ("impossible first clusters", impossible_first),
     ("numbers that no cluster has", lowest_layer),
     ("a directory without ..", no_parent_entry),

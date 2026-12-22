@@ -172,9 +172,14 @@ The same happens when two entries in use start at the same cluster, because remo
 the clusters of the other, and when an entry starts at a free cluster. A directory that does not
 start with its own entry `.` is refused: its cluster may belong to a file by now.
 
-One case is left, because finding it would take a walk through the whole volume. A damaged entry
-can lead to clusters that are free, or that are freed with another file. If a new file gets them
-before anybody opens that entry, the two share clusters, and changing one changes the other.
+Two cases are left, because finding them would take a walk through the whole volume:
+
+- A damaged entry can lead to clusters that are free, or that are freed with another file. If a new
+  file gets them before anybody opens that entry, the two share clusters, and changing one changes
+  the other.
+- A damaged chain can lead into another file and end there, as long as the size asks for or longer.
+  A chain may be longer: that is what a session leaves that was cut off while a file grew. Removing
+  the damaged file then frees clusters of the other one.
 
 The other codes that only a disk returns are `VFS_ERR_IO` (the disk failed), `VFS_ERR_NO_SPACE`
 and `VFS_ERR_READ_ONLY`, also for changing or removing a file with the read-only attribute.
