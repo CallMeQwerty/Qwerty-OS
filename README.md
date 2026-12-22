@@ -185,7 +185,7 @@ are released. Next up:
 
 | Milestone | Theme |
 | --- | --- |
-| v0.4.0 | Storage: virtual file system, RAM disk, ATA, FAT32, File Manager, Text Editor, saved settings |
+| v0.4.0 | Storage: virtual file system, RAM disk, ATA, FAT32, File Manager, Text Editor, saved settings, screen resolution |
 | v0.5.0 | Processes and user space: scheduler, ring 3, system calls, ELF programs |
 | v0.6.0 | Audio: sound driver, WAV playback, mixer, Audio Player |
 

@@ -101,8 +101,8 @@ Two clean-ups from the review of [#48] are in this milestone too:
 The GUI tests come first in this milestone, so the rest of the desktop work is checked
 against reference screenshots. The desktop keeps starting in the light theme with the blue
 accent; UI Settings lets the user change both, and the choice is saved once the file system
-exists ([#102] in v0.4.0). Changing the screen resolution at run time ([#103]) comes with
-it.
+exists ([#102] in v0.4.0). Changing the screen resolution at run time ([#103]) comes in
+v0.4.0 too.
 
 Two small fixes found in the reviews of v0.2.0 are in this milestone too:
 
@@ -126,8 +126,8 @@ the desktop.
 - [#102] Save settings to the file system
 - [#103] Change the screen resolution at run time
 
-The milestone starts with a short polish round. Its first three items make every later
-change faster to test and merge:
+The milestone starts with a short polish round, before the storage work and without a
+release of its own. Its first three items make every later change faster to test and merge:
 
 - [#106] Run the GUI tests in parallel
 - [#107] Compare only the part of the screen a GUI check tests
