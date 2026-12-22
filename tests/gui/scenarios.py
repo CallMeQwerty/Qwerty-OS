@@ -749,7 +749,7 @@ SCENARIOS = {
         check("settings-closed", SETTINGS, SYSTEM.title_bar, TASKBAR),
     ],
     # The Files window with the mouse: folders first and names in order whatever their case, a
-    # click that only selects, a double click on a file, which no app opens yet, and on a
+    # click that only selects, a double click on an image, which no app opens yet, and on a
     # folder, a name too long for its row, and the way back up, with the folder selected.
     "files-mouse": [
         shell("mkdir docs Music docs/old", "touch zebra.png Apple.txt banana.md docs/todo.txt",
