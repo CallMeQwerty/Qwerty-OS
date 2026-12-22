@@ -309,9 +309,10 @@ that shows when it is dragged past an edge of the desktop.
 - These three rules may be left out only where the step prepares a check of something else, and
   another check does the same kind of step and compares it all. Opening the window whose widgets
   a scenario tests is such a step: `widgets-focus-ok` shows what the command changes.
-- `make guitest-update SCENARIOS=<name>` helps with these rules. Below each check it lists where
-  the steps before it changed the screen but no region compares it, also if a later step undid
-  the change. `NAME.uncompared.png` shows these places in magenta and hatches what is compared.
+- `make guitest-update SCENARIOS=<name>` helps with these rules. Below each check it lists, step
+  by step, where the steps before it changed the screen but no region compares it, also if a
+  later step undid the change. A place that several steps changed is listed once.
+  `NAME.uncompared.png` shows all of them in magenta and hatches what is compared.
   The pointer, the clock and what else the masks hide are left out. Go through the list: each
   place is either a region that is missing or part of a step that only prepares the check. The
   list never fails a run.

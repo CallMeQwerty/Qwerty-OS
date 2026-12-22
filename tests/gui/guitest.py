@@ -75,7 +75,7 @@ TIMEOUT = float(os.environ.get("GUITEST_TIMEOUT", "30"))
 # else runs on the machine.
 JOBS_PER_CPU = 2
 MAX_JOBS = 8
-MAX_PLACES = 4          # how many uncompared places the list names for a check
+MAX_PLACES = 8          # how many uncompared places the list names for a step
 
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
@@ -533,27 +533,33 @@ class Tester:
             self.log(f"        {misfit}")
 
     def list_uncompared(self, desktop, view):
-        """Prints where the steps since the check before this one changed the screen, also if a
+        """Prints where each step since the check before this one changed the screen, also if a
         later step undid it, but no region of this one compares it. Often that is as it should
-        be, so it is no failure. What changes by itself, and the pointer, are left out."""
+        be, so it is no failure. What changes by itself, and the pointer, are left out. The steps
+        are looked at one by one: a new theme or wallpaper changes everything, and in the sum of
+        the steps it would hide the rest."""
         shots = desktop.shots
         hidden = [*view.regions, *desktop.changing]
-        pixels = set()
-        for before, now in zip(shots, shots[1:]):
+        pixels, listed = set(), set()
+        for step, (before, now) in enumerate(zip(shots, shots[1:]), start=1):
             pointers = [shot.pointer for shot in (before, now) if shot.pointer]
-            pixels.update(images.Difference(before.screen, now.screen, hidden + pointers).pixels)
-        diff = images.Difference(shots[0].screen, shots[-1].screen, hidden)
-        diff.pixels = list(pixels)
-        places = diff.places()
-        if not all(shot.pointer for shot in shots):     # one of them can be the pointer
-            places = [r for r in places if r.w > POINTER.w or r.h > POINTER.h]
-        if not places:
-            return
-        named = "; ".join(str(place) for place in places[:MAX_PLACES])
-        if len(places) > MAX_PLACES:
-            named += f"; {len(places) - MAX_PLACES} more"
-        self.log(f"        changed, but not compared: {named}")
-        self.log(f"        see      {self.save(view.name, 'uncompared', diff.image())}")
+            diff = images.Difference(before.screen, now.screen, hidden + pointers)
+            pixels.update(diff.pixels)
+            places = diff.places()
+            if len(pointers) < 2:                       # one of them can be the pointer
+                places = [r for r in places if r.w > POINTER.w or r.h > POINTER.h]
+            places = [name for name in map(str, places) if name not in listed]
+            if not places:
+                continue
+            listed.update(places)
+            named = "; ".join(places[:MAX_PLACES])
+            if len(places) > MAX_PLACES:
+                named += f"; {len(places) - MAX_PLACES} more"
+            self.log(f"        step {step} of {len(shots) - 1} changed, but not compared: {named}")
+        if listed:
+            diff = images.Difference(shots[0].screen, shots[-1].screen, hidden)
+            diff.pixels = list(pixels)
+            self.log(f"        see      {self.save(view.name, 'uncompared', diff.image())}")
 
     def compare(self, desktop, view, reference):
         name = view.name
