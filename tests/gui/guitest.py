@@ -306,6 +306,14 @@ class Desktop:
         for name in names:
             self.monitor(f"sendkey {name}")
 
+    def hold_key(self, name, repeats):
+        """Holds a key down, by its QEMU key code such as ret, until it has repeated that often,
+        and lets it go. A keyboard repeats a key by sending its press again."""
+        for down in [True] * (1 + repeats) + [False]:
+            self.qmp("input-send-event", events=[{"type": "key", "data": {
+                "down": down, "key": {"type": "qcode", "data": name}}}])
+            time.sleep(INPUT_PAUSE)
+
     def serial(self, line, until=None):
         """Types line and Enter into the serial port. With until, waits until the serial
         output has that text once more than before, so that input after it comes after the

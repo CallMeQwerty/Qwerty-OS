@@ -661,7 +661,8 @@ Shared rules:
   button, its default action, and in a window without one it acts like Space. While the
   primary button is disabled, Enter outside other buttons does nothing. A text field
   takes the characters, Space among them, and Enter if it has a submit action. So does a
-  list that opens its items: Enter opens the selected one. The
+  list that opens its items: Enter opens the selected one. Holding Enter or Space down acts
+  once, so that it cannot answer what comes next. The
   arrows, Home and End change the focused radio group, segmented control, slider, list,
   scrollbar or swatch group, or move a text field's caret.
 
@@ -797,7 +798,7 @@ Shared rules:
   row at once. When the list scrolls, the row under the pointer changes, so the hover
   waits for the next move.
 - **Opening.** Where an item can be opened, a double click on it or Enter opens it. A single
-  click only selects.
+  click only selects, and so does a double click if the items change between its two presses.
 - **Focused.** The border becomes 2 px of `surface-accent`, drawn inward, once the
   keyboard has been used, like the focus ring. An empty list can have the focus too.
 - **Changing items.** When the items change under the user, the selected one stays selected
@@ -977,8 +978,11 @@ or more against the wallpaper inside.
   trash. It names the entry and says how many items go with it, at any depth: `Delete "docs"
   and the 5 items in it?`, `Delete the empty folder "old"?` or `Delete "notes.txt"?`. Below
   it are Delete, Cancel and "This cannot be undone." Neither button is primary, and Cancel has
-  the focus, so Enter cancels, and so does Escape. If the folder changes before the answer,
-  the question is asked again with the new number.
+  the focus, so Enter cancels, and so does Escape. If any file or folder changes before the
+  answer, Delete asks again, with the new number and "files have changed since, look again" in
+  the status line. A click counts as an answer only once half a second has passed without one
+  since the question was asked, so a double click cannot answer a question that nobody has
+  read.
 - **Changes from elsewhere.** The list follows changes that the shell makes within a second, but
   not while a question is open. If the folder itself is removed, the window shows the nearest
   folder above that is left, and says so in the status line.

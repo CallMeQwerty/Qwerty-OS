@@ -357,8 +357,9 @@ static void open_path(struct path *p, const char *name)
 {
     struct vfs_stat st;
     int r = vfs_stat(path_text(p), &st);
-    if (r == 0 && st.type == VFS_DIR) {
+    if (r == 0)
         path_normalize(p);                      /* one that was typed can have ".." in it */
+    if (r == 0 && st.type == VFS_DIR) {
         r = go_to(p, NULL);
     } else {
         const struct app *app = r == 0 ? app_for_file(path_text(p)) : NULL;
@@ -435,8 +436,9 @@ static void path_typed(struct widget *wd, void *user)
 /* ---------- questions ---------- */
 
 /* What the question is about: the entry's name, which can leave the list while it is asked, and
- * for DELETE what there is to delete. */
+ * for DELETE what there is to delete, and vfs_changes() before that was looked at. */
 static char target[VFS_NAME_MAX + 1];
+static uint32_t target_seen;
 static enum vfs_type target_type;
 static int target_counted;                      /* 0: no memory to count what is in it */
 static uint32_t target_items;
@@ -582,11 +584,15 @@ static void rename_clicked(struct widget *wd, void *user)
         ask_name(RENAME, target);
 }
 
-/* Finds out what there is to delete at p. Returns 0 or a VFS_ERR_ code. */
+/* Finds out what there is to delete at p. Returns 0, 1 if another file system is mounted there,
+ * or a VFS_ERR_ code. */
 static int look_at_target(struct path *p)
 {
     struct vfs_stat st;
+    target_seen = vfs_changes();
     int r = vfs_stat(path_text(p), &st);
+    if (r == 0)
+        r = vfs_has_mount(path_text(p));
     if (r != 0)
         return r;
     target_type = st.type;
@@ -602,32 +608,36 @@ static int look_at_target(struct path *p)
     return r;
 }
 
-static void ask_delete(void)
+/* Asks whether to delete the target, also when it was asked before. Returns 0 if it cannot be
+ * deleted: then the status line says why. */
+static int ask_about_target(void)
 {
     struct path p;
-    if (!take_target())
-        return;
     int r = path_of(&p, target);
-    if (r == 0)
-        r = vfs_has_mount(path_text(&p));
-    if (r == VFS_ERR_NOT_DIR)
-        r = 0;                                  /* a file */
-    int has_mount = r == 1;
     if (r == 0)
         r = look_at_target(&p);
     path_free(&p);
-    if (has_mount) {
-        say(target, "another file system is mounted there");
-    } else if (r != 0) {
-        fail(target, r);
-    } else {
-        message = NULL;
-        widget_set_text(&yes, "Delete");
-        widget_set_style(&yes, WIDGET_NORMAL);  /* Enter must not delete by default */
-        set_mode(DELETE);
-        widget_set_enabled(&yes, 1);
-        widget_focus(&no);
+    if (r != 0) {
+        if (r == 1)
+            say(target, "another file system is mounted there");
+        else
+            say_error(target, r);
+        return 0;
     }
+    message = NULL;
+    widget_set_text(&yes, "Delete");
+    widget_set_style(&yes, WIDGET_NORMAL);      /* Enter must not delete by default */
+    set_mode(DELETE);
+    widget_set_enabled(&yes, 1);
+    widget_focus(&no);
+    widget_panel_settle(&panel);
+    return 1;
+}
+
+static void ask_delete(void)
+{
+    if (take_target() && !ask_about_target())
+        follow_changes();                       /* they can be the reason */
 }
 
 static void delete_clicked(struct widget *wd, void *user)
@@ -704,28 +714,27 @@ static void name_given(void)
         end_question();
 }
 
-/* Deletes the target, unless it is not what the question said any more. */
+/* Deletes the target, but only what the question was about: if anything in the tree changed
+ * since then, it asks again. */
 static void delete_target(void)
 {
     struct path p;
-    enum vfs_type type = target_type;
-    uint32_t items = target_items;
-    int counted = target_counted;
-    int r = path_of(&p, target);
-    if (r == 0)
-        r = look_at_target(&p);
-    if (r == 0 && (type != target_type || items != target_items || counted != target_counted)) {
-        path_free(&p);
-        show_prompt();
-        say(target, "has just changed, look again");
-        widget_focus(&no);
+    if (vfs_changes() != target_seen) {
+        if (ask_about_target())
+            say(target, "files have changed since, look again");
+        else
+            end_question();
         return;
     }
-    if (r == 0)
-        r = tree_remove(&p, target_type);
     message = NULL;
-    if (r != 0)                                 /* p names what did not go */
-        say_error(p.len > 0 ? path_text(&p) : target, r);
+    int r = path_of(&p, target);
+    if (r != 0) {
+        say_error(target, r);
+    } else {
+        r = tree_remove(&p, target_type);
+        if (r != 0)                             /* p names what did not go */
+            say_error(path_text(&p), r);
+    }
     path_free(&p);
     end_question();
 }

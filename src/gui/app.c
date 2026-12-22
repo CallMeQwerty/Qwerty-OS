@@ -50,10 +50,13 @@ static const char *extension(const char *path)
 const struct app *app_for_file(const char *path)
 {
     const char *wanted = extension(path);
-    for (int i = 0; i < num_apps; i++)
+    for (int i = 0; i < num_apps; i++) {
+        if (!apps[i]->open_file)
+            continue;
         for (const char *const *e = apps[i]->extensions; e && *e; e++)
             if (strcasecmp(*e, wanted) == 0)
                 return apps[i];
+    }
     return NULL;
 }
 

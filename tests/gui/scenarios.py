@@ -16,6 +16,8 @@ To add a scenario, add an entry to SCENARIOS, run
 `make guitest-update SCENARIOS=<its name>`, look at the new PNGs and commit them.
 """
 
+import time
+
 from places import (
     ABOVE_WINDOWS, BELOW_WINDOWS, CLOCK_12H, CLOSED_START_MENU, FILES, MAXIMIZED, OPEN_AT_BOOT,
     SETTINGS, START_BUTTON, START_MENU, SYSTEM, TASKBAR, TERMINAL, TERMINAL_FREE_FRAMES, WELCOME,
@@ -92,6 +94,17 @@ def keys(text):
 def key(*names):
     """Presses keys by their sendkey names: tab, shift-tab, ret, spc, left, end and so on."""
     return lambda desktop: desktop.sendkeys(names)
+
+
+def hold_key(name, repeats=5):
+    """Holds a key down until it has repeated that often, and lets it go."""
+    return lambda desktop: desktop.hold_key(name, repeats)
+
+
+def pause(seconds=1.0):
+    """Waits, by default twice as long as a double click takes: a question takes no click right
+    after it appeared. A check takes longer, so none is needed after one."""
+    return lambda desktop: time.sleep(seconds)
 
 
 def serial(line, until=None):
@@ -671,6 +684,14 @@ SCENARIOS = {
         click(*files_row(2)),                   # todo.txt
         click(*FILES_UP),
         check("files-up", FILES),
+        # A double click, with another folder in the list at its second press, only selects
+        double_click(*files_row(0)),            # docs
+        click(*files_row(0)),                   # old, in docs
+        pause(0.1),
+        key("backspace"),
+        pause(0.1),
+        click(*files_row(0)),                   # docs again
+        check("files-list-changed", FILES),
     ],
     # The Files window with the keyboard only: into an empty folder and back up, a path typed
     # into the path field, one that does not exist, and Escape, which brings back the old one.
@@ -702,7 +723,7 @@ SCENARIOS = {
         check("files-new-folder", FILES),       # no name yet: Create is disabled
         keys("Lists"),
         check("files-new-folder-typed", FILES),
-        key("ret"),
+        hold_key("ret"),                        # creates it, but does not open it as well
         check("files-new-folder-created", FILES),
         click(*files_row(3)),                   # notes.txt
         click(*FILES_RENAME),
@@ -732,6 +753,7 @@ SCENARIOS = {
         check("files-delete-cancelled", FILES),
         click(*FILES_DELETE),
         shell("touch docs/old/deep/c"),
+        pause(),
         click(*DELETE_YES),
         check("files-delete-changed", FILES),   # nothing is gone, and it asks about 5
         click(*DELETE_YES),
@@ -741,6 +763,38 @@ SCENARIOS = {
         check("files-delete-dark", FILES),
         key("shift-tab", "ret"),                # Delete
         check("files-deleted-last-dark", FILES),
+    ],
+    # Delete removes only what its question said, and each question needs an answer of its own.
+    # The shell changes the folder while the question is open: then three quick clicks ask again
+    # once, other contents with the same number of items ask again too, and a button that was held
+    # when the question changed does not answer it. Enter held down deletes once, and its repeats
+    # do not open what is selected next. Nor does the second press of a double click on Delete
+    # reach the button that is there afterwards.
+    "files-delete-asks": [
+        shell("mkdir docs music", "touch docs/a notes.txt"),
+        click(START_BUTTON),
+        click(menu_row(FILES)),
+        key("delete"),                          # docs, with 1 item
+        shell("touch docs/new1 docs/new2"),
+        pause(),
+        click(*DELETE_YES),
+        double_click(*DELETE_YES),
+        check("files-delete-many-clicks", FILES),  # nothing is gone, and it asks about 3
+        shell("rm docs/a", "touch docs/precious"),
+        click(*DELETE_YES),
+        check("files-delete-same-count", FILES),  # 3 again, but others: it asks again
+        shell("rm docs/precious"),
+        press(*DELETE_YES),
+        key("ret"),                             # on Delete too: it asks about 2
+        release(),
+        check("files-delete-held-button", FILES),
+        key("shift-tab"),                       # Delete
+        hold_key("ret"),
+        check("files-delete-held-enter", FILES),  # docs is gone; still in /, with music selected
+        click(*FILES_DELETE),
+        pause(),
+        double_click(*DELETE_YES),
+        check("files-delete-double-click", FILES),  # notes.txt is left, and nothing is asked
     ],
     # The shell changes the folder that the Files window shows: the selected file stays in its
     # row while others go and come, and when the folder itself goes, the window shows the one

@@ -43,9 +43,9 @@ without knowing it:
 | Name | What it is |
 | --- | --- |
 | `extensions` | The extensions of the files that the app opens, in lower case and without the dot, with a `NULL` at the end. `""` stands for names without one. `NULL`, as in every app without files, for none |
-| `open_file(path)` | Shows the file at `path` and returns the app's window. The path is absolute and gone after the call, so the app copies it. If the file cannot be read, the app says so in its window; `NULL` is only for a window that could not be opened |
-| `app_for_file(path)` | The app for the file's name, or `NULL`. If two take the same extension, the one registered first |
-| `app_open_file(app, path)` | Opens the file in the app and raises its window |
+| `open_file(path)` | Shows the file at `path` and returns the app's window. The path is absolute and normalized (`path_normalize`), and gone after the call, so the app keeps a copy of its own. An app with one window returns that window; if it holds changes that are not saved, it asks there first and shows the file only after the answer. If the file cannot be read, the app says so in its window; `NULL` is only for a window that could not be opened |
+| `app_for_file(path)` | The app for the file's name, or `NULL`. If two take the same extension, the one registered first. An app without `open_file` is passed over |
+| `app_open_file(app, path)` | Opens the file at an absolute, normalized path in the app and raises its window |
 
 ```c
 static const char *const text_files[] = { "txt", "md", "", NULL };
@@ -67,7 +67,9 @@ if (app)
 
 The extension is what follows the last dot of the name, and its letter case does not matter:
 `b.tar.gz` has `gz`. A name with nothing after its last dot, or with its only dot at the front
-like `.profile`, has none. Only the name counts, not what is in the file. No app opens files
+like `.profile`, has none. Only the name counts, not what is in the file. A normalized path
+still is not the only one for its file on a file system that ignores letter case, so
+`vfs_same` answers whether two paths are the same file. No app opens files
 yet: the first is the text editor (#19), so the example above is one to come.
 
 ## App windows
@@ -126,12 +128,14 @@ renames and deletes. How it looks and answers is in the
   ignores letter case, the new name can find the file itself, and then only its spelling changes.
 - **Deleting.** `tree_count` counts what is in a folder for the question, and `tree_remove`, which
   the shell's `rm -r` uses too, deletes it. A folder with another file system on it or in it is
-  refused before the question. When the answer comes, the app looks again: if the type or the
-  number of items is not the one in the question any more, it asks again. `tree_remove` stops at
-  the first thing that does not go, and the status line names that. Neither recurses. Up to a
-  path of 255 characters, a file or an empty folder goes without any memory, and a folder with
-  contents needs only what `vfs_open` takes, so files can be deleted when they have filled the
-  memory. Without the memory to count, the question says "and everything in it".
+  refused before the question. The app remembers `vfs_changes` from before it counted. If that
+  has moved when the answer comes, whatever changed, it counts and asks again, so what goes is
+  always what the last question was about, and each question needs a press of its own
+  (`widget_panel_settle`, see [Widgets](widgets.md)). `tree_remove` stops at the first thing
+  that does not go, and the status line names that. Neither recurses. Up to a path of 255
+  characters, a file or an empty folder goes without any memory, and a folder with contents
+  needs only what `vfs_open` takes, so files can be deleted when they have filled the memory.
+  Without the memory to count, the question says "and everything in it".
 - **Opening a file** asks `app_for_file`. Without an app, the status line says that no app opens
   this kind of file yet.
 
