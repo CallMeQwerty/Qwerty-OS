@@ -173,16 +173,20 @@ of the screen.
   A press within half a second after the last click, at the same place, does nothing if it would
   reach something else than that click was meant for, and neither does its release
   (`press_counts`). So a double click on a close button cannot answer a question in the window
-  below. The time and the place are those of the click's release, because buttons act only then.
-  `last_release` has what was under the pointer before the release did anything, or before the
-  press, if that has changed it already, as a new resolution does (`note_release`). It can be gone
-  since: it is the desktop, the taskbar, a popup or a window, by its `number`, because a new window
-  can get the address of one that was freed. In a window that has moved since, such as a maximized
-  one, another place counts as something else too. When a smaller screen moves the pointer, the
-  place of the last click moves along. An ignored press does not start the half second again: if it
-  did, somebody who closes windows on top of each other with a click every 0.4 seconds would only
-  ever close the first. A double click counts from press to press (`last_press`), so a title bar
-  that was dragged and is pressed again does not maximize the window.
+  below. The time and the place are those of the click's press (`last_press`) and of its release
+  (`last_release`), which can be later and at another place, and is when buttons act. Each has what
+  was under the pointer before it did anything; the release has what was there before the press, if
+  that has changed it already, as a new resolution does (`note_release`). It can be gone since: it
+  is the desktop, the taskbar, a popup or a window, by its `number`, because a new window can get
+  the address of one that was freed. In a window that has moved since, such as a maximized one,
+  another place counts as something else too. When a smaller screen moves the pointer, the places
+  of the last click move along. An ignored press does not start the half second again: if it did,
+  somebody who closes windows on top of each other with a click every 0.4 seconds would only ever
+  close the first. A double click counts from press to press, so a title bar that was dragged and is
+  pressed again does not maximize the window.
+
+  Known limit: when a key closes or opens a popup or a window while the button is held, and the
+  pointer then moves more than 4 pixels before the release, a press there counts at once.
 
   While a drag is active, every movement moves the window (`wm_move`), clamped so that 60
   pixels of its title bar, beside its buttons, stay on the desktop, above the taskbar (see

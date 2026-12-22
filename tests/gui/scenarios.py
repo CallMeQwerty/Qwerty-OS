@@ -361,8 +361,8 @@ SCENARIOS = {
     ],
     # The half second counts from the release, where a button acts: after a click that was held
     # longer than that, on a title button and on one in a window, and after one that ended 6 pixels
-    # further, still on the button. A press where a drag ended counts at once, but not as a double
-    # click with the one that started it.
+    # further, still on the button, both there and back where it started. A press where a drag ended
+    # counts at once, but not as a double click with the one that started it.
     "second-press-held": [
         shell("touch a.txt b.txt"),
         click(START_BUTTON),
@@ -376,6 +376,10 @@ SCENARIOS = {
         drag(*DELETE_YES, DELETE_YES[0] + 6, DELETE_YES[1]),
         click(DELETE_YES[0] + 6, DELETE_YES[1]),
         move(*DELETE_YES),
+        check("second-press-held", FILES, TASKBAR, again=True),
+        *SETTINGS_OVER_DELETE,
+        drag(*DELETE_YES, DELETE_YES[0] + 6, DELETE_YES[1]),
+        click(*DELETE_YES),
         check("second-press-held", FILES, TASKBAR, again=True),
         click(START_BUTTON),
         click(menu_row(EDITOR)),
@@ -406,6 +410,14 @@ SCENARIOS = {
         click(ON_ITS_ROW.minimize),
         check("second-press-menu", ON_ITS_ROW.title_bar.on_screen(), WELCOME.title_bar,
               taskbar_button(TERMINAL), taskbar_button(WELCOME), again=True),
+        click(START_BUTTON),
+        press(*ON_ITS_ROW.minimize.center),
+        key("esc"),                             # closes the menu while the button is held
+        pause(0.6),
+        release(),
+        click(ON_ITS_ROW.minimize),
+        check("second-press-menu", ON_ITS_ROW.title_bar.on_screen(), WELCOME.title_bar,
+              taskbar_button(TERMINAL), taskbar_button(WELCOME), again=True),
     ],
     # The same with a new resolution, which puts the taskbar under the pointer, or moves Settings
     # away from over a question of the Files window.
@@ -431,6 +443,14 @@ SCENARIOS = {
         *held_click(306, 437),                  # it switches while the button is held
         click(306, 437),
         switched_to(DEFAULT),
+        check("second-press-1024", screen(), again=True),
+        key("home"),                            # 800x600
+        switched_to(SMALL),
+        press(300, 437),
+        switched_to(DEFAULT),
+        move(306, 437),                         # after the switch, with the button still down
+        release(),
+        click(306, 437),
         check("second-press-1024", screen(), again=True),
     ],
     # Resizing from a corner and from an edge, and the minimum size.

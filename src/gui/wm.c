@@ -26,8 +26,10 @@
  * this many pixels apart are a double click. */
 #define DOUBLE_CLICK_SLOP 4
 
-/* What a press reaches, as a number: one of these, or that of a window, from FIRST_WINDOW on. */
-enum { ON_DESKTOP, ON_TASKBAR, ON_POPUP, FIRST_WINDOW };
+/* What a press reaches, as a number: one of these, or that of a window, from FIRST_WINDOW on.
+ * ON_OLD_SCREEN is for a press that was held while the screen changed: it is nothing that is there
+ * now. */
+enum { ON_DESKTOP, ON_TASKBAR, ON_POPUP, ON_OLD_SCREEN, FIRST_WINDOW };
 
 /* The damage is up to this many rectangles; more get merged. */
 #define DAMAGE_MAX 8
@@ -862,19 +864,25 @@ static int follows(const struct spot *a, const struct spot *b)
     return b->tick - a->tick <= WM_DOUBLE_CLICK_TICKS && same_place(a, b);
 }
 
+/* Does b follow a, but reach something else? */
+static int replaced(const struct spot *a, const struct spot *b)
+{
+    return follows(a, b) && !same_thing(a, b);
+}
+
 /* Does the press at (x, y) do anything? Not if it follows a click that put something else there,
- * because it closed, opened or moved a window or a popup: it was not meant for that. This counts
- * from the release, as many clicks act only then. */
+ * because it closed, opened or moved a window or a popup: it was not meant for that. The click's
+ * release can be later than its press, and at another place, so both count. */
 static int press_counts(int x, int y)
 {
     struct spot now = spot_at(x, y);
     press_held = 0;
-    if (follows(&last_release, &now) && !same_thing(&last_release, &now))
+    if (replaced(&last_press, &now) || replaced(&last_release, &now))
         /* The time does not start again. If it did, somebody who closes windows on top of each
          * other with a click every 0.4 s would only ever close the first. */
         return 0;
 
-    if (!follows(&last_press, &now) || !same_thing(&last_press, &now))
+    if (!follows(&last_press, &now))
         press_part = PART_NONE;                 /* a first press */
     last_press = now;
     press_held = 1;
@@ -889,7 +897,8 @@ static void note_release(int x, int y)
         return;
     struct spot now = spot_at(x, y);
     last_release = now;
-    if (same_place(&last_press, &now) && !same_thing(&last_press, &now)) {
+    if (last_press.target == ON_OLD_SCREEN ||
+        (same_place(&last_press, &now) && !same_thing(&last_press, &now))) {
         last_release.target = last_press.target;
         last_release.in_x = last_press.in_x;
         last_release.in_y = last_press.in_y;
@@ -1074,6 +1083,8 @@ void wm_screen_changed(int x, int y)
     last_press.y += y - mouse_y;
     last_release.x += x - mouse_x;
     last_release.y += y - mouse_y;
+    if (press_held)
+        last_press.target = ON_OLD_SCREEN;
     mouse_x = x;
     mouse_y = y;
     wm_close_popup();
