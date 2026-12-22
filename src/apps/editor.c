@@ -613,6 +613,12 @@ static void editor_close(struct window *w)
     }
 }
 
+static const char *editor_unsaved(struct window *w)
+{
+    (void)w;
+    return unsaved() ? name_of(&file) : NULL;
+}
+
 static void editor_destroy(struct window *w)
 {
     (void)w;
@@ -629,6 +635,7 @@ static const struct window_class editor_class = {
     .mouse = widget_window_mouse,
     .key = editor_key,
     .close = editor_close,
+    .unsaved = editor_unsaved,
     .resize = editor_resize,
     .destroy = editor_destroy,
 };

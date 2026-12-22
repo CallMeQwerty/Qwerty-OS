@@ -206,10 +206,17 @@ class Desktop:
         if self.qmp_sock:
             self.qmp_sock.close()
 
-    def restart(self, mode, damage=()):
+    def restart(self, mode, damage=(), leave=None):
         """Kills QEMU, which is what closing its window comes to, and boots again with the same
-        disk, which must bring up the desktop in that resolution. damage: pairs of bytes of the
-        same length; the first of each become the second, wherever they are on the disk."""
+        disk, which must bring up the desktop in that resolution. leave: a shell command that must
+        end QEMU instead. damage: pairs of bytes of the same length; the first of each become the
+        second, wherever they are on the disk."""
+        if leave:
+            self.serial(leave)
+            try:
+                self.proc.wait(TIMEOUT)
+            except subprocess.TimeoutExpired:
+                raise TestError(f"QEMU still runs {TIMEOUT:.0f} s after {leave!r}") from None
         self._kill()
         if damage:
             with open(self.disk, "r+b") as f:

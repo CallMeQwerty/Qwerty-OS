@@ -269,7 +269,8 @@ as less memory.
 
 A scenario in `DISKS` has a hard disk, a new image in a temporary folder. `restart()` kills QEMU,
 as closing its window does, and boots again with the same disk; `restart(on=SMALL)` expects the
-desktop in that resolution. With `damage=` it changes bytes in the image in between.
+desktop in that resolution. With `damage=` it changes bytes in the image in between. With `leave=`
+it does not kill QEMU, but runs a shell command that must end it, such as `halt`.
 
 | Scenario | Checks |
 | --- | --- |
@@ -318,6 +319,7 @@ desktop in that resolution. With `damage=` it changes bytes in the image in betw
 | `editor-bytes` | `editor-bytes`, a file with CR LF and LF, no line end at its end, and bytes that the font has no characters for, with some of them selected; `editor-bytes-saved` after Ctrl+S, which writes the same bytes; `editor-bytes-edited` after two Enters, a Backspace and a letter, with the line end of the file; `editor-not-text` after a double click on a file with a zero byte, which is refused; `editor-too-large` after one on a file of 1 MiB and one byte |
 | `editor-unsaved` | `editor-held-enter` after Enter held down on a file, which opens it and types nothing into it; `editor-unsaved`, the question after typing and the close button; `editor-unsaved-cancelled` after Enter, which cancels, and Ctrl+S, which saves and does not close the window; `editor-not-saved` after more typing, a double click on another file and Don't save, which opens it and leaves the first one as it was saved; `editor-closed` after typing, the close button and Save, which saves and closes |
 | `editor-changed` | With changes by the shell: `editor-changed`, the question after Save, because the file is another one now; `editor-changed-again` after another change and Overwrite, which asks again; `editor-replace` after Save as with the name of a file that exists; `editor-replace-cancelled` after Escape, back at the name; `editor-replaced-file` after Replace; `editor-overwritten-dark` after another change, Ctrl+S, and Shift+Tab twice and Enter, which overwrite it, in the dark theme. No file changes before the answer |
+| `editor-halt` | `editor-halt`, the Text Editor with a changed file after `halt` and `reboot`, which must name the file and do nothing; `editor-halt-saved` after Ctrl+S, when `halt` must power off; `editor-halt-minimized`, the Terminal after `halt` with a new text in a minimized Text Editor. Then `halt now` must power off, and in another start `reboot now` must restart |
 | `editor-resize` | `editor-maximized`; `editor-min-size` after restoring it and dragging its corner past the smallest size, with the caret still in view; `editor-min-size-question`, the question about unsaved changes in the smallest window; `editor-min-size-dark`, the same in the dark theme |
 | `panic` | `panic-page-fault`, the panic screen after `crash null` with the Terminal minimized and the start menu open: the panic closes the menu and shows the Terminal |
 | `panic-taskbar` | `panic-taskbar-hover-cleared`, the panic screen after `crash null` with the pointer on Welcome's taskbar button, which the panic draws without the hover |
