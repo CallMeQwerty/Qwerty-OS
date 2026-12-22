@@ -43,26 +43,26 @@ flowchart TD
    `_start` halts with interrupts off.
 4. **`kernel_main`** (`kernel/kernel.c`) brings the system up in this order:
 
-   | Step | Call | What it does |
-   | --- | --- | --- |
-   | 1 | `console_init()` | Sets up COM1 and clears the VGA text screen, so every later message is visible on both |
-   | 2 | magic check | Without the Multiboot magic, prints an error in white on red and halts. With it, `bootinfo_save(mbi)` keeps the boot loader's name for the System window |
-   | 3 | `gdt_init()` | Loads the flat GDT and reloads every segment register |
-   | 4 | `pic_init()` | Moves IRQ 0-15 to vectors 32-47 and masks them all |
-   | 5 | `idt_init()` | Points vectors 0-47 at the assembly stubs and loads the IDT |
-   | 6 | `pmm_init(mbi)` | Builds the page frame bitmaps from the memory map and reserves low memory, the kernel and the Multiboot data; see [Physical memory](memory.md#physical-memory) |
-   | 7 | `pmm_self_test()` | Allocates and frees every free frame. It needs every frame free, so it runs before anything else can allocate. If it fails, `panic` prints why and halts |
-   | 8 | `vmm_init()` | Builds the page directory, identity-maps RAM without the first page and turns paging on; see [Paging](memory.md#paging) |
-   | 9 | `vmm_self_test()` | Maps, checks and unmaps a test page. If it fails, `panic` prints why and halts |
-   | 10 | `heap_init()` | Places the kernel heap at the start of the free window above RAM; see [Kernel heap](memory.md#kernel-heap). Nothing is mapped until something allocates |
-   | 11 | `heap_self_test()` | Allocates, resizes and frees a few blocks and checks that damage is detected. If it fails, `panic` prints why and halts |
-   | 12 | `timer_init()` | PIT at 100 Hz, unmasks IRQ 0 |
-   | 13 | `keyboard_init()` | Drains the PS/2 output buffer, unmasks IRQ 1 |
-   | 14 | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |
-   | 15 | `sti` | Interrupts on |
-   | 16 | `kprintf` | Prints the version, `GDT, IDT, PIC, paging, timer, keyboard and mouse ready.`, the usable memory below 4 GiB (and on a line of its own any above it, which the kernel cannot use), `Page frames: <free> of <total> free, self-test passed.` and `Kernel heap at <address>, self-test passed.` |
-   | 17 | `gui_run(mbi)` | Starts the desktop; returns only if the desktop cannot run |
-   | 18 | fallback | Prints that it stays in text mode, and why: no display adapter, or an adapter whose framebuffer, back buffer or mode switch failed. Then starts the shell and feeds it `console_getchar()` forever |
+   | Call | What it does |
+   | --- | --- |
+   | `console_init()` | Sets up COM1 and clears the VGA text screen, so every later message is visible on both |
+   | magic check | Without the Multiboot magic, prints an error in white on red and halts. With it, `bootinfo_save(mbi)` keeps the boot loader's name for the System window |
+   | `gdt_init()` | Loads the flat GDT and reloads every segment register |
+   | `pic_init()` | Moves IRQ 0-15 to vectors 32-47 and masks them all |
+   | `idt_init()` | Points vectors 0-47 at the assembly stubs and loads the IDT |
+   | `pmm_init(mbi)` | Builds the page frame bitmaps from the memory map and reserves low memory, the kernel and the Multiboot data; see [Physical memory](memory.md#physical-memory) |
+   | `pmm_self_test()` | Allocates and frees every free frame. It needs every frame free, so it runs before anything else can allocate. If it fails, `panic` prints why and halts |
+   | `vmm_init()` | Builds the page directory, identity-maps RAM without the first page and turns paging on; see [Paging](memory.md#paging) |
+   | `vmm_self_test()` | Maps, checks and unmaps a test page. If it fails, `panic` prints why and halts |
+   | `heap_init()` | Places the kernel heap at the start of the free window above RAM; see [Kernel heap](memory.md#kernel-heap). Nothing is mapped until something allocates |
+   | `heap_self_test()` | Allocates, resizes and frees a few blocks and checks that damage is detected. If it fails, `panic` prints why and halts |
+   | `timer_init()` | PIT at 100 Hz, unmasks IRQ 0 |
+   | `keyboard_init()` | Drains the PS/2 output buffer, unmasks IRQ 1 |
+   | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |
+   | `sti` | Interrupts on |
+   | `kprintf` | Prints the version, `GDT, IDT, PIC, paging, timer, keyboard and mouse ready.`, the usable memory below 4 GiB (and on a line of its own any above it, which the kernel cannot use), `Page frames: <free> of <total> free, self-test passed.` and `Kernel heap at <address>, self-test passed.` |
+   | `gui_run(mbi)` | Starts the desktop; returns only if the desktop cannot run |
+   | fallback | Prints that it stays in text mode, and why: no display adapter, or an adapter whose framebuffer, back buffer or mode switch failed. Then starts the shell and feeds it `console_getchar()` forever |
 
 5. **`gui_run`** (`gui/gui.c`) checks for the Bochs display adapter. If there is one, it moves
    the console into a RAM buffer (keeping the boot messages), copies the 8x16 font out of VGA

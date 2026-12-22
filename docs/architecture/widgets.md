@@ -6,7 +6,7 @@ unless they say otherwise.
 `gui/widget.c` draws controls in the theme's colors and handles their mouse and keyboard
 input, so an app builds a window from widgets instead of drawing it by hand.
 [Components](../design/README.md#components) in the design guidelines describes how each widget
-looks; this section describes how they work.
+looks; this file describes how they work.
 
 | Widget | Constructor | `value` |
 | --- | --- | --- |

@@ -8,9 +8,8 @@ unless they say otherwise.
 An app is a `struct app` (`gui/app.h`): a name, a 16x16 icon and an entry point, `open`,
 which takes nothing and returns the app's window. Every app defines its own next to its
 code, for example `system_app` at the end of `apps/system.c`, and its header declares it.
-`gui_run` registers them in the start menu's order with `app_register`: Terminal, System,
-Welcome, Widgets, Settings. The registry keeps up to `APP_MAX` (16) pointers; `app_count`
-and `app_at` list them, and `app_launch` opens an app and raises its window, which brings a
+`gui_run` registers them with `app_register`, in the order the start menu lists them. The
+registry keeps up to `APP_MAX` (16) pointers; `app_count` and `app_at` list them, and `app_launch` opens an app and raises its window, which brings a
 window that is open already, or minimized or closed, to the front. Since `open` takes no
 arguments, an app asks the kernel for anything else it needs: the System window reads the
 boot loader's name from `bootinfo_loader_name` (`kernel/bootinfo.h`), which `kernel_main`
@@ -30,12 +29,11 @@ in the start menu. So a closed app has no button, and the start menu opens it ag
 
 ## App windows
 
-Each app opens its window with `terminal_open`, `system_open`, `welcome_open`,
-`widgets_open` or `settings_open`, the `open` of its `struct app` (see
-[App registry and start menu](#app-registry-and-start-menu)). An app keeps at most one window
-and returns it if it is open already; `widgets_open` also raises it. `gui_run` opens the
-first three at boot, and the start menu opens any of them, as does the shell's `widgets`
-command for the fourth:
+Each app opens its window with the `open` of its `struct app`, a function called
+`<name>_open` (see [App registry and start menu](#app-registry-and-start-menu)). An app keeps at most one window
+and returns it if it is open already; `widgets_open` also raises it. `gui_run` opens
+Terminal, System and Welcome at boot, and the start menu opens any app. The shell's
+`widgets` command opens the Widgets window too:
 
 | Window | Content size | Resizable | Close button | Content |
 | --- | --- | --- | --- | --- |
