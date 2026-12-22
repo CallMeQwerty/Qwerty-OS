@@ -1,6 +1,7 @@
 #include "gui/widget.h"
 #include "drivers/keyboard.h"
 #include "gui/gfx.h"
+#include "gui/icons.h"
 #include "gui/theme.h"
 #include "gui/wm.h"
 #include "lib/kstring.h"
@@ -28,6 +29,9 @@
 #define ROW_H         20                        /* a list's rows */
 #define ROW_PAD_X     8                         /* a list's text, from its left edge */
 #define ROW_PAD_Y     2                         /* and from the row's top */
+#define ROW_ICON_GAP  8                         /* from a row's icon to its text */
+#define ROW_GAP       16                        /* from a row's text to its detail, at least */
+#define ROW_CHARS     128                       /* the longest text: as wide as the screen */
 #define BAR_W         12                        /* scrollbar */
 #define BAR_INSET     2                         /* its thumb, inside the track */
 #define BAR_THUMB_MIN 24                        /* the thumb's shortest length */
@@ -75,11 +79,11 @@ static int has_parts(const struct widget *wd)
     return wd->kind == WIDGET_RADIO || wd->kind == WIDGET_SEGMENTED || wd->kind == WIDGET_SWATCHES;
 }
 
-/* Can wd take the focus and input? Labels cannot, nor a widget that chooses from no options,
- * items or colors. */
+/* Can wd take the focus and input? Labels cannot, nor a widget that chooses from no options or
+ * colors. A list without items can: they may come later. */
 static int interactive(const struct widget *wd)
 {
-    if ((has_parts(wd) || wd->kind == WIDGET_LIST) && wd->count <= 0)
+    if (has_parts(wd) && wd->count <= 0)
         return 0;
     if (wd->kind == WIDGET_SCROLLBAR && wd->total <= wd->page)
         return 0;                               /* nothing to scroll */
@@ -481,6 +485,13 @@ static void user_scroll(struct widget *wd, int first)
         list_scroll(wd, first);
 }
 
+/* Enter or a double click on the chosen item of a list, which has on_submit. The same. */
+static void submit_item(struct widget *wd)
+{
+    if (wd->count > 0)
+        wd->on_submit(wd, wd->submit_user);
+}
+
 /* A click on option part of wd, or Space: also the last thing an input path does. */
 static void activate(struct widget *wd, int part)
 {
@@ -690,6 +701,32 @@ static void draw_bar(const struct widget_panel *p, const struct widget *wd, cons
     gfx_fill(thumb.x, thumb.y, thumb.w, thumb.h, color);
 }
 
+/* What a row of a list shows, all of it in fg, from left to right: its icon, its text and,
+ * against right, its detail. */
+static void draw_row(const struct widget *wd, int item, int y, int right, uint32_t fg)
+{
+    struct widget_row row = { NULL, "", "" };
+    char text[ROW_CHARS + 1];
+    int x = wd->r.x + ROW_PAD_X, chars;
+
+    if (wd->on_row)
+        wd->on_row(item, &row, wd->row_user);
+    else
+        row.text = wd->options[item];
+    if (row.icon) {
+        gfx_bitmap(x, y, ICON_SIZE, ICON_SIZE, row.icon, fg);
+        x += ICON_SIZE + ROW_ICON_GAP;
+    }
+    if (row.detail[0]) {
+        right -= text_w(row.detail);
+        gfx_text(right, y, row.detail, fg, 0, 0);
+        right -= ROW_GAP;
+    }
+    chars = (right - x) / GFX_GLYPH_W;
+    widget_shorten(text, row.text, chars < ROW_CHARS ? chars : ROW_CHARS);
+    gfx_text(x, y, text, fg, 0, 0);
+}
+
 /* The rows in view, the selected one in surface_accent with field text like a chosen
  * segment, the scrollbar if the items overflow, and the border. */
 static void draw_list(const struct widget_panel *p, const struct widget *wd)
@@ -698,6 +735,7 @@ static void draw_list(const struct widget_panel *p, const struct widget *wd)
     struct bar b;
     int has_bar = bar_of(wd, &b);
     int row_w = wd->r.w - 2 - (has_bar ? BAR_W : 0);
+    int right = wd->r.x + wd->r.w - ROW_PAD_X - (has_bar ? BAR_W : 0);
 
     gfx_fill(wd->r.x, wd->r.y, wd->r.w, wd->r.h, wd->enabled ? t->field : t->control);
     for (int i = 0; i < wd->rows && wd->scroll + i < wd->count; i++) {
@@ -712,7 +750,7 @@ static void draw_list(const struct widget_panel *p, const struct widget *wd)
             gfx_fill(row.x, row.y, row.w, row.h, t->control_hover);
         }
         struct rect saved = gfx_narrow_clip(row);
-        gfx_text(wd->r.x + ROW_PAD_X, row.y + ROW_PAD_Y, wd->options[item], fg, 0, 0);
+        draw_row(wd, item, row.y + ROW_PAD_Y, right, fg);
         gfx_set_clip(saved);
     }
     if (has_bar)
@@ -821,12 +859,15 @@ void widget_panel_draw(struct widget_panel *p, struct rect damage)
             draw_widget(p, wd);
 }
 
-/* What a press on part of wd at (x, y) does at once, besides showing it pressed: a slider's
- * thumb jumps under the pointer, a text field's caret goes there, a list chooses the item,
- * and a scrollbar's track scrolls a page that way. The last thing the input path does. */
-static void press(struct widget_panel *p, struct widget *wd, int part, int x, int y)
+/* What a press on part of wd, with the event e, does at once, besides showing it pressed: a
+ * slider's thumb jumps under the pointer, a text field's caret goes there, a list chooses the
+ * item, or submits it at the second press of a double click, and a scrollbar's track scrolls a
+ * page that way. The last thing the input path does. */
+static void press(struct widget_panel *p, struct widget *wd, int part,
+                  const struct wm_mouse_event *e)
 {
     struct bar b;
+    int x = e->x, y = e->y;
     if (wd->kind == WIDGET_SLIDER) {
         user_change(wd, slider_value_at(wd, x));
     } else if (wd->kind == WIDGET_TEXTFIELD) {
@@ -838,7 +879,12 @@ static void press(struct widget_panel *p, struct widget *wd, int part, int x, in
     } else if (part == PART_TRACK && bar_of(wd, &b)) {
         user_scroll(wd, b.pos + (y < thumb_rect(&b).y ? -b.page : b.page));
     } else if (wd->kind == WIDGET_LIST && part >= 0) {
-        user_change(wd, part);
+        /* The first press chose the item. If it is another one now, the pointer moved to it, or
+         * the items changed in between. */
+        if (e->clicks == 2 && part == wd->value && wd->on_submit)
+            submit_item(wd);
+        else
+            user_change(wd, part);
     }
 }
 
@@ -859,7 +905,7 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
         p->pressed = wd;
         p->pressed_part = part;
         set_hot(p, wd, part);
-        press(p, wd, part, e->x, e->y);
+        press(p, wd, part, e);
         return;
 
     case WM_MOUSE_MOVE:
@@ -1063,6 +1109,11 @@ int widget_panel_key(struct widget_panel *p, int c)
         return 1;
 
     case '\n':
+        if (f && f->kind == WIDGET_LIST && f->on_submit) {
+            set_focus(p, f, 1);
+            submit_item(f);
+            return 1;
+        }
         /* The focused button, else the window's default action, else the focused widget.
          * A disabled default action takes Enter and does nothing. */
         target = f && f->kind == WIDGET_BUTTON ? f : primary_button(p);
@@ -1271,6 +1322,12 @@ void widget_on_submit(struct widget *wd, widget_fn fn, void *user)
     wd->submit_user = user;
 }
 
+void widget_on_row(struct widget *wd, widget_row_fn fn, void *user)
+{
+    wd->on_row = fn;
+    wd->row_user = user;
+}
+
 void widget_set_style(struct widget *wd, enum widget_style style)
 {
     wd->style = style;
@@ -1314,6 +1371,40 @@ void widget_set_value(struct widget *wd, int value)
     repaint(wd);
 }
 
+void widget_set_items(struct widget *wd, const char *const *items, int count, int selected)
+{
+    int row = wd->value - wd->scroll;           /* can be out of view */
+    int max;
+    wd->options = items;
+    wd->count = count > 0 ? count : 0;
+    wd->value = clamped(wd, selected);
+    max = list_max_scroll(wd);
+    wd->scroll = wd->value - row;
+    if (wd->scroll > max)
+        wd->scroll = max;
+    if (wd->scroll < 0)
+        wd->scroll = 0;
+    moved_under_pointer(wd);
+    repaint(wd);
+}
+
+void widget_set_rect(struct widget *wd, struct rect r)
+{
+    int row = wd->value - wd->scroll, in_view = row >= 0 && row < wd->rows;
+    repaint(wd);
+    wd->r = r;
+    if (wd->kind == WIDGET_TEXTFIELD) {
+        field_show_caret(wd);
+    } else if (wd->kind == WIDGET_LIST) {
+        wd->rows = r.h >= ROW_H + 2 ? (r.h - 2) / ROW_H : 1;
+        list_scroll(wd, wd->scroll);            /* no further than there are items */
+        if (in_view)
+            list_show(wd, wd->value);
+    }
+    moved_under_pointer(wd);
+    repaint(wd);
+}
+
 void widget_set_enabled(struct widget *wd, int enabled)
 {
     enabled = enabled != 0;
@@ -1339,5 +1430,23 @@ void widget_set_visible(struct widget *wd, int visible)
 void widget_focus(struct widget *wd)
 {
     if (wd->panel && interactive(wd))
-        set_focus(wd->panel, wd, 1);
+        set_focus(wd->panel, wd, wd->panel->focus_shown);
+}
+
+void widget_shorten(char *out, const char *text, int max)
+{
+    int len = (int)strlen(text);
+    if (max < 0)
+        max = 0;
+    if (len <= max) {
+        memcpy(out, text, (size_t)len + 1);
+        return;
+    }
+    memcpy(out, text, (size_t)max);
+    if (max > 3) {                              /* less has no room for the dots */
+        int tail = (max - 3) / 3;
+        memcpy(out + max - tail - 3, "...", 3);
+        memcpy(out + max - tail, text + len - tail, (size_t)tail);
+    }
+    out[max] = '\0';
 }

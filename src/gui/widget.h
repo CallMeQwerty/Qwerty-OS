@@ -4,6 +4,8 @@
 #include "gui/gfx.h"
 #include "gui/wm.h"
 
+#include <stdint.h>
+
 /* The widget toolkit: labels, buttons, checkboxes, radio groups, segmented controls, sliders,
  * text fields, lists, scrollbars and swatch groups that draw themselves in the theme's colors
  * and handle the mouse and the keyboard.
@@ -58,13 +60,25 @@ struct widget_panel;
  * widgets afterwards. */
 typedef void (*widget_fn)(struct widget *wd, void *user);
 
+/* What a list shows in one row. Text that does not fit is shortened (widget_shorten). */
+#define WIDGET_DETAIL_MAX 15
+struct widget_row {
+    const uint8_t *icon;                        /* ICON_SIZE square, before the text; or NULL */
+    const char *text;
+    char detail[WIDGET_DETAIL_MAX + 1];         /* at the right end, such as a size; or "" */
+};
+/* Fills in *row, which is empty, for one item of a list. The text must stay until the next
+ * call. It runs while the list is drawn, for the rows in view: it must only look things up. */
+typedef void (*widget_row_fn)(int item, struct widget_row *row, void *user);
+
 struct widget {
     /* Read these. Change them only through the functions below, which repaint. */
     enum widget_kind kind;
     enum widget_style style;
     struct rect r;                              /* bounds, without the focus ring around them */
     const char *text;                           /* label, button, checkbox; not copied */
-    const char *const *options;                 /* radio group, segmented, list; not copied */
+    const char *const *options;                 /* radio group, segmented, list; not copied.
+                                                 * NULL for a list with on_row */
     int count;                                  /* how many options, items or colors */
     int value;                                  /* see enum widget_kind */
     int min, max;                               /* slider */
@@ -83,8 +97,10 @@ struct widget {
     void *click_user;
     widget_fn on_change;                        /* every kind with a value */
     void *change_user;
-    widget_fn on_submit;                        /* text field: Enter */
+    widget_fn on_submit;                        /* text field, list: Enter, double click */
     void *submit_user;
+    widget_row_fn on_row;                       /* list: what its rows show */
+    void *row_user;
 
     /* The toolkit's own. */
     struct widget_panel *panel;
@@ -158,7 +174,8 @@ void widget_textfield(struct widget_panel *p, struct widget *wd, int x, int y, i
 /* count items in a column, rows of them in view (20 px each, inside a 1 px border), with
  * selected chosen. With more items than rows, a scrollbar inside the right border scrolls
  * them; give such a list at least 2 rows, or the thumb fills the track and cannot move. With
- * no items (count 0 or less) the list takes no input. */
+ * no items (count 0 or less) there is nothing to choose, but the list can have the focus, so
+ * that the keys work as soon as it gets some. */
 void widget_list(struct widget_panel *p, struct widget *wd, int x, int y, int w, int rows,
                  const char *const *items, int count, int selected);
 /* A vertical scrollbar, 12 px wide and h px high, for a view that shows page of total lines:
@@ -180,9 +197,14 @@ void widget_on_click(struct widget *wd, widget_fn fn, void *user);
  * field, after the user changed the text. It does not run for widget_set_value or
  * widget_set_text. */
 void widget_on_change(struct widget *wd, widget_fn fn, void *user);
-/* fn runs when Enter is pressed in the text field. Without it, Enter runs the window's
+/* fn runs when Enter is pressed in the text field, or in the list, which has the item in
+ * wd->value; a double click on an item does the same. Without it, Enter runs the window's
  * primary button, as it does elsewhere. */
 void widget_on_submit(struct widget *wd, widget_fn fn, void *user);
+/* fn says what the rows of a list show, instead of an array of texts: for icons and a second
+ * column, or items that the app keeps in its own way. Give widget_list NULL for the items, and a
+ * width: it does not measure them. */
+void widget_on_row(struct widget *wd, widget_row_fn fn, void *user);
 
 void widget_set_style(struct widget *wd, enum widget_style style);
 /* Shows text instead; it is not copied. Call it again after changing the text in place. A
@@ -194,11 +216,24 @@ void widget_set_placeholder(struct widget *wd, const char *text);
 /* Sets the value, kept in range, without calling on_change. A list scrolls the item into
  * view. */
 void widget_set_value(struct widget *wd, int value);
+/* The items of a list changed: there are count now, in items unless the list has on_row, and
+ * the chosen one is at selected. It stays in the row where it was, as far as the new items
+ * allow, so that the view does not jump; widget_set_value scrolls it into view if it was not.
+ * Does not call on_change. */
+void widget_set_items(struct widget *wd, const char *const *items, int count, int selected);
+/* Moves wd to r, or gives it another size: for the resize callback of a window. Keep the height
+ * of its kind, but for a list, which shows as many whole rows as fit, and a scrollbar. */
+void widget_set_rect(struct widget *wd, struct rect r);
 /* A disabled widget is drawn dimmed and takes no input; a hidden one is not drawn at all.
  * Either loses the focus. */
 void widget_set_enabled(struct widget *wd, int enabled);
 void widget_set_visible(struct widget *wd, int visible);
-/* Gives wd the keyboard focus and shows the focus ring. */
+/* Gives wd the keyboard focus. The ring shows if it did before, so after a key, not after a
+ * click. */
 void widget_focus(struct widget *wd);
+
+/* Copies text to out, max characters at most and the NUL. One that is longer gets "..." in
+ * place of its middle, so that the end, such as a file's extension, still shows. */
+void widget_shorten(char *out, const char *text, int max);
 
 #endif

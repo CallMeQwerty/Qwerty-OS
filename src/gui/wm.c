@@ -20,8 +20,8 @@
 #define RESIZE_EDGE   4
 #define RESIZE_CORNER 12
 
-/* Two presses on the same title bar at most this far apart, in time and in pixels, are a
- * double click. Half a second is the usual default. */
+/* Two presses on the same title bar or content area at most this far apart, in time and in
+ * pixels, are a double click. Half a second is the usual default. */
 #define DOUBLE_CLICK_TICKS (TIMER_HZ / 2)
 #define DOUBLE_CLICK_SLOP  4
 
@@ -75,8 +75,9 @@ static int hover_taskbar;
 static struct window *hot_win;
 static enum title_button hot_button;
 
-/* The last press on a title bar, to tell a double click. */
+/* The last press on a title bar or a content area, to tell a double click. */
 static struct window *click_win;
+static int click_title;                         /* it was on the title bar */
 static uint32_t click_tick;
 static int click_x, click_y;
 
@@ -631,18 +632,25 @@ void wm_compose(void)
 
 /* ---------- input ---------- */
 
-/* Passes the pointer at (x, y) on the screen to w's mouse callback. */
-static void send_mouse(struct window *w, enum wm_mouse_action action, int x, int y)
+/* Passes the pointer at (x, y) on the screen to w's mouse callback, with the clicks of a
+ * press. */
+static void send_clicks(struct window *w, enum wm_mouse_action action, int x, int y, int clicks)
 {
     struct rect cr = wm_content_rect(w);
-    struct wm_mouse_event e = { action, x - cr.x, y - cr.y, mouse_buttons };
+    struct wm_mouse_event e = { action, x - cr.x, y - cr.y, mouse_buttons, clicks };
     w->cls->mouse(w, &e);
+}
+
+/* The same for anything but a press. */
+static void send_mouse(struct window *w, enum wm_mouse_action action, int x, int y)
+{
+    send_clicks(w, action, x, y, 0);
 }
 
 /* Passes the pointer at (x, y) on the screen to the taskbar, in screen coordinates. */
 static void send_taskbar(enum wm_mouse_action action, int x, int y)
 {
-    struct wm_mouse_event e = { action, x, y, mouse_buttons };
+    struct wm_mouse_event e = { action, x, y, mouse_buttons, 0 };
     taskbar_mouse(&e);
 }
 
@@ -733,25 +741,36 @@ static void track_pointer(int x, int y, int moved)
     }
 }
 
+/* 2 if a press at (x, y) on w's title bar, or else its content area, is the second one of a
+ * double click, 1 if not. A third press starts over. */
+static int count_clicks(struct window *w, int title, int x, int y)
+{
+    uint32_t now = timer_ticks();
+    int dx = x - click_x, dy = y - click_y;
+    if (w == click_win && title == click_title && now - click_tick <= DOUBLE_CLICK_TICKS &&
+        dx * dx + dy * dy <= DOUBLE_CLICK_SLOP * DOUBLE_CLICK_SLOP) {
+        click_win = NULL;
+        return 2;
+    }
+    click_win = w;
+    click_title = title;
+    click_tick = now;
+    click_x = x;
+    click_y = y;
+    return 1;
+}
+
 /* A press on w's title bar, away from the buttons: the second press of a double click
  * maximizes or restores w; any other starts a drag, unless w is maximized. */
 static void press_title(struct window *w, int x, int y)
 {
-    uint32_t now = timer_ticks();
-    int dx = x - click_x, dy = y - click_y;
-    if (w == click_win && w->resizable && now - click_tick <= DOUBLE_CLICK_TICKS &&
-        dx * dx + dy * dy <= DOUBLE_CLICK_SLOP * DOUBLE_CLICK_SLOP) {
-        click_win = NULL;                       /* a third press starts over */
+    if (count_clicks(w, 1, x, y) == 2 && w->resizable) {
         if (w->maximized)
             wm_restore(w);
         else
             wm_maximize(w);
         return;
     }
-    click_win = w;
-    click_tick = now;
-    click_x = x;
-    click_y = y;
     if (w->maximized)
         return;
     grab.kind = GRAB_MOVE;
@@ -793,7 +812,7 @@ static void press(int x, int y)
     } else if (w->cls->mouse && in_content(w, x, y)) {
         grab.kind = GRAB_CONTENT;
         grab.win = w;
-        send_mouse(w, WM_MOUSE_DOWN, x, y);
+        send_clicks(w, WM_MOUSE_DOWN, x, y, count_clicks(w, 0, x, y));
     }
 }
 
@@ -936,7 +955,7 @@ void wm_every_second(void)
 /* Passes the pointer at (x, y) on the screen to popup p, in its coordinates. */
 static void send_popup(struct wm_popup *p, enum wm_mouse_action action, int x, int y)
 {
-    struct wm_mouse_event e = { action, x - p->rect.x, y - p->rect.y, mouse_buttons };
+    struct wm_mouse_event e = { action, x - p->rect.x, y - p->rect.y, mouse_buttons, 0 };
     if (p->mouse)
         p->mouse(p, &e);
 }
