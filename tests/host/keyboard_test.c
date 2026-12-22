@@ -144,6 +144,29 @@ static int test_mouse(void)
     return keyboard_poll() == KEY_PAGE_UP && keyboard_poll() == -1;
 }
 
+/* keyboard_repeated goes with the key polled last, however many are in the queue behind it. */
+static int test_repeats(void)
+{
+    static const struct {
+        uint8_t byte;                           /* 0: an 0xE0 prefix, for the next one */
+        int repeated;                           /* -1: no key comes from it */
+    } steps[] = {
+        { 0x1C, 0 }, { 0x1C, 1 }, { 0x1C, 1 }, { 0x9C, -1 },    /* Enter, held down */
+        { 0x1C, 0 }, { 0x39, 0 }, { 0x39, 1 },  /* pressed again, and Space while it is held */
+        { 0xB9, -1 }, { 0x9C, -1 }, { 0x39, 0 }, { 0xB9, -1 },
+        { 0, -1 }, { 0x49, 0 }, { 0, -1 }, { 0x49, 1 }, { 0, -1 }, { 0xC9, -1 },    /* Page Up */
+        { 0, -1 }, { 0x5B, -1 }, { 0, -1 }, { 0x5B, -1 }, { 0, -1 }, { 0xDB, 0 },   /* Windows */
+    };
+    int ok = 1, count = (int)(sizeof(steps) / sizeof(steps[0]));
+    for (int i = 0; i < count; i++)
+        play(steps[i].byte ? steps[i].byte : 0xE0, 0);
+    for (int i = 0; i < count; i++)
+        if (steps[i].repeated >= 0 &&
+            (keyboard_poll() < 0 || keyboard_repeated() != steps[i].repeated))
+            ok = 0;
+    return ok && keyboard_poll() == -1;
+}
+
 static int report(const char *name, int ok)
 {
     printf("%s  %s\n", ok ? "ok  " : "FAIL", name);
@@ -158,6 +181,7 @@ int main(void)
         return report("keyboard_init", 0);
     for (int i = 0; i < (int)(sizeof(sequences) / sizeof(sequences[0])); i++)
         failed += report(sequences[i].name, test_sequence(i));
+    failed += report("presses and repeats", test_repeats());
     failed += report("a full queue", test_full());
     failed += report("bytes of the mouse", test_mouse());
     if (failed)
