@@ -321,8 +321,8 @@ that returned.
   them. Formatting must write the first sector last, and when it is stopped before that, the next
   try must give the same volume as one that was never stopped.
 - **Tools of others.** `fsck.fat` checks volumes that the driver made and changed, mtools read
-  every file in them, and the driver reads and changes a volume of `mkfs.fat`. Without dosfstools
-  and mtools this test says that it was skipped. CI has both.
+  the files in them, apart from names with an emoji, and the driver reads and changes a volume of
+  `mkfs.fat`. Without dosfstools and mtools this test says that it was skipped. CI has both.
 
 At most three tests run at the same time (`JOBS`). Words after the library's name choose tests:
 `python3 tests/host/fat32_test.py build/hosttest/fat32.so names`.
