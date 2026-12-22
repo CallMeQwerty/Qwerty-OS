@@ -645,8 +645,8 @@ Shared rules:
 
 - **Focus ring.** 2 px of `surface-accent`, 2 px outside the control's bounds. Leave
   4 px free around every focusable control. Text fields and lists show focus with
-  their border instead. The ring shows once the keyboard has been used in the window
-  (Tab, Space, Enter, an arrow) and while the window has the focus. A click moves the
+  their border instead. The ring shows once a key has been pressed in the window, whether a
+  control or the window itself uses it, and while the window has the focus. A click moves the
   focus to the control but hides the ring until the next key; a click between controls
   leaves none focused. A text field is the exception: its border and caret show as soon
   as it has the focus, after a click too, because the caret shows where typing goes.

@@ -986,7 +986,7 @@ static struct widget *primary_button(struct widget_panel *p)
 /* A key for the focused text field f: a character to insert at the caret, Backspace, Delete,
  * Left, Right, Home and End, and Enter if it has on_submit. Returns 0 if f has no use for
  * it. */
-static int edit_text(struct widget_panel *p, struct widget *f, int c)
+static int edit_text(struct widget *f, int c)
 {
     char *s = f->buf;
     int len = (int)strlen(s), at = f->value, changed = 0;
@@ -997,7 +997,6 @@ static int edit_text(struct widget_panel *p, struct widget *f, int c)
     if (c == '\n') {
         if (!f->on_submit)
             return 0;                           /* Enter runs the primary button */
-        set_focus(p, f, 1);
         f->on_submit(f, f->submit_user);
         return 1;
     }
@@ -1029,7 +1028,6 @@ static int edit_text(struct widget_panel *p, struct widget *f, int c)
     } else {
         return 0;
     }
-    set_focus(p, f, 1);
     if (changed || at != f->value) {
         f->value = at;
         field_show_caret(f);
@@ -1043,7 +1041,7 @@ static int edit_text(struct widget_panel *p, struct widget *f, int c)
 /* An arrow, Home or End for the focused widget f: the arrows step back and forward through
  * the values, Home and End go to the ends, and the choice stops there. Returns 0 if f has no
  * use for the key. */
-static int move_value(struct widget_panel *p, struct widget *f, int c)
+static int move_value(struct widget *f, int c)
 {
     int back, forward, v;
 
@@ -1079,7 +1077,6 @@ static int move_value(struct widget_panel *p, struct widget *f, int c)
         v = f->value + 1;
     else
         return 0;
-    set_focus(p, f, 1);
     user_change(f, v);
     return 1;
 }
@@ -1089,7 +1086,9 @@ int widget_panel_key(struct widget_panel *p, int c)
     struct widget *f = p->focus, *target;
 
     c = KEY_PLAIN(c);                           /* no widget selects with Shift, for example */
-    if (f && f->kind == WIDGET_TEXTFIELD && edit_text(p, f, c))
+    if (f)
+        set_focus(p, f, 1);                     /* also for a key that the window uses itself */
+    if (f && f->kind == WIDGET_TEXTFIELD && edit_text(f, c))
         return 1;
 
     switch (c) {
@@ -1104,13 +1103,11 @@ int widget_panel_key(struct widget_panel *p, int c)
     case ' ':
         if (!f)
             return 0;
-        set_focus(p, f, 1);
         activate(f, f->value);
         return 1;
 
     case '\n':
         if (f && f->kind == WIDGET_LIST && f->on_submit) {
-            set_focus(p, f, 1);
             submit_item(f);
             return 1;
         }
@@ -1121,8 +1118,6 @@ int widget_panel_key(struct widget_panel *p, int c)
             target = f;
         if (!target)
             return 0;
-        if (f)
-            set_focus(p, f, 1);
         if (interactive(target))
             activate(target, target->value);
         return 1;
@@ -1133,7 +1128,7 @@ int widget_panel_key(struct widget_panel *p, int c)
     case KEY_RIGHT:
     case KEY_HOME:
     case KEY_END:
-        return f ? move_value(p, f, c) : 0;
+        return f ? move_value(f, c) : 0;
     }
     return 0;
 }

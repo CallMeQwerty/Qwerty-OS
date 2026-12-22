@@ -712,7 +712,7 @@ static void delete_target(void)
     if (r == 0 && (type != target_type || items != target_items || counted != target_counted)) {
         path_free(&p);
         show_prompt();
-        say(target, "it has just changed: look again");
+        say(target, "has just changed, look again");
         widget_focus(&no);
         return;
     }
