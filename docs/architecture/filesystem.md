@@ -17,7 +17,7 @@ added later is gone after a reboot.
 | `fs/initrd.c`, `fs/ustar.c` | The initial files: finding the archive at boot, and unpacking it |
 | `fs/fs_selftest.c`, `fs/fs_stress.c`, `fs/fs_files.c` | The self-test at boot, and the `fstest` command |
 
-The shell's commands for files are in `shell/files.c`
+The shell's commands for files are in `shell/files.c` and `shell/transfer.c`
 ([Files and directories](shell.md#files-and-directories)).
 
 ## Using files

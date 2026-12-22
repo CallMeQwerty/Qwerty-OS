@@ -2,21 +2,14 @@
 #define QWERTY_SHELL_FILES_H
 
 /* The shell's commands for files and directories: ls, cd, pwd, cat, touch, mkdir, rm, cp and
- * mv. They work through fs/vfs.h and take paths relative to the current directory, which is
- * kept here. */
+ * mv. They work through fs/vfs.h and take paths relative to the current directory, which
+ * shell/path.h keeps. */
 
 /* Runs the command name with args, the rest of the line. Returns 1 if it did all it was asked
  * to, -1 if it printed an error, and 0 if there is no such command here. */
 int files_run(const char *name, const char *args);
 /* Prints each command with its arguments, for "help files". */
 void files_help(void);
-
-/* The current directory: an absolute path without ".", ".." and slashes to spare. It is a path
- * and not a hold on the directory, so it can lead nowhere, if something other than these
- * commands removes or renames the directory. */
-const char *path_cwd(void);
-/* Changes it to the directory at an absolute path. Returns 0 or a VFS_ERR_ code. */
-int path_chdir(const char *path);
 
 /* Turns the messages of the commands off and on again, for files_test. */
 void files_quiet(int on);

@@ -5,6 +5,7 @@
 #include "kernel/console.h"
 #include "kernel/heap.h"
 #include "lib/kstring.h"
+#include "shell/path.h"
 
 #include <stddef.h>
 #include <stdint.h>
