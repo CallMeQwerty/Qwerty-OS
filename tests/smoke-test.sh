@@ -1524,6 +1524,59 @@ else
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "twenty-first boot"
 
+# Twenty-second boot: the settings from a file that was made on another system, with its own
+# spelling and a value that makes no sense. The desktop must come up in its resolution. A save that
+# was cut off has left a file behind, which is read-only now: 'halt' must say so, and leave every
+# file as it is.
+mkdir -p "$WORK/settings/disk"
+printf '# mine\r\nTheme = Dark\r\nfont=big\r\nmouse=fast\r\ndisplay=800x600\r\n' \
+    > "$WORK/settings/disk/SETTINGS.TXT"
+cp -r "$WORK/settings" "$WORK/settings2"
+echo "left over" > "$WORK/settings/disk/settings.new"
+chmod a-w "$WORK/settings/disk/settings.new"
+for name in settings settings2; do
+    python3 "$ROOT/tests/host/fat32_image.py" "$WORK/$name.img" make "$WORK/$name/disk" ||
+        error "no image with $name"
+done
+# shellcheck disable=SC2046
+boot settings -m 64M $(disk 0 "$WORK/settings.img")
+wait_for_shell &&
+    run 'accent pink' &&
+    type_line 'halt' &&
+    wait_until "QEMU to power off after 'halt'" qemu_stopped
+stop_qemu
+
+check "^Graphics: 800x600, 32-bit"
+check "^Theme: dark, accent pink"
+check "^The settings were not saved\. /disk/settings\.new: read-only\."
+check_disk_files "$WORK/settings.img" "$WORK/settings/disk"
+[ "$boot_failed" -eq 0 ] || dump_log "twenty-second boot"
+
+# Twenty-third boot: the same with a directory in the place of the new file. Once that is gone,
+# the next change saves both, at once with 'halt', and changes nothing else in the file.
+# shellcheck disable=SC2046
+boot settings2 -m 64M $(disk 0 "$WORK/settings2.img")
+wait_for_shell &&
+    run 'mkdir /disk/settings.new' &&
+    run 'theme light' &&
+    sleep 1 &&
+    run 'cat /disk/settings.txt' &&
+    run 'rm -r /disk/settings.new' &&
+    run 'accent pink' &&
+    type_line 'halt' &&
+    wait_until "QEMU to power off after 'halt'" qemu_stopped
+stop_qemu
+
+check "^Theme = Dark"
+if seen "^The settings were not saved"; then
+    error "the settings were not saved in the end"
+fi
+printf '# mine\r\nTheme = light\r\nfont=big\r\nmouse=fast\r\ndisplay=800x600\r\naccent=pink\r\n' \
+    > "$WORK/settings2/disk/SETTINGS.TXT"
+check_volume "$WORK/settings2.img"
+check_disk_files "$WORK/settings2.img" "$WORK/settings2/disk"
+[ "$boot_failed" -eq 0 ] || dump_log "twenty-third boot"
+
 # The boot with the bad disks, which ran beside the others.
 wait "$BAD_DISKS_PID" || failed=1
 BAD_DISKS_PID=
