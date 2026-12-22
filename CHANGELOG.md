@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.4.0](https://github.com/CallMeQwerty/Qwerty-OS/compare/v0.3.0...v0.4.0) (2026-12-22)
+
+
+### Features
+
+* **apps:** add a file manager ([#124](https://github.com/CallMeQwerty/Qwerty-OS/issues/124)) ([a77760b](https://github.com/CallMeQwerty/Qwerty-OS/commit/a77760b9c61f68e34acf030cd141e0b029a62780a32639bebe2894b339b5fd79))
+* **apps:** add a text editor ([#131](https://github.com/CallMeQwerty/Qwerty-OS/issues/131)) ([3f3fb43](https://github.com/CallMeQwerty/Qwerty-OS/commit/3f3fb438389b3a4ff7c71e86d55275badafe91448a0b1204bf5c499c5b719887)), refs [#19](https://github.com/CallMeQwerty/Qwerty-OS/issues/19) [#18](https://github.com/CallMeQwerty/Qwerty-OS/issues/18)
+* **drivers:** read and write IDE disks ([#118](https://github.com/CallMeQwerty/Qwerty-OS/issues/118)) ([7909189](https://github.com/CallMeQwerty/Qwerty-OS/commit/7909189554c4d6e17900416f60b01ba614a4805c3950d475a558aee16f49335b)), refs [#15](https://github.com/CallMeQwerty/Qwerty-OS/issues/15)
+* **drivers:** report page keys, and shift and ctrl with the arrows ([#125](https://github.com/CallMeQwerty/Qwerty-OS/issues/125)) ([7b167ac](https://github.com/CallMeQwerty/Qwerty-OS/commit/7b167ac82b48d7117eedd8f5cb3d9c09ca30fc899dd68bc82f592065b1923e49))
+* **fs:** add a virtual file system and an in-memory file system ([#116](https://github.com/CallMeQwerty/Qwerty-OS/issues/116)) ([a287813](https://github.com/CallMeQwerty/Qwerty-OS/commit/a2878134728fe8e6724f9e225f5fc644973bafcee45bf94d3a05d88b75dfefbd))
+* **fs:** read and write FAT32 disks ([#123](https://github.com/CallMeQwerty/Qwerty-OS/issues/123)) ([fea005e](https://github.com/CallMeQwerty/Qwerty-OS/commit/fea005e8934105e565aa94209687527e2e43326d43201189cfb10be577d957f9)), refs [#16](https://github.com/CallMeQwerty/Qwerty-OS/issues/16) [#13](https://github.com/CallMeQwerty/Qwerty-OS/issues/13)
+* **fs:** unpack an initial file system at boot ([#119](https://github.com/CallMeQwerty/Qwerty-OS/issues/119)) ([28332eb](https://github.com/CallMeQwerty/Qwerty-OS/commit/28332ebd4978b2f792db57ae780041a695ebb93a0f0508871f507c1c988c6d71)), refs [#14](https://github.com/CallMeQwerty/Qwerty-OS/issues/14)
+* **gui:** change the screen resolution in Settings ([#129](https://github.com/CallMeQwerty/Qwerty-OS/issues/129)) ([5ee0ad2](https://github.com/CallMeQwerty/Qwerty-OS/commit/5ee0ad2cdfa2501d9b9356e3e6744a68a998bf4dcb73e1e35ff18fdb7c55f607)), refs [#102](https://github.com/CallMeQwerty/Qwerty-OS/issues/102) [#103](https://github.com/CallMeQwerty/Qwerty-OS/issues/103)
+* **gui:** open only Terminal and Welcome at boot ([#126](https://github.com/CallMeQwerty/Qwerty-OS/issues/126)) ([68abde3](https://github.com/CallMeQwerty/Qwerty-OS/commit/68abde35c85f82e88ba9323c0859949ea6db7e9c0154c32f290788b44c18c84c)), refs [#109](https://github.com/CallMeQwerty/Qwerty-OS/issues/109)
+* **gui:** open the start menu from the keyboard ([#115](https://github.com/CallMeQwerty/Qwerty-OS/issues/115)) ([2a2cf0c](https://github.com/CallMeQwerty/Qwerty-OS/commit/2a2cf0c76daea8180b805738d1468addf57e93764c6cd75943ceccadd88cf269)), refs [#110](https://github.com/CallMeQwerty/Qwerty-OS/issues/110)
+* **gui:** save the settings on the disk ([#133](https://github.com/CallMeQwerty/Qwerty-OS/issues/133)) ([9d49b86](https://github.com/CallMeQwerty/Qwerty-OS/commit/9d49b86ae6c6180f662280e7874640f45cee715b51393ddba89e527eb2515121)), refs [#102](https://github.com/CallMeQwerty/Qwerty-OS/issues/102)
+* **shell:** add commands for files and directories ([#120](https://github.com/CallMeQwerty/Qwerty-OS/issues/120)) ([02de975](https://github.com/CallMeQwerty/Qwerty-OS/commit/02de975baadfa51669ff6802bddee22250e5dd1d7cc88dc2ea37aa8e2920bdca)), refs [#17](https://github.com/CallMeQwerty/Qwerty-OS/issues/17)
+* **shell:** do not halt or reboot while text is unsaved ([#137](https://github.com/CallMeQwerty/Qwerty-OS/issues/137)) ([2d1521a](https://github.com/CallMeQwerty/Qwerty-OS/commit/2d1521a5d34c4b20631fc4464ed6127d30625f2a73ef7e80d6e4374fbe2c7958)), refs [#130](https://github.com/CallMeQwerty/Qwerty-OS/issues/130) [#134](https://github.com/CallMeQwerty/Qwerty-OS/issues/134)
+
+
+### Bug Fixes
+
+* **fs:** keep every file sound after a power cut ([#132](https://github.com/CallMeQwerty/Qwerty-OS/issues/132)) ([86eed95](https://github.com/CallMeQwerty/Qwerty-OS/commit/86eed95a518c07b5387fc933edbab7601ce3357de64ad9ebf24f4322858e8089)), refs [#16](https://github.com/CallMeQwerty/Qwerty-OS/issues/16) [#130](https://github.com/CallMeQwerty/Qwerty-OS/issues/130)
+* **gui:** ignore a second press after a click that was held ([#138](https://github.com/CallMeQwerty/Qwerty-OS/issues/138)) ([1373584](https://github.com/CallMeQwerty/Qwerty-OS/commit/13735847600171157c6d9d943ee920e9faeb9ec62b90f45b5a2b5c8f875ae879)), refs [#19](https://github.com/CallMeQwerty/Qwerty-OS/issues/19)
+* **gui:** ignore a second press that reaches something else ([#135](https://github.com/CallMeQwerty/Qwerty-OS/issues/135)) ([e3610d9](https://github.com/CallMeQwerty/Qwerty-OS/commit/e3610d91e5fcd597274d05b20a005285c996e7b325ab68f4bbe8f2a4641ac460)), refs [#19](https://github.com/CallMeQwerty/Qwerty-OS/issues/19)
+* **gui:** keep a held key where it was pressed ([#128](https://github.com/CallMeQwerty/Qwerty-OS/issues/128)) ([ac49b27](https://github.com/CallMeQwerty/Qwerty-OS/commit/ac49b27d2fb7feace15e8d0f68a1ecddabaa0f4453a2c15672fa2f8c2a2860d8)), refs [#19](https://github.com/CallMeQwerty/Qwerty-OS/issues/19)
+
+
+### Documentation
+
+* record the decisions after v0.3.0 ([#111](https://github.com/CallMeQwerty/Qwerty-OS/issues/111)) ([508d736](https://github.com/CallMeQwerty/Qwerty-OS/commit/508d736fdaf3c8fc35f35b2d2450ddc7f1bb25e70d238f5c45e739674c466a35))
+* split the architecture guide by subsystem ([#113](https://github.com/CallMeQwerty/Qwerty-OS/issues/113)) ([f7c2b72](https://github.com/CallMeQwerty/Qwerty-OS/commit/f7c2b72d8a7e996a14d99e49dfe45faf1da69b74f50043a5a592ad3669bf6aec)), refs [#108](https://github.com/CallMeQwerty/Qwerty-OS/issues/108)
+
+
+### Build System
+
+* target i686 explicitly ([#112](https://github.com/CallMeQwerty/Qwerty-OS/issues/112)) ([51865d1](https://github.com/CallMeQwerty/Qwerty-OS/commit/51865d109acd74c06c0f467484ae9aeb5e7e08c456541c41e705bd151c020f05)), refs [#84](https://github.com/CallMeQwerty/Qwerty-OS/issues/84)
+
 ## [0.3.0](https://github.com/CallMeQwerty/Qwerty-OS/compare/v0.2.0...v0.3.0) (2026-12-21)
 
 
