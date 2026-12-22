@@ -19,6 +19,8 @@ updates that file.
   the GDT, the IDT and the PIC, the path of an interrupt, and panics
 - [Memory](architecture/memory.md): the memory layout, the page frame allocator, paging and
   the kernel heap
+- [File systems](architecture/filesystem.md): the virtual file system with its paths, mounts
+  and descriptors, and the RAM file system
 - [Drivers](architecture/drivers.md): the devices, their ports and IRQs, reboot and power-off
 - [Console and shell](architecture/shell.md): the text console with its serial mirror, the
   line editor and the commands
@@ -30,8 +32,7 @@ updates that file.
   windows, and the settings with their change listeners
 - [Test harness](architecture/tests.md): the smoke test and the GUI tests
 
-A new subsystem gets a new file there and a line in this list. The file systems of v0.4.0
-belong in a new `filesystem.md`, their disk driver in [Drivers](architecture/drivers.md).
+A new subsystem gets a new file there and a line in this list.
 
 ## Source tree
 
@@ -41,20 +42,21 @@ belong in a new `filesystem.md`, their disk driver in [Drivers](architecture/dri
 | `drivers/` | One `.c`/`.h` pair per device | `arch/x86/` |
 | `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine, lists of change listeners (`listeners`) | nothing |
 | `kernel/` | `kernel_main`, the console, `bootinfo` (what the boot loader reported), the boot memory map, the page frame allocator (`pmm`), paging (`vmm`), the kernel heap (`heap`, with its stress test in `heap_stress.c`), `panic` | `arch/x86/`, `drivers/`, `lib/`; `kernel.c` starts every subsystem |
+| `fs/` | The virtual file system (`vfs`), what a file system implements (`filesystem.h`), the RAM file system (`ramfs`), and their tests (`fs_selftest`, `fs_stress`) | `kernel/`, `lib/` |
 | `gui/` | `gfx` (drawing), `theme` (colors and sizes), `icons`, `wm` (window manager), `widget` (widget toolkit), `desktop` (background) and `wallpaper` (its wallpapers), `taskbar` and `clock` (its clock format), `app` (the app registry), `startmenu`, and `gui` (start-up and event loop) | `drivers/`, `kernel/`, `lib/`, `shell/`; `gui.c` also `apps/` |
 | `apps/` | The apps, one `.c`/`.h` pair each with the app's window and its `struct app` | `drivers/`, `gui/`, `kernel/`, `lib/`, `shell/` |
-| `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `gui/theme`, `gui/wallpaper`, `gui/clock`, `kernel/`, `lib/`; `apps/widgets` |
+| `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `fs/`, `gui/theme`, `gui/wallpaper`, `gui/clock`, `kernel/`, `lib/`; `apps/widgets` |
 
 Dependencies point one way: `lib/` at the bottom, then `arch/x86/` and `drivers/`, then the
-console, then `gui/` and `shell/`, then `apps/` on top, with `kernel_main` starting
-everything. There are three back edges. The exception handler in `arch/x86/idt.c` stops the
-kernel through `panic_regs` in `kernel/panic.c`. `gui/gui.c` registers the apps and opens
-their first windows at boot, and calls `terminal_sync` from the event loop and
-`terminal_window` from the panic hook; the rest of `gui/`, the start menu included, knows
-the apps only through the registry. The
-shell's `widgets` command opens the Widgets window through `apps/widgets`. The shell's
-`theme` and `accent` commands use `gui/theme`, which depends only on `lib/`, its
-`wallpaper` command uses `gui/wallpaper`, which draws through `gfx` but in text mode only
-records the choice, its `clock` command `gui/clock` and its `mouse` command the mouse
-driver.
-Headers are included by their path from `src/`, for example `#include "drivers/pci.h"`.
+console and the heap, then `fs/`, then `gui/` and `shell/`, then `apps/` on top, with
+`kernel_main` starting everything. There are three back edges. The exception handler in
+`arch/x86/idt.c` stops the kernel through `panic_regs` in `kernel/panic.c`. `gui/gui.c`
+registers the apps and opens their first windows at boot, and calls `terminal_sync` from the
+event loop and `terminal_window` from the panic hook; the rest of `gui/`, the start menu
+included, knows the apps only through the registry. The shell's `widgets` command opens the
+Widgets window through `apps/widgets`. The shell's `theme` and `accent` commands use
+`gui/theme`, which depends only on `lib/`, its `wallpaper` command uses `gui/wallpaper`,
+which draws through `gfx` but in text mode only records the choice, its `clock` command
+`gui/clock` and its `mouse` command the mouse driver. Everything that uses files includes
+`fs/vfs.h`; `fs/filesystem.h` is for file systems only. Headers are included by their path
+from `src/`, for example `#include "drivers/pci.h"`.

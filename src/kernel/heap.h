@@ -57,6 +57,10 @@ void heap_trim(void);
  * counts. Panics on the first problem. */
 void heap_check(void);
 
+/* For tests of what a caller does when memory runs out: the heap hands out n more blocks and
+ * then none, until heap_fail_after(-1). A krealloc that need not move its block still works. */
+void heap_fail_after(int n);
+
 /* A quick check of the heap at boot: allocates, resizes and frees a few blocks, checks
  * that a damaged canary and a double free are detected, and that the heap ends up as it
  * started. Returns NULL if every check passed, else what failed. */

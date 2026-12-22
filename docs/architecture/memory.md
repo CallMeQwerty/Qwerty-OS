@@ -29,8 +29,8 @@ the framebuffer that the heap does not use, and everything above the framebuffer
 | wherever the boot loader put it | Multiboot information, memory map, command line and boot loader name, read in place. QEMU puts the first two below 1 MiB and the strings in the frame after `kernel_end` |
 
 `linker.ld` aligns every section to 4 KiB and discards `.comment`, `.note` and `.eh_frame`.
-In a current build `.text` is about 33 KiB, `.rodata` about 8 KiB and `.data` under 1 KiB;
-`.bss` is about 300 KiB, most of it the frame bitmaps, so the image ends at about 1.3 MiB
+In a current build `.text` is about 100 KiB, `.rodata` about 20 KiB and `.data` under 1 KiB;
+`.bss` is about 310 KiB, most of it the frame bitmaps, so the image ends at about 1.4 MiB
 (`size -A build/kernel.elf` shows the exact numbers).
 
 Things to keep in mind:
@@ -351,6 +351,10 @@ space above RAM ([Paging](#paging)).
   the stress test), and the free frames down by at most the page tables. It is meant for a
   small `-m`, where frames run out before the window:
   the smoke test runs it with `-m 16M`.
+
+- **Failing on purpose.** After `heap_fail_after(n)` the heap hands out `n` more blocks and
+  then none, until `heap_fail_after(-1)`. The [file system tests](filesystem.md#tests) use it
+  to run out of memory at every step of a call.
 
 There is no lock: interrupt handlers must not allocate, and there is one CPU. The heap's
 page tables, like all of `vmm_map`'s, are never given back.

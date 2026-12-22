@@ -5,6 +5,7 @@
 #include "drivers/mouse.h"
 #include "drivers/rtc.h"
 #include "drivers/timer.h"
+#include "fs/fs_test.h"
 #include "gui/clock.h"
 #include "gui/theme.h"
 #include "gui/wallpaper.h"
@@ -313,6 +314,23 @@ static void cmd_heaptest(const char *args)
     heap_stress_test(operations);
 }
 
+#define FSTEST_DEFAULT 20000u
+#define FSTEST_MAX     10000000u
+
+static void cmd_fstest(const char *args)
+{
+    unsigned operations = FSTEST_DEFAULT;
+    if (strcmp(args, "oom") == 0) {
+        fs_oom_test();
+        return;
+    }
+    if (*args && (parse_uint(args, &operations) || operations == 0 || operations > FSTEST_MAX)) {
+        kprintf("usage: fstest [operations, 1 to %u] or fstest oom\n", FSTEST_MAX);
+        return;
+    }
+    fs_stress_test(operations);
+}
+
 static void cmd_crash(const char *args)
 {
     if (strcmp(args, "heap") == 0) {
@@ -373,6 +391,7 @@ static const struct command commands[] = {
     { "free",      "used and free memory, and the kernel heap",                     cmd_free      },
     { "vm",        "paging state and the page map",                                 cmd_vm        },
     { "heaptest",  "heaptest [n|oom] - stress-test the kernel heap",                cmd_heaptest  },
+    { "fstest",    "fstest [n|oom] - stress-test the file systems",                 cmd_fstest    },
     { "color",     "color <fg> [bg] - set text colors",                             cmd_color     },
     { "theme",     "theme light|dark - set the desktop theme",                      cmd_theme     },
     { "accent",    "accent <name> - set the accent color",                          cmd_accent    },

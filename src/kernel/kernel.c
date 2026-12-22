@@ -5,6 +5,9 @@
 #include "drivers/keyboard.h"
 #include "drivers/mouse.h"
 #include "drivers/timer.h"
+#include "fs/fs_test.h"
+#include "fs/ramfs.h"
+#include "fs/vfs.h"
 #include "gui/gui.h"
 #include "kernel/bootinfo.h"
 #include "kernel/console.h"
@@ -46,6 +49,12 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
     const char *heap_failure = heap_self_test();
     if (heap_failure)
         panic("Kernel heap self-test failed\n%s.", heap_failure);
+    const char *fs_failure = fs_self_test();    /* before there is a root to leave traces in */
+    if (fs_failure)
+        panic("File system self-test failed\n%s.", fs_failure);
+    struct filesystem *root = ramfs_create();
+    if (!root || vfs_mount("/", root) != 0)
+        panic("The root file system could not be mounted");
     timer_init();
     keyboard_init();
     mouse_init();                               /* polls the PS/2 controller: before sti */

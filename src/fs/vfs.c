@@ -1,0 +1,639 @@
+#include "fs/vfs.h"
+#include "fs/filesystem.h"
+#include "kernel/heap.h"
+#include "kernel/panic.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* An open file. Descriptors point at it, and those that vfs_dup made share it. */
+struct open_file {
+    struct vnode *node;                         /* held */
+    uint32_t descriptors;                       /* how many point here */
+    int flags;                                  /* VFS_READ and so on */
+    uint64_t pos;                               /* in a file, at most VFS_SIZE_MAX; in a
+                                                 * directory, whatever its file system keeps */
+};
+
+struct descriptor_table {
+    struct open_file *file[VFS_OPEN_MAX];       /* NULL: free */
+};
+
+/* The calls below use the table that this points at. It is the kernel's until each process
+ * gets its own (v0.5.0). */
+static struct descriptor_table kernel_table;
+static struct descriptor_table *table = &kernel_table;
+
+/* The mount table. The first entry is the root; it alone covers no directory. */
+struct mount {
+    struct filesystem *fs;                      /* NULL: free */
+    struct vnode *covered;                      /* the directory it is mounted on, held */
+};
+
+static struct mount mounts[VFS_MOUNT_MAX];
+
+const char *vfs_error_text(int error)
+{
+    /* No default: the compiler warns about a code without a text. */
+    switch ((enum vfs_error)error) {
+    case VFS_ERR_NOT_FOUND:
+        return "no such file or directory";
+    case VFS_ERR_EXISTS:
+        return "already exists";
+    case VFS_ERR_NOT_DIR:
+        return "not a directory";
+    case VFS_ERR_IS_DIR:
+        return "is a directory";
+    case VFS_ERR_NOT_EMPTY:
+        return "the directory is not empty";
+    case VFS_ERR_BUSY:
+        return "in use by the system";
+    case VFS_ERR_INTO_ITSELF:
+        return "a directory cannot be moved into itself";
+    case VFS_ERR_CROSS_FS:
+        return "the new path is on another file system";
+    case VFS_ERR_NAME:
+        return "the name has characters that are not allowed";
+    case VFS_ERR_NAME_TOO_LONG:
+        return "the name is too long";
+    case VFS_ERR_PATH:
+        return "not an absolute path";
+    case VFS_ERR_INVALID:
+        return "invalid argument";
+    case VFS_ERR_BAD_FD:
+        return "not an open file";
+    case VFS_ERR_ACCESS:
+        return "not opened for this";
+    case VFS_ERR_TOO_MANY_OPEN:
+        return "too many open files";
+    case VFS_ERR_TOO_MANY_MOUNTS:
+        return "too many mounted file systems";
+    case VFS_ERR_TOO_BIG:
+        return "the file is too large";
+    case VFS_ERR_NO_MEMORY:
+        return "out of memory";
+    }
+    return error >= 0 ? "no error" : "unknown error";
+}
+
+/* ---------- vnodes and mounts ---------- */
+
+struct vnode *vfs_hold(struct vnode *node)
+{
+    node->holds++;
+    node->fs->holds++;
+    return node;
+}
+
+void vfs_put(struct vnode *node)
+{
+    if (node->holds == 0)
+        panic("VFS: a file or directory was put back more often than it was held");
+    node->fs->holds--;
+    if (--node->holds == 0)
+        node->fs->ops->release(node);
+}
+
+/* The mount on the directory node, or NULL. */
+static struct mount *mount_on(const struct vnode *node)
+{
+    for (int i = 1; i < VFS_MOUNT_MAX; i++)
+        if (mounts[i].fs && mounts[i].covered == node)
+            return &mounts[i];
+    return NULL;
+}
+
+/* The mount of fs, or NULL. */
+static struct mount *mount_of(const struct filesystem *fs)
+{
+    for (int i = 0; i < VFS_MOUNT_MAX; i++)
+        if (mounts[i].fs == fs)
+            return &mounts[i];
+    return NULL;
+}
+
+/* ---------- paths ---------- */
+
+/* Where a path leads: a directory and the last name in it. */
+struct place {
+    struct vnode *dir;                          /* held */
+    struct vfs_name name;                       /* empty for "/"; can be "." or ".." */
+    int slash;                                  /* a slash follows the name */
+};
+
+static int is_dot(const struct vfs_name *name)
+{
+    return name->len == 1 && name->text[0] == '.';
+}
+
+static int is_dot_dot(const struct vfs_name *name)
+{
+    return name->len == 2 && name->text[0] == '.' && name->text[1] == '.';
+}
+
+/* Is there no entry of that name to create, remove or rename: "/", "." or ".."? */
+static int no_entry(const struct vfs_name *name)
+{
+    return name->len == 0 || is_dot(name) || is_dot_dot(name);
+}
+
+/* The directory above dir. From the root of a mounted file system that is the one above the
+ * directory it is mounted on; above "/" is "/". */
+static struct vnode *above(struct vnode *dir)
+{
+    if (dir == dir->fs->root) {
+        struct vnode *covered = mount_of(dir->fs)->covered;
+        if (!covered)
+            return dir;
+        dir = covered;                          /* never a root itself: see vfs_mount */
+    }
+    return dir->parent;
+}
+
+/* Goes from the directory *at to name in it, and from a mount point to the root of what is
+ * mounted there. The hold moves along. If it fails, *at and its hold stay. */
+static int step(struct vnode **at, const struct vfs_name *name)
+{
+    struct vnode *dir = *at, *next;
+    if (name->len == 0 || is_dot(name))
+        return 0;
+    if (is_dot_dot(name)) {
+        next = vfs_hold(above(dir));
+    } else {
+        int r = dir->fs->ops->lookup(dir, name, &next);
+        if (r != 0)
+            return r;
+        struct mount *m = mount_on(next);
+        if (m) {
+            vfs_put(next);
+            next = vfs_hold(m->fs->root);
+        }
+    }
+    vfs_put(dir);
+    *at = next;
+    return 0;
+}
+
+/* Follows path up to its last name. */
+static int find_place(const char *path, struct place *place)
+{
+    if (path[0] != '/')
+        return VFS_ERR_PATH;
+    if (!mounts[0].fs)
+        return VFS_ERR_NOT_FOUND;
+    place->dir = vfs_hold(mounts[0].fs->root);
+    for (const char *p = path;;) {
+        while (*p == '/')
+            p++;
+        const char *end = p;
+        while (*end && *end != '/')
+            end++;
+        const char *next = end;
+        while (*next == '/')
+            next++;
+        place->name.text = p;
+        place->name.len = (uint32_t)(end - p);
+        place->slash = next != end;
+
+        int r = place->name.len > VFS_NAME_MAX ? VFS_ERR_NAME_TOO_LONG : 0;
+        if (r == 0 && !*next)
+            return 0;
+        if (r == 0)
+            r = step(&place->dir, &place->name);
+        if (r == 0 && place->dir->type != VFS_DIR)
+            r = VFS_ERR_NOT_DIR;
+        if (r != 0) {
+            vfs_put(place->dir);
+            return r;
+        }
+        p = next;
+    }
+}
+
+/* A slash after the name of a file is an error. */
+static int check_slash(const struct place *place, const struct vnode *node)
+{
+    return place->slash && node->type != VFS_DIR ? VFS_ERR_NOT_DIR : 0;
+}
+
+/* Follows the whole path and holds what it names. */
+static int find(const char *path, struct vnode **out)
+{
+    struct place place;
+    int r = find_place(path, &place);
+    if (r != 0)
+        return r;
+    r = step(&place.dir, &place.name);
+    if (r == 0)
+        r = check_slash(&place, place.dir);
+    if (r != 0) {
+        vfs_put(place.dir);
+        return r;
+    }
+    *out = place.dir;
+    return 0;
+}
+
+/* Holds the entry at place itself, not the root of what is mounted on it. */
+static int find_entry(const struct place *place, struct vnode **out)
+{
+    int r = place->dir->fs->ops->lookup(place->dir, &place->name, out);
+    if (r != 0)
+        return r;
+    r = check_slash(place, *out);
+    if (r != 0)
+        vfs_put(*out);
+    return r;
+}
+
+/* ---------- open files ---------- */
+
+static struct open_file *open_file(int fd)
+{
+    return fd >= 0 && fd < VFS_OPEN_MAX ? table->file[fd] : NULL;
+}
+
+static int free_descriptor(void)
+{
+    for (int fd = 0; fd < VFS_OPEN_MAX; fd++)
+        if (!table->file[fd])
+            return fd;
+    return VFS_ERR_TOO_MANY_OPEN;
+}
+
+/* The file behind fd in *f, if it is a file and open for access: VFS_READ or VFS_WRITE. */
+static int file_for(int fd, int access, struct open_file **f)
+{
+    *f = open_file(fd);
+    if (!*f)
+        return VFS_ERR_BAD_FD;
+    if ((*f)->node->type == VFS_DIR)
+        return VFS_ERR_IS_DIR;
+    return (*f)->flags & access ? 0 : VFS_ERR_ACCESS;
+}
+
+static int flags_ok(int flags)
+{
+    int all = VFS_READ | VFS_WRITE | VFS_CREATE | VFS_EXCLUSIVE | VFS_TRUNCATE | VFS_APPEND;
+    return !(flags & ~all) && (flags & (VFS_READ | VFS_WRITE)) &&
+           (!(flags & (VFS_TRUNCATE | VFS_APPEND)) || (flags & VFS_WRITE)) &&
+           (!(flags & VFS_EXCLUSIVE) || (flags & VFS_CREATE));
+}
+
+/* Finds or makes the file for vfs_open, and holds it. */
+static int open_node(const char *path, int flags, struct vnode **out)
+{
+    struct place place;
+    int r = find_place(path, &place);
+    if (r != 0)
+        return r;
+    r = step(&place.dir, &place.name);
+    struct vnode *node = place.dir;             /* still the directory if r is not 0 */
+    if (r == VFS_ERR_NOT_FOUND && (flags & VFS_CREATE)) {
+        r = place.slash ? VFS_ERR_IS_DIR : node->fs->ops->create(node, &place.name, VFS_FILE, out);
+        vfs_put(node);
+        return r;
+    }
+    if (r == 0 && (flags & VFS_EXCLUSIVE))
+        r = VFS_ERR_EXISTS;
+    if (r == 0)
+        r = check_slash(&place, node);
+    if (r == 0 && node->type == VFS_DIR && flags != VFS_READ)
+        r = VFS_ERR_IS_DIR;
+    if (r == 0 && (flags & VFS_TRUNCATE))
+        r = node->fs->ops->truncate(node, 0);
+    if (r != 0) {
+        vfs_put(node);
+        return r;
+    }
+    *out = node;
+    return 0;
+}
+
+int vfs_open(const char *path, int flags)
+{
+    if (!flags_ok(flags))
+        return VFS_ERR_INVALID;
+    /* The descriptor and its memory first: without them no file is made or emptied. */
+    int fd = free_descriptor();
+    if (fd < 0)
+        return fd;
+    struct open_file *f = kmalloc(sizeof(*f));
+    if (!f)
+        return VFS_ERR_NO_MEMORY;
+    int r = open_node(path, flags, &f->node);
+    if (r != 0) {
+        kfree(f);
+        return r;
+    }
+    f->descriptors = 1;
+    f->flags = flags;
+    f->pos = 0;
+    table->file[fd] = f;
+    return fd;
+}
+
+int vfs_close(int fd)
+{
+    struct open_file *f = open_file(fd);
+    if (!f)
+        return VFS_ERR_BAD_FD;
+    table->file[fd] = NULL;
+    if (--f->descriptors == 0) {
+        vfs_put(f->node);
+        kfree(f);
+    }
+    return 0;
+}
+
+int vfs_dup(int fd)
+{
+    struct open_file *f = open_file(fd);
+    if (!f)
+        return VFS_ERR_BAD_FD;
+    int copy = free_descriptor();
+    if (copy < 0)
+        return copy;
+    table->file[copy] = f;
+    f->descriptors++;
+    return copy;
+}
+
+int32_t vfs_read(int fd, void *buf, uint32_t len)
+{
+    struct open_file *f;
+    int r = file_for(fd, VFS_READ, &f);
+    if (r != 0)
+        return r;
+    if (f->pos >= f->node->size)
+        return 0;
+    uint32_t left = f->node->size - (uint32_t)f->pos;
+    if (len > left)
+        len = left;
+    if (len > INT32_MAX)
+        len = INT32_MAX;
+    int32_t n = f->node->fs->ops->read(f->node, (uint32_t)f->pos, buf, len);
+    if (n > 0)
+        f->pos += (uint32_t)n;
+    return n;
+}
+
+int32_t vfs_write(int fd, const void *buf, uint32_t len)
+{
+    struct open_file *f;
+    int r = file_for(fd, VFS_WRITE, &f);
+    if (r != 0)
+        return r;
+    if (len == 0)
+        return 0;
+    uint32_t pos = f->flags & VFS_APPEND ? f->node->size : (uint32_t)f->pos;
+    if (pos == VFS_SIZE_MAX)
+        return VFS_ERR_TOO_BIG;
+    if (len > VFS_SIZE_MAX - pos)
+        len = VFS_SIZE_MAX - pos;
+    if (len > INT32_MAX)
+        len = INT32_MAX;
+    int32_t n = f->node->fs->ops->write(f->node, pos, buf, len);
+    if (n > 0)
+        f->pos = pos + (uint32_t)n;
+    return n;
+}
+
+int64_t vfs_seek(int fd, int64_t offset, enum vfs_whence whence)
+{
+    struct open_file *f = open_file(fd);
+    if (!f)
+        return VFS_ERR_BAD_FD;
+    int64_t base;
+    if (whence == VFS_SEEK_START)
+        base = 0;
+    else if (whence == VFS_SEEK_CURRENT)
+        base = (int64_t)f->pos;
+    else if (whence == VFS_SEEK_END)
+        base = f->node->size;
+    else
+        return VFS_ERR_INVALID;
+    if (f->node->type == VFS_DIR ? offset != 0 || whence != VFS_SEEK_START
+                                 : offset < -base || offset > (int64_t)VFS_SIZE_MAX - base)
+        return VFS_ERR_INVALID;
+    f->pos = (uint64_t)(base + offset);
+    return base + offset;
+}
+
+int vfs_truncate(int fd, uint32_t size)
+{
+    struct open_file *f;
+    int r = file_for(fd, VFS_WRITE, &f);
+    return r != 0 ? r : f->node->fs->ops->truncate(f->node, size);
+}
+
+static void fill_stat(const struct vnode *node, struct vfs_stat *out)
+{
+    out->type = node->type;
+    out->size = node->type == VFS_FILE ? node->size : 0;
+}
+
+int vfs_fstat(int fd, struct vfs_stat *out)
+{
+    struct open_file *f = open_file(fd);
+    if (!f)
+        return VFS_ERR_BAD_FD;
+    fill_stat(f->node, out);
+    return 0;
+}
+
+int vfs_readdir(int fd, struct vfs_dirent *out)
+{
+    struct open_file *f = open_file(fd);
+    if (!f)
+        return VFS_ERR_BAD_FD;
+    if (f->node->type != VFS_DIR)
+        return VFS_ERR_NOT_DIR;
+    return f->node->fs->ops->readdir(f->node, &f->pos, out);
+}
+
+/* ---------- the tree ---------- */
+
+int vfs_stat(const char *path, struct vfs_stat *out)
+{
+    struct vnode *node;
+    int r = find(path, &node);
+    if (r != 0)
+        return r;
+    fill_stat(node, out);
+    vfs_put(node);
+    return 0;
+}
+
+int vfs_mkdir(const char *path)
+{
+    struct place place;
+    struct vnode *node = NULL;
+    int r = find_place(path, &place);
+    if (r != 0)
+        return r;
+    const struct fs_ops *ops = place.dir->fs->ops;
+    r = no_entry(&place.name) ? 0 : ops->lookup(place.dir, &place.name, &node);
+    if (r == 0)
+        r = VFS_ERR_EXISTS;
+    else if (r == VFS_ERR_NOT_FOUND)
+        r = ops->create(place.dir, &place.name, VFS_DIR, &node);
+    if (node)
+        vfs_put(node);
+    vfs_put(place.dir);
+    return r;
+}
+
+int vfs_unlink(const char *path)
+{
+    struct place place;
+    struct vnode *node;
+    int r = find_place(path, &place);
+    if (r != 0)
+        return r;
+    r = no_entry(&place.name) ? VFS_ERR_IS_DIR : find_entry(&place, &node);
+    if (r == 0) {
+        r = node->type == VFS_DIR ? VFS_ERR_IS_DIR : node->fs->ops->remove(place.dir, node);
+        vfs_put(node);
+    }
+    vfs_put(place.dir);
+    return r;
+}
+
+int vfs_rmdir(const char *path)
+{
+    struct place place;
+    struct vnode *node;
+    int r = find_place(path, &place);
+    if (r != 0)
+        return r;
+    if (no_entry(&place.name))
+        r = place.name.len == 0 ? VFS_ERR_BUSY : VFS_ERR_INVALID;
+    else
+        r = find_entry(&place, &node);
+    if (r == 0) {
+        if (node->type != VFS_DIR)
+            r = VFS_ERR_NOT_DIR;
+        else if (mount_on(node))
+            r = VFS_ERR_BUSY;
+        else
+            r = node->fs->ops->remove(place.dir, node);
+        vfs_put(node);
+    }
+    vfs_put(place.dir);
+    return r;
+}
+
+/* Is dir the directory node, or somewhere below it in the same file system? */
+static int is_inside(const struct vnode *dir, const struct vnode *node)
+{
+    for (; dir; dir = dir->parent)
+        if (dir == node)
+            return 1;
+    return 0;
+}
+
+/* vfs_rename of the entry node at from, once both places are known. */
+static int move_entry(struct vnode *node, const struct place *from, const struct place *to)
+{
+    if (no_entry(&to->name))
+        return VFS_ERR_EXISTS;                  /* a directory, whichever it is */
+    if (check_slash(to, node) != 0)
+        return VFS_ERR_NOT_DIR;
+    if (from->dir->fs != to->dir->fs)
+        return VFS_ERR_CROSS_FS;
+    if (is_inside(to->dir, node))
+        return VFS_ERR_INTO_ITSELF;
+    const struct fs_ops *ops = node->fs->ops;
+    struct vnode *there = NULL;
+    int r = ops->lookup(to->dir, &to->name, &there);
+    if (r != 0 && r != VFS_ERR_NOT_FOUND)
+        return r;
+    /* there can be node itself, under a name that its file system finds equal. */
+    if (there && there != node && (there->type == VFS_DIR || node->type == VFS_DIR))
+        r = VFS_ERR_EXISTS;
+    else
+        r = ops->rename(node, from->dir, to->dir, &to->name, there != node ? there : NULL);
+    if (there)
+        vfs_put(there);
+    return r;
+}
+
+int vfs_rename(const char *from, const char *to)
+{
+    struct place old, new;
+    struct vnode *node;
+    int r = find_place(from, &old);
+    if (r != 0)
+        return r;
+    if (no_entry(&old.name))
+        r = old.name.len == 0 ? VFS_ERR_BUSY : VFS_ERR_INVALID;
+    else
+        r = find_entry(&old, &node);
+    if (r == 0) {
+        r = mount_on(node) ? VFS_ERR_BUSY : find_place(to, &new);
+        if (r == 0) {
+            r = move_entry(node, &old, &new);
+            vfs_put(new.dir);
+        }
+        vfs_put(node);
+    }
+    vfs_put(old.dir);
+    return r;
+}
+
+/* ---------- mounting ---------- */
+
+int vfs_mount(const char *path, struct filesystem *fs)
+{
+    if (fs->holds != 0)
+        return VFS_ERR_BUSY;                    /* mounted already */
+    struct mount *m = &mounts[0];
+    struct vnode *covered = NULL;
+    if (!m->fs) {
+        if (path[0] != '/' || path[1])
+            return VFS_ERR_NOT_FOUND;           /* the root comes first */
+    } else {
+        int r = find(path, &covered);
+        if (r != 0)
+            return r;
+        m = mount_of(NULL);                     /* a free entry */
+        if (covered->type != VFS_DIR)
+            r = VFS_ERR_NOT_DIR;
+        else if (covered == covered->fs->root)
+            r = VFS_ERR_BUSY;                   /* a mount point already, or "/" */
+        else if (!m)
+            r = VFS_ERR_TOO_MANY_MOUNTS;
+        if (r != 0) {
+            vfs_put(covered);
+            return r;
+        }
+    }
+    vfs_hold(fs->root);
+    m->fs = fs;
+    m->covered = covered;                       /* keeps the hold */
+    return 0;
+}
+
+int vfs_unmount(const char *path)
+{
+    struct vnode *node;
+    int r = find(path, &node);
+    if (r != 0)
+        return r;
+    struct filesystem *fs = node->fs;
+    int is_root = node == fs->root;
+    vfs_put(node);
+    if (!is_root)
+        return VFS_ERR_INVALID;
+    if (fs->holds != 1)                         /* more than the mount's own */
+        return VFS_ERR_BUSY;
+    struct mount *m = mount_of(fs);
+    if (m->covered)
+        vfs_put(m->covered);
+    m->fs = NULL;
+    m->covered = NULL;
+    vfs_put(fs->root);
+    fs->ops->destroy(fs);
+    return 0;
+}
