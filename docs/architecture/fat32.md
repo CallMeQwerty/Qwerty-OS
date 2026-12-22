@@ -91,7 +91,9 @@ frees it, but no file is damaged and no two files share a cluster.
 - **FSInfo.** This sector has the number of free clusters, which would be wrong most of the
   time. The first change of a session sets it to "unknown", which every system understands.
   `halt` and `reboot` put the number back. The driver itself never believes it, and counts.
-  "Unknown" at the start of a session means that the last one was cut off.
+  "Unknown" at the start of a session means that the last one was cut off, and it stays until
+  something changes, because until then the two FATs may differ. A session that only reads writes
+  nothing at all.
 - **Flushes.** The disk has its own cache, which only a power cut can empty, not the end of QEMU.
   `halt`, `reboot`, formatting and renaming flush it.
 

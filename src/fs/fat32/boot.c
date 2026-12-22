@@ -176,7 +176,7 @@ const char *fat_read_layout(struct fat_volume *v)
     const char *why = take_layout(v, p, limit);
     if (why)
         return why;
-    v->changing = v->copy_unsure = read_info(v);
+    v->copy_unsure = read_info(v);
     return NULL;
 }
 

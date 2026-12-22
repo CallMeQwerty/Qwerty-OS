@@ -57,9 +57,10 @@ struct fat_volume {
     const char *read_only;                      /* why it is, or NULL */
     uint32_t free;                              /* clusters, or FAT_FREE_UNKNOWN */
     uint32_t next_free;                         /* where to look for the next free one */
-    int changing;                               /* FSInfo says that the free count is unknown */
-    int copy_unsure;                            /* the last session was cut off, so the second
-                                                 * FAT may lack a sector */
+    int changing;                               /* this session has changed something, and FSInfo
+                                                 * says that the free count is unknown */
+    int copy_unsure;                            /* FSInfo said so at the mount: the last session was
+                                                 * cut off, so the second FAT may lack a sector */
     struct fat_node root;
     struct fat_node *nodes;                     /* in use, without the root */
     struct fat_line lines[FAT_LINES];

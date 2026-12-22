@@ -1673,6 +1673,45 @@ def foreign_images():
     return f"{n} images"
 
 
+def only_read():
+    """A session that changes nothing writes nothing, also when it ends in order. After one that
+    was cut off, the free count stays unknown, because it says that the FATs may differ."""
+    m = Machine()
+    n = 0
+    for options in ({}, {"start": 63}, {"fats": 1}, {"active": 1}):
+        b = Builder(300, **options)
+        b.add(b"FILE    BIN", bytes(range(250)) * 100)
+        b.add_directory(b"DIR        ", short_slot(b"INSIDE     "))
+        good = b.finish()
+        info = (b.start + 1) * 512 + 488
+        for free in (Volume(good).free, 7, FREE_UNKNOWN):
+            for differ in range(b.fats if b.active is None else 1):
+                image = bytearray(good)
+                image[info:info + 4] = struct.pack("<I", free)
+                if differ:                      # the entry of a lost cluster in the second FAT
+                    at = (b.start + b.reserved + b.fat_sectors) * 512 + 200 * 4
+                    image[at:at + 4] = b"\xff\xff\xff\x0f"
+                    if free != FREE_UNKNOWN:
+                        continue
+                m.load(image)
+                for _ in range(2):
+                    check(m.mount() is None)
+                    tree = m.tree()
+                    check(m.space().free_kib == Volume(good).free // 2)
+                    m.call("vfs_sync")
+                    m.unmount()
+                    check(m.disk.writes == 0, options, free, "a session that read made",
+                          m.disk.writes, "writes")
+                check(bytes(m.image()) == bytes(image))
+                check(m.mount() is None)
+                m.write("/new", 0, b"new" * 500)
+                m.unmount()
+                volume = check_image(m.image(), {**tree, "/new": b"new" * 500})
+                check(volume.free_count == volume.free)
+                n += 1
+    return f"{n} disks"
+
+
 def attributes():
     """Read-only files, and the times and attributes in entries."""
     m = Machine()
@@ -2262,6 +2301,7 @@ TESTS = [
     *[(f"damaged entries{f' {i}' if i > 1 else ''}", damaged_entries, i, 300) for i in (1, 2, 3)],
     ("disks that are refused", refused_disks),
     ("disks of others", foreign_images),
+    ("sessions that only read", only_read),
     ("attributes and times", attributes),
     ("names", names),
     ("open files", open_files),

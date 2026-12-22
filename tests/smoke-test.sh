@@ -1467,7 +1467,8 @@ check_disk_files "$WORK/files.img" "$WORK/on-disk"
 
 # Twenty-first boot: a disk with a partition, made without Qwerty OS, with its files in pieces.
 # They must all be in /disk. The archive with the initial files has a directory disk too, and
-# nothing of that may get onto the disk: a session that only reads must not change a byte.
+# nothing of that may get onto the disk: a session that only reads must not change a byte, also
+# when it ends with 'halt' and the number of free clusters is unknown.
 mkdir -p "$WORK/other/disk/Příliš žluťoučký kůň" "$WORK/archive/disk/new"
 cp -r "$ROOT/initrd/." "$WORK/other/disk"
 head -c 70000 /dev/urandom > "$WORK/other/disk/Příliš žluťoučký kůň/random numbers.bin"
@@ -1481,7 +1482,9 @@ cp "$WORK/other.img" "$WORK/other.orig"
 boot other-disk -m 64M -initrd "$WORK/archive.tar" $(disk 0 "$WORK/other.img")
 wait_for_shell &&
     run 'fstest files' &&
-    run 'disks'
+    run 'disks' &&
+    type_line 'halt' &&
+    wait_until "QEMU to power off after 'halt'" qemu_stopped
 stop_qemu
 
 check_files "$WORK/other"

@@ -457,7 +457,7 @@ class Builder:
 
 def make(path, folder):
     """An image with a partition and the files in folder, in pieces. Directories only in the
-    folder itself."""
+    folder itself. The number of free clusters is unknown, as after a session that was cut off."""
     b = Builder(1000, start=63, junk=True)
     b.order = iter([*range(4, 1002, 3), *range(5, 1002, 3), *range(3, 1002, 3)])
     number = 0
@@ -478,8 +478,10 @@ def make(path, folder):
 
     files = add_files(folder)                   # adds the directories to b.slots
     b.slots[None] += files
+    image = b.finish()
+    struct.pack_into("<I", image, (b.start + 1) * 512 + 488, FREE_UNKNOWN)
     with open(path, "wb") as f:
-        f.write(b.finish())
+        f.write(image)
 
 
 def get(volume, folder):
