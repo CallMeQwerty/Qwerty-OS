@@ -21,6 +21,7 @@ the screen but the check does not compare it: NAME.uncompared.png.
 """
 
 import argparse
+import io
 import json
 import os
 import re
@@ -29,6 +30,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -161,9 +163,11 @@ class Desktop:
         self.shot_path = os.path.join(self.dir, "screen.ppm")
         sock_path = os.path.join(self.dir, "qmp.sock")
         try:
+            files = scenarios.FILES_AT_BOOT.get(tester.name)
             self.proc = tester.machines.start(
                 [tester.qemu, "-kernel", tester.kernel, *QEMU_OPTIONS, "-serial", "stdio",
-                 "-qmp", f"unix:{sock_path},server=on,wait=off"])
+                 "-qmp", f"unix:{sock_path},server=on,wait=off",
+                 *(["-initrd", self._archive(files)] if files else [])])
             threading.Thread(target=self._read_serial, daemon=True).start()
             self._connect(sock_path)
             # The kernel clears the UART FIFO when it sets up COM1, so nothing may be typed
@@ -174,6 +178,16 @@ class Desktop:
             raise
 
     # ---- QEMU ----
+
+    def _archive(self, files):
+        """Packs files, contents by path, as the kernel's initial files."""
+        path = os.path.join(self.dir, "initrd.tar")
+        with tarfile.open(path, "w", format=tarfile.USTAR_FORMAT) as archive:
+            for name, data in files.items():
+                entry = tarfile.TarInfo(name.lstrip("/"))
+                entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data))
+        return path
 
     def _read_serial(self):
         while True:
@@ -639,6 +653,9 @@ def bad_scenario():
     """What is wrong with the checks in scenarios.py, or None. A check whose regions are empty,
     off the screen or hidden by its masks would pass without proving anything."""
     seen = set()
+    for scenario in scenarios.FILES_AT_BOOT:
+        if scenario not in scenarios.SCENARIOS:
+            return f"there are files for {scenario}, which is no scenario"
     for scenario, steps in scenarios.SCENARIOS.items():
         if not checks_in(steps):
             return f"the scenario {scenario} has no check"

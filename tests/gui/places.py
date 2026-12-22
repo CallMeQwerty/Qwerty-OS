@@ -123,6 +123,7 @@ WELCOME = Window("Welcome", 680, 40, 324, 130)
 WIDGETS = Window("Widgets", 172, 200, 776, 276)
 SETTINGS = Window("Settings", 264, 244, 488, 220)
 FILES = Window("Files", 252, 132, 520, 356)
+EDITOR = Window("Text Editor", 280, 84, 692, 440)
 
 # A maximized window fills the desktop, down to the taskbar.
 MAXIMIZED = Window("maximized", 0, 0, SCREEN_W - 2 * BORDER,
@@ -169,7 +170,8 @@ POINTER_AT_BOOT = POINTER.moved(SCREEN_W // 2, SCREEN_H // 2)
 
 # ---- the start menu ----
 
-START_MENU_APPS = [TERMINAL, FILES, SYSTEM, WELCOME, WIDGETS, SETTINGS]     # its order, see gui.c
+# Its order, see gui.c.
+START_MENU_APPS = [TERMINAL, FILES, EDITOR, SYSTEM, WELCOME, WIDGETS, SETTINGS]
 
 
 def _menu(apps):
