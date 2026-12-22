@@ -9,8 +9,8 @@ order.
 | --- | --- | --- |
 | [v0.1.0](#v010-foundation) | Foundation | Released |
 | [v0.2.0](#v020-memory-management-and-themes) | Memory management and themes | Released |
-| [v0.3.0](#v030-desktop-toolkit) | Desktop toolkit | In progress |
-| [v0.4.0](#v040-storage-and-file-system) | Storage and file system | Planned |
+| [v0.3.0](#v030-desktop-toolkit) | Desktop toolkit | Released |
+| [v0.4.0](#v040-storage-and-file-system) | Storage and file system | In progress |
 | [v0.5.0](#v050-processes-and-user-space) | Processes and user space | Planned |
 | [v0.6.0](#v060-audio) | Audio | Planned |
 | [v0.7.0](#v070-images-and-video) | Images and video | Planned |
@@ -101,15 +101,15 @@ Two clean-ups from the review of [#48] are in this milestone too:
 The GUI tests come first in this milestone, so the rest of the desktop work is checked
 against reference screenshots. The desktop keeps starting in the light theme with the blue
 accent; UI Settings lets the user change both, and the choice is saved once the file system
-exists ([#102] in v0.4.0). Changing the screen resolution at run time ([#103]) is not
-scheduled yet.
+exists ([#102] in v0.4.0). Changing the screen resolution at run time ([#103]) comes in
+v0.4.0 too.
 
 Two small fixes found in the reviews of v0.2.0 are in this milestone too:
 
 - [#79] Paging self-test fails with 4 MiB of RAM
 - [#81] `heaptest` fails when the heap starts with a short free end
 
-**Status:** in progress.
+**Status:** released as [v0.3.0][v0.3.0].
 
 ## v0.4.0: Storage and file system
 
@@ -124,8 +124,19 @@ the desktop.
 - [#18] File Manager app
 - [#19] Text Editor app
 - [#102] Save settings to the file system
+- [#103] Change the screen resolution at run time
 
-**Status:** planned.
+The milestone starts with a short polish round, before the storage work and without a
+release of its own. Its first three items make every later change faster to test and merge:
+
+- [#106] Run the GUI tests in parallel
+- [#107] Compare only the part of the screen a GUI check tests
+- [#108] Split the architecture guide by subsystem
+- [#84] Build for i686 explicitly
+- [#109] Open only the Terminal and Welcome windows at boot
+- [#110] Open the start menu from the keyboard
+
+**Status:** in progress.
 
 ## v0.5.0: Processes and user space
 
@@ -217,6 +228,7 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [milestones]: https://github.com/CallMeQwerty/Qwerty-OS/milestones
 [v0.1.0]: https://github.com/CallMeQwerty/Qwerty-OS/releases/tag/v0.1.0
 [v0.2.0]: https://github.com/CallMeQwerty/Qwerty-OS/releases/tag/v0.2.0
+[v0.3.0]: https://github.com/CallMeQwerty/Qwerty-OS/releases/tag/v0.3.0
 [#1]: https://github.com/CallMeQwerty/Qwerty-OS/pull/1
 [#2]: https://github.com/CallMeQwerty/Qwerty-OS/pull/2
 [#43]: https://github.com/CallMeQwerty/Qwerty-OS/pull/43
@@ -279,5 +291,11 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [#67]: https://github.com/CallMeQwerty/Qwerty-OS/issues/67
 [#79]: https://github.com/CallMeQwerty/Qwerty-OS/issues/79
 [#81]: https://github.com/CallMeQwerty/Qwerty-OS/issues/81
+[#84]: https://github.com/CallMeQwerty/Qwerty-OS/issues/84
 [#102]: https://github.com/CallMeQwerty/Qwerty-OS/issues/102
 [#103]: https://github.com/CallMeQwerty/Qwerty-OS/issues/103
+[#106]: https://github.com/CallMeQwerty/Qwerty-OS/issues/106
+[#107]: https://github.com/CallMeQwerty/Qwerty-OS/issues/107
+[#108]: https://github.com/CallMeQwerty/Qwerty-OS/issues/108
+[#109]: https://github.com/CallMeQwerty/Qwerty-OS/issues/109
+[#110]: https://github.com/CallMeQwerty/Qwerty-OS/issues/110
