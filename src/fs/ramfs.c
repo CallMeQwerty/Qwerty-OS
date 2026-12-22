@@ -23,6 +23,7 @@ struct node {
     /* a directory */
     struct node *first, *last;
     uint64_t last_id;                           /* the highest given out; never reused */
+    struct node *listed;                        /* what a listing returned last; or NULL */
     /* a file */
     uint8_t **blocks;
     uint32_t capacity;                          /* pointers in blocks */
@@ -58,6 +59,8 @@ static void attach(struct node *dir, struct node *n)
 static void detach(struct node *n)
 {
     struct node *dir = to_node(n->v.parent);
+    if (dir->listed == n)
+        dir->listed = n->prev;
     if (n->prev)
         n->prev->next = n->next;
     else
@@ -165,12 +168,16 @@ static int ramfs_rename(struct vnode *node, struct vnode *from_dir, struct vnode
 
 static int ramfs_readdir(struct vnode *dir, uint64_t *pos, struct vfs_dirent *out)
 {
-    /* The position is the id of the last entry returned, which may be gone by now. */
-    struct node *n = to_node(dir)->first;
+    /* The position is the id of the last entry returned, which may be gone by now. That entry
+     * is mostly the one in listed. If it is not, because of another listing, any entry up to
+     * the position will do to start from: the ids grow along the list. */
+    struct node *d = to_node(dir);
+    struct node *n = d->listed && d->listed->id <= *pos ? d->listed : d->first;
     while (n && n->id <= *pos)
         n = n->next;
     if (!n)
         return 0;
+    d->listed = n;
     *pos = n->id;
     out->type = n->v.type;
     out->size = n->v.size;
