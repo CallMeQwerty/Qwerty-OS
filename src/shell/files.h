@@ -14,9 +14,9 @@ void files_help(void);
 /* The current directory: an absolute path without ".", ".." and slashes to spare. It is a path
  * and not a hold on the directory, so it can lead nowhere, if something other than these
  * commands removes or renames the directory. */
-const char *files_cwd(void);
+const char *path_cwd(void);
 /* Changes it to the directory at an absolute path. Returns 0 or a VFS_ERR_ code. */
-int files_chdir(const char *path);
+int path_chdir(const char *path);
 
 /* Turns the messages of the commands off and on again, for files_test. */
 void files_quiet(int on);

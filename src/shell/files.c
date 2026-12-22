@@ -24,7 +24,7 @@ struct path {
 
 static struct path cwd = { .len = 1, .size = SHORT_PATH, .first = "/" };
 
-static char *text(struct path *p)
+static char *path_text(struct path *p)
 {
     return p->heap ? p->heap : p->first;
 }
@@ -51,21 +51,21 @@ static int path_append(struct path *p, const char *s, uint32_t len)
         char *heap = kmalloc(size);
         if (!heap)
             return VFS_ERR_NO_MEMORY;
-        memcpy(heap, text(p), p->len);
+        memcpy(heap, path_text(p), p->len);
         kfree(p->heap);
         p->heap = heap;
         p->size = size;
     }
-    memcpy(text(p) + p->len, s, len);
+    memcpy(path_text(p) + p->len, s, len);
     p->len += len;
-    text(p)[p->len] = '\0';
+    path_text(p)[p->len] = '\0';
     return 0;
 }
 
 static int path_copy(struct path *p, struct path *from)
 {
     path_init(p);
-    return path_append(p, text(from), from->len);
+    return path_append(p, path_text(from), from->len);
 }
 
 /* Appends a name, after a slash unless there is one already. */
@@ -73,12 +73,12 @@ static int path_add(struct path *p, const char *name)
 {
     uint32_t len = p->len;
     int r = 0;
-    if (len == 0 || text(p)[len - 1] != '/')
+    if (len == 0 || path_text(p)[len - 1] != '/')
         r = path_append(p, "/", 1);
     if (r == 0)
         r = path_append(p, name, strlen(name));
     if (r != 0)
-        text(p)[p->len = len] = '\0';
+        path_text(p)[p->len = len] = '\0';
     return r;
 }
 
@@ -86,7 +86,7 @@ static int path_add(struct path *p, const char *name)
  * change; it is returned. */
 static const char *path_cut(struct path *p)
 {
-    char *s = text(p);
+    char *s = path_text(p);
     while (s[--p->len] != '/')
         ;
     s[p->len] = '\0';
@@ -95,8 +95,8 @@ static const char *path_cut(struct path *p)
 
 static void path_strip_slashes(struct path *p)
 {
-    while (p->len > 1 && text(p)[p->len - 1] == '/')
-        text(p)[--p->len] = '\0';
+    while (p->len > 1 && path_text(p)[p->len - 1] == '/')
+        path_text(p)[--p->len] = '\0';
 }
 
 /* Takes ".", ".." and slashes to spare out of the text. That is right only for a path that is
@@ -104,7 +104,7 @@ static void path_strip_slashes(struct path *p)
  * There are no links, so the directory above is the one before it in the text. */
 static void path_normalize(struct path *p)
 {
-    char *s = text(p);
+    char *s = path_text(p);
     uint32_t out = 0;                           /* s[0..out) is done; no slash at its end */
     for (uint32_t i = 0, len; s[i]; i += len) {
         while (s[i] == '/')
@@ -129,26 +129,26 @@ static void path_normalize(struct path *p)
 }
 
 /* The absolute path for one that was typed. */
-static int resolve(struct path *p, const char *typed)
+static int path_resolve(struct path *p, const char *typed)
 {
     path_init(p);
     if (!*typed)
         return VFS_ERR_NOT_FOUND;               /* not the current directory: think of rm "" */
     int r = 0;
     if (*typed != '/')
-        r = path_append(p, text(&cwd), cwd.len);
+        r = path_append(p, path_text(&cwd), cwd.len);
     if (r == 0)
         r = *typed == '/' ? path_append(p, typed, strlen(typed)) : path_add(p, typed);
     return r;
 }
 
 /* Makes p the current directory and takes its memory over. */
-static void set_cwd(struct path *p)
+static void path_set_cwd(struct path *p)
 {
     path_normalize(p);
     path_free(&cwd);
     if (p->len < SHORT_PATH) {
-        memcpy(cwd.first, text(p), p->len + 1);
+        memcpy(cwd.first, path_text(p), p->len + 1);
         cwd.len = p->len;
         path_free(p);
     } else {
@@ -157,12 +157,12 @@ static void set_cwd(struct path *p)
     }
 }
 
-const char *files_cwd(void)
+const char *path_cwd(void)
 {
-    return text(&cwd);
+    return path_text(&cwd);
 }
 
-int files_chdir(const char *path)
+int path_chdir(const char *path)
 {
     struct path p;
     struct vfs_stat st;
@@ -173,7 +173,7 @@ int files_chdir(const char *path)
     if (r == 0 && st.type != VFS_DIR)
         r = VFS_ERR_NOT_DIR;
     if (r == 0)
-        set_cwd(&p);
+        path_set_cwd(&p);
     path_free(&p);
     return r;
 }
@@ -205,7 +205,7 @@ static void put_name(const char *name)
 
 /* Prints "<command>: <path>: <reason>". The path is the one that was typed and, for something
  * inside that directory, the rest of the way to it. */
-static void complain_inside(const char *typed, const char *rest, const char *reason)
+static void files_complain_inside(const char *typed, const char *rest, const char *reason)
 {
     errors++;
     if (quiet)
@@ -219,14 +219,14 @@ static void complain_inside(const char *typed, const char *rest, const char *rea
     kprintf(": %s\n", reason);
 }
 
-static void complain(const char *typed, const char *reason)
+static void files_complain(const char *typed, const char *reason)
 {
-    complain_inside(typed, "", reason);
+    files_complain_inside(typed, "", reason);
 }
 
-static void fail(const char *typed, int error)
+static void files_fail(const char *typed, int error)
 {
-    complain(typed, vfs_error_text(error));
+    files_complain(typed, vfs_error_text(error));
 }
 
 /* ---------- arguments ---------- */
@@ -302,14 +302,14 @@ static void list_directory(const char *typed, const char *path)
     struct vfs_dirent e;
     int r, fd = vfs_open(path, VFS_READ);
     if (fd < 0) {
-        fail(typed, fd);
+        files_fail(typed, fd);
         return;
     }
     while ((r = vfs_readdir(fd, &e)) == 1)
         list_entry(e.name, e.type, e.size);
     vfs_close(fd);
     if (r < 0)
-        fail(typed, r);
+        files_fail(typed, r);
 }
 
 /* The files among the arguments first, then what is in each of the directories. */
@@ -323,11 +323,11 @@ static void ls(struct args *a)
             const char *typed = a->word[i];
             struct vfs_stat st;
             struct path p;
-            int r = resolve(&p, typed);
+            int r = path_resolve(&p, typed);
             if (r == 0)
-                r = vfs_stat(text(&p), &st);
+                r = vfs_stat(path_text(&p), &st);
             if (r != 0 && !directories) {
-                fail(typed, r);
+                files_fail(typed, r);
             } else if (r == 0 && !directories && st.type == VFS_FILE) {
                 list_entry(typed, st.type, st.size);
                 listed = 1;
@@ -338,7 +338,7 @@ static void ls(struct args *a)
                     put_name(typed);
                     kprintf(":\n");
                 }
-                list_directory(typed, text(&p));
+                list_directory(typed, path_text(&p));
                 listed = 1;
             }
             path_free(&p);
@@ -350,11 +350,11 @@ static void cd(struct args *a)
 {
     const char *typed = a->count ? a->word[0] : "/";
     struct path p;
-    int r = resolve(&p, typed);
+    int r = path_resolve(&p, typed);
     if (r == 0)
-        r = files_chdir(text(&p));
+        r = path_chdir(path_text(&p));
     if (r != 0)
-        fail(typed, r);
+        files_fail(typed, r);
     path_free(&p);
 }
 
@@ -362,14 +362,14 @@ static void pwd(struct args *a)
 {
     (void)a;
     struct vfs_stat st;
-    int r = vfs_stat(text(&cwd), &st);
+    int r = vfs_stat(path_cwd(), &st);
     if (r == 0 && st.type != VFS_DIR)
         r = VFS_ERR_NOT_DIR;
     if (r != 0) {
-        fail(text(&cwd), r);
+        files_fail(path_cwd(), r);
         return;
     }
-    put_name(text(&cwd));
+    put_name(path_cwd());
     kprintf("\n");
 }
 
@@ -380,7 +380,7 @@ static void cat_file(const char *typed, const char *path)
     char buf[512], last = '\n';
     int32_t n = vfs_open(path, VFS_READ);
     if (n < 0) {
-        fail(typed, n);
+        files_fail(typed, n);
         return;
     }
     int fd = n;
@@ -403,18 +403,18 @@ static void cat_file(const char *typed, const char *path)
     if (last != '\n')
         console_putchar('\n');
     if (n < 0)
-        fail(typed, n);
+        files_fail(typed, n);
 }
 
 static void cat(struct args *a)
 {
     for (int i = 0; i < a->count; i++) {
         struct path p;
-        int r = resolve(&p, a->word[i]);
+        int r = path_resolve(&p, a->word[i]);
         if (r == 0)
-            cat_file(a->word[i], text(&p));
+            cat_file(a->word[i], path_text(&p));
         else
-            fail(a->word[i], r);
+            files_fail(a->word[i], r);
         path_free(&p);
     }
 }
@@ -426,18 +426,18 @@ static void touch(struct args *a)
     for (int i = 0; i < a->count; i++) {
         struct vfs_stat st;
         struct path p;
-        int r = resolve(&p, a->word[i]);
+        int r = path_resolve(&p, a->word[i]);
         if (r == 0)
-            r = vfs_stat(text(&p), &st);
+            r = vfs_stat(path_text(&p), &st);
         if (r == VFS_ERR_NOT_FOUND && p.len > 0) {
-            r = vfs_open(text(&p), VFS_WRITE | VFS_CREATE);
+            r = vfs_open(path_text(&p), VFS_WRITE | VFS_CREATE);
             if (r >= 0)
                 r = vfs_close(r);
             else if (r == VFS_ERR_IS_DIR)
                 r = VFS_ERR_NOT_FOUND;          /* "touch new/": there is no such directory */
         }
         if (r != 0)
-            fail(a->word[i], r);
+            files_fail(a->word[i], r);
         path_free(&p);
     }
 }
@@ -446,11 +446,11 @@ static void mkdir(struct args *a)
 {
     for (int i = 0; i < a->count; i++) {
         struct path p;
-        int r = resolve(&p, a->word[i]);
+        int r = path_resolve(&p, a->word[i]);
         if (r == 0)
-            r = vfs_mkdir(text(&p));
+            r = vfs_mkdir(path_text(&p));
         if (r != 0)
-            fail(a->word[i], r);
+            files_fail(a->word[i], r);
         path_free(&p);
     }
 }
@@ -463,16 +463,16 @@ static void mkdir(struct args *a)
 
 /* Does this result say that a path leads nowhere? After any other error it may lead somewhere:
  * the file system could not tell. */
-static int nowhere(int r)
+static int files_nowhere(int r)
 {
     return r == VFS_ERR_NOT_FOUND || r == VFS_ERR_NOT_DIR;
 }
 
 /* Is the current directory the directory at path, or below it? One that is gone is nowhere. */
-static int has_cwd(const char *path)
+static int files_has_cwd(const char *path)
 {
-    int r = vfs_is_inside(text(&cwd), path);
-    return nowhere(r) ? 0 : r;
+    int r = vfs_is_inside(path_cwd(), path);
+    return files_nowhere(r) ? 0 : r;
 }
 
 /* Removes the files in the directory p up to its first subdirectory, whose name it adds to p.
@@ -480,7 +480,7 @@ static int has_cwd(const char *path)
 static int remove_files(struct path *p)
 {
     struct vfs_dirent e;
-    int r, progress = 0, fd = vfs_open(text(p), VFS_READ);
+    int r, progress = 0, fd = vfs_open(path_text(p), VFS_READ);
     if (fd < 0)
         return fd;
     while ((r = vfs_readdir(fd, &e)) == 1) {
@@ -488,7 +488,7 @@ static int remove_files(struct path *p)
         progress = 1;
         if (r != 0 || e.type == VFS_DIR)
             break;
-        r = vfs_unlink(text(p));
+        r = vfs_unlink(path_text(p));
         if (r != 0)
             break;
         path_cut(p);
@@ -502,12 +502,12 @@ static int remove_files(struct path *p)
  * when it comes back to it, so the stack and the descriptors it uses do not depend on the depth
  * of the tree. It stops at the first thing that does not go, says what it is and returns -1.
  * typed is NULL if nobody typed the path. */
-static int remove_tree(struct path *p, const char *typed, enum vfs_type type)
+static int files_remove_tree(struct path *p, const char *typed, enum vfs_type type)
 {
     uint32_t top = p->len;
-    int r = type == VFS_FILE ? vfs_unlink(text(p)) : VFS_ERR_NOT_EMPTY;
+    int r = type == VFS_FILE ? vfs_unlink(path_text(p)) : VFS_ERR_NOT_EMPTY;
     while (type == VFS_DIR) {
-        r = vfs_rmdir(text(p));
+        r = vfs_rmdir(path_text(p));
         if (r == 0 && p->len == top)
             break;
         if (r == 0)
@@ -516,8 +516,9 @@ static int remove_tree(struct path *p, const char *typed, enum vfs_type type)
             break;
     }
     if (r != 0)
-        complain_inside(typed ? typed : "", text(p) + (typed ? top : 0), vfs_error_text(r));
-    text(p)[p->len = top] = '\0';
+        files_complain_inside(typed ? typed : "", path_text(p) + (typed ? top : 0),
+                              vfs_error_text(r));
+    path_text(p)[p->len = top] = '\0';
     return r != 0 ? -1 : 0;
 }
 
@@ -527,22 +528,22 @@ static void rm(struct args *a)
         const char *typed = a->word[i];
         struct vfs_stat st;
         struct path p;
-        int r = resolve(&p, typed);
+        int r = path_resolve(&p, typed);
         if (r == 0)
-            r = vfs_stat(text(&p), &st);
+            r = vfs_stat(path_text(&p), &st);
         int with_cwd = 0;
         if (r == 0 && st.type == VFS_DIR) {
-            r = with_cwd = a->recursive ? has_cwd(text(&p)) : VFS_ERR_IS_DIR;
+            r = with_cwd = a->recursive ? files_has_cwd(path_text(&p)) : VFS_ERR_IS_DIR;
             if (r == 0)
-                r = vfs_has_mount(text(&p));
+                r = vfs_has_mount(path_text(&p));
         }
         if (r < 0) {
-            fail(typed, r);
+            files_fail(typed, r);
         } else if (r > 0) {
-            complain(typed, with_cwd ? HAS_CWD : HAS_MOUNT);
+            files_complain(typed, with_cwd ? HAS_CWD : HAS_MOUNT);
         } else {
             path_strip_slashes(&p);
-            remove_tree(&p, typed, st.type);
+            files_remove_tree(&p, typed, st.type);
         }
         path_free(&p);
     }
@@ -566,7 +567,7 @@ struct transfer {
 
 static void fail_to(struct transfer *t, int error)
 {
-    complain_inside(t->to_typed, text(&t->to) + t->to_top, vfs_error_text(error));
+    files_complain_inside(t->to_typed, path_text(&t->to) + t->to_top, vfs_error_text(error));
 }
 
 /* Copies the file from into a new file at to. */
@@ -602,7 +603,7 @@ static int copy_file(const char *from, const char *to, uint8_t *buf)
 static int copy_files(struct path *from, struct path *to, const char *after, uint8_t *buf)
 {
     struct vfs_dirent e;
-    int r, skipping = after != NULL, fd = vfs_open(text(from), VFS_READ);
+    int r, skipping = after != NULL, fd = vfs_open(path_text(from), VFS_READ);
     if (fd < 0)
         return fd;
     /* The order is the same every time, because nothing changes from meanwhile. */
@@ -615,7 +616,8 @@ static int copy_files(struct path *from, struct path *to, const char *after, uin
         if (r == 0)
             r = path_add(to, e.name);
         if (r == 0)
-            r = e.type == VFS_DIR ? vfs_mkdir(text(to)) : copy_file(text(from), text(to), buf);
+            r = e.type == VFS_DIR ? vfs_mkdir(path_text(to))
+                                  : copy_file(path_text(from), path_text(to), buf);
         if (r == 0 && e.type == VFS_DIR)
             r = 1;
         if (r != 0)
@@ -633,7 +635,7 @@ static int copy_tree(struct path *from, struct path *to, uint8_t *buf)
 {
     uint32_t top = from->len;
     const char *after = NULL;
-    int r = vfs_mkdir(text(to));
+    int r = vfs_mkdir(path_text(to));
     while (r == 0) {
         r = copy_files(from, to, after, buf);
         after = NULL;
@@ -669,14 +671,14 @@ static int temporary_path(struct path *temp, struct path *to)
     char name[16];
     int r = parent_of(temp, to);
     if (r == 0)
-        r = vfs_stat(text(temp), &st);
+        r = vfs_stat(path_text(temp), &st);
     if (r != 0 || st.type != VFS_DIR)
         return r != 0 ? r : VFS_ERR_NOT_DIR;
     for (unsigned i = 0;; i++) {
         ksnprintf(name, sizeof(name), "copy%u.tmp", i);
         r = path_add(temp, name);
         if (r == 0)
-            r = vfs_stat(text(temp), &st);
+            r = vfs_stat(path_text(temp), &st);
         if (r != 0)
             return r == VFS_ERR_NOT_FOUND ? 0 : r;
         path_cut(temp);
@@ -689,7 +691,7 @@ static int target_in_source(struct transfer *t)
     struct path parent;
     int r = parent_of(&parent, &t->to);
     if (r == 0)
-        r = vfs_is_inside(text(&parent), text(&t->from));
+        r = vfs_is_inside(path_text(&parent), path_text(&t->from));
     path_free(&parent);
     return r;
 }
@@ -705,8 +707,8 @@ static int copy(struct transfer *t)
     uint32_t top = t->from.len, temp_top;
     int r = t->type == VFS_DIR ? target_in_source(t) : 0;
     if (r > 0) {
-        complain(t->from_typed, t->moving ? vfs_error_text(VFS_ERR_INTO_ITSELF)
-                                          : "a directory cannot be copied into itself");
+        files_complain(t->from_typed, t->moving ? vfs_error_text(VFS_ERR_INTO_ITSELF)
+                                                : "a directory cannot be copied into itself");
         return -1;
     }
     path_init(&temp);
@@ -724,24 +726,24 @@ static int copy(struct transfer *t)
     else if (t->type == VFS_DIR)
         r = copy_tree(&t->from, &temp, buf);
     else
-        r = copy_file(text(&t->from), text(&temp), buf);
+        r = copy_file(path_text(&t->from), path_text(&temp), buf);
     kfree(buf);                                 /* now: cleaning up may need a little memory */
     if (r != 0)
-        complain_inside(t->from_typed, text(&t->from) + top, vfs_error_text(r));
-    text(&t->from)[t->from.len = top] = '\0';
-    text(&temp)[temp.len = temp_top] = '\0';
+        files_complain_inside(t->from_typed, path_text(&t->from) + top, vfs_error_text(r));
+    path_text(&t->from)[t->from.len = top] = '\0';
+    path_text(&temp)[temp.len = temp_top] = '\0';
     if (r == 0) {
-        r = vfs_rename(text(&temp), text(&t->to));
+        r = vfs_rename(path_text(&temp), path_text(&t->to));
         if (r != 0)
             fail_to(t, r);
         t->placed = r == 0;
     }
     if (r != 0) {
         /* If the file system cannot tell whether the unfinished copy is there, say so. */
-        int found = vfs_stat(text(&temp), &st);
-        if (found != VFS_ERR_NOT_FOUND && remove_tree(&temp, NULL, t->type) != 0)
-            complain(text(&temp), found == 0 ? "this unfinished copy is left"
-                                             : "an unfinished copy may be left");
+        int found = vfs_stat(path_text(&temp), &st);
+        if (found != VFS_ERR_NOT_FOUND && files_remove_tree(&temp, NULL, t->type) != 0)
+            files_complain(path_text(&temp), found == 0 ? "this unfinished copy is left"
+                                                        : "an unfinished copy may be left");
     }
     path_free(&temp);
     return r != 0 ? -1 : 0;
@@ -767,7 +769,7 @@ static int respells(struct transfer *t)
 {
     struct path from, to;
     const char *old_name = "", *new_name = "";
-    int r = vfs_same(text(&t->from), text(&t->to));
+    int r = vfs_same(path_text(&t->from), path_text(&t->to));
     if (r != 1)
         return 0;
     r = real_name(&from, &t->from, &old_name);
@@ -787,8 +789,8 @@ static int moved_cwd(struct path *moved, struct transfer *t)
         /* The names in front are the source's, though they may be spelled in another way, so
          * they are counted and not compared. */
         path_normalize(&from);
-        const char *rest = text(&cwd);
-        for (const char *s = text(&from); *s; s++)
+        const char *rest = path_cwd();
+        for (const char *s = path_text(&from); *s; s++)
             if (*s == '/')
                 while (*++rest && *rest != '/')
                     ;
@@ -803,42 +805,42 @@ static int moved_cwd(struct path *moved, struct transfer *t)
 /* mv to another file system: copies the source, and removes it only when the copy is there. */
 static void move_across(struct transfer *t)
 {
-    int r = t->type == VFS_DIR ? vfs_has_mount(text(&t->from)) : 0;
+    int r = t->type == VFS_DIR ? vfs_has_mount(path_text(&t->from)) : 0;
     if (r < 0)
-        fail(t->from_typed, r);
+        files_fail(t->from_typed, r);
     else if (r > 0)
-        complain(t->from_typed, HAS_MOUNT);
-    else if (copy(t) == 0 && remove_tree(&t->from, t->from_typed, t->type) != 0)
-        complain(t->from_typed, "copied, but the original could not be removed completely");
+        files_complain(t->from_typed, HAS_MOUNT);
+    else if (copy(t) == 0 && files_remove_tree(&t->from, t->from_typed, t->type) != 0)
+        files_complain(t->from_typed, "copied, but the original could not be removed completely");
 }
 
 static void move(struct transfer *t)
 {
     struct path moved;
-    int with_cwd = t->type == VFS_DIR ? has_cwd(text(&t->from)) : 0;
+    int with_cwd = t->type == VFS_DIR ? files_has_cwd(path_text(&t->from)) : 0;
     int r = with_cwd < 0 ? with_cwd : 0;
     /* keeps_cwd saw to this before the first source moved, but a path can lead to another
      * place since. */
     if (with_cwd > 0 && !t->alone) {
-        complain(t->from_typed, MOVE_CWD_ALONE);
+        files_complain(t->from_typed, MOVE_CWD_ALONE);
         return;
     }
     path_init(&moved);
     if (with_cwd > 0)
         r = moved_cwd(&moved, t);
     if (r == 0) {
-        r = vfs_rename(text(&t->from), text(&t->to));
+        r = vfs_rename(path_text(&t->from), path_text(&t->to));
         t->placed = r == 0;
     }
     if (r == 0 && with_cwd)
-        set_cwd(&moved);                        /* it goes along */
+        path_set_cwd(&moved);                   /* it goes along */
     else if (r == VFS_ERR_CROSS_FS && with_cwd)
-        complain(t->from_typed, HAS_CWD);
+        files_complain(t->from_typed, HAS_CWD);
     else if (r == VFS_ERR_CROSS_FS)
         move_across(t);
     else if (r == VFS_ERR_BUSY || r == VFS_ERR_INVALID || r == VFS_ERR_INTO_ITSELF ||
              r == VFS_ERR_NO_MEMORY)
-        fail(t->from_typed, r);
+        files_fail(t->from_typed, r);
     else if (r != 0)
         fail_to(t, r);
     path_free(&moved);
@@ -867,7 +869,7 @@ static int lands_on_source(const struct args *a, const char *placed, int index, 
         struct path source, went;
         if (i == index)
             continue;
-        r = resolve(&source, a->word[i]);
+        r = path_resolve(&source, a->word[i]);
         path_init(&went);
         if (r == 0 && placed[i]) {
             r = path_copy(&went, to);
@@ -875,8 +877,8 @@ static int lands_on_source(const struct args *a, const char *placed, int index, 
                 r = add_name(&went, &source);
         }
         if (r == 0)
-            r = vfs_same(text(&t->to), text(placed[i] ? &went : &source));
-        if (nowhere(r))
+            r = vfs_same(path_text(&t->to), path_text(placed[i] ? &went : &source));
+        if (files_nowhere(r))
             r = 0;
         *why = placed[i] ? "was just put there" : "is another source of this command";
         path_free(&source);
@@ -889,21 +891,21 @@ static int lands_on_source(const struct args *a, const char *placed, int index, 
 static int target_ok(struct transfer *t)
 {
     struct vfs_stat st;
-    int same = 0, r = vfs_stat(text(&t->to), &st);
+    int same = 0, r = vfs_stat(path_text(&t->to), &st);
     if (r == 0) {
-        same = vfs_same(text(&t->from), text(&t->to));
+        same = vfs_same(path_text(&t->from), path_text(&t->to));
         if (same < 0)
             r = same;
         else if (!same && (t->type == VFS_DIR || st.type == VFS_DIR))
             r = VFS_ERR_EXISTS;                 /* only a file replaces a file */
     } else if (r == VFS_ERR_NOT_FOUND && t->to.len > 0) {
         /* A new name. With a slash at its end it asks for a directory. */
-        r = t->type == VFS_FILE && text(&t->to)[t->to.len - 1] == '/' ? VFS_ERR_NOT_DIR : 0;
+        r = t->type == VFS_FILE && path_text(&t->to)[t->to.len - 1] == '/' ? VFS_ERR_NOT_DIR : 0;
     }
     if (r != 0)
         fail_to(t, r);
     else if (same && !(t->moving && respells(t)))
-        complain_inside(t->to_typed, text(&t->to) + t->to_top, "is the source itself");
+        files_complain_inside(t->to_typed, path_text(&t->to) + t->to_top, "is the source itself");
     else
         return 1;
     return 0;
@@ -923,13 +925,13 @@ static void transfer(const struct args *a, char *placed, int index, struct path 
         .to_top = to->len,
     };
     struct vfs_stat st;
-    int r = resolve(&t.from, from_typed);
+    int r = path_resolve(&t.from, from_typed);
     if (r == 0)
-        r = vfs_stat(text(&t.from), &st);
+        r = vfs_stat(path_text(&t.from), &st);
     if (r == 0 && st.type == VFS_DIR && !moving && !a->recursive)
         r = VFS_ERR_IS_DIR;
     if (r != 0) {
-        fail(from_typed, r);
+        files_fail(from_typed, r);
         path_free(&t.from);
         return;
     }
@@ -943,7 +945,7 @@ static void transfer(const struct args *a, char *placed, int index, struct path 
     if (r < 0)
         fail_to(&t, r);
     else if (r > 0)
-        complain_inside(t.to_typed, text(&t.to) + t.to_top, why);
+        files_complain_inside(t.to_typed, path_text(&t.to) + t.to_top, why);
     else if (target_ok(&t))
         moving ? move(&t) : (void)copy(&t);
     placed[index] = (char)t.placed;
@@ -958,13 +960,13 @@ static int keeps_cwd(const struct args *a)
     int keeps = 1;
     for (int i = 0; i < a->count - 1; i++) {
         struct path from;
-        int r = resolve(&from, a->word[i]);
+        int r = path_resolve(&from, a->word[i]);
         if (r == 0)
-            r = has_cwd(text(&from));
-        if (r < 0 && !nowhere(r))
-            fail(a->word[i], r);
+            r = files_has_cwd(path_text(&from));
+        if (r < 0 && !files_nowhere(r))
+            files_fail(a->word[i], r);
         else if (r > 0)
-            complain(a->word[i], MOVE_CWD_ALONE);
+            files_complain(a->word[i], MOVE_CWD_ALONE);
         else
             r = 0;
         keeps = keeps && r == 0;
@@ -981,16 +983,16 @@ static void transfer_all(const struct args *a, int moving)
     char placed[SHELL_LINE_MAX / 2] = { 0 };
     struct vfs_stat st;
     struct path to;
-    int r = resolve(&to, typed);
+    int r = path_resolve(&to, typed);
     if (r == 0)
-        r = vfs_stat(text(&to), &st);
+        r = vfs_stat(path_text(&to), &st);
     int into = r == 0 && st.type == VFS_DIR;
     if (r == VFS_ERR_NOT_FOUND && a->count == 2 && *typed)
         r = 0;                                  /* a new name */
     if (r == 0 && a->count > 2 && !into)
         r = VFS_ERR_NOT_DIR;
     if (r != 0) {
-        fail(typed, r);
+        files_fail(typed, r);
     } else if (!moving || a->count == 2 || keeps_cwd(a)) {
         if (into)
             path_normalize(&to);                /* "mv a b a/../dir" takes a away */
@@ -1000,12 +1002,12 @@ static void transfer_all(const struct args *a, int moving)
     path_free(&to);
 }
 
-static void cp(struct args *a)
+static void files_cp(struct args *a)
 {
     transfer_all(a, 0);
 }
 
-static void mv(struct args *a)
+static void files_mv(struct args *a)
 {
     transfer_all(a, 1);
 }
@@ -1023,15 +1025,15 @@ struct file_command {
 
 /* clang-format off */
 static const struct file_command commands[] = {
-    { "ls",    "ls [path]...",           "list directories, with file sizes",    0, ANY, 0, ls    },
-    { "cd",    "cd [directory]",         "change the current directory",         0, 1,   0, cd    },
-    { "pwd",   "pwd",                    "print the current directory",          0, 0,   0, pwd   },
-    { "cat",   "cat <file>...",          "print files as text",                  1, ANY, 0, cat   },
-    { "touch", "touch <file>...",        "make empty files",                     1, ANY, 0, touch },
-    { "mkdir", "mkdir <directory>...",   "make directories",                     1, ANY, 0, mkdir },
-    { "rm",    "rm [-r] <path>...",      "remove files, or directories with -r", 1, ANY, 1, rm    },
-    { "cp",    "cp [-r] <from>... <to>", "copy files, or directories with -r",   2, ANY, 1, cp    },
-    { "mv",    "mv <from>... <to>",      "move or rename files and directories", 2, ANY, 0, mv    },
+    { "ls",    "ls [path]...",           "list directories, with file sizes",    0, ANY, 0, ls       },
+    { "cd",    "cd [directory]",         "change the current directory",         0, 1,   0, cd       },
+    { "pwd",   "pwd",                    "print the current directory",          0, 0,   0, pwd      },
+    { "cat",   "cat <file>...",          "print files as text",                  1, ANY, 0, cat      },
+    { "touch", "touch <file>...",        "make empty files",                     1, ANY, 0, touch    },
+    { "mkdir", "mkdir <directory>...",   "make directories",                     1, ANY, 0, mkdir    },
+    { "rm",    "rm [-r] <path>...",      "remove files, or directories with -r", 1, ANY, 1, rm       },
+    { "cp",    "cp [-r] <from>... <to>", "copy files, or directories with -r",   2, ANY, 1, files_cp },
+    { "mv",    "mv <from>... <to>",      "move or rename files and directories", 2, ANY, 0, files_mv },
 };
 /* clang-format on */
 

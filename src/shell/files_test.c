@@ -230,7 +230,7 @@ static int test_same_file(void)
     WORKS("cd m/docs");
     FAILS("rm -r ../DOCS");
     WORKS("mv ../DOCS ../new");
-    CHECK(strcmp(files_cwd(), "/fstest/m/new") == 0 && there("/fstest/m/new/in"));
+    CHECK(strcmp(path_cwd(), "/fstest/m/new") == 0 && there("/fstest/m/new/in"));
     WORKS("cd /fstest");
 
     /* Two sources with the same name: the second must not replace the first. */
@@ -396,18 +396,18 @@ static int test_cwd(void)
 {
     WORKS("mkdir x x/y x/y/z");
     WORKS("cd x/./y//z/../z/");
-    CHECK(strcmp(files_cwd(), "/fstest/x/y/z") == 0);
+    CHECK(strcmp(path_cwd(), "/fstest/x/y/z") == 0);
     WORKS("mv ../../../x/ /fstest/./w");
-    CHECK(strcmp(files_cwd(), "/fstest/w/y/z") == 0);
+    CHECK(strcmp(path_cwd(), "/fstest/w/y/z") == 0);
     WORKS("mv ../../y ../../../y");
-    CHECK(strcmp(files_cwd(), "/fstest/y/z") == 0);
+    CHECK(strcmp(path_cwd(), "/fstest/y/z") == 0);
     FAILS("rm -r .");
     FAILS("rm -r ../../y/");
     FAILS("mv /fstest/y /fstest/m");            /* another file system: no */
     CHECK(there("/fstest/y/z") && count("/fstest/m") == 0);
     FAILS("cd none");
     FAILS("cd ''");
-    CHECK(strcmp(files_cwd(), "/fstest/y/z") == 0);
+    CHECK(strcmp(path_cwd(), "/fstest/y/z") == 0);
 
     /* With other sources it does not move, and nothing else does: after it had moved to
      * t/archive/docs, ../notes would be another file and ../archive another directory. */
@@ -422,7 +422,7 @@ static int test_cwd(void)
     WORKS("cd /fstest/t/docs");
     for (unsigned i = 0; i < sizeof(several) / sizeof(several[0]); i++) {
         FAILS(several[i]);
-        CHECK(strcmp(files_cwd(), "/fstest/t/docs") == 0 && there("/fstest/t/docs/in"));
+        CHECK(strcmp(path_cwd(), "/fstest/t/docs") == 0 && there("/fstest/t/docs/in"));
         CHECK(is("/fstest/t/notes", 1) && is("/fstest/t/archive/notes", 2) &&
               is("/fstest/t/archive/archive/notes", 3));
         CHECK(count("/fstest/t") == 3 && count("/fstest/t/archive") == 2);
@@ -430,7 +430,7 @@ static int test_cwd(void)
     /* The second source leads to the current directory only once the first has moved. */
     WORKS("mkdir ../a");
     FAILS("mv ../a ../archive/a/../../docs ../notes ../archive");
-    CHECK(strcmp(files_cwd(), "/fstest/t/docs") == 0 && there("/fstest/t/docs/in"));
+    CHECK(strcmp(path_cwd(), "/fstest/t/docs") == 0 && there("/fstest/t/docs/in"));
     CHECK(there("/fstest/t/archive/a") && !there("/fstest/t/notes"));
     CHECK(is("/fstest/t/archive/notes", 1) && is("/fstest/t/archive/archive/notes", 3));
     /* The way to the target leads through the first source. */
@@ -438,7 +438,7 @@ static int test_cwd(void)
     WORKS("mv in ../b in/../../archive");
     CHECK(there("/fstest/t/archive/in") && is("/fstest/t/archive/b", 4));
     WORKS("mv ../docs ../archive");             /* alone it goes along */
-    CHECK(strcmp(files_cwd(), "/fstest/t/archive/docs") == 0);
+    CHECK(strcmp(path_cwd(), "/fstest/t/archive/docs") == 0);
     WORKS("cd /fstest/y/z");
     WORKS("rm -r /fstest/t");
 
@@ -490,7 +490,7 @@ static int test_deep(char *path)
         }
     }
     WORKS("rm -r copy");
-    CHECK(files_chdir(path) == 0 && strcmp(files_cwd(), path) == 0);
+    CHECK(path_chdir(path) == 0 && strcmp(path_cwd(), path) == 0);
     WORKS("cd /fstest");
     WORKS("rm -r m/moved");
     CHECK(count("/fstest/m") == 0 && count("/fstest") == 1);
@@ -517,7 +517,7 @@ static int test_cat(void)
 int files_test(void)
 {
     struct heap_stats before, after;
-    uint32_t len = strlen(files_cwd()) + 1;
+    uint32_t len = strlen(path_cwd()) + 1;
     char *old_cwd = kmalloc(len), *path = kmalloc(DEPTH * 2 + 40);
     int r = old_cwd && path ? mount_new(BASE, 0) : VFS_ERR_NO_MEMORY;
     if (r != 0) {
@@ -526,9 +526,9 @@ int files_test(void)
         kfree(path);
         return -1;
     }
-    memcpy(old_cwd, files_cwd(), len);
+    memcpy(old_cwd, path_cwd(), len);
     files_quiet(1);
-    r = files_chdir(BASE);
+    r = path_chdir(BASE);
     if (r == 0)
         r = mount_new(BASE "/m", 1);
     heap_get_stats(&before);
@@ -538,8 +538,8 @@ int files_test(void)
     heap_get_stats(&after);
     files_quiet(0);
     disk_repair();
-    files_chdir("/");
-    files_chdir(old_cwd);                       /* it may have been gone before */
+    path_chdir("/");
+    path_chdir(old_cwd);                        /* it may have been gone before */
     vfs_unmount(BASE "/a/m2");
     vfs_unmount(BASE "/m");
     if (vfs_unmount(BASE) != 0 || vfs_rmdir(BASE) != 0) {
