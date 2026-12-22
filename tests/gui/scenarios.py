@@ -294,7 +294,7 @@ SCENARIOS = {
         drag(600, 52, 600 + ON_ITS_ROW.x - TERMINAL.x, 52 + ON_ITS_ROW.y - TERMINAL.y),
         click(ON_ITS_ROW.minimize),
         double_click(*START_BUTTON.center),
-        check("second-press-start", START_MENU, START_BUTTON),
+        check("second-press-start", menu_row(TERMINAL), START_BUTTON),
         double_click(*ON_ITS_ROW.minimize.center),      # the Terminal row
         check("second-press-menu", ON_ITS_ROW.title_bar.on_screen(), WELCOME.title_bar,
               taskbar_button(TERMINAL), taskbar_button(WELCOME)),
