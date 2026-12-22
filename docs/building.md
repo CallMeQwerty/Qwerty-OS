@@ -232,8 +232,7 @@ same message.
   Windows, 7-Zip opens it to copy files out. Close QEMU first. It takes up to 512 MiB on your
   drive.
 
-`make test` and `make guitest` never use it. The smoke test makes disks of its own in a temporary
-folder.
+`make test` and `make guitest` never use it. They make disks of their own in a temporary folder.
 
 ## Bootable ISO
 
@@ -318,6 +317,12 @@ other `-vga` or `-device` display option from `QEMUFLAGS`.
 If it says `Display adapter found, but setting up graphics failed` instead, the adapter is
 there but the kernel could not map its framebuffer, get the 3 MiB back buffer from the
 heap, or switch the mode. `vm` shows what is mapped.
+
+### The desktop is too large for the monitor
+
+The resolution was chosen in Settings and is saved on the disk. With the window of the Terminal
+in front, as after a start, type `rm /disk/settings.txt` and then `reboot`, also if you cannot see
+what you type. Another way is in [Saved settings](architecture/apps.md#saved-settings).
 
 ### The clock shows the wrong time
 

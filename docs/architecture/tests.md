@@ -137,7 +137,14 @@ system can be tested without a display:
 24. Boot a twenty-first time with a disk that `fat32_image.py` made, with a partition and with
     files in pieces, and with an archive that has a directory `disk`. The files on the disk must
     be in `/disk`, those of the archive must not, and the image must not change at all.
-25. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
+25. Boot a twenty-second time with [settings](apps.md#saved-settings) that another system wrote:
+    `SETTINGS.TXT`, with its own spelling, a line that the kernel does not know and a value that
+    makes no sense. The desktop must start with the others. A read-only `settings.new` is in the
+    way, so after `accent pink`, `halt` must say why it cannot save, and no file may change.
+26. Boot a twenty-third time with the same file and a directory `settings.new`. A change must
+    leave the file alone until the directory is gone. Then `halt` must save every change, keep the
+    other lines and the file's name, and leave a volume without errors.
+27. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
     a flush return an error (the first of these disks has a file system, away from the bad
     sector), and a `null-co` disk takes 12 seconds for each read, longer than the
     driver waits. Each must end in the right error, and the other disk on the slow one's channel
@@ -253,6 +260,10 @@ instead of writing the reference again. `remember_heap()` and `same_heap()` comp
 blocks in use that the shell's `free` prints. `MACHINES` gives a scenario other QEMU options, such
 as less memory.
 
+A scenario in `DISKS` has a hard disk, a new image in a temporary folder. `restart()` kills QEMU,
+as closing its window does, and boots again with the same disk; `restart(on=SMALL)` expects the
+desktop in that resolution. With `damage=` it changes bytes in the image in between.
+
 | Scenario | Checks |
 | --- | --- |
 | `windows` | `desktop` after boot, `system-opened` after the start menu opens System, `terminal-focused` after a click on the Terminal's title bar, `welcome-closed` after Welcome's close button destroys it, its taskbar button too, `welcome-reopened` after the start menu opens it again, `terminal-dragged` after dragging the Terminal 100 pixels right and down, over Welcome and System |
@@ -276,6 +287,7 @@ as less memory.
 | `widgets-list` | `widgets-list-clicked` after a click on a row, with the pointer on another; `widgets-list-keys` after Down past the last row, which scrolls; `widgets-list-paged` after End, Up and a click on the track above the thumb, which pages up and leaves the selection out of view, with the pointer on the thumb; `widgets-list-dragging` with the thumb dragged; `widgets-list-scrolled-back` after Down, which scrolls the selection back into view; `widgets-list-opened` after Enter, which opens the item; `widgets-scrollbar-paged` after two clicks on the standalone scrollbar's track; `widgets-scrollbar-dragged` after dragging its thumb; `widgets-scrollbar-keys-dark` after Down, End and Down, in the dark theme |
 | `widgets-swatches` | `widgets-swatch-clicked` after a click on a swatch, with the pointer on another; `widgets-swatch-pressed` with a third held down, after moving off it and back; `widgets-swatch-keys` after letting go of it elsewhere, which chooses nothing, and Right; `widgets-swatch-keys-dark` after End, Right, which stops at the end, and Left, in the dark theme |
 | `settings-mouse` | `settings`, the Settings window as the start menu opens it, over the Terminal and System; `settings-dark` after a click on Dark; `settings-purple` after a click on the purple swatch, with its name beside the swatches; `settings-wallpaper` after a click on the Wallpaper page and on lagoon, with the desktop and the preview; `settings-clock-12h` after the Clock page and 12-hour, with the taskbar's clock and the System window's in the 12-hour format; `settings-speed` after the Mouse page and a click on the slider, which sets the speed to 8 |
+| `settings-saved` | With a disk: `settings-saved`, the desktop in 800x600 with every setting changed, and the same again after QEMU was killed and started; `settings-saved-damaged`, the Mouse page after the file's line for the accent was damaged, which gives the default accent and nothing else; `settings-saved-removed`, the default desktop after `rm /disk/settings.txt`, typed on the keyboard right after a start |
 | `settings-keys` | `settings-keys-pages` after End and Enter in the start menu, which open Settings, Tab and Down on the list of pages; `settings-keys-wallpaper` after Tab and Down three times on the wallpapers; `settings-keys-appearance-dark` after Shift+Tab and Up back to Appearance, Tab and Right on the theme, Tab, End and Left on the swatches; `settings-keys-clock` after the Clock page and Right on the format; `settings-keys-speed` after the Mouse page and End on the slider: speed 10; `settings-pointer-fast` after two nudges of 100 counts right and up, which move the pointer 400 pixels each way, off the start button; `settings-pointer-slow` after `mouse 1` over the serial port, which the slider follows, and a nudge of 25 counts, which moves it 5 pixels |
 | `settings-shell` | `settings-shell-appearance` after `theme dark` and `accent green` over the serial port while Settings is open; `settings-shell-wallpaper` after the Wallpaper page and `wallpaper pegboard`; `settings-shell-speed` after the Mouse page and `mouse 8`; `settings-shell-clock-12h` after the Clock page and `clock 12`; `settings-shell-clock-24h` after `clock 24`; `settings-closed` after the window is closed on its Wallpaper page and `wallpaper dusk`, which would repaint the preview through the freed window if the window's listeners stayed |
 | `resolution-keys` | Without the mouse, from the start menu to the arrow keys: `resolution-page`, the Display page of Settings; `resolution-1920` after End on its list; `resolution-1920-menu`, the start menu in 1920x1080, after Settings was closed; `resolution-back` after Settings was opened again and Up nine times, through all the resolutions in between, to 1024x768 |
@@ -362,6 +374,7 @@ that shows when it is dragged past an edge of the desktop.
   | `start-menu` | The menu open over the desktop |
   | `settings-dark`, `widgets-disabled-dark`, `files-min-size-dark` | An app's window after a full repaint |
   | `widgets-enter` | Many keys and changed widgets, without a full repaint |
+  | `settings-saved`, `settings-saved-removed` | The desktop after a restart with saved settings, and with the defaults again |
   | `resolution-1920`, `resolution-1920-restored`, `resolution-1920-moved`, `resolution-800-maximized`, `resolution-800-drag`, `resolution-800-windows`, `resolution-edges-800`, `resolution-panic` | A resolution other than the default, where any part of the screen may be wrong |
   | `resolution-back`, `resolution-edges`, `resolution-800-back` | What another resolution left behind |
 
