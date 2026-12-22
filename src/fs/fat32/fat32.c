@@ -259,6 +259,9 @@ static int fat32_remove(struct vnode *dir, struct vnode *node)
                                              : fat_check_chain(v, n);
     if (r == 0)
         r = fat_delete_entry(v, n);
+    /* The clusters come free later, and the name may start in the sector before. */
+    if (r == 0 && (n->first || n->long_slots > n->slot % FAT_SECTOR_SLOTS))
+        r = fat_flush_entry(v);
     if (r != 0)
         return r;
     /* The file is gone. If this fails, parts of its name stay behind, which nobody sees. */
