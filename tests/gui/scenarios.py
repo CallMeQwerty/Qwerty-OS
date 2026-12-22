@@ -17,9 +17,9 @@ To add a scenario, add an entry to SCENARIOS, run
 """
 
 from places import (
-    ABOVE_WINDOWS, BELOW_WINDOWS, CLOCK_12H, CLOSED_START_MENU, MAXIMIZED, OPEN_AT_BOOT, SETTINGS,
-    START_BUTTON, START_MENU, SYSTEM, TASKBAR, TERMINAL, TERMINAL_FREE_FRAMES, WELCOME, WIDGETS,
-    WINDOWS_END, Region, menu_row, screen, taskbar_button)
+    ABOVE_WINDOWS, BELOW_WINDOWS, CLOCK_12H, CLOSED_START_MENU, FILES, MAXIMIZED, OPEN_AT_BOOT,
+    SETTINGS, START_BUTTON, START_MENU, SYSTEM, TASKBAR, TERMINAL, TERMINAL_FREE_FRAMES, WELCOME,
+    WIDGETS, WINDOWS_END, Region, menu_row, screen, taskbar_button)
 
 # ---- steps ----
 
@@ -100,6 +100,15 @@ def serial(line, until=None):
     return lambda desktop: desktop.serial(line, until)
 
 
+def shell(*lines):
+    """Runs commands in the shell, over the serial port, and waits for the last one to end."""
+    def steps(desktop):
+        for line in lines:
+            desktop.serial(line)
+        desktop.serial("echo done", until="done\n> ")
+    return steps
+
+
 def nudge(dx, dy):
     """Moves the mouse by dx, dy PS/2 counts, at another mouse speed than the default: see
     Desktop.nudge."""
@@ -145,6 +154,18 @@ WALLPAPER_LAGOON = (490, 363)
 SPEED_8 = (583, 340)
 # Clock: the format's two segments.
 FORMAT_24H, FORMAT_12H = (470, 344), (550, 344)
+
+# In the Files window, with its content at (254, 156): the way up; below it the buttons, or the
+# answers to a question in their place; and the list, with rows 20 high from y 233.
+FILES_UP = (306, 180)
+FILES_NEW_FOLDER, FILES_RENAME, FILES_DELETE = (318, 212), (418, 212), (506, 212)
+DELETE_YES = (306, 212)
+
+
+def files_row(i):
+    """Row i of the Files window's list, from 0."""
+    return 500, 243 + 20 * i
+
 
 # The panic screen's three lines of registers.
 PANIC_REGISTERS = TERMINAL.inside(2, 120, 432, 48)
@@ -297,8 +318,8 @@ SCENARIOS = {
     # app that is open already, then the menu in the dark theme.
     "start-menu-keys": [
         click(START_BUTTON),
-        key("down", "down"),                    # Terminal, then System
-        check("start-menu-keys", START_BUTTON, menu_row(TERMINAL), menu_row(SYSTEM)),
+        key("down", "down"),                    # Terminal, then Files
+        check("start-menu-keys", START_BUTTON, menu_row(TERMINAL), menu_row(FILES)),
         key("esc"),
         # Closed; the start button is hovered again.
         check("start-menu-escape", CLOSED_START_MENU, START_BUTTON),
@@ -325,7 +346,7 @@ SCENARIOS = {
         key("meta_r"),
         check("start-menu-shortcut-closed", CLOSED_START_MENU, START_BUTTON),  # closed again
         key("ctrl-esc"),
-        key("down", "down", "down", "ret"),     # System, Welcome, then Widgets: opened
+        key("down", "down", "down", "down", "ret"),  # Files, System, Welcome, Widgets: opened
         key("tab"),                             # OK, the first widget
         key("shift-tab", "shift-tab", "shift-tab", "shift-tab"),  # round to the text field
         keys("hi"),
@@ -518,6 +539,8 @@ SCENARIOS = {
         release(),
         key("down"),                            # December: scrolled back into view
         check("widgets-list-scrolled-back", WIDGETS),
+        key("ret"),                             # opens it: the list takes Enter, not OK
+        check("widgets-list-opened", WIDGETS),
         click(872, 360),                        # the scrollbar's track below its thumb: 0 to 5
         click(872, 370),                        # 5 to 10
         check("widgets-scrollbar-paged", WIDGETS),
@@ -628,6 +651,132 @@ SCENARIOS = {
         serial("wallpaper dusk", until="Wallpaper: dusk"),
         serial("clear"),                        # only the prompt, above where the window was
         check("settings-closed", SETTINGS, SYSTEM.title_bar, TASKBAR),
+    ],
+    # The Files window with the mouse: folders first and names in order whatever their case, a
+    # click that only selects, a double click on a file, which no app opens yet, and on a
+    # folder, a name too long for its row, and the way back up, with the folder selected.
+    "files-mouse": [
+        shell("mkdir docs Music docs/old", "touch zebra.txt Apple.txt banana.md docs/todo.txt",
+              "touch docs/minutes-of-the-meeting-about-names-that-are-too-long-for-a-row.txt"),
+        click(START_BUTTON),
+        click(menu_row(FILES)),
+        check("files", FILES),
+        click(*files_row(1)),                   # Music
+        move(*files_row(3)),                    # banana.md, under the pointer
+        check("files-clicked", FILES),
+        double_click(*files_row(4)),            # zebra.txt
+        check("files-no-app", FILES),
+        double_click(*files_row(0)),            # docs
+        check("files-folder", FILES),
+        click(*files_row(2)),                   # todo.txt
+        click(*FILES_UP),
+        check("files-up", FILES),
+    ],
+    # The Files window with the keyboard only: into an empty folder and back up, a path typed
+    # into the path field, one that does not exist, and Escape, which brings back the old one.
+    "files-keys": [
+        shell("mkdir docs docs/old docs/old/deep music", "touch notes.txt"),
+        key("meta_l", "down", "ret"),           # Files, the second row
+        key("end", "up", "ret"),                # notes.txt, then music: opened
+        check("files-keys-empty", FILES),
+        key("backspace"),
+        check("files-keys-up", FILES),          # music selected
+        key("tab"),                             # the path: Up is disabled in /
+        keys("docs/../docs//old\n"),
+        check("files-keys-path", FILES),        # /docs/old, and the list has the focus
+        key("tab", "tab"),                      # Up, then the path
+        keys("er\n"),
+        check("files-keys-bad-path", FILES),    # says so, and stays in /docs/old
+        key("esc"),
+        serial("theme dark"),
+        check("files-keys-escape-dark", FILES),
+    ],
+    # New folder and Rename in the Files window: the question in place of the buttons, the new
+    # folder selected where its name belongs, a name that exists, which is refused, another one
+    # that is not, and Escape.
+    "files-names": [
+        shell("mkdir docs music", "touch notes.txt todo.txt"),
+        click(START_BUTTON),
+        click(menu_row(FILES)),
+        click(*FILES_NEW_FOLDER),
+        check("files-new-folder", FILES),       # no name yet: Create is disabled
+        keys("Lists"),
+        check("files-new-folder-typed", FILES),
+        key("ret"),
+        check("files-new-folder-created", FILES),
+        click(*files_row(3)),                   # notes.txt
+        click(*FILES_RENAME),
+        key(*["backspace"] * 9),
+        keys("todo.txt\n"),
+        check("files-rename-exists", FILES),    # the question stays
+        key("home"),
+        keys("a "),
+        key("ret"),
+        check("files-renamed", FILES),          # "a todo.txt", and todo.txt is still there
+        click(*FILES_RENAME),
+        serial("theme dark"),
+        check("files-rename-dark", FILES),
+        key("x", "esc"),
+        check("files-rename-escaped-dark", FILES),
+    ],
+    # Delete in the Files window: the question with the number of items at any depth, Enter,
+    # which cancels, a folder that changes while the question is open, which asks again, and
+    # then the answer, with the mouse and with the keys.
+    "files-delete": [
+        shell("mkdir docs docs/old docs/old/deep", "touch docs/a docs/old/b notes.txt"),
+        click(START_BUTTON),
+        click(menu_row(FILES)),
+        key("delete"),
+        check("files-delete", FILES),           # 4 items; Cancel has the focus
+        key("ret"),
+        check("files-delete-cancelled", FILES),
+        click(*FILES_DELETE),
+        shell("touch docs/old/deep/c"),
+        click(*DELETE_YES),
+        check("files-delete-changed", FILES),   # nothing is gone, and it asks about 5
+        click(*DELETE_YES),
+        check("files-deleted", FILES),          # notes.txt is left, and selected
+        key("delete"),
+        serial("theme dark"),
+        check("files-delete-dark", FILES),
+        key("shift-tab", "ret"),                # Delete
+        check("files-deleted-last-dark", FILES),
+    ],
+    # The shell changes the folder that the Files window shows: the selected file stays in its
+    # row while others go and come, and when the folder itself goes, the window shows the one
+    # above.
+    "files-follow": [
+        shell("mkdir docs music", "cd docs",
+              "touch a1 a2 a3 a4 a5 a6 a7 a8 a9 b1 b2 b3 b4 b5 b6 b7", "cd .."),
+        click(START_BUTTON),
+        click(menu_row(FILES)),
+        key("ret", "end", "up", "up"),          # docs, then b5: scrolled to the end
+        check("files-follow-scrolled", FILES),
+        shell("rm docs/a3 docs/b3", "touch docs/c1"),
+        check("files-follow", FILES),
+        shell("rm -r docs"),
+        check("files-follow-removed", FILES),   # says that /docs is gone
+    ],
+    # The Files window in other sizes: maximized, the smallest with a question in it, and in
+    # the dark theme, where the whole screen is repainted.
+    "files-resize": [
+        plain_terminal(),
+        shell("mkdir docs music", "touch a1 a2 a3 a4 a5 a6 a7 a8 a9 b1 b2 b3 b4 b5 b6 b7"),
+        plain_terminal(),
+        click(SYSTEM.close),                    # only the Terminal and Welcome stay behind it
+        click(START_BUTTON),
+        click(menu_row(FILES)),
+        click(FILES.maximize),
+        check("files-maximized", MAXIMIZED),
+        click(MAXIMIZED.maximize),
+        key("end"),                             # b7, the last row
+        # Its bottom right corner, too far: 440x176 content, its smallest
+        drag(FILES.x + FILES.w - 2, FILES.y + FILES.h - 2, 400, 200),
+        check("files-min-size", FILES),         # and what it covered
+        click(*FILES_DELETE),
+        check("files-min-size-delete", FILES.resized(right=-80, bottom=-180)),
+        serial("theme dark"),
+        check("files-min-size-dark", screen(TERMINAL)),
     ],
     # The page-fault panic screen, which closes the start menu and raises the Terminal, minimized
     # here, so that it shows.
