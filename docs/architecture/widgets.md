@@ -20,6 +20,7 @@ looks; this file describes how they work.
 | List | `widget_list(p, wd, x, y, w, rows, items, count, selected)` | Index of the selected item |
 | Scrollbar | `widget_scrollbar(p, wd, x, y, h, total, page, value)` | The first line in view, 0 to `total - page` |
 | Swatch group | `widget_swatches(p, wd, x, y, colors, count, selected)`, `widget_accent_swatches(p, wd, x, y, selected)` | Index of the chosen color |
+| View | `widget_view(p, wd, x, y, w, h, view)` | - |
 
 - **Panels.** A window's widgets live in a `struct widget_panel`, a list in the order they
   were added, which is also the order Tab moves the focus in. The app owns the memory of the
@@ -56,8 +57,20 @@ looks; this file describes how they work.
   can keep thousands of items in its own way and format them as they are shown. It must only
   look things up.
 - **Long text.** `widget_shorten(out, text, max)` puts `...` in place of the middle of a text
-  that is longer than `max` characters. A list does this with the text of a row, and the
-  Files app with the names in its messages.
+  that is longer than `max` characters. A list does this with the text of a row.
+  `widget_compose(out, width, before, name, after)` puts a line together and shortens only the
+  name in it, for a message or a question of Files or the Text Editor. Such a line, and the text
+  of a list's row, has at most `WIDGET_LINE_MAX` characters, 128, which fill 1024 pixels: in a
+  larger [resolution](graphics.md#resolution) a wider window shows no more of a long name.
+- **Views.** A view is a border with whole lines of 16 pixels in it that the app draws, such as the
+  text in the Text Editor. Its `struct widget_view_class` has three callbacks: `draw` paints the
+  lines from `wd->scroll` on, clipped to `widget_view_area` and one pixel to the left of it for a
+  caret; `key` gets every key but Shift+Tab, Tab, Enter and Space too, with `KEY_SHIFT` and
+  `KEY_CTRL`, and returns 1 for those it uses; and `mouse` gets a press beside the scrollbar and
+  the moves until the button is let go, also outside the view. The toolkit has the background, the
+  border, the focus and the scrollbar, with the code for a list. The app says how many lines there
+  are (`widget_set_lines`) and which should show (`widget_show_line`, `widget_scroll_to`), and
+  repaints the view after a change (`widget_repaint`).
 - **Swatch groups.** `widget_accent_swatches` shows the accent options of
   `theme_accents`, so `value` indexes that table; `widget_swatches` takes any array of
   `0xRRGGBB` colors.
@@ -159,8 +172,9 @@ void appearance_open(void)
   content area or the window is hidden under it, ends the hover; `WM_MOUSE_CANCEL` ends
   the hover and any press.
 - **Keyboard.** `widget_panel_key` takes the keys from the [keyboard driver](drivers.md). A
-  focused text field gets them first: it inserts the characters from space to `~` at the
-  caret, up to `max_len`, deletes with Backspace and `KEY_DELETE`, moves the caret with
+  focused view gets them first, all but Shift+Tab, and so does a focused text field, all but Tab
+  and Shift+Tab: it inserts the characters from space to `~` at the caret, up to `max_len`,
+  deletes with Backspace and `KEY_DELETE`, moves the caret with
   Left, Right, Home and End, and runs `on_submit` on Enter. Then Tab and Shift+Tab move the
   focus round the widgets that can take it; Space clicks the focused button or toggles the
   focused checkbox; Enter runs the `on_submit` of the focused list, if it has one, or clicks
@@ -171,22 +185,22 @@ void appearance_open(void)
   [shared rules](../design/README.md#components) list them by widget.
 - **Keys that are held down.** What a press does can put the focus on something else, so
   its repeats (`keyboard_repeated`) could act there. Enter and Space therefore act once for each
-  press outside a text field, and a text field takes only the repeats of a key that was pressed
-  in it (`key_focus`): Space held on New folder in Files puts no spaces into the name. A repeat
-  that no widget would use is left to the window only if the press was, too (`key_used`):
+  press outside a text field or a view, and these two take only the repeats of a key that was
+  pressed in them (`key_focus`): Space held on New folder in Files puts no spaces into the name.
+  A repeat that no widget would use is left to the window only if the press was, too (`key_used`):
   Backspace held in the path of Files does not go up a folder once a click has taken the focus
   from the path.
 - **Focus ring.** Each panel has one focused widget. Its ring shows once a key has been
   used and while the window has the focus: `draw` checks `wm_focused()`, and a focus change
   repaints the whole window. A click moves the focus but hides the ring until the next key;
   a click between widgets leaves none focused. A list shows the focus with a 2 px border
-  instead of the ring, under the same rule. A text field shows its border and its caret
-  whenever it has the focus in the focused window, after a click too.
+  instead of the ring, under the same rule. A text field and a view show their border whenever
+  they have the focus in the focused window, after a click too, and so does the caret in them.
 
 The System and Welcome windows are columns of labels. The Widgets window
 (`apps/widgets.c`), which the start menu and the shell's `widgets` command open, shows
-every widget: a text field that takes 40 characters, more than it shows, and that its
-submit action empties in place, a list of the twelve months with six rows, an icon and the
+every widget but the view, which the Text Editor has: a text field that takes 40 characters,
+more than it shows, and that its submit action empties in place, a list of the twelve months with six rows, an icon and the
 number of days in each, a scrollbar on its own and the accent swatches. Its status line shows
 the last change, or the month that Enter or a double click opened, and its "Disable controls"
 checkbox disables the rest. The [GUI tests](tests.md#gui-tests) drive it.

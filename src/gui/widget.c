@@ -6,6 +6,7 @@
 #include "gui/theme.h"
 #include "gui/wm.h"
 #include "lib/kstring.h"
+#include "lib/printf.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -32,7 +33,8 @@
 #define ROW_PAD_Y     2                         /* and from the row's top */
 #define ROW_ICON_GAP  8                         /* from a row's icon to its text */
 #define ROW_GAP       16                        /* from a row's text to its detail, at least */
-#define ROW_CHARS     128                       /* the longest text: as wide as the screen */
+#define VIEW_PAD_X    8                         /* a view's lines, from its left and right edge */
+#define VIEW_PAD_Y    4                         /* and from its top and bottom */
 #define BAR_W         12                        /* scrollbar */
 #define BAR_INSET     2                         /* its thumb, inside the track */
 #define BAR_THUMB_MIN 24                        /* the thumb's shortest length */
@@ -94,7 +96,13 @@ static int interactive(const struct widget *wd)
 /* Does wd show the focus with its own border instead of the focus ring? */
 static int own_focus_border(const struct widget *wd)
 {
-    return wd->kind == WIDGET_TEXTFIELD || wd->kind == WIDGET_LIST;
+    return wd->kind == WIDGET_TEXTFIELD || wd->kind == WIDGET_LIST || wd->kind == WIDGET_VIEW;
+}
+
+/* Is wd edited with the keyboard: does it take characters, and Enter and Space among them? */
+static int takes_text(const struct widget *wd)
+{
+    return wd->kind == WIDGET_TEXTFIELD || wd->kind == WIDGET_VIEW;
 }
 
 /* What a repaint of wd covers: its bounds and, if it can have it, the focus ring. */
@@ -196,21 +204,21 @@ static int field_caret_at(const struct widget *wd, int x)
     return at < len ? at : len;
 }
 
-/* The highest first item a list can scroll to. */
+/* The highest first item or line a list or a view can scroll to. */
 static int list_max_scroll(const struct widget *wd)
 {
     return wd->count > wd->rows ? wd->count - wd->rows : 0;
 }
 
-/* A scrollbar: a standalone one, or a list's. pos is the first line in view, page how many
- * lines are in view, of total. */
+/* A scrollbar: a standalone one, or a list's or a view's. pos is the first line in view, page how
+ * many lines are in view, of total. */
 struct bar {
     struct rect track;
     int pos, total, page;
 };
 
-/* wd's scrollbar, in *b. Returns 0 if wd has none: it is not a scrollbar, or a list whose
- * items all fit. A list's scrollbar is inside its right border. */
+/* wd's scrollbar, in *b. Returns 0 if wd has none: it is not a scrollbar, or a list or a view
+ * whose items or lines all fit. Theirs is inside the right border. */
 static int bar_of(const struct widget *wd, struct bar *b)
 {
     if (wd->kind == WIDGET_SCROLLBAR) {
@@ -220,7 +228,7 @@ static int bar_of(const struct widget *wd, struct bar *b)
         b->page = wd->page;
         return 1;
     }
-    if (wd->kind == WIDGET_LIST && wd->count > wd->rows) {
+    if ((wd->kind == WIDGET_LIST || wd->kind == WIDGET_VIEW) && wd->count > wd->rows) {
         b->track = rect_make(wd->r.x + wd->r.w - 1 - BAR_W, wd->r.y + 1, BAR_W, wd->r.h - 2);
         b->pos = wd->scroll;
         b->total = wd->count;
@@ -378,12 +386,12 @@ static int dragging_thumb(const struct widget_panel *p, const struct widget *wd)
     return p->pressed == wd && p->pressed_part == PART_THUMB;
 }
 
-/* Does wd show that it has the focus? Only while its window has the focus, and, but in a
- * text field, whose caret must show at once, only after a key. */
+/* Does wd show that it has the focus? Only while its window has the focus, and only after a
+ * key, but in a text field or a view, whose caret must show at once. */
 static int shows_focus(const struct widget_panel *p, const struct widget *wd)
 {
     return p->focus == wd && wm_focused() == p->win &&
-           (p->focus_shown || wd->kind == WIDGET_TEXTFIELD);
+           (p->focus_shown || takes_text(wd));
 }
 
 static void set_hot(struct widget_panel *p, struct widget *wd, int part)
@@ -437,7 +445,7 @@ static void moved_under_pointer(struct widget *wd)
     }
 }
 
-/* Scrolls a list to first, kept in range, and repaints it. */
+/* Scrolls a list or a view to first, kept in range, and repaints it. */
 static void list_scroll(struct widget *wd, int first)
 {
     int max = list_max_scroll(wd);
@@ -449,7 +457,7 @@ static void list_scroll(struct widget *wd, int first)
     repaint(wd);
 }
 
-/* Scrolls a list as little as it takes to show item. */
+/* Scrolls a list or a view as little as it takes to show item. */
 static void list_show(struct widget *wd, int item)
 {
     if (item < wd->scroll)
@@ -476,8 +484,8 @@ static void user_change(struct widget *wd, int value)
         wd->on_change(wd, wd->change_user);
 }
 
-/* Scrolls the user's way: a list to its first item first, a scrollbar to its line first,
- * which tells the app. Also the last thing an input path does. */
+/* Scrolls the user's way: a list or a view to its first item or line first, a scrollbar to its
+ * line first, which tells the app. Also the last thing an input path does. */
 static void user_scroll(struct widget *wd, int first)
 {
     if (wd->kind == WIDGET_SCROLLBAR)
@@ -531,7 +539,7 @@ static void focus_ring(struct rect r)
           theme_current()->surface_accent);
 }
 
-/* The border of a text field or a list: 1 px of control_border, or FOCUS_BORDER px of
+/* The border of a text field, a list or a view: 1 px of control_border, or FOCUS_BORDER px of
  * surface_accent while it shows the focus, drawn inward so that nothing inside moves. */
 static void field_border(const struct widget_panel *p, const struct widget *wd)
 {
@@ -707,7 +715,7 @@ static void draw_bar(const struct widget_panel *p, const struct widget *wd, cons
 static void draw_row(const struct widget *wd, int item, int y, int right, uint32_t fg)
 {
     struct widget_row row = { NULL, "", "" };
-    char text[ROW_CHARS + 1];
+    char text[WIDGET_LINE_MAX + 1];
     int x = wd->r.x + ROW_PAD_X, chars;
 
     if (wd->on_row)
@@ -724,7 +732,7 @@ static void draw_row(const struct widget *wd, int item, int y, int right, uint32
         right -= ROW_GAP;
     }
     chars = (right - x) / GFX_GLYPH_W;
-    widget_shorten(text, row.text, chars < ROW_CHARS ? chars : ROW_CHARS);
+    widget_shorten(text, row.text, chars < WIDGET_LINE_MAX ? chars : WIDGET_LINE_MAX);
     gfx_text(x, y, text, fg, 0, 0);
 }
 
@@ -755,6 +763,29 @@ static void draw_list(const struct widget_panel *p, const struct widget *wd)
         gfx_set_clip(saved);
     }
     if (has_bar)
+        draw_bar(p, wd, &b);
+    field_border(p, wd);
+}
+
+struct rect widget_view_area(const struct widget *wd)
+{
+    struct bar b;
+    int w = wd->r.w - 2 * VIEW_PAD_X - (bar_of(wd, &b) ? BAR_W : 0);
+    return rect_make(wd->r.x + VIEW_PAD_X, wd->r.y + VIEW_PAD_Y, w, wd->rows * GFX_GLYPH_H);
+}
+
+/* The app draws the lines, between the background and the scrollbar. */
+static void draw_view(const struct widget_panel *p, struct widget *wd)
+{
+    const struct theme *t = theme_current();
+    struct rect area = widget_view_area(wd);
+    struct bar b;
+
+    gfx_fill(wd->r.x, wd->r.y, wd->r.w, wd->r.h, wd->enabled ? t->field : t->control);
+    struct rect saved = gfx_narrow_clip(rect_make(area.x - 1, area.y, area.w + 1, area.h));
+    wd->view->draw(wd, area, shows_focus(p, wd));
+    gfx_set_clip(saved);
+    if (bar_of(wd, &b))
         draw_bar(p, wd, &b);
     field_border(p, wd);
 }
@@ -797,7 +828,7 @@ static struct rect ring_rect(const struct widget *wd)
     return wd->r;
 }
 
-static void draw_widget(const struct widget_panel *p, const struct widget *wd)
+static void draw_widget(const struct widget_panel *p, struct widget *wd)
 {
     struct bar b;
     /* Keep the text of a widget inside what its repaint covers. */
@@ -834,6 +865,9 @@ static void draw_widget(const struct widget_panel *p, const struct widget *wd)
     case WIDGET_SWATCHES:
         draw_swatches(p, wd);
         break;
+    case WIDGET_VIEW:
+        draw_view(p, wd);
+        break;
     }
     /* The ring shows only once the keyboard is used, and only in the focused window. */
     if (!own_focus_border(wd) && shows_focus(p, wd))
@@ -865,8 +899,9 @@ void widget_panel_draw(struct widget_panel *p, struct rect damage)
 
 /* What a press on part of wd, with the event e, does at once, besides showing it pressed: a
  * slider's thumb jumps under the pointer, a text field's caret goes there, a list chooses the
- * item, or submits it at the second press of a double click (twice), and a scrollbar's track
- * scrolls a page that way. The last thing the input path does. */
+ * item, or submits it at the second press of a double click (twice), a scrollbar's track
+ * scrolls a page that way, and a view leaves the rest to the app. The last thing the input path
+ * does. */
 static void press(struct widget_panel *p, struct widget *wd, int part,
                   const struct wm_mouse_event *e, int twice)
 {
@@ -888,6 +923,8 @@ static void press(struct widget_panel *p, struct widget *wd, int part,
             submit_item(wd);
         else
             user_change(wd, part);
+    } else if (wd->kind == WIDGET_VIEW) {
+        wd->view->mouse(wd, widget_view_area(wd), e);
     }
 }
 
@@ -941,6 +978,7 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
         p->pressed = wd;
         p->pressed_part = part;
         set_hot(p, wd, part);
+        repaint(wd);                            /* it can have the hover and the focus already */
         press(p, wd, part, e, twice);
         return;
 
@@ -952,6 +990,8 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
                 user_change(held, slider_value_at(held, e->x));
             else if (dragging_thumb(p, held) && bar_of(held, &b))
                 user_scroll(held, bar_pos_at(&b, e->y - p->grab));
+            else if (held->kind == WIDGET_VIEW && p->pressed_part == PART_NONE)
+                held->view->mouse(held, widget_view_area(held), e);
         } else if (e->buttons & 1) {
             set_hot(p, NULL, PART_NONE);        /* a press that started between widgets */
         } else {
@@ -965,7 +1005,7 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
             repaint(held);
         set_hot(p, wd, part);                   /* hover, until a move or a LEAVE */
         /* A click: released over what was pressed. A slider has moved already, and a press
-         * on a text field, a list or a scrollbar did all it does. */
+         * on a text field, a list, a scrollbar or a view did all it does. */
         if (held && held == wd && part == p->pressed_part)
             activate(held, part);
         return;
@@ -1117,22 +1157,24 @@ static int move_value(struct widget *f, int c)
     return 1;
 }
 
-/* Returns 1 if a widget used the key; if it returns 0, no handler was called. */
+/* Returns 1 if a widget used the key. If it returns 0, no handler did anything. */
 static int use_key(struct widget_panel *p, int c, int repeated)
 {
     struct widget *f = p->focus, *target;
+    int view = f && f->kind == WIDGET_VIEW, plain = KEY_PLAIN(c);
 
-    c = KEY_PLAIN(c);                           /* no widget selects with Shift, for example */
     if (!repeated)
         p->key_focus = f;
     if (f)
         set_focus(p, f, 1);                     /* also for a key that the window uses itself */
-    if (f && f->kind == WIDGET_TEXTFIELD && c != '\t' && c != KEY_BACKTAB) {
+    /* A Tab goes into a view, and moves on from a text field. */
+    if (f && takes_text(f) && c != KEY_BACKTAB && (view || c != '\t')) {
         if (p->key_focus != f)
-            return 1;                           /* pressed before the field got the focus */
-        if (edit_text(f, c))
+            return 1;                           /* pressed before f got the focus */
+        if (view ? f->view->key(f, c) : edit_text(f, plain))
             return 1;
     }
+    c = plain;                                  /* no other widget selects with Shift, say */
 
     switch (c) {
     case '\t':
@@ -1351,6 +1393,14 @@ void widget_swatches(struct widget_panel *p, struct widget *wd, int x, int y,
     repaint(wd);
 }
 
+void widget_view(struct widget_panel *p, struct widget *wd, int x, int y, int w, int h,
+                 const struct widget_view_class *view)
+{
+    add(p, wd, WIDGET_VIEW, x, y, w, h);
+    wd->view = view;
+    widget_set_rect(wd, wd->r);                 /* how many lines fit */
+}
+
 void widget_accent_swatches(struct widget_panel *p, struct widget *wd, int x, int y, int selected)
 {
     widget_swatches(p, wd, x, y, NULL, THEME_NUM_ACCENTS, selected);
@@ -1442,6 +1492,31 @@ void widget_set_items(struct widget *wd, const char *const *items, int count, in
     repaint(wd);
 }
 
+void widget_set_lines(struct widget *wd, int count)
+{
+    if (count == wd->count)
+        return;
+    wd->count = count;
+    list_scroll(wd, wd->scroll);
+    moved_under_pointer(wd);
+    repaint(wd);
+}
+
+void widget_scroll_to(struct widget *wd, int first)
+{
+    list_scroll(wd, first);
+}
+
+void widget_show_line(struct widget *wd, int line)
+{
+    list_show(wd, line);
+}
+
+void widget_repaint(struct widget *wd)
+{
+    repaint(wd);
+}
+
 void widget_set_rect(struct widget *wd, struct rect r)
 {
     int row = wd->value - wd->scroll, in_view = row >= 0 && row < wd->rows;
@@ -1454,6 +1529,11 @@ void widget_set_rect(struct widget *wd, struct rect r)
         list_scroll(wd, wd->scroll);            /* no further than there are items */
         if (in_view)
             list_show(wd, wd->value);
+    } else if (wd->kind == WIDGET_VIEW) {
+        wd->rows = (r.h - 2 * VIEW_PAD_Y) / GFX_GLYPH_H;
+        if (wd->rows < 1)
+            wd->rows = 1;
+        list_scroll(wd, wd->scroll);
     }
     moved_under_pointer(wd);
     repaint(wd);
@@ -1503,4 +1583,14 @@ void widget_shorten(char *out, const char *text, int max)
         memcpy(out + max - tail, text + len - tail, (size_t)tail);
     }
     out[max] = '\0';
+}
+
+void widget_compose(char *out, int width, const char *before, const char *name, const char *after)
+{
+    char fitted[WIDGET_LINE_MAX + 1];
+    int chars = width / GFX_GLYPH_W;
+    if (chars > WIDGET_LINE_MAX)
+        chars = WIDGET_LINE_MAX;
+    widget_shorten(fitted, name, chars - (int)strlen(before) - (int)strlen(after));
+    ksnprintf(out, WIDGET_LINE_MAX + 1, "%s%s%s", before, fitted, after);
 }

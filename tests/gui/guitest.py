@@ -21,6 +21,7 @@ the screen but the check does not compare it: NAME.uncompared.png.
 """
 
 import argparse
+import io
 import json
 import os
 import re
@@ -29,6 +30,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -162,10 +164,12 @@ class Desktop:
         self.shot_path = os.path.join(self.dir, "screen.ppm")
         sock_path = os.path.join(self.dir, "qmp.sock")
         try:
+            files = scenarios.FILES_AT_BOOT.get(tester.name)
             self.proc = tester.machines.start(
                 [tester.qemu, "-kernel", tester.kernel, *QEMU_OPTIONS,
                  *scenarios.MACHINES.get(tester.name, []), "-serial", "stdio",
-                 "-qmp", f"unix:{sock_path},server=on,wait=off"])
+                 "-qmp", f"unix:{sock_path},server=on,wait=off",
+                 *(["-initrd", self._archive(files)] if files else [])])
             threading.Thread(target=self._read_serial, daemon=True).start()
             self._connect(sock_path)
             # The kernel clears the UART FIFO when it sets up COM1, so nothing may be typed
@@ -176,6 +180,16 @@ class Desktop:
             raise
 
     # ---- QEMU ----
+
+    def _archive(self, files):
+        """Packs files, contents by path, as the kernel's initial files."""
+        path = os.path.join(self.dir, "initrd.tar")
+        with tarfile.open(path, "w", format=tarfile.USTAR_FORMAT) as archive:
+            for name, data in files.items():
+                entry = tarfile.TarInfo(name.lstrip("/"))
+                entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data))
+        return path
 
     def _read_serial(self):
         while True:
@@ -329,18 +343,20 @@ class Desktop:
             self.monitor(f"sendkey {name}")
             self.keys_sent = max(self.keys_sent, time.monotonic()) + SENDKEY_TIME
 
-    def hold_key(self, name, repeats, meanwhile=None):
+    def hold_key(self, name, repeats, meanwhile=None, ctrl=False):
         """Holds a key down, by its QEMU key code such as ret, until it has repeated that often,
         and lets it go. With meanwhile, runs that step then and lets the key repeat as often again
-        first. A keyboard repeats a key by sending its press again. These events do not go through
-        sendkey's queue, so this waits until the queue is empty. The key is up when this
-        returns."""
-        def send(down):
+        first. With ctrl, Ctrl is down all the time. A keyboard repeats a key by sending its press
+        again. These events do not go through sendkey's queue, so this waits until the queue is
+        empty. The keys are up when this returns."""
+        def send(down, code=name):
             self.qmp("input-send-event", events=[{"type": "key", "data": {
-                "down": down, "key": {"type": "qcode", "data": name}}}])
+                "down": down, "key": {"type": "qcode", "data": code}}}])
             time.sleep(INPUT_PAUSE)
 
         time.sleep(max(0, self.keys_sent - time.monotonic()))
+        if ctrl:
+            send(True, "ctrl")
         for _ in range(1 + repeats):
             send(True)
         if meanwhile:
@@ -348,6 +364,8 @@ class Desktop:
             for _ in range(repeats):
                 send(True)
         send(False)
+        if ctrl:
+            send(False, "ctrl")
 
     def serial(self, line, until=None):
         """Types line and Enter into the serial port. With until, waits until the serial
@@ -676,6 +694,9 @@ def bad_scenario():
     """What is wrong with the checks in scenarios.py, or None. A check whose regions are empty,
     off the screen or hidden by its masks would pass without proving anything."""
     seen = set()
+    for scenario in scenarios.FILES_AT_BOOT:
+        if scenario not in scenarios.SCENARIOS:
+            return f"there are files for {scenario}, which is no scenario"
     for scenario, steps in scenarios.SCENARIOS.items():
         if not checks_in(steps):
             return f"the scenario {scenario} has no check"

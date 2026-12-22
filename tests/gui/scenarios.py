@@ -20,8 +20,8 @@ To add a scenario, add an entry to SCENARIOS, run
 import time
 
 from places import (
-    ABOVE_WINDOWS, BELOW_WINDOWS, CLOCK_12H, CLOSED_START_MENU, DEFAULT, FILES, LARGE, MAXIMIZED,
-    OPEN_AT_BOOT, SETTINGS, SMALL, START_BUTTON, START_MENU, SYSTEM, TASKBAR, TERMINAL,
+    ABOVE_WINDOWS, BELOW_WINDOWS, CLOCK_12H, CLOSED_START_MENU, DEFAULT, EDITOR, FILES, LARGE,
+    MAXIMIZED, OPEN_AT_BOOT, SETTINGS, SMALL, START_BUTTON, START_MENU, SYSTEM, TASKBAR, TERMINAL,
     TERMINAL_FREE_FRAMES, WELCOME, WIDGETS, WINDOWS_END, Region, menu_row, screen, taskbar_button)
 
 # ---- steps ----
@@ -101,12 +101,13 @@ def key(*names):
     return lambda desktop: desktop.sendkeys(names)
 
 
-def hold_key(name, repeats=5, meanwhile=None):
+def hold_key(name, repeats=5, meanwhile=None, ctrl=False):
     """Holds a key down until it has repeated that often, and lets it go. With repeats=0 it is a
     press that is over at once, before a click that comes next. meanwhile is a step with the
-    mouse, after which the key repeats as often again; it must take less than a second, or the
-    kernel takes the next repeat for a press."""
-    return lambda desktop: desktop.hold_key(name, repeats, meanwhile)
+    mouse, or a command that nothing waits for, after which the key repeats as often again; it
+    must take less than a second, or the kernel takes the next repeat for a press. With ctrl, Ctrl
+    is held down too."""
+    return lambda desktop: desktop.hold_key(name, repeats, meanwhile, ctrl)
 
 
 def pause(seconds=1.0):
@@ -128,6 +129,20 @@ def shell(*lines):
             desktop.serial(line)
         desktop.serial("echo done", until="done\n> ")
     return steps
+
+
+def holds(path, data):
+    """Waits until the file at path has these bytes, no others, by the line that the shell prints
+    for it: the checksum of the cksum command, the size and the path. Put a check that shows that
+    the file was saved before it."""
+    crc = 0
+    size = len(data)
+    for byte in data + size.to_bytes((size.bit_length() + 7) // 8, "little"):
+        crc ^= byte << 24
+        for _ in range(8):
+            crc = (crc << 1 ^ (0x104C11DB7 if crc & 0x80000000 else 0)) & 0xFFFFFFFF
+    line = f"\n{crc ^ 0xFFFFFFFF} {size} {path}\n"
+    return lambda desktop: desktop.serial("fstest files", until=line)
 
 
 def switched_to(mode):
@@ -194,6 +209,9 @@ SPEED_8 = (583, 340)
 # Clock: the format's two segments.
 FORMAT_24H, FORMAT_12H = (470, 344), (550, 344)
 
+# In the Widgets window.
+WIDGETS_CANCEL = Region(274, 256, 80, 24)
+
 # In the Files window, with its content at (254, 156): the way up; below it the buttons, or the
 # answers to a question in their place; and the list, with rows 20 high from y 233.
 FILES_UP = (306, 180)
@@ -211,8 +229,50 @@ def files_row(i):
     return 500, 243 + 20 * i
 
 
+# In the Text Editor, with its content at (282, 108): the buttons, or the answers to a question in
+# their place. The second and the third answer are not in the same place in every question, but
+# these are on them in all that have three; one with two has Cancel in the second place.
+EDITOR_SAVE, EDITOR_SAVE_AS = (334, 164), (422, 164)
+EDITOR_YES, EDITOR_OTHER, EDITOR_CANCEL = (342, 164), (438, 164), (530, 164)
+
+
+def editor_text(line, column):
+    """Where a press puts the caret before a character, both counted from 0 in the view."""
+    return 302 + 8 * column, 196 + 16 * line
+
+
+# Opens the first file of / in the Text Editor, without the mouse, or with it from the Files
+# window behind it.
+OPEN_FIRST_FILE = (key("meta_l", "down", "ret"), key("ret"))
+FILES_BUTTON = taskbar_button(FILES)
+# What shows that the focus went from Files to the Text Editor, which covers most of it, or back.
+FILES_BEHIND = (Region(FILES.x, FILES.y, EDITOR.x - FILES.x, FILES.h), FILES_BUTTON,
+                taskbar_button(EDITOR, [*OPEN_AT_BOOT, FILES]))
+
 # The panic screen's three lines of registers.
 PANIC_REGISTERS = TERMINAL.inside(2, 120, 432, 48)
+
+# Text for the Text Editor: more lines than the window shows, every seventh wider than it.
+LONG_TEXT = "".join(f"Line {i}{', and so on' * (9 if i % 7 == 0 else 1)}\n" for i in range(1, 61))
+# The same with Tabs in a line, up to column 24.
+LONG_TEXT_TABS = LONG_TEXT.replace("Line 10, ", "Line 10\t\t\t")
+# Line ends of both kinds, the first a CR LF, and bytes that the font has no characters for, among
+# them a CR without an LF. It ends without a line end.
+ODD_BYTES = b"caf\xc3\xa9\r\n\ttab \x01\x7f \rCR\nLF only\r\nno end"
+
+# The files that are in / when a scenario starts, contents by path, for those that need more than
+# the empty ones that the shell can make. In the others / is empty.
+FILES_AT_BOOT = {
+    "editor-new": {"/b.txt": b"Another file\n"},
+    "editor-keys": {"/long.txt": LONG_TEXT_TABS.encode()},
+    "editor-mouse": {"/long.txt": LONG_TEXT.encode()},
+    "editor-bytes": {"/a.txt": ODD_BYTES, "/b.txt": b"zero \0 byte", "/c.txt": b"x" * 1048577},
+    "editor-unsaved": {"/one.txt": b"The first file\n", "/two.txt": b"The second file\n"},
+    "editor-changed": {"/one.txt": b"The first file\n", "/three.txt": b"The third file\n",
+                       "/two.txt": b"The second file\n"},
+    "editor-resize": {"/long.txt": LONG_TEXT.encode()},
+    "resolution-maximized": {"/long.txt": LONG_TEXT.encode()},
+}
 
 SCENARIOS = {
     # The window manager: open, focus, close, reopen and move, up to the Terminal over both of
@@ -447,7 +507,7 @@ SCENARIOS = {
         key("meta_r"),
         check("start-menu-shortcut-closed", CLOSED_START_MENU, START_BUTTON),  # closed again
         key("ctrl-esc"),
-        key("down", "down", "down", "down", "ret"),  # Files, System, Welcome, Widgets: opened
+        key(*["down"] * 5, "ret"),              # Files, Text Editor, ... Widgets: opened
         key("tab"),                             # OK, the first widget
         key("shift-tab", "shift-tab", "shift-tab", "shift-tab"),  # round to the text field
         keys("hi"),
@@ -566,6 +626,8 @@ SCENARIOS = {
         check("widgets-pressed-dark", WIDGETS),
         release(),
         check("widgets-clicked-dark", WIDGETS),
+        press(314, 268),                        # and again, without moving the mouse
+        check("widgets-pressed-again-dark", WIDGETS_CANCEL),
     ],
     # The Widgets window, driven with the keyboard: Tab and Shift+Tab move the focus round,
     # the arrows, End and Space change the focused widget, and Enter runs the primary
@@ -756,10 +818,10 @@ SCENARIOS = {
         check("settings-closed", SETTINGS, SYSTEM.title_bar, TASKBAR),
     ],
     # The Files window with the mouse: folders first and names in order whatever their case, a
-    # click that only selects, a double click on a file, which no app opens yet, and on a
+    # click that only selects, a double click on an image, which no app opens yet, and on a
     # folder, a name too long for its row, and the way back up, with the folder selected.
     "files-mouse": [
-        shell("mkdir docs Music docs/old", "touch zebra.txt Apple.txt banana.md docs/todo.txt",
+        shell("mkdir docs Music docs/old", "touch zebra.png Apple.txt banana.md docs/todo.txt",
               "touch docs/minutes-of-the-meeting-about-names-that-are-too-long-for-a-row.txt"),
         click(START_BUTTON),
         click(menu_row(FILES)),
@@ -767,7 +829,7 @@ SCENARIOS = {
         click(*files_row(1)),                   # Music
         move(*files_row(3)),                    # banana.md, under the pointer
         check("files-clicked", FILES),
-        double_click(*files_row(4)),            # zebra.txt
+        double_click(*files_row(4)),            # zebra.png
         check("files-no-app", FILES),
         double_click(*files_row(0)),            # docs
         check("files-folder", FILES),
@@ -935,6 +997,184 @@ SCENARIOS = {
         serial("theme dark"),
         check("files-min-size-dark", screen(TERMINAL)),
     ],
+    # The Text Editor from the start menu, with an empty text: typing with a Tab and empty lines,
+    # a selection with Shift, cut and pasted, Backspace and Delete, and Ctrl+S, which asks for a
+    # name; one in a folder that does not exist, which is refused, and one that is saved.
+    "editor-new": [
+        click(START_BUTTON),
+        click(menu_row(EDITOR)),
+        check("editor", EDITOR, TERMINAL.title_bar, taskbar_button(TERMINAL),
+              taskbar_button(EDITOR), CLOSED_START_MENU, START_BUTTON),
+        keys("One, two\n"),
+        key("tab"),
+        keys("three\n\nfour"),
+        key("shift-up", "shift-up", "shift-home"),  # past the empty line, and the Tab as well
+        check("editor-selected", EDITOR),
+        key("ctrl-x", "ctrl-home", "ctrl-v"),
+        keys("five"),
+        key("left", "left", "delete", "backspace"),  # "fe"
+        check("editor-edited", EDITOR),
+        click(EDITOR.close),
+        check("editor-new-unsaved", EDITOR),    # a text without a file is not lost either
+        key("esc"),
+        move(menu_row(EDITOR)),                 # off the close button
+        key("ctrl-s"),
+        check("editor-save-as", EDITOR),        # no name yet: Save is disabled
+        keys("none/a.txt\n"),
+        check("editor-save-refused", EDITOR),   # says why, and the name can be changed
+        key("home", *["right"] * 6, *["backspace"] * 5),
+        hold_key("ret"),                        # saves, and adds no lines to the text after it
+        check("editor-saved", EDITOR),
+        holds("/a.txt", b"\tthree\n\nfourfeOne, two\n"),
+        keys("x"),
+        # Held down, Ctrl+S saves once. The shell changes the file after that, and the repeats
+        # neither ask nor overwrite it.
+        hold_key("s", meanwhile=serial("cp b.txt a.txt"), ctrl=True),
+        check("editor-held-save", EDITOR),
+        holds("/a.txt", b"Another file\n"),
+    ],
+    # Moving in a text that is longer and wider than the window: Page Down, End, which scrolls to
+    # the right, Ctrl+End and Ctrl+Home, and a selection with Shift+Page Up over the edge.
+    "editor-keys": [
+        *OPEN_FIRST_FILE,
+        check("editor-opened", EDITOR, *FILES_BEHIND),
+        key("down", "down", "end", "pgdn"),     # line 3, then 23: the same row
+        check("editor-page-down", EDITOR),
+        key("down", "down", "down", "down", "down", "end"),  # line 28 is a long one
+        check("editor-scrolled-right", EDITOR),
+        key("up"),                              # a shorter one: the end of it
+        key("down"),                            # and back in the old column
+        key("shift-pgup"),
+        check("editor-selected-page", EDITOR),  # with a selected Tab across the left edge
+        key("ctrl-end", "up", "up"),
+        check("editor-end", EDITOR),
+        key("shift-ctrl-home", "ctrl-c", "ctrl-home"),
+        check("editor-start", EDITOR),          # as it was opened: nothing is selected
+        key("ctrl-a", "ctrl-v"),                # the text without its last line
+        serial("theme dark"),
+        check("editor-pasted-dark", EDITOR),
+    ],
+    # The text with the mouse: a press puts the caret there, and a drag selects, also over the
+    # edge, where the text scrolls. What is typed replaces the selection. Then the scrollbar.
+    "editor-mouse": [
+        *OPEN_FIRST_FILE,
+        click(*editor_text(2, 6)),              # before the 3 of line 3
+        keys("x"),
+        drag(*editor_text(4, 5), *editor_text(6, 40)),
+        check("editor-dragged", EDITOR),
+        keys("y"),
+        check("editor-replaced", EDITOR),
+        press(*editor_text(18, 5)),
+        move(500, 560),                         # below the window: 4 lines more
+        move(504, 560),                         # and 4 more
+        release(),
+        check("editor-dragged-out", EDITOR, Region(EDITOR.x, EDITOR.y + EDITOR.h, EDITOR.w, 60)),
+        click(955, 480),                        # the scrollbar, below its thumb
+        check("editor-scrollbar", EDITOR),      # a page on; the caret is out of view
+        drag(955, 400, 955, 600),               # the thumb, to the end and past it
+        check("editor-scrollbar-end", EDITOR, Region(EDITOR.x, EDITOR.y + EDITOR.h, EDITOR.w, 90)),
+    ],
+    # What the font has no characters for shows as boxes, and saving keeps every byte. Enter makes
+    # the line end that the file has. A file with a zero byte and one that is too large are
+    # refused, and the text stays.
+    "editor-bytes": [
+        *OPEN_FIRST_FILE,
+        key("shift-down", "shift-down"),
+        check("editor-bytes", EDITOR),
+        key("ctrl-s"),
+        check("editor-bytes-saved", EDITOR),
+        holds("/a.txt", ODD_BYTES),
+        key("ctrl-home", "end", "ret", "backspace", "ret"),
+        keys("x"),
+        key("ctrl-s"),
+        check("editor-bytes-edited", EDITOR),
+        holds("/a.txt", ODD_BYTES.replace(b"\r\n", b"\r\nx\r\n", 1)),
+        click(FILES_BUTTON),
+        double_click(*files_row(1)),
+        check("editor-not-text", EDITOR, *FILES_BEHIND),
+        click(FILES_BUTTON),
+        double_click(*files_row(2)),
+        check("editor-too-large", EDITOR),
+    ],
+    # Nothing is lost: Enter held down to open a file types nothing into it, and with changes that
+    # are not saved, the close button and another file ask first. Enter cancels. Don't save opens
+    # the other file, and Save saves and closes.
+    "editor-unsaved": [
+        plain_terminal(),
+        key("meta_l", "down", "ret"),
+        hold_key("ret"),
+        check("editor-held-enter", EDITOR),
+        keys("New, "),
+        click(EDITOR.close),
+        check("editor-unsaved", EDITOR),        # Cancel has the focus
+        key("ret", "ctrl-s"),
+        check("editor-unsaved-cancelled", EDITOR),  # saved, and not closed after that
+        keys("x"),
+        click(FILES_BUTTON),
+        double_click(*files_row(1)),            # two.txt
+        pause(),
+        click(*EDITOR_OTHER),                   # Don't save
+        check("editor-not-saved", EDITOR),      # two.txt
+        holds("/one.txt", b"New, The first file\n"),
+        keys("New, "),
+        click(EDITOR.close),
+        pause(),
+        click(*EDITOR_YES),                     # Save
+        check("editor-closed", EDITOR, *FILES_BEHIND),
+        holds("/two.txt", b"New, The second file\n"),
+    ],
+    # Nobody else's changes are lost: the shell changes the file, so Save asks, and asks again
+    # once it changed another time. Another file that has the name is replaced only after a
+    # question, and Escape there goes back to the name.
+    "editor-changed": [
+        *OPEN_FIRST_FILE,
+        keys("New, "),
+        shell("cp two.txt one.txt"),
+        click(*EDITOR_SAVE),
+        check("editor-changed", EDITOR),
+        shell("cp three.txt one.txt"),
+        click(*EDITOR_YES),                     # Overwrite
+        check("editor-changed-again", EDITOR),
+        holds("/one.txt", b"The third file\n"),
+        click(*EDITOR_OTHER),                   # Save as
+        key(*["backspace"] * 7),
+        keys("two.txt\n"),
+        check("editor-replace", EDITOR),
+        key("esc"),
+        check("editor-replace-cancelled", EDITOR),  # the name can be changed
+        holds("/two.txt", b"The second file\n"),
+        key("ret"),
+        pause(),
+        click(*EDITOR_YES),                     # Replace
+        check("editor-replaced-file", EDITOR),
+        holds("/two.txt", b"New, The first file\n"),
+        shell("cp three.txt two.txt"),
+        key("ctrl-s"),
+        key("shift-tab", "shift-tab", "ret"),   # Overwrite
+        serial("theme dark"),
+        check("editor-overwritten-dark", EDITOR),
+        holds("/two.txt", b"New, The first file\n"),
+    ],
+    # The Text Editor in other sizes: maximized, and the smallest, with a question that has three
+    # answers, and in the dark theme, where the whole screen is repainted.
+    "editor-resize": [
+        plain_terminal(),
+        *OPEN_FIRST_FILE,
+        click(EDITOR.maximize),
+        check("editor-maximized", MAXIMIZED),
+        click(MAXIMIZED.maximize),
+        key("ctrl-end"),
+        keys("x"),
+        # Its bottom right corner, too far: 440x168 content, its smallest
+        drag(EDITOR.x + EDITOR.w - 2, EDITOR.y + EDITOR.h - 2, 500, 200),
+        check("editor-min-size", EDITOR),       # and what it covered
+        click(START_BUTTON),
+        click(menu_row(EDITOR)),                # open already: nothing changes
+        click(706, 96),                         # its close button
+        check("editor-min-size-question", EDITOR.resized(right=-252, bottom=-272)),
+        serial("theme dark"),
+        check("editor-min-size-dark", screen(TERMINAL)),
+    ],
     # The resolution with the keyboard alone, from the start menu to the arrow keys, for when it is
     # too large for the monitor. It goes to 1920x1080 and, through all the ones in between, back.
     "resolution-keys": [
@@ -992,7 +1232,8 @@ SCENARIOS = {
     # A maximized window fills each desktop, and restored on another one it is where it was. The
     # mouse chooses the first resolution: the switch comes while the button is held. Then Welcome
     # is made larger than the small desktop and only moved there: on the large one it is where it
-    # was moved to, and has its size back.
+    # was moved to, and has its size back. Last, the Text Editor, maximized, with a selection near
+    # the end of a text: on the small desktop the view scrolls to the caret, and back again.
     "resolution-maximized": [
         plain_terminal(),
         click(WELCOME.maximize),
@@ -1017,6 +1258,19 @@ SCENARIOS = {
         key("end"),
         switched_to(LARGE),
         check("resolution-1920-moved", screen(on=LARGE), on=LARGE),
+        *OPEN_FIRST_FILE,
+        click(EDITOR.maximize),
+        key("ctrl-end", "shift-up", "shift-up", "shift-up"),
+        click(LARGE.low(taskbar_button(SETTINGS))),
+        key("home"),
+        switched_to(SMALL),
+        click(SMALL.maximized.title_bar),       # the Text Editor's
+        check("resolution-800-editor", screen(on=SMALL), on=SMALL),
+        click(SMALL.low(taskbar_button(SETTINGS))),
+        key("end"),
+        switched_to(LARGE),
+        click(LARGE.maximized.title_bar),
+        check("resolution-1920-editor", screen(on=LARGE), on=LARGE),
     ],
     # On a small desktop: a drag ends with the switch, a window that was minimized comes back
     # where it can be reached, and one that opens there is moved in. What the user moves there
