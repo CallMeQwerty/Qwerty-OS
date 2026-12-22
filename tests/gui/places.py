@@ -1,0 +1,176 @@
+"""Where things are on the screen, by name: windows, the taskbar and its buttons, the start
+menu and its rows. The scenarios click on them, and the checks compare them.
+
+They are where the kernel should put things, not where it did: a check that asked the kernel
+would follow a window that opened in the wrong place. So a change of the layout, such as another
+window at boot or a new app in the start menu, needs an edit here, mostly in OPEN_AT_BOOT or
+START_MENU_APPS, and the rest follows.
+"""
+
+import copy
+
+from images import Rect
+
+SCREEN_W, SCREEN_H = 1024, 768
+
+# Sizes from src/gui/theme.c.
+BORDER, TITLE_H = 2, 24
+BUTTON_SIZE, BUTTON_GAP = 16, 4         # in the title bar
+TASKBAR_H, TASKBAR_INSET = 32, 4
+TASKBAR_BUTTON_X, TASKBAR_BUTTON_W, TASKBAR_BUTTON_GAP = 124, 120, 8
+MENU_W, MENU_ROW_H = 160, 24
+MENU_ROWS_IN = BORDER + 2               # from the menu's edge to its rows
+
+
+class Region(Rect):
+    """A part of the screen that a check compares, with the masks inside it: text that differs
+    from run to run, or with the size of the kernel image."""
+
+    def __init__(self, x, y, w, h, masks=()):
+        super().__init__(x, y, w, h)
+        self.masks = list(masks)
+
+    @property
+    def center(self):
+        return self.x + self.w // 2, self.y + self.h // 2
+
+    def moved(self, dx, dy):
+        region = copy.copy(self)
+        region.x, region.y = self.x + dx, self.y + dy
+        region.masks = [m.moved(dx, dy) for m in self.masks]
+        return region
+
+    def resized(self, left=0, right=0, bottom=0):
+        """The region with its edges moved out by so many pixels, or in if negative. The masks
+        keep their distance from the top left corner, as the text in a window does."""
+        region = self.moved(-left, 0)
+        region.w, region.h = self.w + left + right, self.h + bottom
+        return region
+
+    def masked(self, *masks):
+        region = copy.copy(self)
+        region.masks = self.masks + list(masks)
+        return region
+
+    def on_screen(self):
+        """The part of the region that is on the desktop, for a window dragged past an edge."""
+        x0, y0 = max(self.x, 0), max(self.y, 0)
+        x1, y1 = min(self.x + self.w, SCREEN_W), min(self.y + self.h, SCREEN_H - TASKBAR_H)
+        return Region(x0, y0, x1 - x0, y1 - y0, self.masks)
+
+    def problem(self):
+        """Why a check of this region would prove nothing, or None."""
+        if self.w <= 0 or self.h <= 0:
+            return f"the region {self} is empty"
+        if self.x < 0 or self.y < 0 or self.x + self.w > SCREEN_W or self.y + self.h > SCREEN_H:
+            return f"the region {self} is not all on the screen"
+        for m in self.masks:
+            if (m.x <= self.x and m.y <= self.y and m.x + m.w >= self.x + self.w
+                    and m.y + m.h >= self.y + self.h):
+                return f"a mask covers all of the region {self}"
+        return None
+
+
+class Window(Region):
+    """A window's frame, where the kernel opens it: the arguments are those of its wm_create."""
+
+    def __init__(self, title, x, y, content_w, content_h, resizable=True):
+        super().__init__(x, y, content_w + 2 * BORDER, content_h + TITLE_H + BORDER)
+        self.title = title
+        self.resizable = resizable
+
+    def inside(self, x, y, w, h):
+        """A rectangle at (x, y) from the top left corner of the frame."""
+        return Rect(self.x + x, self.y + y, w, h)
+
+    @property
+    def title_bar(self):
+        return Region(self.x, self.y, self.w, TITLE_H)
+
+    def _button(self, slot):                            # counted from the right
+        right = self.x + self.w - BORDER - BUTTON_GAP
+        return Region(right - BUTTON_SIZE - slot * (BUTTON_SIZE + BUTTON_GAP),
+                      self.y + (TITLE_H - BUTTON_SIZE) // 2, BUTTON_SIZE, BUTTON_SIZE)
+
+    @property
+    def close(self):
+        return self._button(0)
+
+    @property
+    def maximize(self):
+        if not self.resizable:
+            raise ValueError(f"{self.title} has no maximize button")
+        return self._button(1)
+
+    @property
+    def minimize(self):
+        return self._button(2 if self.resizable else 1)
+
+
+# ---- windows ----
+# A glyph is 8x16 pixels, and a mask covers only the characters that change.
+
+TERMINAL = Window("Terminal", 30, 40, 640, 400, resizable=False)
+TERMINAL_FREE_FRAMES = TERMINAL.inside(106, 72, 48, 16)     # free page frames in the boot messages
+SYSTEM = Window("System", 700, 40, 300, 148)
+SYSTEM = SYSTEM.masked(SYSTEM.inside(84, 52, 80, 34),       # the Used and Free figures
+                       SYSTEM.inside(100, 106, 40, 16),     # Uptime's minutes and seconds
+                       SYSTEM.inside(108, 124, 40, 16))     # Clock's, in either format
+WELCOME = Window("Welcome", 680, 230, 324, 130)
+WIDGETS = Window("Widgets", 172, 200, 776, 276)
+SETTINGS = Window("Settings", 264, 244, 488, 220)
+
+# A maximized window fills the desktop, down to the taskbar.
+MAXIMIZED = Window("maximized", 0, 0, SCREEN_W - 2 * BORDER,
+                   SCREEN_H - TASKBAR_H - TITLE_H - BORDER)
+
+# What the desktop starts with, in the order the windows are created (start_apps in gui.c).
+OPEN_AT_BOOT = [TERMINAL, SYSTEM, WELCOME]
+
+# ---- the desktop ----
+# The strips above and below the windows that are open at boot.
+
+ABOVE_WINDOWS = Region(0, 0, SCREEN_W, min(w.y for w in OPEN_AT_BOOT))
+WINDOWS_END = max(w.y + w.h for w in OPEN_AT_BOOT)
+BELOW_WINDOWS = Region(0, WINDOWS_END, SCREEN_W, SCREEN_H - TASKBAR_H - WINDOWS_END)
+
+# ---- the taskbar ----
+
+TASKBAR_Y = SCREEN_H - TASKBAR_H
+CLOCK = Region(940, TASKBAR_Y, 84, TASKBAR_H, [Rect(970, 744, 40, 16)])     # minutes and seconds
+# The 12-hour clock's area is 24 px wider to the left, and its text ends where the 24-hour
+# one does: the minutes and seconds are 3 characters further left, and AM or PM stays in.
+CLOCK_12H = Region(CLOCK.x - 24, TASKBAR_Y, CLOCK.w + 24, TASKBAR_H, [Rect(946, 744, 40, 16)])
+TASKBAR = Region(0, TASKBAR_Y, SCREEN_W, TASKBAR_H, CLOCK.masks)
+START_BUTTON = Region(4, TASKBAR_Y + TASKBAR_INSET, 112, TASKBAR_H - 2 * TASKBAR_INSET)
+
+
+def taskbar_button(window):
+    """The window's button: those of the boot windows come first, then the next one opened."""
+    titles = [w.title for w in OPEN_AT_BOOT]
+    i = titles.index(window.title) if window.title in titles else len(titles)
+    return Region(TASKBAR_BUTTON_X + i * (TASKBAR_BUTTON_W + TASKBAR_BUTTON_GAP),
+                  START_BUTTON.y, TASKBAR_BUTTON_W, START_BUTTON.h)
+
+
+# ---- the start menu ----
+
+START_MENU_APPS = [TERMINAL, SYSTEM, WELCOME, WIDGETS, SETTINGS]    # in its order, see gui.c
+_menu_h = 2 * MENU_ROWS_IN + len(START_MENU_APPS) * MENU_ROW_H
+START_MENU = Region(START_BUTTON.x, TASKBAR_Y - TASKBAR_INSET - _menu_h, MENU_W, _menu_h)
+
+
+def menu_row(window):
+    """The row of the window's app."""
+    i = [w.title for w in START_MENU_APPS].index(window.title)
+    return Region(START_MENU.x + MENU_ROWS_IN, START_MENU.y + MENU_ROWS_IN + i * MENU_ROW_H,
+                  MENU_W - 2 * MENU_ROWS_IN, MENU_ROW_H)
+
+
+# ---- the whole screen ----
+
+def screen(*windows, clock=CLOCK):
+    """The whole screen, with the masks of the clock and of the windows on it: give those that
+    are open, where they are now."""
+    return Region(0, 0, SCREEN_W, SCREEN_H,
+                  [m for part in (clock, *windows) for m in part.masks])

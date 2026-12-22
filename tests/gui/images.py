@@ -6,6 +6,8 @@ import struct
 import zlib
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PART_GAP = 4                            # pixels between the regions of a reference
+BLANK = b"\x80\x80\x80"                 # grey, where a reference shows no part of the screen
 
 
 class Image:
@@ -151,6 +153,44 @@ def masked(image, masks):
     return bytes(rgb)
 
 
+def _part_rows(regions):
+    """For each region the row of its first line in a reference, which shows the regions one
+    below the other; and the reference's width and height."""
+    rows, y = [], 0
+    for r in regions:
+        rows.append(y)
+        y += r.h + PART_GAP
+    return rows, max(r.w for r in regions), y - PART_GAP
+
+
+def parts_size(regions):
+    return _part_rows(regions)[1:]
+
+
+def cropped(image, regions):
+    """Only the regions of image, one below the other, so that where they are on the screen
+    does not matter."""
+    rows, w, h = _part_rows(regions)
+    rgb = bytearray(BLANK * (w * h))
+    for r, top in zip(regions, rows):
+        for y in range(r.h):
+            src = ((r.y + y) * image.width + r.x) * 3
+            dst = (top + y) * w * 3
+            rgb[dst:dst + r.w * 3] = image.rgb[src:src + r.w * 3]
+    return Image(w, h, rgb)
+
+
+def pasted(image, parts, regions):
+    """image with its regions replaced by those in parts, which cropped() made."""
+    rgb = bytearray(image.rgb)
+    for r, top in zip(regions, _part_rows(regions)[0]):
+        for y in range(r.h):
+            src = (top + y) * parts.width * 3
+            dst = ((r.y + y) * image.width + r.x) * 3
+            rgb[dst:dst + r.w * 3] = parts.rgb[src:src + r.w * 3]
+    return Image(image.width, image.height, rgb)
+
+
 def with_masks(image, masks):
     """image with every mask tinted red, to check that the masks cover the right text."""
     rgb = bytearray(image.rgb)
@@ -163,14 +203,11 @@ def with_masks(image, masks):
 
 
 class Difference:
-    """Where two screenshots differ outside the masks: the pixel count, the bounding
-    box, and a diff image."""
+    """Where two screenshots of the same size differ outside the masks: the pixel count, the
+    bounding box, and a diff image."""
 
     def __init__(self, expected, actual, masks):
-        self.size_differs = (expected.width, expected.height) != (actual.width, actual.height)
         self.pixels = []
-        if self.size_differs:
-            return
         exp = masked(expected, masks)
         act = masked(actual, masks)
         stride = expected.width * 3
@@ -185,17 +222,18 @@ class Difference:
         self.expected, self.actual, self.masks = expected, actual, masks
 
     def __bool__(self):
-        return self.size_differs or bool(self.pixels)
+        return bool(self.pixels)
 
     def bounding_box(self):
         xs = [x for x, _ in self.pixels]
         ys = [y for _, y in self.pixels]
         return Rect(min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
 
-    def image(self):
+    def image(self, regions=()):
         """The expected screenshot at a third of its brightness, masks hatched in blue,
-        changed pixels in magenta, and a yellow frame 2 pixels outside the bounding box, so
-        that even a single changed pixel is easy to find."""
+        changed pixels in magenta, a green line around each region, and a yellow frame 2
+        pixels outside the bounding box, so that even a single changed pixel is easy to
+        find."""
         w, h = self.expected.width, self.expected.height
         rgb = bytearray(self.expected.rgb.translate(bytes(v // 3 for v in range(256))))
 
@@ -207,14 +245,20 @@ class Difference:
             for y in range(m.y, m.y + m.h):
                 for x in range(m.x, m.x + m.w):
                     put(x, y, b"\x30\x60\xff" if (x + y) // 3 % 2 else b"\x10\x20\x60")
-        box = self.bounding_box()
-        x0, y0, x1, y1 = box.x - 3, box.y - 3, box.x + box.w + 2, box.y + box.h + 2
-        for x in range(x0, x1 + 1):
-            put(x, y0, b"\xff\xff\x00")
-            put(x, y1, b"\xff\xff\x00")
-        for y in range(y0, y1 + 1):
-            put(x0, y, b"\xff\xff\x00")
-            put(x1, y, b"\xff\xff\x00")
+
+        def outline(rect, distance, color):
+            x0, y0 = rect.x - distance, rect.y - distance
+            x1, y1 = rect.x + rect.w + distance - 1, rect.y + rect.h + distance - 1
+            for x in range(x0, x1 + 1):
+                put(x, y0, color)
+                put(x, y1, color)
+            for y in range(y0, y1 + 1):
+                put(x0, y, color)
+                put(x1, y, color)
+
+        for r in regions:
+            outline(r, 1, b"\x00\xc0\x00")
+        outline(self.bounding_box(), 3, b"\xff\xff\x00")
         for x, y in self.pixels:
             put(x, y, b"\xff\x00\xff")
         return Image(w, h, rgb)
