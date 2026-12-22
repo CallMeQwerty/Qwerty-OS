@@ -145,7 +145,8 @@ rm: ../papers: is the current directory or contains it
   and 2,000 take 15.
   `cp -r` of a directory into itself is refused, also through a mount point.
 - **Mounted file systems.** `rm -r`, and `mv` to another file system, refuse a directory with
-  another file system mounted in it before they touch anything. `cp -r` copies what is in it.
+  another file system mounted on it or below it before they touch anything. `cp -r` copies what
+  is in that file system.
 - **Memory.** `rm` of a file with a path of up to 255 bytes needs no memory, so files that
   filled it can always be removed.
 - **Long copies.** `cp`, `mv` and `rm -r` stop the desktop like every command. In the RAM file

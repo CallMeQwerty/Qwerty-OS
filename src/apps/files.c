@@ -617,7 +617,7 @@ static void ask_delete(void)
         r = look_at_target(&p);
     path_free(&p);
     if (has_mount) {
-        say(target, "another file system is mounted in it");
+        say(target, "another file system is mounted there");
     } else if (r != 0) {
         fail(target, r);
     } else {

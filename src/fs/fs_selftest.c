@@ -157,7 +157,8 @@ static const char *test_mounts(void)
           "a path did not cross a mount point both ways");
     CHECK(vfs_is_inside("/dir/sub", "/dir") == 1 && vfs_is_inside("/dir", "/dir/sub") == 0,
           "vfs_is_inside did not cross a mount point");
-    CHECK(vfs_has_mount("/") == 1 && vfs_has_mount("/dir") == 1 && vfs_has_mount("/dir/sub") == 0,
+    CHECK(vfs_has_mount("/") == 1 && vfs_has_mount("/dir") == 1 &&
+              vfs_has_mount("/dir/sub") == 1 && vfs_has_mount("/dir/sub/inner") == 0,
           "vfs_has_mount did not find a mount point");
     CHECK(vfs_rename("/dir/sub/inner", "/inner") == VFS_ERR_CROSS_FS &&
               vfs_rmdir("/dir/sub") == VFS_ERR_BUSY &&

@@ -651,7 +651,7 @@ int vfs_has_mount(const char *path)
     if (r != 0)
         return r;
     for (int i = 1; i < VFS_MOUNT_MAX && r == 0; i++)
-        r = mounts[i].fs && is_inside(mounts[i].covered, node);
+        r = mounts[i].fs && (node == mounts[i].fs->root || is_inside(mounts[i].covered, node));
     vfs_put(node);
     return r;
 }

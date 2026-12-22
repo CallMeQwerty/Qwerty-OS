@@ -125,7 +125,7 @@ renames and deletes. How it looks and answers is in the
   and refuses a name that exists. `vfs_same` tells the one exception: on a file system that
   ignores letter case, the new name can find the file itself, and then only its spelling changes.
 - **Deleting.** `tree_count` counts what is in a folder for the question, and `tree_remove`, which
-  the shell's `rm -r` uses too, deletes it. A folder with another file system mounted in it is
+  the shell's `rm -r` uses too, deletes it. A folder with another file system on it or in it is
   refused before the question. When the answer comes, the app looks again: if the type or the
   number of items is not the one in the question any more, it asks again. `tree_remove` stops at
   the first thing that does not go, and the status line names that. Neither recurses. Up to a

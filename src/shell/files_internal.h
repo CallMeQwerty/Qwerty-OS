@@ -21,7 +21,7 @@ void files_complain(const char *typed, const char *reason);
 void files_fail(const char *typed, int error);
 
 #define HAS_CWD   "is the current directory or contains it"
-#define HAS_MOUNT "another file system is mounted in it"
+#define HAS_MOUNT "another file system is mounted there"
 
 /* Does this result say that a path leads nowhere? After any other error it may lead somewhere:
  * the file system could not tell. */

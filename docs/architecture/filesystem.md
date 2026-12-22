@@ -44,7 +44,7 @@ vfs_close(fd);
 | `vfs_read`, `vfs_write`, `vfs_seek`, `vfs_truncate`, `vfs_fstat` | An open file |
 | `vfs_readdir` | The next entry of a directory opened with `VFS_READ`, with its name, type and size |
 | `vfs_stat`, `vfs_mkdir`, `vfs_unlink`, `vfs_rmdir`, `vfs_rename` | Files and directories by path |
-| `vfs_same`, `vfs_is_inside`, `vfs_has_mount` | How paths relate: the same file, a directory in another one, a mount point below a directory |
+| `vfs_same`, `vfs_is_inside`, `vfs_has_mount` | How paths relate: the same file, a directory in another one, a mount point at or below a directory |
 | `vfs_changes` | A number that changes with the tree: is a listing still right? |
 | `vfs_mount`, `vfs_unmount` | File systems |
 | `vfs_error_text` | Words for an error code |
