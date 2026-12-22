@@ -56,7 +56,7 @@ This uses `i686-elf-gcc` and `i686-elf-ld`; NASM stays the same. The
 | `make run` | Boots the kernel in a QEMU window: the desktop |
 | `make run-term` | Boots without a window, with the shell on the serial port in your terminal. Quit with Ctrl+A, then X |
 | `make test` | Boots without a display, types shell commands over the serial port and checks the output |
-| `make guitest` | Boots without a display, clicks and types through the QEMU monitor and compares screenshots with `tests/gui/reference/` ([GUI tests](architecture.md#gui-tests)) |
+| `make guitest` | Boots without a display, clicks and types through the QEMU monitor and compares screenshots with `tests/gui/reference/` ([GUI tests](architecture/tests.md#gui-tests)) |
 | `make guitest-update` | Like `make guitest`, but writes the screenshots that changed as the new references |
 | `make iso` | Builds a bootable GRUB CD image, `build/qwerty-os.iso` |
 | `make release-test` | Runs the tests of the release tool, `tools/release.py` ([Releasing](releasing.md#trying-it-out)) |

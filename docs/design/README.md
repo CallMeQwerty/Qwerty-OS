@@ -629,7 +629,7 @@ The title-bar buttons, the widgets, the taskbar and the start menu have these st
 The widget toolkit (#8) has the label, button, checkbox, radio group, segmented control,
 slider, text field, list, scrollbar and swatch group. The Widgets app, from the start menu
 or the shell's `widgets` command, opens a window with every widget, and its "Disable
-controls" checkbox shows them disabled. [Architecture](../architecture.md#widget-toolkit)
+controls" checkbox shows them disabled. [Architecture](../architecture/widgets.md)
 describes the API.
 
 Shared rules:
