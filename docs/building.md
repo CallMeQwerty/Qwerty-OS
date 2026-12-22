@@ -207,11 +207,15 @@ Ctrl+Alt+G to release the mouse again. Absolute pointing devices such as
 Keys go to the shell only while the Terminal window is in front. Click it, or its taskbar
 button. Also make sure QEMU's window has the keyboard focus on your host.
 
-### The Windows key opens the start menu of the host
+### The Windows key opens the Start menu of Windows
 
-QEMU has not grabbed the keyboard, so the host takes the key, and Ctrl+Esc too on Windows.
+QEMU for Windows has not grabbed the keyboard, so Windows takes the key, and Ctrl+Esc too.
 Click into QEMU's window and press the key again. Ctrl+Alt+G lets go of the keyboard and the
 mouse.
+
+With `make run` in WSL, QEMU is a Linux program in a window that Windows shows. Whether the
+two shortcuts reach it after a click has not been tried. Use
+[QEMU for Windows](#running-on-windows) with `run-windows.ps1` for them.
 
 ### `make: warning: Clock skew detected` in WSL
 

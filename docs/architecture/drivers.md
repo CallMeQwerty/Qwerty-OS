@@ -34,9 +34,10 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
   key sends it on the release, and only if no other key was pressed since it went down, so
   that a later shortcut can combine it with another key; until then the other key arrives as
   if it were pressed alone. For that the handler remembers the key pressed last
-  (`last_pressed`). Ctrl+Esc sends it on the press, instead of the Escape character, and
-  not again while the keys are held down and repeat. Ctrl is the left one, the only one the
-  driver tracks, and Ctrl+Shift+Esc is still Escape. The desktop opens and closes the
+  (`last_pressed`). Ctrl+Esc sends it on the press of Esc, instead of the Escape character.
+  What Esc stands for is decided then (`esc_starts`), so while it is held down its repeats do
+  nothing, even once Ctrl is let go. Ctrl is the left one, the only one the driver tracks,
+  and Ctrl+Shift+Esc is still Escape. The desktop opens and closes the
   [start menu](apps.md#app-registry-and-start-menu) with the code; in text mode it reaches
   the shell, which ignores it.
 - **Mouse.** `mouse_init` enables the aux port, turns on IRQ 12 in the controller

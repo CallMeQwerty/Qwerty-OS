@@ -42,6 +42,7 @@ static volatile unsigned head, tail;            /* head: write (IRQ), tail: read
 
 static int shift, ctrl, caps, extended;
 static int last_pressed;                        /* the key pressed last, or 0 once it is let go */
+static int esc_starts;                          /* Esc went down as Ctrl+Esc */
 
 static void push(char c)
 {
@@ -118,10 +119,14 @@ static void keyboard_irq(struct regs *r)
     if (released || sc >= sizeof(keymap) - 1)
         return;
 
-    if (sc == SC_ESC && ctrl && !shift) {       /* once, however long it is held down */
-        if (last != key)
-            push((char)KEY_START);
-        return;
+    if (sc == SC_ESC) {
+        if (last != key) {                      /* pressed, not repeating */
+            esc_starts = ctrl && !shift;
+            if (esc_starts)
+                push((char)KEY_START);
+        }
+        if (esc_starts)                         /* its repeats do nothing, even without Ctrl */
+            return;
     }
 
     char c = shift ? keymap_shift[sc] : keymap[sc];
