@@ -170,15 +170,19 @@ of the screen.
     the window on a double click, or goes to the window's `mouse` callback in the content
     area.
 
-  A press that comes like the second one of a double click, but would reach something else than
-  the first one did, does nothing, and neither does its release (`press_counts`). So a double
-  click on a close button cannot answer a question in the window below. `last_press` has what the
-  last press reached, also when that is gone: the desktop, the taskbar, a popup or a window, by
-  its `number`, because a new window can get the address of one that was freed. In a window that
-  has moved since, such as a maximized one, another place counts as something else too. When a
-  smaller screen moves the pointer, the place of the last press moves along. An ignored press does
-  not start the half second again: if it did, somebody who closes windows on top of each other
-  with a click every 0.4 seconds would only ever close the first.
+  A press within half a second after the last click, at the same place, does nothing if it would
+  reach something else than that click was meant for, and neither does its release
+  (`press_counts`). So a double click on a close button cannot answer a question in the window
+  below. The time and the place are those of the click's release, because buttons act only then.
+  `last_release` has what was under the pointer before the release did anything, or before the
+  press, if that has changed it already, as a new resolution does (`note_release`). It can be gone
+  since: it is the desktop, the taskbar, a popup or a window, by its `number`, because a new window
+  can get the address of one that was freed. In a window that has moved since, such as a maximized
+  one, another place counts as something else too. When a smaller screen moves the pointer, the
+  place of the last click moves along. An ignored press does not start the half second again: if it
+  did, somebody who closes windows on top of each other with a click every 0.4 seconds would only
+  ever close the first. A double click counts from press to press (`last_press`), so a title bar
+  that was dragged and is pressed again does not maximize the window.
 
   While a drag is active, every movement moves the window (`wm_move`), clamped so that 60
   pixels of its title bar, beside its buttons, stay on the desktop, above the taskbar (see

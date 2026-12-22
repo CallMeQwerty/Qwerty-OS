@@ -83,14 +83,20 @@ static int hover_taskbar;
 static struct window *hot_win;
 static enum title_button hot_button;
 
-/* The last press that was not ignored (press_counts). What it reached can be gone since, and a
- * new window can be at its address, so this has its number. */
-static struct {
+/* What was under the pointer at some moment. It can be gone since, and a new window can be at its
+ * address, so this has its number. */
+struct spot {
     uint32_t target, tick;
     int x, y;                                   /* on the screen */
     int in_x, in_y;                             /* the same from the window's corner */
-    enum click_part part;                       /* a press here now would be a double click */
-} last_press;
+};
+
+/* The last press that was not ignored (press_counts), before it did anything, and its release
+ * (note_release); whether the button is still down since then; and the part of the window where
+ * another press would make it a double click. */
+static struct spot last_press, last_release;
+static int press_held;
+static enum click_part press_part;
 
 /* The popup or window that got the last key press, and so the only one that gets its repeats. */
 static const void *key_target;
@@ -819,50 +825,84 @@ static void track_pointer(int x, int y, int moved)
     }
 }
 
-static int same_place(int dx, int dy)
+static struct spot spot_at(int x, int y)
+{
+    struct spot s = { ON_DESKTOP, timer_ticks(), x, y, x, y };
+    struct window *w;
+    if (popup) {
+        s.target = ON_POPUP;                    /* also outside it: a press closes it */
+    } else if (rect_contains(taskbar_rect(), x, y)) {
+        s.target = ON_TASKBAR;
+    } else if ((w = window_at(x, y))) {
+        s.target = w->number;
+        s.in_x = x - w->x;
+        s.in_y = y - w->y;
+    }
+    return s;
+}
+
+static int is_near(int dx, int dy)
 {
     return dx * dx + dy * dy <= DOUBLE_CLICK_SLOP * DOUBLE_CLICK_SLOP;
 }
 
-/* Does the press at (x, y) do anything? Not if it comes like the second one of a double click but
- * would reach something else than the first one did, which closed, opened or moved a window or a
- * popup there: it was not meant for that. */
+static int same_place(const struct spot *a, const struct spot *b)
+{
+    return is_near(a->x - b->x, a->y - b->y);
+}
+
+static int same_thing(const struct spot *a, const struct spot *b)
+{
+    return a->target == b->target && is_near(a->in_x - b->in_x, a->in_y - b->in_y);
+}
+
+/* Is b as soon after a, and as close to it, as the second press of a double click? */
+static int follows(const struct spot *a, const struct spot *b)
+{
+    return b->tick - a->tick <= WM_DOUBLE_CLICK_TICKS && same_place(a, b);
+}
+
+/* Does the press at (x, y) do anything? Not if it follows a click that put something else there,
+ * because it closed, opened or moved a window or a popup: it was not meant for that. This counts
+ * from the release, as many clicks act only then. */
 static int press_counts(int x, int y)
 {
-    uint32_t target = ON_DESKTOP, now = timer_ticks();
-    struct window *w = NULL;
-    if (popup)
-        target = ON_POPUP;                      /* also outside it: the press closes it */
-    else if (rect_contains(taskbar_rect(), x, y))
-        target = ON_TASKBAR;
-    else if ((w = window_at(x, y)))
-        target = w->number;
-    int in_x = w ? x - w->x : x, in_y = w ? y - w->y : y;
-
-    if (now - last_press.tick > WM_DOUBLE_CLICK_TICKS ||
-        !same_place(x - last_press.x, y - last_press.y))
-        last_press.part = PART_NONE;            /* a first press */
-    else if (target != last_press.target ||
-             !same_place(in_x - last_press.in_x, in_y - last_press.in_y))
+    struct spot now = spot_at(x, y);
+    press_held = 0;
+    if (follows(&last_release, &now) && !same_thing(&last_release, &now))
         /* The time does not start again. If it did, somebody who closes windows on top of each
          * other with a click every 0.4 s would only ever close the first. */
         return 0;
 
-    last_press.target = target;
-    last_press.tick = now;
-    last_press.x = x;
-    last_press.y = y;
-    last_press.in_x = in_x;
-    last_press.in_y = in_y;
+    if (!follows(&last_press, &now) || !same_thing(&last_press, &now))
+        press_part = PART_NONE;                 /* a first press */
+    last_press = now;
+    press_held = 1;
     return 1;
+}
+
+/* If the button has gone up at (x, y), notes what the click was meant for: what is there before the
+ * release does anything, or what was there before the press, if that has changed it already. */
+static void note_release(int x, int y)
+{
+    if ((mouse_buttons & 1) || !press_held)
+        return;
+    struct spot now = spot_at(x, y);
+    last_release = now;
+    if (same_place(&last_press, &now) && !same_thing(&last_press, &now)) {
+        last_release.target = last_press.target;
+        last_release.in_x = last_press.in_x;
+        last_release.in_y = last_press.in_y;
+    }
+    press_held = 0;
 }
 
 /* 2 if the press that press_counts let through, on this part of a window, is the second one of a
  * double click, 1 if not. A third press starts over. */
 static int count_clicks(enum click_part part)
 {
-    int twice = last_press.part == part;
-    last_press.part = twice ? PART_NONE : part;
+    int twice = press_part == part;
+    press_part = twice ? PART_NONE : part;
     return twice ? 2 : 1;
 }
 
@@ -1004,6 +1044,7 @@ void wm_mouse(int x, int y, int buttons)
     mouse_buttons = buttons;
 
     if (popup) {
+        note_release(x, y);
         popup_mouse(was, moved);
         return;
     }
@@ -1018,6 +1059,7 @@ void wm_mouse(int x, int y, int buttons)
             send_taskbar(WM_MOUSE_MOVE, x, y);
     }
     track_pointer(x, y, moved);
+    note_release(x, y);                         /* a window that is dragged has moved along */
     if ((buttons & 1) && !(was & 1)) {
         press(x, y);
     } else if (!(buttons & 1) && grab.kind != GRAB_NONE) {
@@ -1030,6 +1072,8 @@ void wm_screen_changed(int x, int y)
 {
     last_press.x += x - mouse_x;                /* the screen moved the pointer, not the user */
     last_press.y += y - mouse_y;
+    last_release.x += x - mouse_x;
+    last_release.y += y - mouse_y;
     mouse_x = x;
     mouse_y = y;
     wm_close_popup();
