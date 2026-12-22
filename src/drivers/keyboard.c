@@ -68,9 +68,9 @@ static void hold(int *held, int side, int released)
  * around these keys, depending on Num Lock and the real Shift. The Windows keys act on the
  * release instead. */
 static const uint8_t extended_keys[][2] = {
-    { 0x48, KEY_UP },   { 0x50, KEY_DOWN }, { 0x4B, KEY_LEFT },    { 0x4D, KEY_RIGHT },
-    { 0x47, KEY_HOME }, { 0x4F, KEY_END },  { 0x49, KEY_PAGE_UP }, { 0x51, KEY_PAGE_DOWN },
-    { 0x53, KEY_DELETE },
+    { 0x48, KEY_UP },      { 0x50, KEY_DOWN },      { 0x4B, KEY_LEFT },
+    { 0x4D, KEY_RIGHT },   { 0x47, KEY_HOME },      { 0x4F, KEY_END },
+    { 0x49, KEY_PAGE_UP }, { 0x51, KEY_PAGE_DOWN }, { 0x53, KEY_DELETE },
 };
 
 static void extended_key(uint8_t sc)
