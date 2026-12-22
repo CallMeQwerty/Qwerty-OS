@@ -64,7 +64,7 @@
 
 /* Time limits in milliseconds. A disk that had stopped spinning needs several seconds for its
  * first sector, and writing out a full cache can take longer still. IDENTIFY needs no spinning
- * disk, and four drives that hang must not hold up the boot for long. */
+ * disk, and a drive that hangs must not hold up the boot for long. */
 #define IDENTIFY_LIMIT_MS 1000u
 #define COMMAND_LIMIT_MS  10000u
 #define FLUSH_LIMIT_MS    30000u
@@ -134,18 +134,18 @@ static int select_drive(const struct channel *c, uint8_t device, uint8_t ready, 
  * times faster in QEMU. A drive that cannot do it, or refuses, stays at one. Returns 0 if the
  * drive does not answer, or not as it should: it may still be busy, and the caller has to reset
  * the channel or give up the drive. */
-static int set_block(struct drive *d, uint32_t limit_ms)
+static int set_block(struct drive *d)
 {
     const struct channel *c = d->channel;
     d->block_sectors = 1;
-    int status = select_drive(c, DEVICE_LBA | d->select, STATUS_RDY, limit_ms);
+    int status = select_drive(c, DEVICE_LBA | d->select, STATUS_RDY, COMMAND_LIMIT_MS);
     if (status < 0 || (status & STATUS_DRQ))
         return 0;
     if (d->max_block <= 1)
         return 1;
     outb(c->io + REG_COUNT, d->max_block);
     outb(c->io + REG_COMMAND, CMD_SET_MULTIPLE);
-    status = wait_idle(c, STATUS_RDY, limit_ms);
+    status = wait_idle(c, STATUS_RDY, COMMAND_LIMIT_MS);
     if (status < 0 || (status & STATUS_DRQ))
         return 0;
     if (!(status & (STATUS_ERR | STATUS_DF)))
@@ -164,7 +164,16 @@ static void reset(const struct channel *c)
 
     for (int i = 0; i < 4; i++)
         if (drives[i].channel == c && !drives[i].gone)
-            drives[i].gone = !set_block(&drives[i], COMMAND_LIMIT_MS);
+            drives[i].gone = !set_block(&drives[i]);
+}
+
+/* Resets the channel after a drive did not answer as it should at boot. A master must be back
+ * before the slave is asked: they share the bus, and a slave that is well would be left out. */
+static void reset_at_boot(const struct channel *c, uint8_t select)
+{
+    reset(c);
+    if (select != DEVICE_SLAVE)
+        wait_idle(c, 0, COMMAND_LIMIT_MS);
 }
 
 /* Ends a command that went wrong; status is the drive's, or -1 if the wait for it ran out. A
@@ -312,7 +321,7 @@ void ata_init(void)
             continue;
         int found = identify(c, select, id);
         if (found < 0)
-            reset(c);
+            reset_at_boot(c, select);
         if (found <= 0)
             continue;
         uint32_t sectors = id[ID_LBA28_SECTORS] | (uint32_t)id[ID_LBA28_SECTORS + 1] << 16;
@@ -325,9 +334,9 @@ void ata_init(void)
         d->channel = c;
         d->select = select;
         d->max_block = id[ID_MULTIPLE] & 0xFF;
-        d->gone = !set_block(d, IDENTIFY_LIMIT_MS);
+        d->gone = !set_block(d);                /* may take longer: the disk is there */
         if (d->gone) {
-            reset(c);
+            reset_at_boot(c, select);
             continue;
         }
         d->has_flush = (id[ID_COMMAND_SETS] & (VALID_MASK | COMMAND_SETS_FLUSH)) ==

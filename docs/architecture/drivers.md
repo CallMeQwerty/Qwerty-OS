@@ -135,17 +135,20 @@ what it found. Without a disk everything else works as before.
   QEMU for each wait, six times as fast as one by one; a drive without them gets READ and
   WRITE SECTORS.
 - **Waiting.** The drives' own interrupts are off, and the driver polls the status register.
-  Each wait has a limit: 1 second at boot, 10 seconds for a command or a block of data, because
-  a disk may have to start spinning, and 30 seconds for a flush. Then the driver resets the
-  channel, which ends the command, and the call returns `BLOCK_ERR_TIMEOUT`. The reset waits up
-  to 10 seconds for each of the two drives, and one that does not come back is given up. So a
-  dead disk holds up the desktop once, for up to 50 seconds, and not on every call.
+  Each wait has a limit: 1 second for the answer to IDENTIFY, 10 seconds for a command or a block
+  of data, because a disk may have to start spinning, and 30 seconds for a flush. Then the driver
+  resets the channel, which ends the command, and the call returns `BLOCK_ERR_TIMEOUT`. The reset
+  waits up to 10 seconds for each of the two drives, and one that does not come back is given up.
+  So a dead disk holds up the desktop once, for up to 50 seconds, and not on every call.
 - **Two drives share a cable** and its registers, and a drive that is busy may miss which of
   them is selected. A command could then reach the wrong drive. So the driver selects the drive
   again when nothing is busy, and gives a command only to a drive that reports ready. Whenever
   a wait runs into its limit, also at boot, it resets the channel, so that a late answer to one
-  command is never taken for that to the next. A disk that does not answer in time at boot is
-  left out.
+  command is never taken for that to the next.
+- **Slow disks at boot.** A disk that answers IDENTIFY has up to 10 seconds to become ready. One
+  that does not is left out. If that was the master, the driver waits up to 10 seconds for it to
+  come back from the reset before it asks the slave, which cannot be reached until then. So a dead
+  drive holds up the boot for up to 12 seconds, or 21 if it stops right after IDENTIFY.
 - **Errors.** When the drive reports an error, the command is over and the next one can start.
   The driver does not try again by itself: drives do that on their own.
 

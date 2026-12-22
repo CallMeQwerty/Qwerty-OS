@@ -101,11 +101,12 @@ $(INITRD): $(INITRD_SRC) Makefile
 disk:
 ifneq ($(DISK),)
 	@disk=$(call quote,$(DISK)); new=$$disk.$$$$.new; \
+	trap 'rm -f "$$new"' EXIT; trap 'exit 1' HUP INT TERM; \
 	test -e "$$disk" || { \
 	    truncate -s $(DISK_SIZE) "$$new" || exit 1; \
 	    mv -n "$$new" "$$disk" 2>/dev/null; \
 	    if ! test -e "$$new"; then echo "Made $$disk"; \
-	    else rm -f "$$new"; test -e "$$disk" || { echo "Cannot make $$disk" >&2; exit 1; }; fi; \
+	    else test -e "$$disk" || { echo "Cannot make $$disk" >&2; exit 1; }; fi; \
 	}
 endif
 

@@ -18,7 +18,8 @@
 
 #define SECTORS 1024u                           /* on the larger drive */
 #define BSY     0x80
-#define IDLE    0x50                            /* ready */
+#define RDY     0x40
+#define IDLE    (RDY | 0x10)
 #define DRQ     0x08
 #define ERR     0x01
 
@@ -40,12 +41,18 @@ struct drive {
     int present, atapi;
     const char *model;
     uint32_t sectors, largest_block;
+    uint32_t base;                              /* the first sector in disk: the ones before it
+                                                 * cannot be read or written */
     uint8_t slow_command;                       /* takes slow_ms instead of a moment */
     double slow_ms;
     int slow_one_in;                            /* any command is slow, once in so many */
     double reset_ms;                            /* how long a reset takes, 2 if it is 0 */
     int dead;                                   /* stays busy for ever, even when it is reset */
-    int unplugged;                              /* is gone once it has got the next command */
+    int unplugged;                              /* is gone once it has got so many commands */
+    double ready_ms;                            /* how long after a reset it is not ready */
+    double ready_at;                            /* until then it only takes IDENTIFY */
+    uint32_t bad_sector;                        /* one that cannot be read or written, or 0 */
+    int offers_bad;                             /* reports the error and wants to go on */
 
     uint8_t reg[8];                             /* as this drive has them */
     uint8_t status, next_status;                /* after busy_until */
@@ -93,6 +100,12 @@ static int is_selected(int i)
     return drives[i].present && (drives[i].reg[6] >> 4 & 1) == i;
 }
 
+/* As it is in the status register: a drive can be idle for a while before it is ready. */
+static uint8_t status_of(const struct drive *d)
+{
+    return now_ms < d->ready_at ? d->status & ~RDY : d->status;
+}
+
 static uint8_t read_status(void)
 {
     uint8_t status = 0;
@@ -101,7 +114,7 @@ static uint8_t read_status(void)
     for (int i = 0; i < 2; i++) {
         settle(&drives[i]);
         if (is_selected(i))
-            status |= drives[i].status;
+            status |= status_of(&drives[i]);
     }
     return status;
 }
@@ -113,14 +126,25 @@ static double answer_time(const struct drive *d, uint8_t command)
     return 0.5;
 }
 
+/* Is the bad sector among the count from sector on? */
+static int is_bad(const struct drive *d, uint32_t sector, uint32_t count)
+{
+    return d->bad_sector && d->bad_sector >= sector && d->bad_sector < sector + count;
+}
+
 /* Gets the next block of a transfer ready, or ends it. */
 static void next_block(struct drive *d, double ms)
 {
     uint32_t n = d->left < d->block ? d->left : d->block;
     d->at = 0;
     d->end = n * 512;
+    if (!d->writing && is_bad(d, d->sector, n)) {
+        memset(d->buffer, '?', d->end);
+        busy(d, ms, IDLE | ERR | (d->offers_bad ? DRQ : 0));
+        return;
+    }
     if (!d->writing)
-        memcpy(d->buffer, d->disk + d->sector * 512, d->end);
+        memcpy(d->buffer, d->disk + (d->sector - d->base) * 512, d->end);
     busy(d, ms, IDLE | (n ? DRQ : 0));
 }
 
@@ -137,8 +161,8 @@ static void identify(struct drive *d, double ms)
         id[54 + (i ^ 1)] = (uint8_t)(i < len ? d->model[i] : ' ');
     id[94] = (uint8_t)d->largest_block;
     id[99] = 0x02;                              /* takes sector numbers */
-    id[120] = (uint8_t)d->sectors;
-    id[121] = (uint8_t)(d->sectors >> 8);
+    for (int i = 0; i < 4; i++)
+        id[120 + i] = (uint8_t)(d->sectors >> 8 * i);
     id[167] = 0x50;                             /* has FLUSH CACHE */
     d->left = 0;
     d->writing = 0;
@@ -153,7 +177,12 @@ static void command(struct drive *d, uint8_t c)
     uint32_t count = d->reg[2] ? d->reg[2] : 256;
     uint32_t sector = d->reg[3] | d->reg[4] << 8 | d->reg[5] << 16 | (d->reg[6] & 15u) << 24;
     int multiple = c == 0xC4 || c == 0xC5;
-    d->present = !d->unplugged;
+    if (d->unplugged && --d->unplugged == 0)
+        d->present = 0;
+    if (now_ms < d->ready_at && c != 0xEC) {
+        busy(d, ms, IDLE | ERR);
+        return;
+    }
     switch (c) {
     case 0xEC:
         identify(d, ms);
@@ -169,7 +198,7 @@ static void command(struct drive *d, uint8_t c)
     case 0x30:
     case 0xC4:
     case 0xC5:
-        if (sector + count > d->sectors || (multiple && !d->block)) {
+        if (sector < d->base || sector + count > d->sectors || (multiple && !d->block)) {
             busy(d, ms, IDLE | ERR);
             break;
         }
@@ -193,8 +222,13 @@ static void block_done(struct drive *d)
         d->status = IDLE;
         return;
     }
+    if (d->writing && is_bad(d, d->sector, n)) {
+        d->left -= n;
+        busy(d, 0.5, IDLE | ERR | (d->offers_bad && d->left ? DRQ : 0));
+        return;
+    }
     if (d->writing)
-        memcpy(d->disk + d->sector * 512, d->buffer, d->end);
+        memcpy(d->disk + (d->sector - d->base) * 512, d->buffer, d->end);
     d->sector += n;
     d->left -= n;
     next_block(d, 0.5);
@@ -218,6 +252,7 @@ void outb(uint16_t port, uint8_t val)
             memset(drives[i].reg, 0, sizeof(drives[i].reg));
             drives[i].block = 0;
             busy(&drives[i], drives[i].reset_ms ? drives[i].reset_ms : 2, IDLE);
+            drives[i].ready_at = now_ms + drives[i].ready_ms;
         }
         control = val;
         return;
@@ -310,7 +345,7 @@ static struct block_device *device(int i)
 static void check_disks(const char *when)
 {
     for (int i = 0; i < 2; i++)
-        for (uint32_t s = 0; s < drives[i].sectors; s++)
+        for (uint32_t s = 0; s < drives[i].sectors - drives[i].base; s++)
             CHECK(memcmp(drives[i].disk + s * 512, expected[i] + s * 512, 512) == 0,
                   "%s, sector %u of %s is wrong", when, s, drives[i].model);
 }
@@ -322,13 +357,16 @@ static int random_transfer(int i)
     static uint8_t buf[BLOCK_MAX_SECTORS * 512];
     struct block_device *dev = device(i);
     uint32_t count = 1 + (uint32_t)rand() % BLOCK_MAX_SECTORS;
-    uint32_t sector = (uint32_t)rand() % (dev->sectors - count + 1), len = count * 512;
+    uint32_t base = drives[i].base, len = count * 512;
+    uint32_t at = (uint32_t)rand() % (dev->sectors - base - count + 1);
     if (rand() % 20 == 0)
-        sector = dev->sectors - count;
-    uint8_t *there = expected[i] + sector * 512;
-    int error;
+        at = dev->sectors - base - count;
+    uint32_t sector = base + at;
+    uint8_t *there = expected[i] + at * 512;
+    int error, bad = is_bad(&drives[i], sector, count);
     if (rand() % 2) {
         error = block_read(dev, sector, count, buf);
+        CHECK(!bad || error, "%s: a bad sector was read", dev->model);
         CHECK(error || memcmp(buf, there, len) == 0, "%s: a read of %u at %u is wrong", dev->model,
               count, sector);
         return error;
@@ -336,10 +374,11 @@ static int random_transfer(int i)
     for (uint32_t k = 0; k < len; k++)
         buf[k] = (uint8_t)(rand() >> 8);
     error = block_write(dev, sector, count, buf);
+    CHECK(!bad || error, "%s: a bad sector was written", dev->model);
     if (!error)
         memcpy(there, buf, len);
     for (uint32_t s = 0; error && s < count; s++)
-        if (memcmp(drives[i].disk + (sector + s) * 512, buf + s * 512, 512) == 0)
+        if (memcmp(drives[i].disk + (at + s) * 512, buf + s * 512, 512) == 0)
             memcpy(there + s * 512, buf + s * 512, 512);
     return error;
 }
@@ -359,13 +398,21 @@ static void test_transfers(void)
     check_disks("after random transfers");
 }
 
+/* Finds the drives, which may take so many seconds. */
+static void boot(double limit)
+{
+    double start = now_ms;
+    ata_init();
+    CHECK(now_ms - start < limit * 1000 + 200, "the boot took %.1f s", (now_ms - start) / 1000);
+}
+
 /* Boots with one drive that does not answer as it should. It may be left out, but what is
  * registered must be right, the other drive must be there, and writes must go where they
  * belong. */
 static void boot_with_bad_drive(int bad)
 {
     static uint8_t buf[8 * 512];
-    ata_init();
+    boot(12);
     for (int i = 0; i < 2; i++) {
         struct block_device *dev = device(i);
         if (!dev)
@@ -396,6 +443,106 @@ static void test_slow_identify(void)
 static void test_slow_set_multiple(void)
 {
     boot_with_slow_drive(0xC6);
+    CHECK(device(0) && device(1), "the slow drive was left out");
+}
+
+/* The master takes seconds to come back from the reset that follows. The slave is well, so it
+ * must be found. */
+static void test_slow_master(void)
+{
+    add_drives();
+    drives[0].slow_command = 0xEC;
+    drives[0].slow_ms = 5000;
+    drives[0].reset_ms = 1000 + rand() % 8000;
+    boot_with_bad_drive(0);
+}
+
+/* Drives that say what they are, but need seconds until they take other commands: at boot, after
+ * a reset, and now and then. None may be left out, and no call may fail. */
+static void test_slow_to_be_ready(void)
+{
+    add_drives();
+    for (int i = 0; i < 2; i++)
+        drives[i].ready_at = drives[i].ready_ms = 1500 + rand() % 8000;
+    boot(10);
+    CHECK(device(0) && device(1), "a drive was not found");
+    for (int k = 0; k < 100; k++) {
+        int i = rand() % 2;
+        if (k % 10 == 9)
+            drives[i].ready_at = now_ms + 3000;
+        int error = random_transfer(i);
+        CHECK(!error, "transfer %d: %s", k, block_error_text(error));
+    }
+    check_disks("after drives that were not ready");
+}
+
+/* A drive that never answers. It must not hold up the boot for long. The master beside it must
+ * work; a slave cannot, because a master that stays busy for ever keeps the bus busy. */
+static void test_dead_at_boot(void)
+{
+    int i = rand() % 2;
+    add_drives();
+    drives[i].dead = 1;
+    drives[i].status = BSY;
+    boot(i == 0 ? 12 : 1);
+    CHECK(!device(i), "a dead drive was registered");
+    CHECK(i == 0 || (device(0) && random_transfer(0) == 0), "the master does not work");
+}
+
+/* A drive that answers IDENTIFY and is unplugged with the next command. */
+static void test_unplugged_at_boot(void)
+{
+    int i = rand() % 2;
+    add_drives();
+    floating = rand() % 2 ? 0xFF : 0x00;
+    drives[i].unplugged = 2;
+    boot(i == 0 ? 21 : 10);
+    CHECK(!device(i), "a drive that is not there any more was registered");
+    CHECK(device(!i) && random_transfer(!i) == 0, "the other drive was not found or does not work");
+}
+
+/* Sectors that cannot be read or written, reported with and without an offer to go on. The call
+ * must fail, and all others must work. */
+static void test_bad_sectors(void)
+{
+    add_drives();
+    for (int i = 0; i < 2; i++) {
+        drives[i].bad_sector = 1 + (uint32_t)rand() % (drives[i].sectors - 1);
+        drives[i].offers_bad = rand() % 2;
+    }
+    ata_init();
+    CHECK(device(0) && device(1), "a drive was not found");
+    for (int k = 0; k < 500; k++) {
+        double start = now_ms;
+        int i = k % 2, error = random_transfer(i);
+        CHECK(!error || error == BLOCK_ERR_IO, "transfer %d: %s", k, block_error_text(error));
+        CHECK(now_ms - start < 5000, "transfer %d took %.1f s", k, (now_ms - start) / 1000);
+        if (error) {                            /* the next one must not suffer from it */
+            uint32_t bad = drives[i].bad_sector;
+            drives[i].bad_sector = 0;
+            error = random_transfer(i);
+            CHECK(!error, "after a bad sector: %s", block_error_text(error));
+            drives[i].bad_sector = bad;
+        }
+    }
+    check_disks("after transfers with bad sectors");
+}
+
+/* The last sectors of disks that need all 28 bits of the sector number. */
+static void test_large_disks(void)
+{
+    add_drives();
+    drives[0].sectors = 0x0FFFFFFF;
+    drives[1].sectors = 0x05A5A5A5;
+    for (int i = 0; i < 2; i++)
+        drives[i].base = drives[i].sectors - SECTORS;
+    ata_init();
+    CHECK(device(0) && device(1), "a drive was not found");
+    for (int k = 0; k < 100; k++) {
+        int error = random_transfer(k % 2);
+        CHECK(!error, "transfer %d: %s", k, block_error_text(error));
+    }
+    check_disks("after transfers at the end of large disks");
 }
 
 /* The drive still has data for a command from before the boot, which is no answer to IDENTIFY. */
@@ -445,7 +592,7 @@ static void test_dead_drive(void)
         drives[i].unplugged = 1;
     double start = now_ms, limit = flush ? 50000 : 30000;
     int error = flush ? block_flush(dev) : block_write(dev, 0, 1, buf);
-    CHECK((error == BLOCK_ERR_TIMEOUT || (error == BLOCK_ERR_IO && drives[i].unplugged)) &&
+    CHECK((error == BLOCK_ERR_TIMEOUT || (error == BLOCK_ERR_IO && !drives[i].present)) &&
               now_ms - start < limit + 200,
           "%s after %.1f s", block_error_text(error), (now_ms - start) / 1000);
     start = now_ms;
@@ -502,13 +649,15 @@ static void test_no_drives(void)
     CHECK(block_count() == 0, "a drive was found where there is none");
 }
 
-/* Runs a test with 40 different seeds at the same time, half of them with each way to miss a
+/* Runs a test with 40 different seeds, three at a time, half of them with each way to miss a
  * register write. */
 static int run(const char *name, void (*test)(void))
 {
     int failed = 0, status;
     fflush(stdout);
     for (seed = 0; seed < 40; seed++) {
+        if (seed >= 3 && wait(&status) > 0)
+            failed += status != 0;
         pid_t pid = fork();
         if (pid == 0) {
             srand(seed);
@@ -529,6 +678,12 @@ int main(void)
     int failed = run("random transfers on two drives", test_transfers);
     failed += run("a drive that is slow to answer IDENTIFY", test_slow_identify);
     failed += run("a drive that is slow to answer SET MULTIPLE", test_slow_set_multiple);
+    failed += run("a slave beside a master that is slow to come back", test_slow_master);
+    failed += run("drives that are slow to become ready", test_slow_to_be_ready);
+    failed += run("a drive that never answers", test_dead_at_boot);
+    failed += run("a drive that is unplugged at boot", test_unplugged_at_boot);
+    failed += run("sectors that cannot be read or written", test_bad_sectors);
+    failed += run("the end of large disks", test_large_disks);
     failed += run("a drive with data left over from before the boot", test_left_over_data);
     failed += run("commands that take up to 60 s", test_slow_commands);
     failed += run("a drive that stops for good", test_dead_drive);

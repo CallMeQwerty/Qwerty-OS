@@ -273,7 +273,9 @@ place of the kernel's own: port access goes to the test instead of to the hardwa
 `tests/host/ata_test.c` is the only one so far. It runs `drivers/ata.c` and `drivers/block.c`
 with a simulated IDE channel and two drives that have a clock of their own, so a drive can take
 a minute to answer without anyone waiting for it. The drives are slow at boot, slow to come back
-from a reset, still have data from before the boot, stop for good or are unplugged. In every
-case a call that returns 0 must have done its work on the right drive, a disk must be registered
-with its own name and size, and every call must end in time. Each test runs 40 times with other
-random numbers, always the same 40. A failed check prints the seed and the line.
+from a reset, idle but not ready for a command yet, still have data from before the boot, stop
+for good or are unplugged, and have sectors that cannot be read or written, reported in the middle
+of a transfer with and without the offer to go on. In every case a call that returns 0 must have
+done its work on the right drive, a disk must be registered with its own name and size, and every
+call and the search at boot must end in time. Each test runs 40 times with other random numbers,
+always the same 40. A failed check prints the seed and the line.
