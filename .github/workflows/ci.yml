@@ -55,6 +55,10 @@ jobs:
         # compiler with new warnings does not break local builds.
         run: make CC="gcc -Werror"
 
+      - name: Run the host tests
+        # The IDE driver with simulated drives, compiled for the runner itself.
+        run: make hosttest HOSTCC="gcc -Werror"
+
       - name: Run the smoke test
         # Runners have no KVM, so QEMU emulates the CPU (TCG); the test waits for
         # output instead of sleeping, which keeps it reliable at that speed.

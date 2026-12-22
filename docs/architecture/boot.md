@@ -26,8 +26,10 @@ flowchart TD
     fstest -->|no| fsstop["Panic: print why and halt"]
     fstest -->|yes| root["ramfs_create, vfs_mount: an empty RAM file system at /"]
     root --> drivers["timer_init, keyboard_init, mouse_init"]
-    drivers --> sti["sti, print the boot messages"]
-    sti --> initrd["initrd_unpack: the initial files into /"]
+    drivers --> sti["sti"]
+    sti --> ata["ata_init: find the IDE disks"]
+    ata --> messages["Print the boot messages"]
+    messages --> initrd["initrd_unpack: the initial files into /"]
     initrd --> gui["gui_run"]
     gui --> bga{"Bochs display adapter?"}
     bga -->|yes| desktop["1024x768 desktop and event loop, never returns"]
@@ -67,6 +69,7 @@ flowchart TD
    | `keyboard_init()` | Drains the PS/2 output buffer, unmasks IRQ 1 |
    | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |
    | `sti` | Interrupts on |
+   | `ata_init()` | Finds the IDE disks; see [Disks](drivers.md#disks). Its time limits need the timer, so it runs after `sti`. It prints nothing, and no disk is not an error |
    | `kprintf` | Prints the version, `GDT, IDT, PIC, paging, timer, keyboard and mouse ready.`, the usable memory below 4 GiB (and on a line of its own any above it, which the kernel cannot use), `Page frames: <free> of <total> free, self-test passed.` and `Kernel heap at <address>, self-test passed.` |
    | `initrd_unpack(mbi, ...)` | Unpacks the archive that the boot loader loaded as a module, if there is one, into `/` and frees its memory; see [Initial files](filesystem.md#initial-files). It prints only what goes wrong, and never stops the boot |
    | `gui_run(mbi)` | Starts the desktop; returns only if the desktop cannot run |

@@ -48,12 +48,14 @@ Commits, first lines longer than 72 characters, and `Co-authored-by` trailers.
 | `make run` | Boots the desktop in a QEMU window |
 | `make run-term` | Boots with the shell on the serial port in your terminal; quit with Ctrl+A, then X |
 | `make test` | Boots headless, types shell commands over serial and checks the output |
+| `make hosttest` | Runs the IDE driver with simulated drives that are slow or stop, without QEMU |
 | `make guitest` | Boots headless, clicks and types through the QEMU monitor and compares screenshots with `tests/gui/reference/` |
 | `make guitest-update` | Writes the screenshots that changed as the new references |
 | `make release-test` | Tests the release tool, `tools/release.py` |
 | `make iso` | Builds a bootable GRUB image, `build/qwerty-os.iso` |
 | `make iso-test` | Builds the image, boots it headless and checks that its files are there |
-| `make clean` | Removes `build/` |
+| `make run-iso` | Boots that image in a QEMU window |
+| `make clean` | Removes `build/`; the disk image, `disk.img`, stays |
 
 QEMU options can be overridden, for example `make run QEMUFLAGS="-m 512M"`.
 

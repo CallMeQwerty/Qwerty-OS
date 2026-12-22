@@ -2,6 +2,7 @@
 #include "apps/widgets.h"
 #include "arch/x86/cpu.h"
 #include "arch/x86/power.h"
+#include "drivers/block.h"
 #include "drivers/mouse.h"
 #include "drivers/rtc.h"
 #include "drivers/timer.h"
@@ -16,6 +17,7 @@
 #include "kernel/pmm.h"
 #include "kernel/vmm.h"
 #include "lib/kstring.h"
+#include "shell/disktest.h"
 #include "shell/files.h"
 
 #include <stddef.h>
@@ -338,6 +340,19 @@ static void cmd_fstest(const char *args)
     fs_stress_test(operations);
 }
 
+static void cmd_disks(const char *args)
+{
+    (void)args;
+    for (unsigned i = 0; i < block_count(); i++) {
+        const struct block_device *dev = block_get(i);
+        uint32_t tenths = memory_mib_tenths(dev->sectors / 2);
+        kprintf("Disk %u: %s, %u.%u MiB (%u sectors), %s\n", i, dev->model, tenths / 10,
+                tenths % 10, dev->sectors, dev->location);
+    }
+    if (block_count() == 0)
+        kprintf("No disks.\n");
+}
+
 static void cmd_crash(const char *args)
 {
     if (strcmp(args, "heap") == 0) {
@@ -407,6 +422,8 @@ static const struct command commands[] = {
     { "mouse",     "mouse <1-10> - set the mouse speed",                            cmd_mouse     },
     { "widgets",   "open a window with every kind of widget",                       cmd_widgets   },
     { "sleep",     "sleep <ms> - wait",                                             cmd_sleep     },
+    { "disks",     "list the disks",                                                cmd_disks     },
+    { "disktest",  "disktest <disk> [write|check <n>] - test a disk",               disktest      },
     { "crash",     "crash [null|heap] - divide by 0, read address 0 or free twice", cmd_crash     },
     { "reboot",    "restart the machine",                                           cmd_reboot    },
     { "halt",      "power off (QEMU/Bochs) or stop",                                cmd_halt      },

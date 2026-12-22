@@ -58,8 +58,8 @@ boot messages appear in the Terminal window. `console_use_vga` switches back.
 
 Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `heaptest`,
 `fstest`, `color`, `theme`, `accent`, `wallpaper`, `clock`, `mouse`, `widgets`, `sleep`,
-`crash`, `reboot`, `halt`, and for files `ls`, `cd`, `pwd`, `cat`, `touch`, `mkdir`, `rm`, `cp`
-and `mv`. The [README](../../README.md#shell) describes each one.
+`disks`, `disktest`, `crash`, `reboot`, `halt`, and for files `ls`, `cd`, `pwd`, `cat`, `touch`,
+`mkdir`, `rm`, `cp` and `mv`. The [README](../../README.md#shell) describes each one.
 
 ### Files and directories
 
@@ -195,3 +195,35 @@ ends at 639 KiB, and the allocator counts only the 159 whole frames in it. Both 
 3071.4 MiB. The allocated memory is the heap's 3076 KiB, almost all of it the desktop's
 3 MiB back buffer, and the page table that maps it. The other four allocations are the root
 file system and the desktop's windows.
+
+### Disk commands
+
+`disks` lists the [disks](drivers.md#disks) with their model, size and place:
+
+```text
+> disks
+Disk 0: QEMU HARDDISK, 512.0 MiB (1048576 sectors), primary master
+```
+
+`disktest` (`shell/disktest.c`) checks a disk through the block device interface.
+
+- **`disktest <disk>`** only reads, so it is safe on any disk. It checks that requests past the
+  end are refused, reads the first 8 MiB and prints how long that took, and names sectors that
+  cannot be read.
+- **`disktest <disk> write <n>`** writes pattern `n`, 0 to 9999, to up to five areas between the
+  second sector and the last, flushes, and prints which sectors it wrote.
+- **`disktest <disk> check <n>`** checks that pattern `n` is there, also after a restart.
+
+`write` and `check` refuse every disk whose first sector does not start with the line
+`QWERTY OS TEST DISK`. Nothing in Qwerty OS writes that line, and no disk with partitions or a
+file system starts with it, so running `write` by accident changes nothing. This makes a
+test disk, on Linux:
+
+```sh
+truncate -s 64M test.img
+printf 'QWERTY OS TEST DISK\n' | dd of=test.img conv=notrunc
+make run DISK=test.img
+```
+
+Each sector of the pattern is 32 lines of text, `<pattern> <sector> <line>`, the last two in
+hexadecimal, so the image can be checked from outside as well.

@@ -16,6 +16,7 @@ desktop, a shell and drivers, booted in QEMU. Start with these:
 | --- | --- |
 | `make CC="gcc -Werror"` | Builds `build/kernel.elf`; it must build without warnings |
 | `make test` | Boots headless, drives the shell over serial and checks the output |
+| `make hosttest` | Runs kernel code on the host with simulated hardware (`tests/host/`) |
 | `make guitest` | Boots headless, drives the desktop through the QEMU monitor and compares screenshots |
 | `make iso` | Builds the bootable GRUB image |
 | `make release-test` | Runs the release tool's tests (`tools/test_release.py`) |

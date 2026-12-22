@@ -3,8 +3,9 @@
 Part of the [architecture guide](../architecture.md). File paths are relative to `src/`
 unless they say otherwise.
 
-There are two suites: the smoke test (`make test`) checks the shell's output over the serial
-port, and the [GUI tests](#gui-tests) (`make guitest`) check what is on the screen.
+There are three suites: the smoke test (`make test`) checks the shell's output over the serial
+port, the [GUI tests](#gui-tests) (`make guitest`) check what is on the screen, and the
+[host tests](#host-tests) (`make hosttest`) run kernel code without the kernel.
 
 ## Smoke test
 
@@ -21,8 +22,8 @@ system can be tested without a display:
    `fstest shell`, a [session with files](#sessions), `help files`, `uptime`, a bad `color`,
    switches of the theme and the accent, a bad `theme` and `accent`, a switch of the
    wallpaper, a bad `wallpaper`, `clock 12`, `clock 24` and a bad `clock`, `mouse 8`, a bad
-   `mouse` and `mouse 5`, `widgets`, an unknown command and `halt`, and wait for QEMU to
-   power off.
+   `mouse` and `mouse 5`, `widgets`, `disks`, an unknown command and `halt`, and wait for
+   QEMU to power off.
 4. Check the serial log for the version, the init and graphics messages, each command's
    output, about 3 GiB of usable RAM below 4 GiB and none above (the test expects
    `-m 3G`) and the memory map entry at 1 MiB, and that there was no kernel panic. The
@@ -43,7 +44,8 @@ system can be tested without a display:
    and its free bytes lower by just what was trimmed. It may keep allocated frames only as
    page tables, one for each 4 MiB span the heap grew into (the heap starts on a 4 MiB
    boundary), and free must drop by just as much, after the trimmed pages came back.
-   `wallpaper`, `clock` and `mouse` must not say that the desktop is missing. `clock` must
+   `wallpaper`, `clock` and `mouse` must not say that the desktop is missing. `disks` must find
+   none: QEMU's CD-ROM drive is not a disk. `clock` must
    print the time from the RTC in the new format: an hour from 1 to 12 with AM or PM, then
    an hour from 00 to 23 without. `fstest` and `fstest shell` must print `fstest: passed`,
    and the `cat` of a binary file in `fstest shell` must print `?` for its control characters.
@@ -110,6 +112,24 @@ system can be tested without a display:
     files must be there in text mode, the second `note` too.
 18. Boot a fifteenth time with two modules, of which the second is the archive. Its files must be
     there, and only the first module's 64 KiB may stay reserved.
+19. Boot a sixteenth time with three disks and a CD. `disks` must list the disks and not the CD
+    drive. [`disktest`](shell.md#disk-commands) writes to two of them. The images must then hold
+    what the kernel says it wrote, compared with the same pattern made by the test script, and
+    nothing else may have changed in the smaller one. The larger one has 9 GiB, in a sparse
+    file, so that its last sector numbers need more than 24 bits, which the drive gets in a
+    separate register. The third disk is not a test disk: `disktest` must read it and refuse to
+    write to it.
+20. Boot a seventeenth time, a new virtual machine with the same two disks, and read back what the
+    sixteenth boot wrote.
+21. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
+    a flush return an error, and a `null-co` disk takes 12 seconds for each read, longer than the
+    driver waits. Each must end in the right error, and the other disk on the slow one's channel
+    must still work after the reset. What was written to the disk whose flush fails must be in
+    the image after QEMU was stopped. Because of the wait this boot runs in the background,
+    beside all the others, with a temporary folder of its own; the script prints its checks at
+    the end, and stops it when it fails or is stopped itself.
+
+The test disks are in the script's temporary folder; `disk.img` is never used.
 
 `make iso-test` boots the CD image instead, with the same script (`--iso`). GRUB must start the
 kernel and load the archive: `fstest files` must show the files of `initrd/` there too.
@@ -242,3 +262,18 @@ move with it. If a step moves a window, pass its masks moved with it, as `termin
 does with `TERMINAL_FREE_FRAMES.moved(100, 150)`. The runner moves the mouse in PS/2 counts
 and assumes that the pointer moves 1:1, the default mouse speed; a scenario that changes the
 speed moves the mouse with `nudge` until it sets the speed back.
+
+## Host tests
+
+`make hosttest` compiles kernel code for the machine it is built on and runs it there, for what
+QEMU cannot show. It takes a few seconds and needs only `gcc`. The code is compiled with the
+address and undefined behavior sanitizers. `tests/host/include/` has the headers that take the
+place of the kernel's own: port access goes to the test instead of to the hardware.
+
+`tests/host/ata_test.c` is the only one so far. It runs `drivers/ata.c` and `drivers/block.c`
+with a simulated IDE channel and two drives that have a clock of their own, so a drive can take
+a minute to answer without anyone waiting for it. The drives are slow at boot, slow to come back
+from a reset, still have data from before the boot, stop for good or are unplugged. In every
+case a call that returns 0 must have done its work on the right drive, a disk must be registered
+with its own name and size, and every call must end in time. Each test runs 40 times with other
+random numbers, always the same 40. A failed check prints the seed and the line.
