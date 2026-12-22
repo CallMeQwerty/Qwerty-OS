@@ -917,11 +917,13 @@ Shared rules:
   | Clock | Format: a segmented control, 24-hour and 12-hour (see [Taskbar and desktop](#taskbar-and-desktop)) |
 
 - **Resolution.** Choosing one in the list applies it at once, with the arrow keys too, so it can
-  be changed back without the mouse, and without seeing the whole screen: Ctrl+Esc, End, Enter,
+  be changed back without the mouse, and without seeing the whole screen. Right after the change
+  the list has the focus, so the arrows are enough. If Settings is closed: Ctrl+Esc, End, Enter,
   Tab, Down twice, Tab, and the arrows. Windows that would be outside a smaller desktop move in,
   and move back with the larger one. If a resolution cannot be used, the screen stays as it is,
   the list selects the one in use again, and the hint gives the reason in `surface-text`: "Not
-  enough memory for 1920x1080." or "The display does not support 1920x1080."
+  enough memory for 1920x1080." or "The display does not support 1920x1080." It goes with the
+  next change that works, and when the page is opened again.
 - **Mouse speed.** The pointer moves speed / 5 pixels for each count the mouse reports. 5,
   the default, moves it one to one, as before there was a setting; 1 moves it a fifth as
   far and 10 twice as far. A slow speed carries what is left of a pixel over to the next

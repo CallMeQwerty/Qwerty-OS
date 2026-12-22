@@ -102,9 +102,11 @@ struct window {
     int closed;
     /* Where the user or the app put the window, maximized or not: the frame's x and y, and the
      * content size. On a desktop smaller than home_w x home_h, the one it was put on, the window
-     * is moved in and made smaller as far as it takes; on a larger one it is back at home. */
+     * is moved in; on one smaller than sized_w x sized_h, the one where it got its size, it is
+     * made smaller as far as it takes. On a larger one it is back at home. */
     struct rect home;
     int home_w, home_h;
+    int sized_w, sized_h;
 
     /* Set these right after wm_create, which makes a window resizable down to
      * WM_MIN_W x WM_MIN_H. A window that is not resizable has no maximize button. */

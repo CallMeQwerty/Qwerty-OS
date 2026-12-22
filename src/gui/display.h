@@ -37,6 +37,8 @@ void display_update(void);
 /* Why the last switch failed, as a sentence for the user of at most DISPLAY_ERROR_LEN
  * characters, or NULL if it did not. */
 const char *display_error(void);
+/* Forgets that reason. Runs no listeners. */
+void display_clear_error(void);
 #define DISPLAY_ERROR_LEN 39
 
 /* Functions called after every switch, up to LISTENERS_MAX (lib/listeners.h), in the order they

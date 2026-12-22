@@ -57,10 +57,13 @@ widgets' check mark: each row is `(w + 7) / 8` bytes, the leftmost pixel in the 
   pointer on the screen and calls `wm_screen_changed`, which
   [places the windows](window-manager.md#window-manager) and repaints everything.
 - **Failures.** The screen stays as it was, and the listeners run too. `display_error` says why
-  in a sentence for the user: "Not enough memory for 1920x1080." `display_current` is always
+  in a sentence for the user: "Not enough memory for 1920x1080." Settings clears it with
+  `display_clear_error` when its page opens. `display_current` is always
   the mode on the screen, not the one that was asked for, so it is the one to save.
 
-A switch needs both back buffers for a moment. The heap may keep the hole that the old one
+A switch needs both back buffers for a moment. If there is no memory for that and the new screen
+is not larger, it uses the old buffer, and gives back what is too much once the adapter has
+switched: a desktop that started in a large resolution can always leave it. The heap may keep the hole that the old one
 leaves mapped, but it does not grow with more switches: `free` shows the same bytes in use every
 time the screen has the same resolution.
 

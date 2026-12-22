@@ -227,6 +227,15 @@ static int fit_position(int pos, int size, int end, int from, int to)
     return pos < least ? least : pos;
 }
 
+/* How long a content size chosen on a desktop from long is on one that is to long: with the
+ * frame, which adds extra, no longer than that, but at least min. */
+static int fit_size(const struct window *w, int size, int min, int extra, int from, int to)
+{
+    if (!w->resizable || to >= from || size <= to - extra)
+        return size;
+    return to - extra > min ? to - extra : min;
+}
+
 /* Where w goes on the desktop as it is now, not maximized: its frame's x and y and its content
  * size. That is its home, unless the desktop is smaller than the one that home is on. */
 static struct rect fit_home(const struct window *w)
@@ -236,16 +245,12 @@ static struct rect fit_home(const struct window *w)
     struct rect r = w->home;
     int extra_w = 2 * t->border, extra_h = t->title_h + t->border;     /* the frame */
     int right = r.x + r.w + extra_w, bottom_y = r.y + r.h + extra_h;
-    if (d.w < w->home_w) {
-        if (w->resizable && r.w > d.w - extra_w)
-            r.w = d.w - extra_w > w->min_w ? d.w - extra_w : w->min_w;
+    r.w = fit_size(w, r.w, w->min_w, extra_w, w->sized_w, d.w);
+    r.h = fit_size(w, r.h, w->min_h, extra_h, w->sized_h, d.h);
+    if (d.w < w->home_w)
         r.x = fit_position(r.x, r.w + extra_w, right, w->home_w, d.w);
-    }
-    if (d.h < w->home_h) {
-        if (w->resizable && r.h > d.h - extra_h)
-            r.h = d.h - extra_h > w->min_h ? d.h - extra_h : w->min_h;
+    if (d.h < w->home_h)
         r.y = fit_position(r.y, r.h + extra_h, bottom_y, w->home_h, d.h);
-    }
     clamp_position(w, r.w, &r.x, &r.y);
     return r;
 }
@@ -386,8 +391,8 @@ struct window *wm_create(const struct window_class *cls, const char *title, int 
     w->content_w = content_w > WM_MIN_W ? content_w : WM_MIN_W;
     w->content_h = content_h > WM_MIN_H ? content_h : WM_MIN_H;
     w->home = rect_make(x, y, w->content_w, w->content_h);
-    w->home_w = DISPLAY_DEFAULT_W;
-    w->home_h = DISPLAY_DEFAULT_H - theme_current()->taskbar_h;
+    w->home_w = w->sized_w = DISPLAY_DEFAULT_W;
+    w->home_h = w->sized_h = DISPLAY_DEFAULT_H - theme_current()->taskbar_h;
     struct rect r = fit_home(w);
     w->x = r.x;
     w->y = r.y;
@@ -512,11 +517,22 @@ static void place(struct window *w)
 }
 
 /* Makes r, the frame's x and y and the content size, w's home. While w is maximized, that is
- * where it goes when it is restored. */
+ * where it goes when it is restored. A width or a height that this does not change stays as it
+ * was chosen: a window that a small desktop made smaller and that is only moved there has its
+ * size back on a larger one. */
 static void set_home(struct window *w, struct rect r)
 {
-    struct rect d = desktop_rect();
-    w->home = r;
+    struct rect d = desktop_rect(), now = fit_home(w);
+    if (r.w != now.w) {
+        w->home.w = r.w;
+        w->sized_w = d.w;
+    }
+    if (r.h != now.h) {
+        w->home.h = r.h;
+        w->sized_h = d.h;
+    }
+    w->home.x = r.x;
+    w->home.y = r.y;
     w->home_w = d.w;
     w->home_h = d.h;
     place(w);

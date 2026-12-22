@@ -144,6 +144,10 @@ static void follow_settings(void)
 static void show_page(enum page p)
 {
     page = p;
+    if (p == PAGE_DISPLAY) {
+        display_clear_error();                  /* one from before the page was opened */
+        show_mode_hint();
+    }
     for (int i = 0; i < NUM_PAGES; i++)
         for (struct widget *const *wd = page_widgets[i]; *wd; wd++)
             widget_set_visible(*wd, i == (int)p);

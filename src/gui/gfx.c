@@ -42,10 +42,13 @@ enum gfx_result gfx_set_mode(int w, int h)
     uint32_t bytes = (uint32_t)w * (uint32_t)h * 4;
     uintptr_t fb = vmm_map_device(bga_framebuffer(), bytes);
     uint32_t *buf = fb ? kmalloc(bytes) : NULL;
+    if (fb && !buf && bytes <= (uint32_t)width * (uint32_t)height * 4)
+        buf = backbuf;                          /* large enough, so there is always a way down */
     if (!buf)
         return GFX_NO_MEMORY;
     if (!bga_set_mode(w, h, 32)) {
-        kfree(buf);
+        if (buf != backbuf)
+            kfree(buf);
         if (backbuf) {                          /* the mode before, with what it showed */
             bga_set_mode(width, height, 32);
             gfx_present(rect_make(0, 0, width, height));
@@ -64,7 +67,11 @@ enum gfx_result gfx_set_mode(int w, int h)
         cursor_x = w - 1;
     if (cursor_y > h - 1)
         cursor_y = h - 1;
-    kfree(old);                                 /* last: if it panics, the new mode shows it */
+    /* Last: if the heap panics, the new mode shows it. */
+    if (buf != old)
+        kfree(old);
+    else if ((buf = krealloc(old, bytes)))      /* gives back what is too much */
+        backbuf = buf;
     return GFX_OK;
 }
 

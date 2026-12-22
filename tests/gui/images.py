@@ -167,6 +167,8 @@ def masked(image, masks):
     stride = image.width * 3
     for m in masks:
         x0, x1 = max(m.x, 0), min(m.x + m.w, image.width)
+        if x0 >= x1:
+            continue                                    # on a wider screen than this one
         for y in range(max(m.y, 0), min(m.y + m.h, image.height)):
             rgb[y * stride + x0 * 3:y * stride + x1 * 3] = bytes((x1 - x0) * 3)
     return bytes(rgb)

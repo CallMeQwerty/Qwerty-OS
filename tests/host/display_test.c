@@ -12,6 +12,7 @@
 #include "kernel/heap.h"
 #include "kernel/vmm.h"
 
+#include <malloc.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,6 +43,7 @@ static struct {
     uint16_t id;
     int max_w, max_h;
     uint32_t memory;
+    int refused_w;                              /* it takes no mode of this width */
     int stays_off;                              /* a mode that does not fit is not turned on, as
                                                  * in VirtualBox; or it gets fewer rows, as in
                                                  * QEMU */
@@ -63,6 +65,8 @@ static void enable(uint16_t value)
         reg[XRES] = (uint16_t)adapter.max_w;
     if (reg[YRES] > adapter.max_h)
         reg[YRES] = (uint16_t)adapter.max_h;
+    if (reg[XRES] == adapter.refused_w)
+        reg[XRES] = 640;
     uint32_t row = reg[XRES] * 4u;
     if (row * reg[YRES] > adapter.memory) {
         if (adapter.stays_off) {
@@ -119,23 +123,37 @@ int pci_find_device(uint16_t vendor, uint16_t device, struct pci_address *out)
 /* ---------- the memory ---------- */
 
 static int blocks;                              /* in use */
-static int no_memory, cannot_map;
+static size_t bytes, room = SIZE_MAX;           /* in use, and how many there are */
+static int cannot_shrink, cannot_map;
 
 void *kmalloc(size_t size)
 {
-    void *p = no_memory ? NULL : malloc(size);
+    void *p = size > room - bytes ? NULL : malloc(size);
     if (!p)
         return NULL;
     memset(p, 0xEE, size);
     blocks++;
+    bytes += size;
     return p;
 }
 
 void kfree(void *p)
 {
-    if (p)
+    if (p) {
         blocks--;
+        bytes -= malloc_usable_size(p);         /* what was asked for, with ASan */
+    }
     free(p);
+}
+
+void *krealloc(void *p, size_t size)
+{
+    size_t old = malloc_usable_size(p);
+    CHECK(p && size > 0 && size <= old, "krealloc makes %zu bytes of %zu", size, old);
+    if (cannot_shrink)
+        return NULL;
+    bytes -= old - size;
+    return realloc(p, size);
 }
 
 uintptr_t vmm_map_device(uint32_t phys, uint32_t size)
@@ -224,6 +242,7 @@ static void check_mode(int w, int h)
     CHECK(i >= 0 && display_mode_at(i).w == w && display_mode_at(i).h == h,
           "the current mode is number %d", i);
     CHECK(blocks == 1, "%d blocks are in use", blocks);
+    CHECK(cannot_shrink || bytes == (size_t)w * (size_t)h * 4, "%zu bytes are in use", bytes);
 }
 
 static void check_error(const char *want)
@@ -374,7 +393,7 @@ static void test_chosen_nonsense(void)
 static void test_no_memory_at_start(void)
 {
     plug_in(0xB0C5, 16000, 12000, 16 * MIB);
-    no_memory = 1;
+    room = 0;
     CHECK(!display_start(), "the display started");
     CHECK(!(adapter.reg[ENABLE] & ENABLED), "the adapter is not in text mode");
     CHECK(display_current() == -1 && gfx_width() == 0 && blocks == 0, "something is left");
@@ -396,9 +415,9 @@ static void fail_to_1920(void)
 static void test_no_memory(void)
 {
     start();
-    no_memory = 1;
+    room = bytes;
     fail_to_1920();
-    no_memory = 0;
+    room = SIZE_MAX;
     choose(1920, 1080);
     display_update();
     check_error(NULL);
@@ -410,18 +429,96 @@ static void test_no_mapping(void)
     start();
     cannot_map = 1;
     fail_to_1920();
+    room = bytes;                               /* and a smaller one, for the same buffer */
+    choose(800, 600);
+    display_update();
+    check_error("Not enough memory for 800x600.");
+    check_mode(1024, 768);
+    check_painted(0xABCDEF);
+}
+
+/* A desktop that starts in 1920x1080 and has no memory for a second back buffer, or for a small
+ * one only: every mode that is not larger can be reached, one after the other and at once. The
+ * adapter refuses the first of them, and the picture before stays. */
+static void check_way_down(size_t more)
+{
+    plug_in(0xB0C5, 16000, 12000, 16 * MIB);
+    choose(1920, 1080);
+    CHECK(display_start(), "the display did not start");
+    check_mode(1920, 1080);
+    room = bytes + more;
+    paint(0x123456);
+    adapter.refused_w = 1680;
+    choose(1680, 1050);
+    display_update();
+    check_error("The display does not support 1680x1050.");
+    check_mode(1920, 1080);
+    check_painted(0x123456);
+    adapter.refused_w = 0;
+    for (int i = ALL - 2; i >= 0; i--) {
+        struct display_mode m = display_mode_at(i);
+        if (m.w * m.h > gfx_width() * gfx_height())
+            continue;                           /* 1280x1024 after 1360x768 */
+        choose(m.w, m.h);
+        display_update();
+        check_error(NULL);
+        check_mode(m.w, m.h);
+        paint(0x123456u + (uint32_t)m.w);
+        check_painted(0x123456u + (uint32_t)m.w);
+    }
+    check_mode(800, 600);
+    choose(1920, 1080);                         /* what was given back is there again */
+    room += (size_t)800 * 600 * 4;
+    display_update();
+    check_error(NULL);
+    check_mode(1920, 1080);
+    room = bytes;
+    choose(800, 600);
+    display_update();
+    check_error(NULL);
+    check_mode(800, 600);
+}
+
+static void test_way_down(void)
+{
+    check_way_down(0);
+}
+
+static void test_way_down_some_room(void)
+{
+    check_way_down(2 * MIB);
+}
+
+/* The heap keeps the buffer as it is if it cannot make it smaller. */
+static void test_cannot_shrink(void)
+{
+    start();
+    room = bytes;
+    cannot_shrink = 1;
+    choose(800, 600);
+    display_update();
+    check_error(NULL);
+    check_mode(800, 600);
+    paint(0xFEDCBA);
+    check_painted(0xFEDCBA);
 }
 
 /* The error goes when the user chooses the mode that is on, and nothing is switched. */
 static void test_error_goes(void)
 {
     start();
-    no_memory = 1;
+    room = bytes;
     fail_to_1920();
     choose(1024, 768);
     display_update();
     check_error(NULL);
     CHECK(calls == 2 && adapter.switches == 1, "%d calls, %d switches", calls, adapter.switches);
+    choose(1920, 1080);
+    display_update();
+    check_error("Not enough memory for 1920x1080.");
+    display_clear_error();
+    check_error(NULL);
+    CHECK(calls == 3, "clearing the error called the listener");
 }
 
 static void test_last_choice_counts(void)
@@ -488,6 +585,9 @@ static const struct {
     { "sizes that are not in the list", test_chosen_nonsense },
     { "no memory at the start", test_no_memory_at_start },
     { "no memory for a back buffer", test_no_memory },
+    { "from 1920x1080 down without memory for a second back buffer", test_way_down },
+    { "the same with memory for a small one", test_way_down_some_room },
+    { "a back buffer that cannot be made smaller", test_cannot_shrink },
     { "no room to map the screen", test_no_mapping },
     { "choosing the mode that is on clears the error", test_error_goes },
     { "the last choice in an event counts", test_last_choice_counts },

@@ -104,6 +104,11 @@ const char *display_error(void)
     return error[0] ? error : NULL;
 }
 
+void display_clear_error(void)
+{
+    error[0] = '\0';
+}
+
 int display_add_listener(void (*fn)(void))
 {
     return listeners_add(&listeners, fn);

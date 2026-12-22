@@ -928,7 +928,9 @@ SCENARIOS = {
         same_heap(),
     ],
     # A maximized window fills each desktop, and restored on another one it is where it was. The
-    # mouse chooses the first resolution: the switch comes while the button is held.
+    # mouse chooses the first resolution: the switch comes while the button is held. Then Welcome
+    # is made larger than the small desktop and only moved there: on the large one it is where it
+    # was moved to, and has its size back.
     "resolution-maximized": [
         plain_terminal(),
         click(WELCOME.maximize),
@@ -943,6 +945,16 @@ SCENARIOS = {
         check("resolution-1920-maximized", LARGE.maximized, on=LARGE),
         click(LARGE.maximized.maximize),
         check("resolution-1920-restored", screen(on=LARGE), on=LARGE),
+        drag(WELCOME.x + WELCOME.w - 2, WELCOME.y + WELCOME.h - 2, 1700, 900),
+        click(SETTINGS.title_bar),
+        key("home"),
+        switched_to(SMALL),
+        click(SMALL.low(taskbar_button(WELCOME))),
+        drag(300, 10, 340, 40),                 # Welcome, 40 to the right and 30 down
+        click(SMALL.low(taskbar_button(SETTINGS))),
+        key("end"),
+        switched_to(LARGE),
+        check("resolution-1920-moved", screen(on=LARGE), on=LARGE),
     ],
     # On a small desktop: a drag ends with the switch, a window that was minimized comes back
     # where it can be reached, and one that opens there is moved in. What the user moves there
@@ -976,7 +988,8 @@ SCENARIOS = {
         check("resolution-800-back", screen(SYSTEM.moved(-84, 200))),
     ],
     # A machine without the memory for 1920x1080: the resolution stays, and Settings says why and
-    # shows the one in use. Then another one works, and the panic screen can be read there.
+    # shows the one in use, until the page is opened again. Then another one works, and the panic
+    # screen can be read there.
     "resolution-memory": [
         plain_terminal(),
         click(START_BUTTON),
@@ -984,6 +997,9 @@ SCENARIOS = {
         click(*PAGE_DISPLAY),
         key("tab", "end"),
         check("resolution-no-memory", SETTINGS),
+        key("shift-tab", "down", "up"),         # Mouse, and back to Display
+        check("resolution-no-memory-gone", SETTINGS),
+        key("tab"),
         key("up"),                              # from 1024x768, the one in use
         switched_to(SMALL),
         check("resolution-after-no-memory", SETTINGS, on=SMALL),
