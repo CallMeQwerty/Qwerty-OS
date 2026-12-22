@@ -62,7 +62,8 @@ def result(code):
 class Disk(ctypes.Structure):
     _fields_ = [("data", ctypes.c_void_p)] + \
         [(n, ctypes.c_uint32) for n in ("sectors", "written", "reads", "writes", "flushes")] + \
-        [(n, ctypes.c_int32) for n in ("fail_read", "fail_write", "fail_flush", "fail_all")]
+        [(n, ctypes.c_int32) for n in ("fail_read", "fail_write", "fail_flush", "fail_all")] + \
+        [("failed_write", ctypes.c_uint32)]
 
 
 class Dirent(ctypes.Structure):
@@ -86,7 +87,8 @@ class Machine:
         for name in ("disk_mount", "vfs_error_text"):
             getattr(self.lib, name).restype = ctypes.c_char_p
         self.lib.disk_volume.restype = ctypes.c_void_p
-        self.lib.disk_log_sectors.restype = ctypes.POINTER(ctypes.c_uint32)
+        for name in ("disk_log_sectors", "disk_log_flushes"):
+            getattr(self.lib, name).restype = ctypes.POINTER(ctypes.c_uint32)
         self.lib.disk_log_data.restype = ctypes.c_void_p
         self.lib.vfs_seek.restype = ctypes.c_int64
         self.lib.vfs_seek.argtypes = [ctypes.c_int, ctypes.c_int64, ctypes.c_int]
@@ -111,9 +113,11 @@ class Machine:
         return ctypes.string_at(self.disk.data + part.start, part.stop - part.start)
 
     def log(self):
-        """The sectors written since the last call: (number, data)."""
+        """The sectors written since the last call: (number, data). Then self.flushes has the
+        number of flushes before each of them."""
         n = self.disk.written
-        sectors = self.lib.disk_log_sectors()
+        sectors, flushes = self.lib.disk_log_sectors(), self.lib.disk_log_flushes()
+        self.flushes = [flushes[i] for i in range(n)]
         data = ctypes.string_at(self.lib.disk_log_data(), n * 512) if n else b""
         self.disk.written = 0
         return [(sectors[i], data[i * 512:i * 512 + 512]) for i in range(n)]
@@ -284,6 +288,24 @@ def check_states(second, before, log, old, new, moved=None, every=1, rng=random)
 def below(tree, path):
     """What is at path, and in it."""
     return {p: d for p, d in tree.items() if p == path or p.startswith(path + "/")}
+
+
+def power_cuts(image, log, flushes, rng, count):
+    """Some images that a power cut can leave. The disk has what was written before one of the
+    flushes. Of what came after that it has any part, because it saves its cache in any order: a
+    sector is as it was before or has any of its later contents."""
+    for _ in range(count):
+        last, cut, later = rng.choice(sorted(set(flushes))), bytearray(image), {}
+        for (sector, data), before in zip(log, flushes):
+            if before < last:
+                cut[sector * 512:sector * 512 + 512] = data
+            elif before == last:
+                later.setdefault(sector, []).append(data)
+        for sector, contents in later.items():
+            data = rng.choice([None, *contents])
+            if data:
+                cut[sector * 512:sector * 512 + 512] = data
+        yield cut
 
 
 def counted(image):
@@ -1972,7 +1994,7 @@ def formatting(sectors):
     m.load(new_mark(), sectors)
     check(m.mount() == "there is no FAT32 volume on it")
     check(format_disk(m)[0] == 1)
-    log = m.log()
+    log, flushes = m.log(), m.flushes
     volume = check_image(m, {})
     check(volume.free_count == volume.free == volume.clusters - 1)
     check(volume.label == b"QWERTY OS  ")
@@ -1995,6 +2017,14 @@ def formatting(sectors):
             part[sector * 512:sector * 512 + 512] = data
         second.load(part, sectors)
         check(format_disk(second)[0] == 1 and second[0:head * 512] == good, "cut off after", n)
+    # After a power cut any of the sectors since the last flush can be missing. If the first one is
+    # there, all are.
+    part = new_mark() + rng.randbytes(512 * (head - 1))
+    done = 0
+    for cut in power_cuts(part, log, flushes, rng, 30):
+        done += cut[:512] != new_mark()
+        check(cut[:512] == new_mark() or cut == good, "a power cut left half a volume")
+    check(done, "no power cut came after the first sector")
     m.load(new_mark(), sectors)
     m.fail("write", 3)
     code, why = format_disk(m)
@@ -2030,11 +2060,57 @@ def never_formatted():
     return f"{len(images) + 2} disks"
 
 
+# ---------- a power cut ----------
+
+def count_unknown():
+    """After a power cut FSInfo has a number only if everything else is as it was before the
+    session or complete. Else the next session would not repair the second FAT."""
+    m, rng = Machine(), random.Random(3)
+    b = Builder(300)
+    b.add_directory(b"DIR        ")
+    b.add(b"FILE    TXT", b"contents" * 400)
+    b.add(b"OTHER   TXT", b"other" * 300)
+    image = b.finish()
+    info = b.start + 1
+    at = info * 512 + 488
+    n = unknown = 0
+    for name, call in (
+            ("write", lambda: m.write("/new", 0, b"new" * 1000)),
+            ("overwrite", lambda: m.write("/file.txt", 100, b"new" * 100)),
+            ("grow", lambda: m.truncate("/file.txt", 9000)),
+            ("shrink", lambda: m.truncate("/file.txt", 700)),
+            ("remove", lambda: m.call("vfs_unlink", "/file.txt")),
+            ("mkdir", lambda: m.call("vfs_mkdir", "/new")),
+            ("rename", lambda: m.call("vfs_rename", "/file.txt", "/dir/a long name.txt")),
+            ("replace", lambda: m.call("vfs_rename", "/file.txt", "/other.txt"))):
+        m.load(image)
+        check(m.mount() is None)
+        m.log()
+        call()
+        m.call("vfs_sync")
+        log, flushes = m.log(), m.flushes
+        m.unmount()
+        complete = m.image()
+        for cut in power_cuts(image, log, flushes, rng, 60):
+            n += 1
+            if cut[at:at + 4] == b"\xff\xff\xff\xff":
+                unknown += 1
+                continue
+            for whole in (image, complete):
+                if cut[:at] + cut[at + 8:] == whole[:at] + whole[at + 8:]:
+                    break
+            else:
+                check(False, name, "changed the disk before FSInfo")
+    check(unknown > n // 3, "only", unknown, "of", n, "in the middle")
+    return f"{n} power cuts"
+
+
 # ---------- a rename that was cut off ----------
 
 def renames(m):
-    """A disk before each of some renames whose entries are in two sectors, what they change, and
-    the images after each of their sectors."""
+    """A disk before each of some renames whose entries are in two sectors, what they change, the
+    images after each of their sectors, and some that a power cut can leave."""
+    rng = random.Random(8)
     b = Builder(100)
     b.add_directory(b"DIR        ")
     b.add_directory(b"MOVED      ", short_slot(b"INSIDE  TXT"))
@@ -2057,14 +2133,15 @@ def renames(m):
         m.log()
         m.call("vfs_rename", old, new)
         before, after = Volume(image).tree(), m.tree()
-        cut, states = bytearray(image), []
-        for sector, data in m.log():
+        cut, states, log = bytearray(image), [], m.log()
+        for sector, data in log:
             cut[sector * 512:sector * 512 + 512] = data
             states.append(bytes(cut))
+        lost = list(power_cuts(image, log, m.flushes, rng, 80))
         m.fail()
         while attempt(m.unmount) is not None:
             pass
-        yield old, new, before, after, states
+        yield old, new, before, after, states, lost
 
 
 def cut_renames():
@@ -2097,7 +2174,11 @@ def cut_renames():
             check(not any(Volume(image).record), "the record is still there")
         return image
 
-    for old, new, before, after, states in renames(m):
+    for old, new, before, after, states, lost in renames(m):
+        for image in lost:
+            found = Volume(session(image)).tree()
+            check(found in (before, after), old, "to", new, "and a power cut:", found.keys())
+            cases += 1
         both = {**below(before, old), **after}
         for image in states:
             volume = Volume(image)
@@ -2159,7 +2240,7 @@ def cut_renames():
                           {p: len(d or b"") for p, d in found.items()})
     check(twice >= 7 and apart >= 4, "only", twice, "states with two names,", apart, "apart")
     # Numbers in the record that are none of the volume. The sum is right.
-    *_, (old, new, before, after, states) = renames(m)
+    *_, (old, new, before, after, states, _) = renames(m)
     for image in states:
         volume = Volume(image)
         if volume.tree() in (before, after) or not volume.places:
@@ -2310,6 +2391,7 @@ TESTS = [
     ("formatting 128 MiB", formatting, 128 * 2048),
     ("formatting 512 MiB", formatting, 512 * 2048),
     ("never formatted", never_formatted),
+    ("a power cut in the first change", count_unknown),
     ("a rename that was cut off", cut_renames),
     ("a file of 4 GiB", big_file),
     ("tools of others", other_tools),

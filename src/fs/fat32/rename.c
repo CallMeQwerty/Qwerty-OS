@@ -94,7 +94,9 @@ static int remove_old_name(struct fat_volume *v)
     int r = 0;
     if (fat_get32(record + RECORD_ABOVE)) {
         uint32_t above = fat_cluster_sector(v, fat_entry_first(record + RECORD_ENTRY));
-        r = fat_sector(v, above, &p);
+        r = fat_flush(v);                       /* ".." must not lead there before the new entry */
+        if (r == 0)
+            r = fat_sector(v, above, &p);
         /* On a damaged disk a file can be where ".." should be. */
         if (r == 0 && fat_is_dot_entry(p + FAT_SLOT)) {
             fat_set_entry_first(p + FAT_SLOT, fat_get32(record + RECORD_PARENT));

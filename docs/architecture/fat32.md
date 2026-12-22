@@ -70,12 +70,13 @@ A disk needs at least 33 MiB, because with fewer clusters other systems would ta
 The owner ends a session by closing the QEMU window, so every sector can be the last one. The
 driver writes through: when a call returns, the disk has everything. And within a call it orders
 the sectors so that the volume is sound after each of them. The worst that can happen is that some
-clusters belong to no file. That space is lost until a tool such as `fsck.fat` or `chkdsk`
-frees it, but no file is damaged and no two files share a cluster.
+clusters belong to no file, or that a file has more of them than its size needs. That space is lost
+until a tool such as `fsck.fat` or `chkdsk` frees it, but no file is damaged and no two files share
+a cluster.
 
 | Change | Order |
 | --- | --- |
-| A file grows | The contents, then the chain, then the entry with the size. The new clusters are linked from the last one back, and the end of the old chain points to them last |
+| A file grows | The chain, then the contents, then the entry with the size, and until then nobody sees what is behind the old one. The new clusters are linked from the last one back, and the end of the old chain points to them last |
 | A file shrinks | The entry with the size, then the end of the chain, then the clusters that are free now |
 | New file | The sectors with the start of a long name, then the one with the short name, which makes it a file |
 | New directory | Its cluster with `.` and `..`, then its entry |
@@ -95,7 +96,8 @@ frees it, but no file is damaged and no two files share a cluster.
   something changes, because until then the two FATs may differ. A session that only reads writes
   nothing at all.
 - **Flushes.** The disk has its own cache, which only a power cut can empty, not the end of QEMU.
-  `halt`, `reboot`, formatting and renaming flush it.
+  `halt`, `reboot`, formatting and renaming flush it, and so does the first change of a session,
+  after "unknown". For other changes a power cut may lose any of the sectors since the last flush.
 
 ### Renaming
 
@@ -112,8 +114,9 @@ before the FATs, which is empty on every volume that common tools make:
 4. The old entry goes.
 5. The record is cleared. Only then do the clusters of a replaced file come free.
 
-The disk's cache is flushed after 1, 3 and 4. If only the case of a name changes, the directory has
-the same name twice for that moment. Both lead to the same contents.
+The disk's cache is flushed before the first step and after each of the steps 1 to 4. If only the
+case of a name changes, the directory has the same name twice for that moment. Both lead to the
+same contents.
 
 If the session is cut off, the next mount looks at both places. If both have a name that starts at
 the file's cluster, it does steps 3 to 5. If only one has, the rename has not begun or is done, and

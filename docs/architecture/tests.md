@@ -312,6 +312,11 @@ that returned.
   must be as it was. For a part of these images a second copy of the driver mounts the disk, adds
   a file and must find everything else in place. This runs for random calls, compared with a model,
   for a file whose clusters are all over the disk, and for entries at each place in a sector.
+- **Power cuts.** The disk also records the flushes. After a power cut any of the sectors since the
+  last one can be missing, in any combination. Tests build such images for formatting, for the
+  first change of a session and for renames. The first sector of a new volume may only be there if
+  all others are, the number of free clusters must be "unknown" if anything has changed, and a
+  rename must be finished by the next session or not have begun.
 - **Renames.** After each sector a file that moves must have its old name, its new one or both, and
   a file that is replaced must have its complete old contents or the complete new ones. The next
   session must finish the rename, also when the number of free clusters was changed in between.

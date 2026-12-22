@@ -2,7 +2,8 @@
  * loads it and calls the functions of fs/vfs.h and those below.
  *
  * The disk keeps a list of every sector written, so a test can build the image that a session
- * would have left if it had ended after any of them, and it can fail on request. */
+ * would have left if it had ended after any of them, and it can fail on request. It also keeps
+ * where the flushes were, because a power cut may lose any of the sectors since the last one. */
 #include "drivers/block.h"
 #include "drivers/rtc.h"
 #include "drivers/timer.h"
@@ -90,10 +91,13 @@ struct disk_state {
      * -1: none. A write that fails has written half of its sectors. */
     int32_t fail_read, fail_write, fail_flush;
     int32_t fail_all;
+    uint32_t failed_write;                      /* the first sector of the last write that failed */
 };
 
 struct disk_state disk;
 static uint32_t *log_sectors;
+static uint32_t *log_flushes;                   /* how many flushes were before each sector */
+static uint32_t flushed;
 static uint8_t *log_data;
 static uint32_t log_size;
 
@@ -117,17 +121,22 @@ static int disk_write(struct block_device *dev, uint32_t sector, uint32_t count,
 {
     (void)dev;
     int failed = fails(disk.writes++, disk.fail_write);
-    if (failed)
+    if (failed) {
+        disk.failed_write = sector;
         count /= 2;
+    }
     if (count == 0)
         return BLOCK_ERR_IO;
     if (disk.written + count > log_size) {
         log_size = (disk.written + count) * 2;
         log_sectors = realloc(log_sectors, log_size * sizeof(*log_sectors));
+        log_flushes = realloc(log_flushes, log_size * sizeof(*log_flushes));
         log_data = realloc(log_data, (size_t)log_size * 512);
     }
-    for (uint32_t i = 0; i < count; i++)
+    for (uint32_t i = 0; i < count; i++) {
         log_sectors[disk.written + i] = sector + i;
+        log_flushes[disk.written + i] = flushed;
+    }
     memcpy(log_data + (size_t)disk.written * 512, buf, count * 512);
     disk.written += count;
     memcpy(disk.data + (uint64_t)sector * 512, buf, count * 512);
@@ -137,7 +146,10 @@ static int disk_write(struct block_device *dev, uint32_t sector, uint32_t count,
 static int disk_flush(struct block_device *dev)
 {
     (void)dev;
-    return fails(disk.flushes++, disk.fail_flush) ? BLOCK_ERR_IO : 0;
+    if (fails(disk.flushes++, disk.fail_flush))
+        return BLOCK_ERR_IO;
+    flushed++;
+    return 0;
 }
 
 static const struct block_ops disk_ops = { disk_read, disk_write, disk_flush };
@@ -162,6 +174,12 @@ const uint32_t *disk_log_sectors(void);
 const uint32_t *disk_log_sectors(void)
 {
     return log_sectors;
+}
+
+const uint32_t *disk_log_flushes(void);
+const uint32_t *disk_log_flushes(void)
+{
+    return log_flushes;
 }
 
 const uint8_t *disk_log_data(void);

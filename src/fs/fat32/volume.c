@@ -142,6 +142,8 @@ int fat_begin(struct fat_volume *v)
     if (v->changing)
         return 0;
     int r = write_info(v, FAT_FREE_UNKNOWN);
+    if (r == 0)
+        r = fat_flush(v);                       /* no change may get there before it */
     v->changing = r == 0;
     return r;
 }
