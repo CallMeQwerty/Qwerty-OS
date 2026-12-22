@@ -82,7 +82,7 @@ flowchart TD
    memory while the card is still in text mode, maps the framebuffer (`vmm_map_device`),
    allocates the back buffer from the heap and switches to 1024x768x32. If any of that
    fails, it moves the console back to the VGA text screen and returns. Otherwise it applies
-   the theme (cursor colors), registers the apps and opens the Terminal, System and Welcome
+   the theme (cursor colors), registers the apps and opens the Terminal and Welcome
    windows, installs the repaint hooks for theme switches and for panics, prints the
    `Graphics:` line, starts the shell, paints the whole screen and enters the event loop.
 

@@ -26,28 +26,34 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
 - **Keyboard.** Scan code set 1, US layout. Tracks Shift, Ctrl and Caps Lock; Ctrl plus a
   letter arrives as 1-26. Keys that are not characters arrive as codes above `0x7F`, which
   the shell ignores as it ignores every non-ASCII byte: the arrows (`KEY_UP`, `KEY_DOWN`,
-  `KEY_LEFT`, `KEY_RIGHT`), `KEY_HOME`, `KEY_END` and `KEY_DELETE`, which come with the
-  `0xE0` prefix, and Shift+Tab as `KEY_BACKTAB`. The other keys with the prefix (right
-  Ctrl, keypad `/` and Enter, and the fake Shift presses that keyboards send around the
-  arrows while Num Lock is on) are ignored, and so is every key release after it but those
-  of the Windows keys. The IRQ handler skips bytes that the controller marks as mouse data.
+  `KEY_LEFT`, `KEY_RIGHT`), `KEY_HOME`, `KEY_END`, `KEY_PAGE_UP`, `KEY_PAGE_DOWN` and
+  `KEY_DELETE`, which come with the `0xE0` prefix, and Shift+Tab as `KEY_BACKTAB`. The other
+  keys with the prefix (keypad `/` and Enter, and the fake Shift presses and releases that
+  keyboards send around the arrows, depending on Num Lock) are ignored, and so is every key
+  release after it but those of right Ctrl and the Windows keys. The IRQ handler skips bytes
+  that the controller marks as mouse data.
+- **Shift and Ctrl with the keys that move.** The arrows, Home, End, Page Up and Page Down have
+  `KEY_SHIFT` and `KEY_CTRL` added to their code while the key is held, so a program can select
+  text with Shift+Right. That is decided when the key is pressed, not when it is read. The
+  widgets and the start menu leave the two out with `KEY_PLAIN(c)`: Shift+Down moves a list like
+  Down. With both keys of a pair held, letting go of one leaves the other.
 - **Start menu keys.** `KEY_START` stands for either Windows key and for Ctrl+Esc. A Windows
   key sends it on the release, and only if no other key was pressed since it went down, so
   that a later shortcut can combine it with another key; until then the other key arrives as
   if it were pressed alone. For that the handler remembers the key pressed last
-  (`last_pressed`). Ctrl+Esc sends it on the press of Esc, instead of the Escape character.
+  (`last_pressed`), which also tells a repeat from a press: `keyboard_repeated` says which of
+  the two the key polled last was. Ctrl+Esc sends it on the press of Esc, instead of the Escape character.
   What Esc stands for is decided then (`esc_starts`), so while it is held down its repeats do
-  nothing, even once Ctrl is let go. Ctrl is the left one, the only one the driver tracks,
-  and Ctrl+Shift+Esc is still Escape. The desktop opens and closes the
-  [start menu](apps.md#app-registry-and-start-menu) with the code; in text mode it reaches
-  the shell, which ignores it.
+  nothing, even once Ctrl is let go. Ctrl+Shift+Esc is still Escape. The desktop opens and
+  closes the [start menu](apps.md#app-registry-and-start-menu) with the code; in text mode it
+  reaches the shell, which ignores it.
 - **Mouse.** `mouse_init` enables the aux port, turns on IRQ 12 in the controller
   configuration byte, and sends "set defaults" (`0xF6`) and "enable streaming" (`0xF4`)
   through the `0xD4` prefix. The IRQ handler assembles 3-byte packets, resynchronizes on bit
   3 of the first byte, drops packets with an overflow bit, sign-extends the 9-bit deltas and
   flips Y so that +Y points down the screen. `mouse_poll` scales each movement by the
   pointer speed (see [Settings and change listeners](apps.md#settings-and-change-listeners)).
-- **Input queues.** The keyboard fills a 128-byte ring buffer of characters and key codes,
+- **Input queues.** The keyboard fills a 128-entry ring of characters and key codes,
   the mouse a 64-entry ring of events. Each has one producer and one consumer: the IRQ
   handler only moves `head`, the reader only moves `tail`, so neither needs a lock. When a
   queue is full, new input is dropped.

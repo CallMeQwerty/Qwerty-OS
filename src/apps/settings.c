@@ -279,4 +279,8 @@ struct window *settings_open(void)
     return settings_window;
 }
 
-const struct app settings_app = { "Settings", icon_settings, settings_open };
+const struct app settings_app = {
+    .name = "Settings",
+    .icon = icon_settings,
+    .open = settings_open,
+};

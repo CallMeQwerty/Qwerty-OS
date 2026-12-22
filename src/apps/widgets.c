@@ -115,10 +115,27 @@ static void field_submitted(struct widget *wd, void *user)
     widget_set_placeholder(wd, wd->placeholder);
 }
 
+/* The months with an icon, and how many days they have in a second column. */
+static void show_month(int item, struct widget_row *row, void *user)
+{
+    static const uint8_t days[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    (void)user;
+    row->icon = icon_file;
+    row->text = months[item];
+    ksnprintf(row->detail, sizeof(row->detail), "%u", days[item]);
+}
+
 static void list_changed(struct widget *wd, void *user)
 {
     (void)user;
-    ksnprintf(status_text, sizeof(status_text), "List: %s", wd->options[wd->value]);
+    ksnprintf(status_text, sizeof(status_text), "List: %s", months[wd->value]);
+    show_status();
+}
+
+static void list_submitted(struct widget *wd, void *user)
+{
+    (void)user;
+    ksnprintf(status_text, sizeof(status_text), "Opened: %s", months[wd->value]);
     show_status();
 }
 
@@ -200,8 +217,10 @@ static void add_widgets(void)
 
     widget_label(p, &list_heading, THIRD, 12, 0, "List");
     widget_set_style(&list_heading, WIDGET_HEADING);
-    widget_list(p, &list, THIRD, 32, 168, 6, months, 12, 0);
+    widget_list(p, &list, THIRD, 32, 168, 6, NULL, 12, 0);
+    widget_on_row(&list, show_month, NULL);
     widget_on_change(&list, list_changed, NULL);
+    widget_on_submit(&list, list_submitted, NULL);
 
     widget_label(p, &bar_heading, BAR_X, 12, 0, "Scrollbar");
     widget_set_style(&bar_heading, WIDGET_HEADING);
@@ -218,7 +237,7 @@ static void add_widgets(void)
     ksnprintf(status_text, sizeof(status_text), "Nothing changed yet.");
     widget_label(p, &status, LEFT, 228, WIN_W - 2 * LEFT, status_text);
     widget_label(p, &hint, LEFT, 248, 0,
-                 "Tab moves the focus. Enter runs OK, or submits the text field.");
+                 "Tab moves the focus. Enter runs OK, or submits the text field or the list.");
     widget_set_style(&hint, WIDGET_MUTED);
 }
 
@@ -237,4 +256,4 @@ struct window *widgets_open(void)
     return gallery;
 }
 
-const struct app widgets_app = { "Widgets", icon_widgets, widgets_open };
+const struct app widgets_app = { .name = "Widgets", .icon = icon_widgets, .open = widgets_open };

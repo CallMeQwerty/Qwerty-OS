@@ -1,4 +1,5 @@
 #include "gui/gui.h"
+#include "apps/files.h"
 #include "apps/settings.h"
 #include "apps/system.h"
 #include "apps/terminal.h"
@@ -62,9 +63,9 @@ static void apply_clock_format(void)
  * to the shell. */
 static void start_apps(void)
 {
-    static const struct app *const menu[] = { &terminal_app, &system_app, &welcome_app,
-                                              &widgets_app, &settings_app };
-    static const struct app *const at_boot[] = { &terminal_app, &system_app, &welcome_app };
+    static const struct app *const menu[] = { &terminal_app, &files_app,   &system_app,
+                                              &welcome_app,  &widgets_app, &settings_app };
+    static const struct app *const at_boot[] = { &terminal_app, &welcome_app };
     for (unsigned i = 0; i < sizeof(menu) / sizeof(menu[0]); i++)
         app_register(menu[i]);
     for (unsigned i = 0; i < sizeof(at_boot) / sizeof(at_boot[0]); i++)

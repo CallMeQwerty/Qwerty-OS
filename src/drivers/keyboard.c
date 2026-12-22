@@ -17,6 +17,7 @@
 #define EXTENDED  0x100
 #define SC_LWIN   (EXTENDED | 0x5B)
 #define SC_RWIN   (EXTENDED | 0x5C)
+#define SC_RCTRL  (EXTENDED | SC_CTRL)
 
 /* Indexed by scan code 0x00-0x39. Split literals keep \x1b and \0 from eating the next char. */
 static const char keymap[] =
@@ -37,35 +38,53 @@ _Static_assert(sizeof(keymap) - 1 == 0x3A, "keymap must cover scan codes 0x00-0x
 _Static_assert(sizeof(keymap_shift) - 1 == 0x3A, "shift keymap must cover scan codes 0x00-0x39");
 
 #define BUF_SIZE 128
-static volatile char buf[BUF_SIZE];
+static volatile uint16_t buf[BUF_SIZE];
+static volatile char repeats[BUF_SIZE];         /* 1: that key repeats, it was held down */
 static volatile unsigned head, tail;            /* head: write (IRQ), tail: read */
 
-static int shift, ctrl, caps, extended;
+#define LEFT  1
+#define RIGHT 2
+static int shift, ctrl;                         /* which of the two are held: LEFT, RIGHT, both */
+static int caps, extended;
 static int last_pressed;                        /* the key pressed last, or 0 once it is let go */
 static int esc_starts;                          /* Esc went down as Ctrl+Esc */
+static int repeating;                           /* what is handled now is a repeat */
+static int polled_repeat;                       /* so was the key polled last */
 
-static void push(char c)
+static void push(int c)
 {
     unsigned next = (head + 1) % BUF_SIZE;
     if (next != tail) {                         /* drop keys when full */
-        buf[head] = c;
+        buf[head] = (uint16_t)c;
+        repeats[head] = (char)repeating;
         head = next;
     }
 }
 
+/* A Shift or Ctrl key went down or was let go; the other one of the pair can still be held. */
+static void hold(int *held, int side, int released)
+{
+    *held = released ? *held & ~side : *held | side;
+}
+
 /* The keys after an 0xE0 prefix byte that arrive as KEY_ codes, by scan code. The others are
- * ignored: right Ctrl, keypad / and Enter, and the fake Shift presses that keyboards send
- * around the arrows while Num Lock is on. The Windows keys act on the release instead. */
+ * ignored: keypad / and Enter, and the fake Shift presses and releases that keyboards send
+ * around these keys, depending on Num Lock and the real Shift. The Windows keys act on the
+ * release instead. */
 static const uint8_t extended_keys[][2] = {
-    { 0x48, KEY_UP },   { 0x50, KEY_DOWN }, { 0x4B, KEY_LEFT },   { 0x4D, KEY_RIGHT },
-    { 0x47, KEY_HOME }, { 0x4F, KEY_END },  { 0x53, KEY_DELETE },
+    { 0x48, KEY_UP },      { 0x50, KEY_DOWN },      { 0x4B, KEY_LEFT },
+    { 0x4D, KEY_RIGHT },   { 0x47, KEY_HOME },      { 0x4F, KEY_END },
+    { 0x49, KEY_PAGE_UP }, { 0x51, KEY_PAGE_DOWN }, { 0x53, KEY_DELETE },
 };
 
 static void extended_key(uint8_t sc)
 {
     for (unsigned i = 0; i < sizeof(extended_keys) / sizeof(extended_keys[0]); i++) {
         if (extended_keys[i][0] == sc) {
-            push((char)extended_keys[i][1]);
+            int c = extended_keys[i][1];
+            if (c != KEY_DELETE)                /* the others move */
+                c |= (shift ? KEY_SHIFT : 0) | (ctrl ? KEY_CTRL : 0);
+            push(c);
             return;
         }
     }
@@ -79,7 +98,7 @@ static void keyboard_irq(struct regs *r)
         return;
     uint8_t sc = inb(0x60);
 
-    if (sc == SC_EXT) {                         /* arrows, Home, End, right Ctrl, keypad / */
+    if (sc == SC_EXT) {                         /* arrows, Page Up, right Ctrl, keypad / ... */
         extended = EXTENDED;
         return;
     }
@@ -89,26 +108,29 @@ static void keyboard_irq(struct regs *r)
     extended = 0;
 
     int last = last_pressed;                    /* before this one; key itself if it repeats */
+    repeating = !released && key == last;
     if (!released)
         last_pressed = key;
     else if (key == last)
         last_pressed = 0;
 
     if (key & EXTENDED) {
-        if (!released)
+        if (key == SC_RCTRL)
+            hold(&ctrl, RIGHT, released);
+        else if (!released)
             extended_key(sc);
         else if (key == last && (key == SC_LWIN || key == SC_RWIN))
-            push((char)KEY_START);              /* let go with no other key pressed since */
+            push(KEY_START);                    /* let go with no other key pressed since */
         return;
     }
 
     switch (sc) {
     case SC_LSHIFT:
     case SC_RSHIFT:
-        shift = !released;
+        hold(&shift, sc == SC_LSHIFT ? LEFT : RIGHT, released);
         return;
     case SC_CTRL:
-        ctrl = !released;
+        hold(&ctrl, LEFT, released);
         return;
     case SC_CAPS:
         if (!released)
@@ -123,7 +145,7 @@ static void keyboard_irq(struct regs *r)
         if (last != key) {                      /* pressed, not repeating */
             esc_starts = ctrl && !shift;
             if (esc_starts)
-                push((char)KEY_START);
+                push(KEY_START);
         }
         if (esc_starts)                         /* its repeats do nothing, even without Ctrl */
             return;
@@ -133,7 +155,7 @@ static void keyboard_irq(struct regs *r)
     if (!c)
         return;
     if (c == '\t' && shift) {
-        push((char)KEY_BACKTAB);
+        push(KEY_BACKTAB);
         return;
     }
 
@@ -160,9 +182,15 @@ int keyboard_poll(void)
 {
     if (head == tail)
         return -1;
-    unsigned char c = (unsigned char)buf[tail];
+    int c = buf[tail];
+    polled_repeat = repeats[tail];
     tail = (tail + 1) % BUF_SIZE;
     return c;
+}
+
+int keyboard_repeated(void)
+{
+    return polled_repeat;
 }
 
 int keyboard_pending(void)

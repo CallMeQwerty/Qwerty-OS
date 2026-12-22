@@ -48,7 +48,7 @@ Commits, first lines longer than 72 characters, and `Co-authored-by` trailers.
 | `make run` | Boots the desktop in a QEMU window |
 | `make run-term` | Boots with the shell on the serial port in your terminal; quit with Ctrl+A, then X |
 | `make test` | Boots headless, types shell commands over serial and checks the output |
-| `make hosttest` | Runs the IDE driver with simulated drives that are slow or stop, and the FAT32 driver with a disk in memory that is switched off after each write, without QEMU |
+| `make hosttest` | Runs the IDE driver with simulated drives that are slow or stop, the FAT32 driver with a disk in memory that is switched off after each write, and the keyboard driver with the scan codes of real keyboards, without QEMU |
 | `make guitest` | Boots headless, clicks and types through the QEMU monitor and compares screenshots with `tests/gui/reference/` |
 | `make guitest-update` | Writes the screenshots that changed as the new references |
 | `make release-test` | Tests the release tool, `tools/release.py` |

@@ -1,6 +1,7 @@
 #ifndef QWERTY_GUI_WM_H
 #define QWERTY_GUI_WM_H
 
+#include "drivers/timer.h"
 #include "gui/gfx.h"
 
 /* The window manager: windows created at run time, their stacking order and focus, the
@@ -33,10 +34,17 @@ enum wm_mouse_action {
     WM_MOUSE_LEAVE,
 };
 
+/* Two presses in the same place at most this many timer ticks apart are a double click. Half a
+ * second is the usual default. */
+#define WM_DOUBLE_CLICK_TICKS (TIMER_HZ / 2)
+
 struct wm_mouse_event {
     enum wm_mouse_action action;
     int x, y;                                   /* the pointer, in content coordinates */
     int buttons;                                /* after the event; bit 0 is the left one */
+    /* WM_MOUSE_DOWN: 2 for the second press of a double click, else 1. A third press counts
+     * as 1 again. Every other action, the taskbar and popups: 0. */
+    int clicks;
 };
 
 /* The callbacks run inside the event loop, one at a time. */

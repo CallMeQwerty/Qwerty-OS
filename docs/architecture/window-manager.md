@@ -73,7 +73,7 @@ of the screen.
 
 - **Lists.** The window manager links the windows into two lists: every window, oldest
   first (`wm_first`, `wm_next`), and the stacking order from bottom to top. A new window goes
-  on top. At boot the Terminal is raised once the others are open, so it starts on top.
+  on top. At boot the Terminal is raised once Welcome is open, so it starts on top.
 - **Taskbar.** `wm.c` and `taskbar.c` call each other: the window manager paints the
   taskbar, passes it the mouse with `taskbar_mouse` and tells it with `taskbar_forget` when
   a window is destroyed; the taskbar reads the list of windows and raises and hides them.
@@ -101,7 +101,9 @@ of the screen.
   `desktop_rect()`, the 1024x736 above the taskbar; `wm_restore` puts it back. The maximize
   button, and a double click on the title bar, toggle between the two. A double click is a
   second press on the same title bar within half a second (`TIMER_HZ / 2` ticks) and 4
-  pixels. A maximized window cannot be dragged or resized with the mouse; `wm_move` and
+  pixels. The same goes for a window's content area: `clicks` in the `WM_MOUSE_DOWN` event is
+  2 for the second press of a double click and 1 for any other. A third press counts as a
+  first one again (`count_clicks`). A maximized window cannot be dragged or resized with the mouse; `wm_move` and
   `wm_resize` change where and how big `wm_restore` puts it back, kept on the screen too.
 - **Resize.** A press within 4 pixels of a resizable window's outer edge (the 2-pixel border
   and 2 pixels inside it) drags that edge; within 12 pixels of a corner, along either edge,
