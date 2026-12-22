@@ -49,6 +49,10 @@ class Rect:
         return f"x {self.x}-{self.x + self.w - 1}, y {self.y}-{self.y + self.h - 1}"
 
 
+def size(image):
+    return image.width, image.height
+
+
 def read_ppm(path):
     """Reads a binary PPM (P6) with 8 bits per channel, as QEMU's screendump writes it."""
     with open(path, "rb") as f:
