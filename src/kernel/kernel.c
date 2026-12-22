@@ -12,6 +12,7 @@
 #include "fs/storage.h"
 #include "fs/vfs.h"
 #include "gui/gui.h"
+#include "gui/settings_file.h"
 #include "kernel/bootinfo.h"
 #include "kernel/console.h"
 #include "kernel/heap.h"
@@ -83,6 +84,7 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
     kprintf("Kernel heap at %p, self-test passed.\n", (void *)heap.start);
     initrd_unpack(mbi, gui_heap_bytes());       /* prints only if something is wrong */
     storage_init();                             /* last, so no initial file lands on a disk */
+    settings_file_load();                       /* before anything of the desktop shows */
 
     if (gui_run(mbi) == 0)                      /* returns only if the desktop cannot run */
         kprintf("No Bochs/QEMU display adapter found, staying in text mode.\n");
@@ -90,6 +92,9 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
         kprintf("Display adapter found, but setting up graphics failed (framebuffer\n"
                 "mapping, back buffer or mode switch). Staying in text mode.\n");
     shell_init(mbi);
-    for (;;)
+    settings_file_watch();
+    for (;;) {
         shell_input(console_getchar());
+        settings_file_update(0);                /* nothing runs later that could save */
+    }
 }
