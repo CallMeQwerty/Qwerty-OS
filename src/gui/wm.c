@@ -26,11 +26,17 @@
  * this many pixels apart are a double click. */
 #define DOUBLE_CLICK_SLOP 4
 
+/* What a press reaches, as a number: one of these, or that of a window, from FIRST_WINDOW on. */
+enum { ON_DESKTOP, ON_TASKBAR, ON_POPUP, FIRST_WINDOW };
+
 /* The damage is up to this many rectangles; more get merged. */
 #define DAMAGE_MAX 8
 
 /* The title-bar buttons, left to right. */
 enum title_button { BUTTON_NONE, BUTTON_MINIMIZE, BUTTON_MAXIMIZE, BUTTON_CLOSE };
+
+/* The parts of a window where two presses can be a double click. */
+enum click_part { PART_NONE, PART_TITLE, PART_CONTENT };
 
 enum { EDGE_LEFT = 1, EDGE_RIGHT = 2, EDGE_TOP = 4, EDGE_BOTTOM = 8 };
 
@@ -49,6 +55,7 @@ enum grab_kind {
 /* Every window, oldest first, and the stacking order, bottom to top. */
 static struct window *oldest, *newest;
 static struct window *bottom, *top;
+static uint32_t next_number = FIRST_WINDOW;     /* for the next window */
 
 /* Everything that needs repainting, in screen coordinates: rectangles that do not
  * overlap. */
@@ -76,11 +83,14 @@ static int hover_taskbar;
 static struct window *hot_win;
 static enum title_button hot_button;
 
-/* The last press on a title bar or a content area, to tell a double click. */
-static struct window *click_win;
-static int click_title;                         /* it was on the title bar */
-static uint32_t click_tick;
-static int click_x, click_y;
+/* The last press that was not ignored (press_counts). What it reached can be gone since, and a
+ * new window can be at its address, so this has its number. */
+static struct {
+    uint32_t target, tick;
+    int x, y;                                   /* on the screen */
+    int in_x, in_y;                             /* the same from the window's corner */
+    enum click_part part;                       /* a press here now would be a double click */
+} last_press;
 
 /* The popup or window that got the last key press, and so the only one that gets its repeats. */
 static const void *key_target;
@@ -399,6 +409,7 @@ struct window *wm_create(const struct window_class *cls, const char *title, int 
     w->content_w = r.w;
     w->content_h = r.h;
     w->visible = 1;
+    w->number = next_number++;
 
     w->prev = newest;
     if (newest)
@@ -420,8 +431,6 @@ void wm_destroy(struct window *w)
         hover_win = NULL;
     if (hot_win == w)
         hot_win = NULL;
-    if (click_win == w)
-        click_win = NULL;
     if (key_target == w)
         key_target = NULL;
     taskbar_forget(w);
@@ -810,30 +819,58 @@ static void track_pointer(int x, int y, int moved)
     }
 }
 
-/* 2 if a press at (x, y) on w's title bar, or else its content area, is the second one of a
- * double click, 1 if not. A third press starts over. */
-static int count_clicks(struct window *w, int title, int x, int y)
+static int same_place(int dx, int dy)
 {
-    uint32_t now = timer_ticks();
-    int dx = x - click_x, dy = y - click_y;
-    if (w == click_win && title == click_title && now - click_tick <= WM_DOUBLE_CLICK_TICKS &&
-        dx * dx + dy * dy <= DOUBLE_CLICK_SLOP * DOUBLE_CLICK_SLOP) {
-        click_win = NULL;
-        return 2;
-    }
-    click_win = w;
-    click_title = title;
-    click_tick = now;
-    click_x = x;
-    click_y = y;
+    return dx * dx + dy * dy <= DOUBLE_CLICK_SLOP * DOUBLE_CLICK_SLOP;
+}
+
+/* Does the press at (x, y) do anything? Not if it comes like the second one of a double click but
+ * would reach something else than the first one did, which closed, opened or moved a window or a
+ * popup there: it was not meant for that. */
+static int press_counts(int x, int y)
+{
+    uint32_t target = ON_DESKTOP, now = timer_ticks();
+    struct window *w = NULL;
+    if (popup)
+        target = ON_POPUP;                      /* also outside it: the press closes it */
+    else if (rect_contains(taskbar_rect(), x, y))
+        target = ON_TASKBAR;
+    else if ((w = window_at(x, y)))
+        target = w->number;
+    int in_x = w ? x - w->x : x, in_y = w ? y - w->y : y;
+
+    if (now - last_press.tick > WM_DOUBLE_CLICK_TICKS ||
+        !same_place(x - last_press.x, y - last_press.y))
+        last_press.part = PART_NONE;            /* a first press */
+    else if (target != last_press.target ||
+             !same_place(in_x - last_press.in_x, in_y - last_press.in_y))
+        /* The time does not start again. If it did, somebody who closes windows on top of each
+         * other with a click every 0.4 s would only ever close the first. */
+        return 0;
+
+    last_press.target = target;
+    last_press.tick = now;
+    last_press.x = x;
+    last_press.y = y;
+    last_press.in_x = in_x;
+    last_press.in_y = in_y;
     return 1;
+}
+
+/* 2 if the press that press_counts let through, on this part of a window, is the second one of a
+ * double click, 1 if not. A third press starts over. */
+static int count_clicks(enum click_part part)
+{
+    int twice = last_press.part == part;
+    last_press.part = twice ? PART_NONE : part;
+    return twice ? 2 : 1;
 }
 
 /* A press on w's title bar, away from the buttons: the second press of a double click
  * maximizes or restores w; any other starts a drag, unless w is maximized. */
 static void press_title(struct window *w, int x, int y)
 {
-    if (count_clicks(w, 1, x, y) == 2 && w->resizable) {
+    if (count_clicks(PART_TITLE) == 2 && w->resizable) {
         if (w->maximized)
             wm_restore(w);
         else
@@ -850,6 +887,8 @@ static void press_title(struct window *w, int x, int y)
 
 static void press(int x, int y)
 {
+    if (!press_counts(x, y))
+        return;                                 /* nothing is held, so its release does nothing */
     if (rect_contains(taskbar_rect(), x, y)) {
         grab.kind = GRAB_TASKBAR;
         send_taskbar(WM_MOUSE_DOWN, x, y);
@@ -881,7 +920,7 @@ static void press(int x, int y)
     } else if (w->cls->mouse && in_content(w, x, y)) {
         grab.kind = GRAB_CONTENT;
         grab.win = w;
-        send_clicks(w, WM_MOUSE_DOWN, x, y, count_clicks(w, 0, x, y));
+        send_clicks(w, WM_MOUSE_DOWN, x, y, count_clicks(PART_CONTENT));
     }
 }
 
@@ -989,12 +1028,13 @@ void wm_mouse(int x, int y, int buttons)
 
 void wm_screen_changed(int x, int y)
 {
+    last_press.x += x - mouse_x;                /* the screen moved the pointer, not the user */
+    last_press.y += y - mouse_y;
     mouse_x = x;
     mouse_y = y;
     wm_close_popup();
     if (grab.kind != GRAB_NONE)
         end_grab(WM_MOUSE_CANCEL);              /* a drag ends where the window is */
-    click_win = NULL;                           /* the next press is not where the last one was */
     drop_hover();
     for (struct window *w = oldest; w; w = w->next)
         place(w);
@@ -1010,7 +1050,6 @@ void wm_cancel_mouse(void)
     hover_win = NULL;
     hover_taskbar = 0;
     hot_win = NULL;
-    click_win = NULL;
 }
 
 void wm_key(int c)
@@ -1057,7 +1096,7 @@ static void popup_mouse(int was, int moved)
     struct wm_popup *p = popup;
     int x = mouse_x, y = mouse_y;
     int inside = rect_contains(p->rect, x, y);
-    int down = (mouse_buttons & 1) && !(was & 1);
+    int down = (mouse_buttons & 1) && !(was & 1) && press_counts(x, y);
     int up = !(mouse_buttons & 1) && (was & 1);
 
     if (down && !inside) {
