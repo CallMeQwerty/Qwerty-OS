@@ -91,6 +91,7 @@ the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` 
   and if they reserve exactly as many frames as they touch, all of those were free RAM and none
   was shared. The kernel asks the boot loader for modules on page boundaries, and QEMU and GRUB
   do that. If a boot loader ever put a module elsewhere, its memory would stay reserved.
+  `pmm_module_frames(index)` tells beforehand how many frames will come back.
 - **Counts.** `pmm_total_frames()` counts the frames of usable RAM, `pmm_used_frames()` the
   ones among them that are reserved or allocated, and `pmm_free_frames()` the rest.
   `pmm_reserved_frames()` is the part of the used frames that `pmm_init` reserved; the rest

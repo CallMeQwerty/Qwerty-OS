@@ -199,10 +199,14 @@ module it does nothing: `/` stays empty and nothing is printed. When all goes we
 nothing either.
 
 `fs/ustar.c` reads the ustar format of POSIX tar: files, directories, and paths up to 255 bytes
-with the prefix field. Directories that are missing from the archive are made. An entry with
-the name of an earlier file replaces it. The owner, the mode and the time are ignored, because
-the VFS has none of them. The older GNU format, which GNU tar writes without `--format=ustar`,
-is refused.
+with the prefix field. Directories that are missing from the archive are made. The owner, the
+mode and the time are ignored, because the VFS has none of them. The older GNU format, which GNU
+tar writes without `--format=ustar`, is refused.
+
+A file gets its name only when it is complete. Until then it has a name longer than any that fits
+in a header, so no entry can have the same one, and then `vfs_rename` puts it in its place. So
+no part of a file is ever left, and an entry with the name of an earlier file replaces it, or
+leaves it as it was if there is no memory for the new one.
 
 **Nothing in an archive is trusted.** Whatever is wrong with it, the desktop starts, with what
 could be unpacked in `/`. The boot messages in the Terminal say what went wrong:
@@ -211,12 +215,14 @@ could be unpacked in `/`. The boot messages in the Terminal say what went wrong:
 | --- | --- |
 | A name that starts with `/` or has `..` in it, or that the file system refuses | The entry is left out |
 | A file where a directory is needed, or the other way round | The entry is left out |
-| A link or a device | The entry is left out. Other kinds of entries describe the ones after them, and are skipped without a word |
-| Not enough memory for a file | The file is left out, never written in part. Smaller ones after it may still fit |
+| A link, a device or any other kind of entry | The entry is left out |
+| A pax header, which `tar --format=pax` writes | The header is left out. The file after it is unpacked, but if its real name was in the header, it comes out with a shortened one |
+| Not enough memory for a file | The file is left out. Smaller ones after it may still fit |
 | A wrong checksum, a size past the end of the module, no end mark | Unpacking stops, because the next header cannot be found. The files before it stay |
 | No module is a ustar archive | `/` stays empty |
 
-The first five entries that are left out get a line each, and then come the totals:
+The first five entries that are left out get a line each, and then come the totals: the files
+that are now there, and the entries that were left out.
 
 ```text
 Initial files: docs/../../up.txt: the name has .. in it
@@ -225,9 +231,12 @@ Initial files: 3 unpacked, 1 left out, the rest not read
 ```
 
 **Memory.** Until the archive is unpacked, its files are in memory twice. A small file also takes
-a whole block of 4 KiB in the RAM file system. So that the files cannot take what the desktop
-needs, `initrd_unpack` holds that much (`gui_heap_bytes`, mostly the 3 MiB back buffer) while it
-unpacks. In text mode there is nothing to hold.
+a whole block of 4 KiB in the RAM file system. The files must not take what the desktop needs:
+`gui_heap_bytes`, the 3 MiB back buffer and 16 KiB more. The archive's own frames count towards
+that, because they come back in the end. `initrd_unpack` holds as many other frames as are
+missing while it unpacks, and frees them again. So wherever the desktop starts without an archive,
+it starts with any archive too, apart from the last 16 KiB of RAM above its limit, which is near
+4.7 MiB. With less memory, and in text mode, nothing is held, and the files may have it all.
 
 ## Tests
 

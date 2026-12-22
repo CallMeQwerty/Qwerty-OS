@@ -89,14 +89,23 @@ system can be tested without a display:
     them may be printed at boot. As much memory must be reserved as without the archive. The
     files must be plain ASCII with lines under 80 characters.
 13. Boot a tenth time with an archive made to do harm: a name that starts with `/`, one with
-    `..`, a file inside a file, a link, a path of 255 bytes, and a header with a wrong checksum.
-    The good files before that header must be in `/` and nothing else, each problem must have its
-    line, and the desktop must start.
+    `..`, a file inside a file, a link, a pax header, an entry of an unusual type, a path of 255
+    bytes, and a header with a wrong checksum. The good files before that header must be in `/`
+    and nothing else. The first five bad entries must have their lines and all of them must be
+    counted, and the desktop must start.
 14. Boot an eleventh time with an archive cut off in its last file, and with a display adapter
     that the desktop cannot use (`-vga cirrus`). The files before the cut must be there in text
     mode, and no part of the last one.
 15. Boot a twelfth time with `-m 7M` and an archive with more files than fit. Those that the
     kernel says it unpacked must be there and whole, no others, and the desktop must start.
+16. Boot a thirteenth time with `-m 5500K` and an archive of 1 MiB, so that the desktop fits only
+    once the archive is gone from memory. It must start. The archive has two names twice: the
+    second `twice` must replace the first, and the second `note`, which does not fit, must
+    leave the first as it was.
+17. Boot a fourteenth time with the same archive and `-m 4M`, too little for the desktop. All the
+    files must be there in text mode, the second `note` too.
+18. Boot a fifteenth time with two modules, of which the second is the archive. Its files must be
+    there, and only the first module's 64 KiB may stay reserved.
 
 `make iso-test` boots the CD image instead, with the same script (`--iso`). GRUB must start the
 kernel and load the archive: `fstest files` must show the files of `initrd/` there too.

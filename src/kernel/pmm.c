@@ -243,21 +243,31 @@ int pmm_free_frame(uint32_t addr)
     return 0;
 }
 
-uint32_t pmm_release_module(uint32_t index)
+/* The frames that pmm_release_module(index) can free: returns how many, and the first in *first. */
+static uint32_t module_frames(uint32_t index, uint32_t *first)
 {
     if (!modules_apart || index >= boot_info->mods_count)
         return 0;
     const struct multiboot_module *m =
         (const struct multiboot_module *)(uintptr_t)boot_info->mods_addr + index;
-    if (m->mod_end <= m->mod_start)
-        return 0;
-    uint32_t n = 0, first = frame_down(m->mod_start);
-    for (uint32_t frame = first; frame < frame_up(m->mod_end); frame++) {
-        if (test_bit(reserved, frame)) {        /* not if it was released before */
-            clear_bit(reserved, frame);
-            clear_bit(used, frame);
-            n++;
-        }
+    *first = frame_down(m->mod_start);
+    if (m->mod_end <= m->mod_start || !test_bit(reserved, *first))
+        return 0;                               /* empty, or released before */
+    return frame_up(m->mod_end) - *first;
+}
+
+uint32_t pmm_module_frames(uint32_t index)
+{
+    uint32_t first;
+    return module_frames(index, &first);
+}
+
+uint32_t pmm_release_module(uint32_t index)
+{
+    uint32_t first, n = module_frames(index, &first);
+    for (uint32_t i = 0; i < n; i++) {
+        clear_bit(reserved, first + i);
+        clear_bit(used, first + i);
     }
     reserved_frames -= n;
     used_frames -= n;

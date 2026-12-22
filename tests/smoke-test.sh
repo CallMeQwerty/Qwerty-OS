@@ -337,21 +337,48 @@ free_page_frames() {
 # list_files DIR: prints the files in DIR as 'fstest files' prints those in /: a line of cksum for
 # each file, and the name of each directory.
 list_files() {
-    (cd "$1" && find . -type f -exec cksum {} + && find . -mindepth 1 -type d -exec printf '%s/\n' {} +) |
+    (cd "$1" && find . -type f -exec cksum {} + &&
+        find . -mindepth 1 -type d -exec printf '%s/\n' {} +) |
         sed 's,^\([0-9]* [0-9]* \)*\./,\1/,' | LC_ALL=C sort
+}
+
+# find_files DIR: puts the files in DIR into $WORK/expected, and those that 'fstest files' printed
+# into $WORK/listed.
+find_files() {
+    list_files "$1" > "$WORK/expected"
+    tr -d '\r' < "$LOG" | sed -n '/^> fstest files$/,/^fstest: /{/^[0-9/]/p;}' |
+        LC_ALL=C sort > "$WORK/listed"
 }
 
 # check_files DIR: the output of 'fstest files' must be the files in DIR, no more and no less.
 check_files() {
-    list_files "$1" > "$WORK/expected"
-    tr -d '\r' < "$LOG" | sed -n '/^> fstest files$/,/^fstest: /{/^[0-9/]/p;}' |
-        LC_ALL=C sort > "$WORK/listed"
+    find_files "$1"
     if cmp -s "$WORK/expected" "$WORK/listed"; then
         echo "ok    / has the $(grep -c '^[0-9]' "$WORK/listed") files of $(basename "$1")," \
             "with the right contents"
     else
         error "/ does not have the files of $(basename "$1") (< expected, > found):"
         diff "$WORK/expected" "$WORK/listed"
+    fi
+}
+
+# check_some_files DIR N: memory was too small for the N files in DIR. What is in / must be some of
+# them, all whole, and as many as the kernel says, and it must say that it left out the rest.
+check_some_files() {
+    find_files "$1"
+    totals=$(tr -d '\r' < "$LOG" |
+        sed -n 's/^Initial files: \([0-9]*\) unpacked, \([0-9]*\) left out$/\1 \2/p')
+    unpacked=${totals% *}
+    left_out=${totals#* }
+    if grep -vxFf "$WORK/expected" "$WORK/listed"; then
+        error "/ has files that are not in $(basename "$1"), or not whole"
+    elif [ "${unpacked:-0}" -eq 0 ] || [ "${left_out:-0}" -eq 0 ] ||
+        [ $((unpacked + left_out)) -ne "$2" ] ||
+        [ "$(wc -l < "$WORK/listed")" -ne "$unpacked" ]; then
+        error "the kernel says it unpacked ${unpacked:-no} files and left out ${left_out:-none}" \
+            "of $2; $(wc -l < "$WORK/listed") are there"
+    else
+        echo "ok    $unpacked of $2 files of $(basename "$1") fit, all of them whole"
     fi
 }
 
@@ -436,11 +463,11 @@ check "^  uptime  *- time since boot"
 # prints "passed" only if the heap is back to where it started.
 check "^heaptest: [0-9]* operations"
 check "^heaptest: passed"
-# The file system test compares every call with a model, and prints "passed" only if the tree
-# and the heap are back to where they started. The boot self-test panics if it fails.
 mkdir "$WORK/nothing"
 check_files "$WORK/nothing"
 no_complaint
+# The file system test compares every call with a model, and prints "passed" only if the tree
+# and the heap are back to where they started. The boot self-test panics if it fails.
 check "^fstest: 20000 random calls"
 check "^fstest: passed"
 check "^hello from Qwerty OS"
@@ -488,9 +515,9 @@ first_reserved=$(free_row "$(free_output 1)" reserved)
 [ "$boot_failed" -eq 0 ] || dump_log "first boot"
 
 # Second boot: with a 64 KiB Multiboot module, which the page frame allocator must
-# reserve; its self-test checks that. It holds zeros, so the kernel must say that it is not an
-# archive with initial files. Then the exception handler must catch a divide by zero. The kernel halts after the panic screen, so QEMU is stopped here
-# instead of powering off.
+# reserve; its self-test checks that. It holds zeros, so the kernel must say that it is not
+# an archive with initial files. Then the exception handler must catch a divide by zero.
+# The kernel halts after the panic screen, so QEMU is stopped here instead of powering off.
 dd if=/dev/zero of="$WORK/module.bin" bs=4096 count=16 2>/dev/null
 boot crash -initrd "$WORK/module.bin"
 wait_for_shell &&
@@ -668,8 +695,7 @@ fi
 
 # Ninth boot: with the archive that make builds from the folder initrd/. Its files must be in /,
 # without a word at boot and still after 'fstest', and its memory must be free again: no more
-# reserved than without it.
-# The files must be plain ASCII with lines that fit the Terminal, too.
+# reserved than without it. The files must be plain ASCII with lines that fit the Terminal, too.
 boot initrd -initrd "$INITRD"
 wait_for_shell &&
     run 'fstest' &&
@@ -693,21 +719,32 @@ fi
 [ "$boot_failed" -eq 0 ] || dump_log "ninth boot"
 
 # Tenth boot: an archive made to do harm. What is good in it must be unpacked, up to the header
-# that is damaged, and the desktop must start. Each bad entry gets a line at boot. The file with
-# the 255-byte path, in directories the archive does not list, needs the prefix field.
+# that is damaged, and the desktop must start. The first five bad entries get a line each at
+# boot, and the sixth, a link, is only counted. The file with the 255-byte path, in directories
+# the archive does not list, needs the prefix field. The first two entries are a pax header, which
+# could hold the real name of the file after it, and a file of type 7, which tar never writes.
 mkdir "$WORK/entries" "$WORK/hostile"
-for n in 1 2 3 4 5 6 7; do
+for n in 1 2 3 4 5 6 7 8 9; do
     echo "file $n" > "$WORK/entries/$n"
 done
+# Without the two blocks of zeros at the end, archives can be put one after the other.
+tar --format=pax --pax-option=comment:=x -b1 -cf - -C "$WORK/entries" 8 |
+    head -c -1024 > "$WORK/pax.tar"
+tar --format=ustar -b1 -cf - -C "$WORK/entries" 9 | head -c -1024 > "$WORK/type7.tar"
+sum=$(dd if="$WORK/type7.tar" bs=1 skip=148 count=6 2>/dev/null)
+printf '%06o' $((0$sum + 7)) | dd of="$WORK/type7.tar" bs=1 seek=148 conv=notrunc 2>/dev/null
+printf '7' | dd of="$WORK/type7.tar" bs=1 seek=156 conv=notrunc 2>/dev/null
 ln -s 1 "$WORK/entries/link"
 dir=$(printf '%077d' 0)
 long=$dir/$dir/$(printf '%099d' 0)
-tar --format=ustar -cPf "$WORK/hostile.tar" -C "$WORK/entries" --transform='flags=r' \
+tar --format=ustar -cPf "$WORK/names.tar" -C "$WORK/entries" --transform='flags=r' \
     --transform='s,^1$,good.txt,' --transform='s,^2$,/absolute.txt,' \
     --transform='s,^3$,docs/../../up.txt,' --transform='s,^4$,good.txt/below.txt,' \
     --transform="s,^5\$,$long," --transform='s,^6$,last.txt,' \
     --transform='s,^7$,damaged.txt,' 1 2 3 4 link 5 6 7
+cat "$WORK/pax.tar" "$WORK/type7.tar" "$WORK/names.tar" > "$WORK/hostile.tar"
 mkdir -p "$WORK/hostile/$dir/$dir"
+cp "$WORK/entries/8" "$WORK/hostile/8"
 cp "$WORK/entries/1" "$WORK/hostile/good.txt"
 cp "$WORK/entries/5" "$WORK/hostile/$long"
 cp "$WORK/entries/6" "$WORK/hostile/last.txt"
@@ -719,12 +756,14 @@ wait_for_shell &&
 stop_qemu
 
 check_files "$WORK/hostile"
+check "^Initial files: \./PaxHeaders[^ ]*: pax headers are not read"
+check "^Initial files: 9: not a file or directory"
 check "^Initial files: /absolute\.txt: the name starts with /"
 check "^Initial files: docs/\.\./\.\./up\.txt: the name has \.\. in it"
 check "^Initial files: good\.txt/below\.txt: not a directory"
-check "^Initial files: link: not a file or directory"
+check "^Initial files: and 1 more"
 check "^Initial files: the archive is damaged at byte ${at:-?}: wrong checksum"
-check "^Initial files: 3 unpacked, 4 left out, the rest not read"
+check "^Initial files: 4 unpacked, 6 left out, the rest not read"
 check "Graphics: 1024x768, 32-bit"
 [ "$boot_failed" -eq 0 ] || dump_log "tenth boot"
 
@@ -750,11 +789,11 @@ check "^Initial files: 100 unpacked, 0 left out, the rest not read"
 check "No Bochs/QEMU display adapter found, staying in text mode\."
 [ "$boot_failed" -eq 0 ] || dump_log "eleventh boot"
 
-# Twelfth boot: 7 MiB of RAM cannot hold 600 files of one byte, 4 KiB each, next to the kernel
+# Twelfth boot: 7 MiB of RAM cannot hold 700 files of one byte, 4 KiB each, next to the kernel
 # and the desktop. The kernel must unpack what fits, whole files only, say so, and leave enough
 # memory for the desktop to start.
 mkdir "$WORK/many"
-(cd "$WORK/many" && seq 600 | while read -r n; do printf x > "$n"; done)
+(cd "$WORK/many" && seq 700 | while read -r n; do printf x > "$n"; done)
 tar --format=ustar --sort=name -cf "$WORK/many.tar" -C "$WORK/many" .
 boot little-memory -m 7M -initrd "$WORK/many.tar"
 wait_for_shell &&
@@ -763,16 +802,67 @@ stop_qemu
 
 check "^Initial files: .*: out of memory"
 check "Graphics: 1024x768, 32-bit"
-count=$(tr -d '\r' < "$LOG" | sed -n 's/^Initial files: \([0-9]*\) unpacked, .*/\1/p')
-whole=$(tr -d '\r' < "$LOG" | grep -c "^$(printf x | cksum) /[0-9]*\$")
-if [ "${count:-0}" -gt 0 ] && [ "$count" -lt 600 ] && [ "$whole" -eq "$count" ] &&
-    seen "^fstest: $count files"; then
-    echo "ok    $count of 600 files fit, all of them whole"
-else
-    error "the kernel says it unpacked ${count:-no} of 600 files; $whole whole ones are there," \
-        "and in all $(tr -d '\r' < "$LOG" | sed -n 's/^fstest: \([0-9]* files\)$/\1/p')"
-fi
+check_some_files "$WORK/many" 700
 [ "$boot_failed" -eq 0 ] || dump_log "twelfth boot"
+
+# Thirteenth boot: so little RAM that the desktop only fits once the archive of 1 MiB is gone
+# from memory. It must start, as it does without the archive. Two names are in the archive twice:
+# twice.txt is replaced, and counts as one file; the second note.txt comes last and does not fit,
+# so the first one must stay.
+mkdir "$WORK/large"
+for n in 1 2 3 4 5 6 7 8 9 10 11; do
+    seq "${n}00000" "${n}12800" > "$WORK/large/$n" # 88 KiB, or 100 KiB with 7 digits
+done
+for n in note twice-old twice; do
+    echo "$n" > "$WORK/large/$n"
+done
+(cd "$WORK/large" && tar --format=ustar -cf ../large.tar --transform='s,^twice-old$,twice,' \
+    --transform='s,^11$,note,' note twice-old twice 1 2 3 4 5 6 7 8 9 10 11)
+rm "$WORK/large/twice-old"
+mv "$WORK/large/11" "$WORK/new-note"
+boot tight -m 5500K -initrd "$WORK/large.tar"
+wait_for_shell &&
+    run 'fstest files'
+stop_qemu
+
+check "^Initial files: note: out of memory"
+check "Graphics: 1024x768, 32-bit"
+# 10 files, note, twice, and the second note, which is left out
+check_some_files "$WORK/large" 13
+check "^$(cksum < "$WORK/large/note") /note"
+[ "$boot_failed" -eq 0 ] || dump_log "thirteenth boot"
+
+# Fourteenth boot: the same archive with 4 MiB of RAM, too little for the desktop. Nothing may be
+# held back for it, so that all the files fit, the second note too.
+mv "$WORK/new-note" "$WORK/large/note"
+boot no-desktop -m 4M -initrd "$WORK/large.tar"
+wait_for_shell &&
+    run 'fstest files'
+stop_qemu
+
+check_files "$WORK/large"
+no_complaint
+check "^Display adapter found, but setting up graphics failed"
+[ "$boot_failed" -eq 0 ] || dump_log "fourteenth boot"
+
+# Fifteenth boot: the archive is the second of two modules. The kernel must find it, and give back
+# its memory, not that of the first one, whose 64 KiB stay reserved.
+boot two-modules -initrd "$WORK/module.bin,$INITRD"
+wait_for_shell &&
+    run 'fstest files' &&
+    run 'free'
+stop_qemu
+
+check_files "$ROOT/initrd"
+no_complaint
+reserved=$(free_row "$(free_output 1)" reserved)
+if [ -n "$reserved" ] && [ "$reserved" -eq $((${first_reserved:-0} + 64)) ]; then
+    echo "ok    only the archive's memory is free again: $reserved KiB reserved, 64 for the other"
+else
+    error "${reserved:-no} KiB reserved with two modules, ${first_reserved:-no} KiB without any," \
+        "expected 64 more"
+fi
+[ "$boot_failed" -eq 0 ] || dump_log "fifteenth boot"
 
 [ "$failed" -eq 0 ] || exit 1
 echo "All checks passed."

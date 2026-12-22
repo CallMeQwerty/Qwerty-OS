@@ -33,6 +33,8 @@ _Static_assert(sizeof(struct header) == BLOCK, "ustar header layout");
 
 /* "/", the prefix, "/", the name and a NUL. */
 #define PATH_SIZE (1 + 155 + 1 + 100 + 1)
+/* "/", a name one byte longer than any that fits in a header, and a NUL. */
+#define PART_SIZE (1 + 155 + 1 + 1)
 
 int ustar_detect(const uint8_t *data, uint32_t size)
 {
@@ -117,35 +119,48 @@ static int unpack_directory(const char *path)
     return r;
 }
 
-/* As with tar, a later entry with the same name replaces an earlier one. */
+/* As with tar, a later entry with the same name replaces an earlier file. The file gets its name
+ * only when it is complete, so no part of one is left, and the earlier file stays if there is no
+ * room for the later one. Until then it has a name that no entry can have. */
 static int unpack_file(const char *path, const uint8_t *contents, uint32_t size)
 {
-    int fd = vfs_open(path, VFS_WRITE | VFS_CREATE | VFS_TRUNCATE);
+    char part[PART_SIZE];
+    memset(part, '~', sizeof(part));
+    part[0] = '/';
+    part[PART_SIZE - 1] = '\0';
+
+    int fd = vfs_open(part, VFS_WRITE | VFS_CREATE | VFS_EXCLUSIVE);
     if (fd < 0)
         return fd;
     int32_t n = vfs_write(fd, contents, size);
     vfs_close(fd);
-    if (n >= 0 && (uint32_t)n == size)
-        return 0;
-    vfs_unlink(path);                           /* no file is better than a part of one */
-    return n < 0 ? n : VFS_ERR_NO_MEMORY;
+    int r = n < 0 ? n : (uint32_t)n < size ? VFS_ERR_NO_MEMORY : vfs_rename(part, path);
+    if (r != 0)
+        vfs_unlink(part);
+    return r;
 }
 
-/* Unpacks one entry, adding to *files if it is a file. Returns NULL, or why it was left out. */
+/* Unpacks one entry, adding to *files if that makes one more file. Returns NULL, or why it was
+ * left out. A pax header describes the entry after it, which may then come out with a shortened
+ * name, so it is a problem too. */
 static const char *unpack_entry(const struct header *h, char path[PATH_SIZE],
                                 const uint8_t *contents, uint32_t size, uint32_t *files)
 {
     int is_file = h->type == '0' || !h->type, is_directory = h->type == '5';
     const char *problem = read_path(h, path);
-    if (!is_file && !is_directory)              /* links and devices; the rest is about others */
-        return h->type >= '1' && h->type <= '6' ? "not a file or directory" : NULL;
+    if (h->type == 'x' || h->type == 'g')
+        return "pax headers are not read";
+    if (!is_file && !is_directory)
+        return "not a file or directory";
     if (problem)
         return problem;
     make_parents(path);
+    struct vfs_stat old;
+    int is_new = vfs_stat(path, &old) != 0;
     int r = is_file ? unpack_file(path, contents, size) : unpack_directory(path);
     if (r != 0)
         return vfs_error_text(r);
-    *files += (uint32_t)is_file;
+    *files += (uint32_t)(is_file && is_new);
     return NULL;
 }
 

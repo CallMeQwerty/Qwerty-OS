@@ -31,7 +31,7 @@ sudo apt install build-essential nasm qemu-system-x86
 | `qemu-system-x86` | `qemu-system-i386` | `make run`, `make run-term`, `make test`, `make guitest` |
 | `tar` (installed with Ubuntu) | GNU tar 1.28 or newer, for the initial files | Every build |
 | `python3` (installed with Ubuntu) | Python 3 | `make guitest` |
-| `grub-pc-bin`, `grub-common`, `xorriso`, `mtools` | `grub-mkrescue`, the BIOS GRUB modules, and `mformat` for hosts that also have EFI GRUB modules | `make iso` only |
+| `grub-pc-bin`, `grub-common`, `xorriso`, `mtools` | `grub-mkrescue`, the BIOS GRUB modules, and `mformat` for hosts that also have EFI GRUB modules | `make iso`, `make iso-test` |
 
 CI builds on Ubuntu 24.04 (GCC 13, NASM 2.16, QEMU 8.2) with the same packages.
 
@@ -179,8 +179,8 @@ in [File systems](architecture/filesystem.md#initial-files).
   So it does not matter who builds it, when, or whether the checkout is on a Windows drive, where
   every file looks executable.
 - **What fits.** Files and directories; links are left out. A path has at most 255 bytes, and at
-  most 100 of them in the last name. The files take memory while Qwerty OS runs, at least 4 KiB
-  each.
+  most 100 of them in the last name; with a longer one `tar` and so `make` fails. The files take
+  memory while Qwerty OS runs, at least 4 KiB each.
 - **Another archive.** Make one with `tar --format=ustar -cf my.tar -C folder .` and start QEMU
   with `-initrd my.tar`. QEMU cuts that path at a space or a comma. Without `-initrd` the kernel
   starts with an empty `/`.

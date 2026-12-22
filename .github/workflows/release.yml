@@ -129,7 +129,11 @@ jobs:
           cat SHA256SUMS
 
       # --clobber makes "Re-run failed jobs" safe when an earlier attempt uploaded some files.
+      # SHA256SUMS goes last and alone: the release tool takes it as the sign that the release
+      # is complete.
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+        run: |
+          gh release upload "$TAG" dist/qwerty-os-* --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" dist/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"

@@ -37,6 +37,9 @@ merging a release pull request publishes it.
    | `qwerty-os-X.Y.Z-initrd.tar` | The [initial files](building.md#initial-files) for that kernel, for `-initrd`. The CD image has them already |
    | `SHA256SUMS` | Checksums of all three, for `sha256sum -c SHA256SUMS` |
 
+   `SHA256SUMS` is uploaded last, when the other files are there: the release tool takes it as
+   the sign that the release is complete.
+
    The kernel also starts without the archive, with no files in `/`. Releases up to v0.3.0 have
    no archive.
 
