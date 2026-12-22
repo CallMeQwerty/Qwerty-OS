@@ -207,8 +207,10 @@ included, and git ignores it. The shell's `disks` command shows it.
 
 Qwerty OS formats only such a new image. The scripts mark it with a line of text in its first
 sector, `QWERTY OS NEW DISK: FORMAT ME AS FAT32`, and the kernel never formats a disk without it
-([Formatting](architecture/fat32.md#formatting)). If you have a blank image without that line, for
-which `disks` says that there is no FAT32 volume on it, delete the file and start again.
+([Formatting](architecture/fat32.md#formatting)). If `disks` says that there is no FAT32 volume on
+your `disk.img`, rename the file and start again: you get a new one. Do not delete the old one
+unless you know that it is blank, because a disk with files whose first sector is damaged gives the
+same message.
 
 - **Closing the window is safe.** What was saved is in the image as soon as the command is done.
 - **Keep a copy.** Your files are in this one file. Close QEMU and copy it to
@@ -216,7 +218,7 @@ which `disks` says that there is no FAT32 volume on it, delete the file and star
   repository folder. Each clone and each git worktree has a disk of its own.
 - **Another disk.** `make run DISK=other.img` uses another file and makes it if there is none;
   add `DISK_SIZE=2G` for another size, at least 33M. `make run DISK=` runs without a disk. To start
-  over with an empty disk, delete or rename `disk.img` yourself.
+  over with an empty disk, rename `disk.img` yourself, or delete it if you need nothing on it.
 - **One QEMU at a time.** Two virtual machines that write to one disk destroy its contents. On
   Linux, QEMU locks the image, and the second one stops with `Failed to get "write" lock`. QEMU
   for Windows has no such lock, so `run-windows.ps1` checks that nothing else has the image open
