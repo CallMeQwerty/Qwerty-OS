@@ -206,9 +206,10 @@ Two cases are left, because finding them would take a walk through the whole vol
 - A damaged entry can lead to clusters that are free, or that are freed with another file. If a new
   file gets them before anybody opens that entry, the two share clusters, and changing one changes
   the other.
-- A damaged chain can lead into another file and end there, as long as the size asks for or longer.
-  A chain may be longer: that is what a session leaves that was cut off while a file grew. Removing
-  the damaged file then frees clusters of the other one.
+- A damaged entry or chain can lead into another file: the entry can start in the middle of that
+  one, or the chain go on there. If it is as long from there as the size asks for, or longer, it
+  looks right. A chain may be longer: that is what a session leaves that was cut off while a file
+  grew. Removing the damaged file then frees clusters of the other one, and a new file can get them.
 
 The other codes that only a disk returns are `VFS_ERR_IO` (the disk failed), `VFS_ERR_NO_SPACE`
 and `VFS_ERR_READ_ONLY`, also for changing or removing a file with the read-only attribute.

@@ -2254,7 +2254,8 @@ def safe_saves():
     """A file is saved as filesystem.md tells programs to do it: everything goes into a second file,
     which is then renamed over the first. After a power cut at any time, until the clusters of the
     old contents are free, the name has all of the old contents or all of the new ones. That is also
-    so if one of the flushes fails, each of them in turn."""
+    so if one of the flushes fails, each of them in turn. The next session can save the file again,
+    over what is left of the second one."""
     m, second, rng = Machine(), Machine(), random.Random(5)
     short, long = ("NOTES.TXT", "NOTES.NEW"), ("a file to be saved.txt", "a file to be saved.new")
     n = cases = apart = failed = 0
@@ -2302,9 +2303,14 @@ def safe_saves():
                          f"{sectors} sectors, flush {fail_at} fails:")
                 found = attempt(lambda: second.read(name))
                 check(found in (old, new), about, found)
+                if rng.random() < 0.3:
+                    second.write(temporary, 0, new + b"again" * 200, "TRUNCATE")
+                    second.call("vfs_rename", temporary, name)
+                    check(second.read(name) == new + b"again" * 200, about, "saved again")
                 check(second.read("/OTHER.TXT") == b"other" * 300, about, "another file")
                 check(second.read_only() is None, about, second.read_only())
                 second.unmount()
+                check_image(second.image(), clean=False)
                 n += 1
     check(0 < apart < cases)
     return (f"{cases} files, {apart} with entries in two sectors, {failed} flushes that fail, "
