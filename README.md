@@ -43,8 +43,8 @@ a time. See [Limits](#limits) before you try it outside QEMU.
   and shrinking with use; it panics on a double free or a damaged block, and a self-test
   runs at boot
 - Virtual file system with mount points, and a RAM file system at `/`, checked by a self-test at
-  boot; the [shell](#shell) has the usual commands for files, and the apps for them come later
-  in v0.4.0
+  boot; the [shell](#shell) has the usual commands for files, and the Files app shows them on
+  the desktop
 - Initial files: the kernel unpacks a tar archive that the boot loader brings along into `/`; a
   damaged one never stops the boot
 - Text console with `kprintf`, mirrored to the serial port
@@ -68,9 +68,12 @@ a time. See [Limits](#limits) before you try it outside QEMU.
 - 1024x768 graphics with a back buffer; only the areas that change are repainted
 - Six wallpapers, gradients and patterns, and a mouse cursor
 - Light and dark themes with six accent colors
-- Five apps: Terminal (the shell), System (usable, used and free memory, updated live;
+- Six apps: Terminal (the shell), Files, System (usable, used and free memory, updated live;
   screen, uptime, clock, boot loader), Welcome, Widgets and Settings. Terminal and Welcome
   open at boot, the others from the start menu
+- Files: browse the folders, make new ones, rename, and delete after a question, with the mouse
+  or the keyboard (arrows, Enter, Backspace, Delete). No app opens a file from it yet; the
+  text editor comes later in v0.4.0
 - Settings: the theme, the accent color, the wallpaper (with a preview), the mouse speed and
   a 12- or 24-hour clock, applied as they change. They are not saved yet: that comes with the
   file system in v0.4.0
@@ -188,9 +191,9 @@ troubleshooting.
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O, reboot and power-off |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA, IDE disks; and the block device interface to the disks |
 | `src/kernel/` | `kernel_main`, the console, what the boot loader reported, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
-| `src/fs/` | The virtual file system, the RAM file system, the unpacking of the initial files, and their tests |
+| `src/fs/` | The virtual file system, the RAM file system, helpers for paths and whole directory trees, the unpacking of the initial files, and their tests |
 | `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`) and its clock format (`clock`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
-| `src/apps/` | The apps, each with its window: Terminal, System, Welcome, Widgets and Settings |
+| `src/apps/` | The apps, each with its window: Terminal, Files, System, Welcome, Widgets and Settings |
 | `src/shell/` | Line editor, the built-in commands and the disk test |
 | `src/lib/` | Freestanding helpers: string functions, the `printf` engine and lists of change listeners |
 | `initrd/` | The files that are in `/` when Qwerty OS starts |

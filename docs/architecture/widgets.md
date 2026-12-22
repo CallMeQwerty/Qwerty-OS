@@ -32,7 +32,7 @@ looks; this file describes how they work.
   enabled, visible and without callbacks. Positions are content coordinates. A width of 0
   or less fits the text; the other sizes come from the design guidelines, as constants in
   `widget.c`. Texts, option and item arrays and color lists are not copied. A radio group,
-  segmented control, list or swatch group without options takes no input, and a slider
+  segmented control or swatch group without options takes no input, and a slider
   takes any `int` range: its arithmetic, and a scrollbar's, uses a 64-bit product and the
   CPU's 64-by-32-bit `div`, as there is no libgcc.
 - **Text fields.** The app owns the text: `buf` holds up to `max_len` characters and the
@@ -46,8 +46,18 @@ looks; this file describes how they work.
   code as a standalone scrollbar, which `bar_of` describes for both: the track, the first
   line in view, the lines in view and in all. A standalone scrollbar only reports where
   the user scrolled to; the app scrolls its view from `on_change`. With nothing to scroll it
-  takes no input, as a list without items does. A thumb that fills its track, as in a list
+  takes no input. A list without items has nothing to choose, but it takes the focus, so that
+  the keys work once it gets some. A thumb that fills its track, as in a list
   of one row, cannot be dragged, so a list that may overflow needs at least 2 rows.
+- **Rows.** A list shows an array of texts, or asks the app: `widget_on_row(wd, fn, user)` sets
+  a function that fills in a `struct widget_row` for one item, with a 16x16 icon, the text and
+  a `detail` of up to 15 characters at the right end, such as a size. The icon and the detail
+  are optional. The function runs while the list is drawn, for the rows in view only, so an app
+  can keep thousands of items in its own way and format them as they are shown. It must only
+  look things up.
+- **Long text.** `widget_shorten(out, text, max)` puts `...` in place of the middle of a text
+  that is longer than `max` characters. A list does this with the text of a row, and the
+  Files app with the names in its messages.
 - **Swatch groups.** `widget_accent_swatches` shows the accent options of
   `theme_accents`, so `value` indexes that table; `widget_swatches` takes any array of
   `0xRRGGBB` colors.
@@ -98,14 +108,22 @@ void appearance_open(void)
   after the user changed the value of any other widget, with `wd->value` already the new
   value: for a text field, after each edit of its text, and for a list, after the
   selection changed, not after a scroll. `widget_on_submit(wd, fn, user)` sets what Enter
-  runs in a text field; without it, Enter there runs the primary button. Each gets the
+  runs in a text field or a list; without it, Enter there runs the primary button. In a list
+  a double click on an item runs it too, and `wd->value` is the item: the first press
+  selected it. If the second press finds another item selected, because the items changed in
+  between, it selects like a first one. Each gets the
   widget and the `user` pointer given with it. A callback is the last thing an input path
   does, so it may change widgets and hide or destroy its window.
 - **Changes from the app.** `widget_set_text`, `widget_set_style` (`WIDGET_HEADING` and
   `WIDGET_MUTED` for labels, `WIDGET_PRIMARY` for the one default button),
   `widget_set_value` (kept in range, without `on_change`; a list scrolls the item into
-  view), `widget_set_placeholder`, `widget_set_enabled`, `widget_set_visible` and
-  `widget_focus`. On a text field, `widget_set_text` copies the text into the buffer, cut
+  view), `widget_set_items`, `widget_set_rect`, `widget_set_placeholder`,
+  `widget_set_enabled`, `widget_set_visible` and `widget_focus`, which shows the focus ring
+  only if it showed before, so not after a click. `widget_set_items` gives a list other items
+  and another count, and keeps the selected one in the row where it was, as far as the items
+  allow, so that the view does not jump. `widget_set_rect` moves a widget or changes its size,
+  for a window's `resize` callback: a list then shows as many whole rows as fit. On a text
+  field, `widget_set_text` copies the text into the buffer, cut
   to `max_len`, and puts the caret at the end; after changing the buffer in place, the app
   passes the buffer itself. A disabled or hidden widget loses the focus, the hover and a
   press, and Tab and the mouse skip it.
@@ -136,8 +154,9 @@ void appearance_open(void)
   caret, up to `max_len`, deletes with Backspace and `KEY_DELETE`, moves the caret with
   Left, Right, Home and End, and runs `on_submit` on Enter. Then Tab and Shift+Tab move the
   focus round the widgets that can take it; Space clicks the focused button or toggles the
-  focused checkbox; Enter clicks the focused button, else the primary button (a disabled
-  one takes Enter and does nothing), else acts like Space; the arrows, Home and End step
+  focused checkbox; Enter runs the `on_submit` of the focused list, if it has one, or clicks
+  the focused button, else the primary button (a disabled one takes Enter and does nothing),
+  else acts like Space; the arrows, Home and End step
   through the values of the focused radio group, segmented control, slider, list,
   scrollbar or swatch group, and stop at the ends. The design guidelines'
   [shared rules](../design/README.md#components) list them by widget.
@@ -151,6 +170,7 @@ void appearance_open(void)
 The System and Welcome windows are columns of labels. The Widgets window
 (`apps/widgets.c`), which the start menu and the shell's `widgets` command open, shows
 every widget: a text field that takes 40 characters, more than it shows, and that its
-submit action empties in place, a list of the twelve months with six rows, a scrollbar on
-its own and the accent swatches. Its status line shows the last change, and its "Disable
-controls" checkbox disables the rest. The [GUI tests](tests.md#gui-tests) drive it.
+submit action empties in place, a list of the twelve months with six rows, an icon and the
+number of days in each, a scrollbar on its own and the accent swatches. Its status line shows
+the last change, or the month that Enter or a double click opened, and its "Disable controls"
+checkbox disables the rest. The [GUI tests](tests.md#gui-tests) drive it.
