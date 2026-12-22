@@ -78,6 +78,12 @@ struct window_class {
     /* The close button was clicked (wm_close). It may ask first, hide the window or
      * destroy it. NULL destroys it. */
     void (*close)(struct window *w);
+    /* What would be lost if the machine went off now, by the name that the user knows, such as
+     * a file's: the shell's halt and reboot name it instead of going on. NULL if nothing would.
+     * It only looks: no questions, and nothing changes. The caller uses the name at once,
+     * because it may be gone after the next event. NULL if the window never holds anything that
+     * could be lost. */
+    const char *(*unsaved)(struct window *w);
     /* The content area changed size: content_w and content_h are new, and the whole
      * window is invalidated. It must not create, destroy or resize windows. NULL if the
      * content needs no layout. */
@@ -167,6 +173,9 @@ struct window *wm_focused(void);
 /* Every window, shown or hidden, oldest first: the taskbar's order. NULL at the end. */
 struct window *wm_first(void);
 struct window *wm_next(const struct window *w);
+/* The oldest window that holds something unsaved, shown or hidden, with its name in *what (see
+ * unsaved in struct window_class). NULL if there is none, as without the desktop. */
+struct window *wm_unsaved(const char **what);
 
 /* Where w's outer frame and its content area are, in screen coordinates. */
 struct rect wm_frame_rect(const struct window *w);
