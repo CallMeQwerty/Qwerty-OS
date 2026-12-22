@@ -16,4 +16,9 @@
  * VFS_ERR_BUSY tells of it. */
 int tree_remove(struct path *p, enum vfs_type type);
 
+/* Counts the files and directories in the directory at path, at any depth, in *count: what to
+ * say before removing it. Returns 0 or a VFS_ERR_ code; the memory it needs grows with the
+ * number of directories. */
+int tree_count(const char *path, uint32_t *count);
+
 #endif

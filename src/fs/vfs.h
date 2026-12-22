@@ -140,6 +140,11 @@ int vfs_is_inside(const char *path, const char *dir);
  * an error. Ask before removing a whole tree. */
 int vfs_has_mount(const char *path);
 
+/* A number that is another one after every call that may have changed the tree: a name, a type
+ * or a size in it, or what is mounted. A window that shows a directory compares it with the
+ * number from its last listing, and lists again only if they differ. */
+uint32_t vfs_changes(void);
+
 /* ---------- mounting ---------- */
 
 struct filesystem;
