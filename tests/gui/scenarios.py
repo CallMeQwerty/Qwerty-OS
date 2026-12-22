@@ -267,14 +267,17 @@ SCENARIOS = {
         check("start-menu-closed", CLOSED_START_MENU, START_BUTTON, WELCOME),
         click(START_BUTTON),
         click(menu_row(WIDGETS)),
-        # Widgets opens, with a taskbar button, and the menu closes.
-        check("start-menu-launched", WIDGETS, TERMINAL.title_bar, CLOSED_START_MENU, START_BUTTON,
-              taskbar_button(TERMINAL), taskbar_button(WIDGETS)),
+        # Widgets opens, with a taskbar button, and the menu closes. Welcome's close button, which
+        # the pointer left for the start button, is plain again.
+        check("start-menu-launched", WIDGETS, TERMINAL.title_bar, WELCOME.title_bar,
+              CLOSED_START_MENU, START_BUTTON, taskbar_button(TERMINAL), taskbar_button(WIDGETS)),
         click(WIDGETS.close),
         # It closes, button and all.
         check("start-menu-app-closed", WIDGETS, TERMINAL.title_bar, TASKBAR),
         click(START_BUTTON),
         click(menu_row(WIDGETS)),
+        move(226, 268),                         # OK, hovered
+        move(menu_row(WIDGETS)),                # out of the window: OK is plain again
         check("start-menu-relaunched", WIDGETS, taskbar_button(WIDGETS)),
     ],
     # The start menu with the keyboard: the arrows, Escape, End and Enter, which raises an
@@ -570,7 +573,7 @@ SCENARIOS = {
         check("settings-keys-speed", SETTINGS),
         nudge(100, -100),                       # from the start button at (60, 752) ...
         nudge(100, -100),                       # ... 400 right and 400 up: to (460, 352)
-        check("settings-pointer-fast", SETTINGS),
+        check("settings-pointer-fast", SETTINGS, START_BUTTON),  # which is plain again
         serial("mouse 1", until="Mouse speed: 1"),
         nudge(25, 0),                           # a fifth of 25: to (465, 352)
         check("settings-pointer-slow", SETTINGS),  # the slider and its value follow
