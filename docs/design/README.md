@@ -855,10 +855,13 @@ Shared rules:
 - **Mouse.** The row under the pointer is selected, and stays selected when the pointer
   leaves the menu. A row launches on release, if the pointer is still over the row it went
   down on. A press anywhere outside the menu closes it and does nothing else.
-- **Keyboard.** While the menu is open it takes every key. Down selects the next row, or
-  the first if none is selected; Up the one before, or the last; both stop at the ends.
-  Home and End select the first and the last row, Enter launches the selected app, and
-  Escape closes the menu.
+- **Keyboard.** The Windows key and Ctrl+Esc open the menu, whichever window has the focus,
+  and close it if it is open. Opened this way it has the first row selected, wherever the
+  pointer is, so Enter launches the first app. The Windows key acts on release, and only if
+  no other key was pressed in between; Ctrl+Esc acts on the press. While the menu is open it
+  takes every key. Down selects the next row, or the first if none is selected; Up the one
+  before, or the last; both stop at the ends. Home and End select the first and the last
+  row, Enter launches the selected app, and Escape closes the menu.
 - **Launch.** The menu closes, and the app opens, or its window comes to the front with
   the focus if it is open already, minimized or not.
 

@@ -69,7 +69,7 @@ or process yet. The [roadmap](ROADMAP.md) adds them one milestone at a time. See
   a 12- or 24-hour clock, applied as they change. They are not saved yet: that comes with the
   file system in v0.4.0
 - Start menu that launches the apps, or brings an open one to the front, with the mouse or
-  the keyboard (arrows, Enter, Escape)
+  the keyboard (the Windows key or Ctrl+Esc opens it, then arrows, Enter, Escape)
 - Drag windows by the title bar and click to bring one to the front; minimize, maximize
   (also by double-clicking the title bar) and close them with the title-bar buttons, and
   resize them from their edges and corners
@@ -140,7 +140,9 @@ then X.
 Use this route when `make run` in WSL opens no window.
 
 > [!TIP]
-> Click into the QEMU window to hand the mouse to Qwerty OS. Press Ctrl+Alt+G to get it back.
+> Click into the QEMU window to hand the mouse and the keyboard to Qwerty OS. Until then the
+> Windows key and Ctrl+Esc open the Start menu of Windows, not the one of Qwerty OS. Press
+> Ctrl+Alt+G to get both back.
 
 [docs/building.md](docs/building.md) covers the build variables, the bootable ISO and
 troubleshooting.

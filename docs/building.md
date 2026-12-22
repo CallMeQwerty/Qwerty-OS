@@ -103,8 +103,9 @@ may take before the test fails (default 60). The GUI tests read `GUITEST_TIMEOUT
 make run
 ```
 
-QEMU opens a window with the desktop. Click into it to hand the mouse to Qwerty OS, and
-press Ctrl+Alt+G to get it back. Keys reach the shell while the Terminal window is in front.
+QEMU opens a window with the desktop. Click into it to hand the mouse and the keyboard to
+Qwerty OS, and press Ctrl+Alt+G to get them back. Keys reach the shell while the Terminal
+window is in front.
 
 ```sh
 make run-term
@@ -156,6 +157,12 @@ The script runs `qemu-system-i386.exe -kernel build\kernel.elf -m 3G -rtc base=l
 with the window title "Qwerty OS". If QEMU is installed somewhere else, change `$qemu` at the
 top of the script.
 
+Click into the window before you use the keys that open the start menu, the Windows key and
+Ctrl+Esc. Windows opens its own Start menu on both, unless QEMU has grabbed the keyboard. A
+click into the window grabs it together with the mouse, and the title bar then says how to
+let go of both: Ctrl+Alt+G. Typing works without the grab, as long as the window has the
+focus.
+
 ## Bootable ISO
 
 ```sh
@@ -199,6 +206,16 @@ Ctrl+Alt+G to release the mouse again. Absolute pointing devices such as
 
 Keys go to the shell only while the Terminal window is in front. Click it, or its taskbar
 button. Also make sure QEMU's window has the keyboard focus on your host.
+
+### The Windows key opens the Start menu of Windows
+
+QEMU for Windows has not grabbed the keyboard, so Windows takes the key, and Ctrl+Esc too.
+Click into QEMU's window and press the key again. Ctrl+Alt+G lets go of the keyboard and the
+mouse.
+
+With `make run` in WSL, QEMU is a Linux program in a window that Windows shows. Whether the
+two shortcuts reach it after a click has not been tried. Use
+[QEMU for Windows](#running-on-windows) with `run-windows.ps1` for them.
 
 ### `make: warning: Clock skew detected` in WSL
 

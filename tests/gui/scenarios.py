@@ -279,6 +279,45 @@ SCENARIOS = {
         key("home"),                            # Terminal
         check("start-menu-dark"),
     ],
+    # The start menu's shortcuts, from a fresh boot and without the mouse. The Windows key opens
+    # the menu, with the first row selected, and closes it; with another key pressed before it
+    # is let go it does nothing. Ctrl+Esc does the same as the key, and an app opens. Then the
+    # menu over a focused text field, which gets none of the keys, and Enter on the first row,
+    # the Terminal: the command typed there runs, so nothing was left on the shell's line.
+    "start-menu-shortcut": [
+        key("meta_l-down"),                     # not a shortcut: the menu stays closed
+        key("meta_l"),
+        check("start-menu-shortcut"),           # open, Terminal selected
+        key("meta_r"),
+        check("start-menu-shortcut-closed"),    # the desktop as after boot
+        key("ctrl-esc"),
+        key("down", "down", "down", "ret"),     # System, Welcome, then Widgets: opened
+        key("tab"),                             # OK, the first widget
+        key("shift-tab", "shift-tab", "shift-tab", "shift-tab"),  # round to the text field
+        keys("hi"),
+        key("ctrl-esc", "ctrl-esc"),            # opens and closes it
+        key("meta_l", "esc"),                   # so does this
+        check("start-menu-shortcut-launched"),  # Widgets, with "hi" in the field
+        key("meta_l", "ret"),                   # Terminal: raised
+        keys("theme dark\n"),
+        check("start-menu-shortcut-terminal"),
+    ],
+    # The Windows key while the Terminal is dragged by its title bar: opening the menu ends the
+    # drag. The button is let go over a row that it did not go down on, which launches nothing,
+    # and once the menu is closed the Terminal does not follow the pointer again.
+    "start-menu-shortcut-drag": [
+        press(300, 52),                         # Terminal's title bar
+        move(337, 75),                          # 37 right, 23 down
+        key("meta_l"),
+        move(*MENU_SYSTEM),                     # still held
+        release(),
+        check("start-menu-shortcut-drag",       # open, System selected; the Terminal stayed
+              [TASKBAR_CLOCK, *SYSTEM, TERMINAL_FREE_FRAMES.moved(37, 23)]),
+        key("meta_l"),
+        move(500, 600),                         # over the desktop
+        check("start-menu-shortcut-drag-ended",
+              [TASKBAR_CLOCK, *SYSTEM, TERMINAL_FREE_FRAMES.moved(37, 23)]),
+    ],
     # An app launched from the start menu whose window comes up under the pointer: the
     # Terminal, dragged so that its minimize button is on the menu's Terminal row, then
     # minimized and launched from that row. The button is hovered at once, with no move.

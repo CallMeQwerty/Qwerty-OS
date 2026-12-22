@@ -28,8 +28,18 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
   `KEY_LEFT`, `KEY_RIGHT`), `KEY_HOME`, `KEY_END` and `KEY_DELETE`, which come with the
   `0xE0` prefix, and Shift+Tab as `KEY_BACKTAB`. The other keys with the prefix (right
   Ctrl, keypad `/` and Enter, and the fake Shift presses that keyboards send around the
-  arrows while Num Lock is on) and every key release after it are ignored. The IRQ handler
-  skips bytes that the controller marks as mouse data.
+  arrows while Num Lock is on) are ignored, and so is every key release after it but those
+  of the Windows keys. The IRQ handler skips bytes that the controller marks as mouse data.
+- **Start menu keys.** `KEY_START` stands for either Windows key and for Ctrl+Esc. A Windows
+  key sends it on the release, and only if no other key was pressed since it went down, so
+  that a later shortcut can combine it with another key; until then the other key arrives as
+  if it were pressed alone. For that the handler remembers the key pressed last
+  (`last_pressed`). Ctrl+Esc sends it on the press of Esc, instead of the Escape character.
+  What Esc stands for is decided then (`esc_starts`), so while it is held down its repeats do
+  nothing, even once Ctrl is let go. Ctrl is the left one, the only one the driver tracks,
+  and Ctrl+Shift+Esc is still Escape. The desktop opens and closes the
+  [start menu](apps.md#app-registry-and-start-menu) with the code; in text mode it reaches
+  the shell, which ignores it.
 - **Mouse.** `mouse_init` enables the aux port, turns on IRQ 12 in the controller
   configuration byte, and sends "set defaults" (`0xF6`) and "enable streaming" (`0xF4`)
   through the `0xD4` prefix. The IRQ handler assembles 3-byte packets, resynchronizes on bit
