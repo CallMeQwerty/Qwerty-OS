@@ -39,6 +39,7 @@ _Static_assert(sizeof(keymap_shift) - 1 == 0x3A, "shift keymap must cover scan c
 
 #define BUF_SIZE 128
 static volatile uint16_t buf[BUF_SIZE];
+static volatile char repeats[BUF_SIZE];         /* 1: that key repeats, it was held down */
 static volatile unsigned head, tail;            /* head: write (IRQ), tail: read */
 
 #define LEFT  1
@@ -47,12 +48,15 @@ static int shift, ctrl;                         /* which of the two are held: LE
 static int caps, extended;
 static int last_pressed;                        /* the key pressed last, or 0 once it is let go */
 static int esc_starts;                          /* Esc went down as Ctrl+Esc */
+static int repeating;                           /* what is handled now is a repeat */
+static int polled_repeat;                       /* so was the key polled last */
 
 static void push(int c)
 {
     unsigned next = (head + 1) % BUF_SIZE;
     if (next != tail) {                         /* drop keys when full */
         buf[head] = (uint16_t)c;
+        repeats[head] = (char)repeating;
         head = next;
     }
 }
@@ -104,6 +108,7 @@ static void keyboard_irq(struct regs *r)
     extended = 0;
 
     int last = last_pressed;                    /* before this one; key itself if it repeats */
+    repeating = !released && key == last;
     if (!released)
         last_pressed = key;
     else if (key == last)
@@ -178,8 +183,14 @@ int keyboard_poll(void)
     if (head == tail)
         return -1;
     int c = buf[tail];
+    polled_repeat = repeats[tail];
     tail = (tail + 1) % BUF_SIZE;
     return c;
+}
+
+int keyboard_repeated(void)
+{
+    return polled_repeat;
 }
 
 int keyboard_pending(void)

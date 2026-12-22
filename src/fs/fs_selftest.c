@@ -157,7 +157,8 @@ static const char *test_mounts(void)
           "a path did not cross a mount point both ways");
     CHECK(vfs_is_inside("/dir/sub", "/dir") == 1 && vfs_is_inside("/dir", "/dir/sub") == 0,
           "vfs_is_inside did not cross a mount point");
-    CHECK(vfs_has_mount("/") == 1 && vfs_has_mount("/dir") == 1 && vfs_has_mount("/dir/sub") == 0,
+    CHECK(vfs_has_mount("/") == 1 && vfs_has_mount("/dir") == 1 &&
+              vfs_has_mount("/dir/sub") == 1 && vfs_has_mount("/dir/sub/inner") == 0,
           "vfs_has_mount did not find a mount point");
     CHECK(vfs_rename("/dir/sub/inner", "/inner") == VFS_ERR_CROSS_FS &&
               vfs_rmdir("/dir/sub") == VFS_ERR_BUSY &&
@@ -207,11 +208,44 @@ static const char *test_no_memory(void)
     return NULL;
 }
 
+/* Was there a change since *seen? Moves *seen on. */
+static int changed(uint32_t *seen)
+{
+    uint32_t now = vfs_changes();
+    int r = now != *seen;
+    *seen = now;
+    return r;
+}
+
+/* Everything that a listing can show is counted as a change, and looking is not one. */
+static const char *test_changes(void)
+{
+    struct vfs_stat st;
+    struct vfs_dirent e;
+    uint32_t seen = vfs_changes();
+    int fd = vfs_open("/dir/seen", VFS_WRITE | VFS_CREATE);
+    CHECK(fd >= 0 && changed(&seen), "a new file was no change");
+    CHECK(vfs_write(fd, "abc", 3) == 3 && changed(&seen), "a write was no change");
+    CHECK(vfs_truncate(fd, 1) == 0 && changed(&seen), "a truncate was no change");
+    CHECK(vfs_close(fd) == 0 && vfs_rename("/dir/seen", "/seen") == 0 && changed(&seen),
+          "a new name was no change");
+    CHECK((fd = vfs_open("/seen", VFS_WRITE | VFS_TRUNCATE)) >= 0 && changed(&seen),
+          "an emptied file was no change");
+    CHECK(vfs_close(fd) == 0 && vfs_unlink("/seen") == 0 && changed(&seen),
+          "a removed file was no change");
+    CHECK(vfs_mkdir("/seen") == 0 && changed(&seen), "a new directory was no change");
+    CHECK(vfs_rmdir("/seen") == 0 && changed(&seen), "a removed directory was no change");
+    CHECK((fd = vfs_open("/dir", VFS_READ)) >= 0 && vfs_readdir(fd, &e) == 1 &&
+              vfs_close(fd) == 0 && vfs_stat("/dir/file", &st) == 0 && !changed(&seen),
+          "a listing was a change");
+    return NULL;
+}
+
 const char *fs_self_test(void)
 {
     static const char *(*const tests[])(void) = {
         test_contents, test_paths,  test_listing,   test_open_files,
-        test_rename,   test_mounts, test_no_memory,
+        test_rename,   test_mounts, test_no_memory, test_changes,
     };
     struct heap_stats before, after;
     heap_trim();

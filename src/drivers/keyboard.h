@@ -30,6 +30,9 @@ void keyboard_init(void);
 /* Next key from the PS/2 keyboard, or -1: a character, or one of the KEY_ codes. Ctrl+letter
  * arrives as 1-26. */
 int  keyboard_poll(void);
+/* Did the key that keyboard_poll returned last come from a key that is held down and repeats,
+ * not from a new press? */
+int  keyboard_repeated(void);
 int  keyboard_pending(void);
 
 #endif

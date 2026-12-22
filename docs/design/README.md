@@ -445,8 +445,11 @@ themes.
 - **Length.** A title has room for (frame width - 76) / 8 characters, or
   (frame width - 56) / 8 on a window without a maximize button; the rest is clipped. A
   taskbar button clips the title 12 px before its right edge: 12 characters at the full
-  120 px, 5 at the narrowest 64 px. Nothing else truncates text yet: keep titles and labels
-  short enough to fit.
+  120 px, 5 at the narrowest 64 px. Names that users give, such as those of files, can be
+  longer than any room for them. Such a name gets `...` in place of its middle, so that its
+  start and its end, with the extension, still show: in the rows of a [list](#list), and in a
+  message, where only the name is shortened and the words around it stay whole. Nothing else
+  truncates text: keep titles and labels short enough to fit.
 
 ## Icons
 
@@ -463,8 +466,10 @@ themes.
   color: `surface-text`, or `field` on the selected row. Terminal is a window with a
   2 px title bar and a `>_` prompt; System a chip with three pins on each side; Welcome a
   speech bubble with an i; Widgets three sliders with their thumbs at different places;
-  Settings a gear with eight teeth and a round hole.
+  Settings a gear with eight teeth and a round hole; Files a folder with a tab at the top left.
   They are in `src/gui/icons.c`, with the keycap.
+- **List icons.** The same kind of bitmap, 16 x 16, in the row's text color: the folder of the
+  Files app for a folder, and a page with a folded corner and three lines of text for a file.
 - **Title-bar glyphs.** In `title-text`, in an 8 x 8 box centered on the 16 x 16 button,
   the size of the font's x: minimize is an 8 x 2 bar along the bottom; maximize is an
   8 x 8 window with a 2 px top and 1 px sides and bottom; restore is two 6 x 6 windows of
@@ -509,7 +514,7 @@ These sizes belong to the window manager, not to the theme:
 | Resize corner | 12 px | Along either edge from a corner, the band resizes both edges |
 | Smallest content | 160 x 64 px | Unless the window sets a larger minimum; room for the buttons and an 11-character title |
 | Maximized frame | 1024 x 736 px | The desktop above the taskbar |
-| Double click | 0.5 s, 4 px | Two presses on the same title bar at most this far apart |
+| Double click | 0.5 s, 4 px | Two presses on the same title bar, or in the same window's content, at most this far apart |
 
 ### Taskbar and desktop
 
@@ -640,8 +645,8 @@ Shared rules:
 
 - **Focus ring.** 2 px of `surface-accent`, 2 px outside the control's bounds. Leave
   4 px free around every focusable control. Text fields and lists show focus with
-  their border instead. The ring shows once the keyboard has been used in the window
-  (Tab, Space, Enter, an arrow) and while the window has the focus. A click moves the
+  their border instead. The ring shows once a key has been pressed in the window, whether a
+  control or the window itself uses it, and while the window has the focus. A click moves the
   focus to the control but hides the ring until the next key; a click between controls
   leaves none focused. A text field is the exception: its border and caret show as soon
   as it has the focus, after a click too, because the caret shows where typing goes.
@@ -655,7 +660,9 @@ Shared rules:
   checkbox. Enter clicks the focused button; anywhere else it clicks the window's primary
   button, its default action, and in a window without one it acts like Space. While the
   primary button is disabled, Enter outside other buttons does nothing. A text field
-  takes the characters, Space among them, and Enter if it has a submit action. The
+  takes the characters, Space among them, and Enter if it has a submit action. So does a
+  list that opens its items: Enter opens the selected one. Holding Enter or Space down acts
+  once, so that it cannot answer what comes next. The
   arrows, Home and End change the focused radio group, segmented control, slider, list,
   scrollbar or swatch group, or move a text field's caret.
 
@@ -675,6 +682,9 @@ Shared rules:
 - **Padding.** 12 px left and right; the label is centered.
 - **Variants.** Primary: `accent` with `accent-text`, for the default action (Enter);
   at most one per window. Secondary: `control` with `surface-text`.
+- **What cannot be undone.** A button that destroys something is never the primary one. It
+  asks first, in the window, and names what will go. The question has no primary button, and
+  its Cancel has the focus, so that Enter does no harm (see [Files window](#files-window)).
 - **States.** As in [Hover and pressed](#hover-and-pressed); focused adds the focus ring
   around the button. Disabled: `control` with `text-disabled`, for both variants.
 - **Keyboard.** Space and Enter click it.
@@ -771,18 +781,28 @@ Shared rules:
 ### List
 
 - **Use.** One choice out of more items than a radio group holds, or out of items that
-  change, such as the categories of Settings.
-- **Size.** Rows are 20 px high inside a 1 px border; the app sets how many show. Text
-  starts 8 px in from the list's left edge and 2 px below the row top, and is cut off at
-  the end of the row.
+  change, such as the pages of Settings or the files in a folder.
+- **Size.** Rows are 20 px high inside a 1 px border; the app sets how many show, or the
+  height, and as many whole rows as fit do. Text starts 8 px in from the list's left edge and
+  2 px below the row top, and ends 8 px before the right edge or the scrollbar.
+- **Icon and detail.** A row can have a 16 x 16 icon before the text, 8 px apart, and a short
+  detail against its right end, such as a size. At least 16 px stay free between the text and
+  the detail. Give either to all rows of a kind, or to none.
+- **Long text.** A text that does not fit is shortened in its middle (see
+  [Typography](#typography)).
 - **Colors.** `field` background, 1 px `control-border`, `surface-text`. The selected
   row is `surface-accent` with `field` text (see [Widgets](#widgets) for why), whether or
-  not the list has the focus.
+  not the list has the focus. The icon and the detail have the color of the row's text in
+  every state, so they keep its contrast.
 - **Hover and pressed.** The row under the mouse is `control-hover`. A press selects the
   row at once. When the list scrolls, the row under the pointer changes, so the hover
   waits for the next move.
+- **Opening.** Where an item can be opened, a double click on it or Enter opens it. A single
+  click only selects, and so does a double click if the items change between its two presses.
 - **Focused.** The border becomes 2 px of `surface-accent`, drawn inward, once the
-  keyboard has been used, like the focus ring.
+  keyboard has been used, like the focus ring. An empty list can have the focus too.
+- **Changing items.** When the items change under the user, the selected one stays selected
+  and in its row, as far as the new items allow.
 - **Overflow.** With more items than rows, a [scrollbar](#scrollbar) inside the right
   border scrolls them, and the rows are 12 px narrower. Scrolling does not change the
   selection.
@@ -844,11 +864,11 @@ Shared rules:
 ### Start menu
 
 - **Use.** Lists the apps, to open one or bring its window to the front. Every app is in
-  it, in a fixed order: Terminal, System, Welcome, Widgets, Settings.
+  it, in a fixed order: Terminal, Files, System, Welcome, Widgets, Settings.
 - **Size.** 160 px wide (`start-menu-w`), with its left edge on the start button's
   (x = 4) and its bottom edge 4 px above the taskbar. A 2 px `frame` border, then the rows,
   2 px inside the border: 24 px high each (`start-menu-row-h`) and as wide as the menu
-  inside the border and the gap. With five apps it is 128 px high, y 604 to 731.
+  inside the border and the gap. With six apps it is 152 px high, y 580 to 731.
 - **Rows.** The app's 16 x 16 icon at x = 12 and its name at x = 36, in line with the start
   button's keycap and label, both 4 px below the row's top. A name longer than the row is
   clipped 8 px before its end.
@@ -924,6 +944,50 @@ The preview is decoration, like the wallpaper. In the light theme every wallpape
 from `surface` by 4.62:1 or more on its own. In the dark theme the dark wallpapers do not
 (1.05:1 for Slate), so the border outlines the preview: 4.68:1 against the panel and 3.31:1
 or more against the wallpaper inside.
+
+## Files window
+
+![The Files window in the light theme: the Up button and the path, buttons for a new folder, renaming and deleting, a list with folders before files and the sizes of the files on the right, and the number of items at the bottom](../../tests/gui/reference/files.png)
+
+- **Use.** The Files app, second in the start menu, shows one folder at a time, `/` first. It
+  creates, renames and deletes, and opens a file in the app for it.
+- **Size.** 520 x 356 content, which shows 12 rows, opened at (252, 132). It can be resized,
+  down to 440 x 176 with 3 rows; the path, the list and the status line take the width.
+- **Layout.** 12 px from the edges, top to bottom: the Up button and 8 px after it the path
+  field, at y = 12; the buttons "New folder", "Rename" and "Delete" at y = 44, 8 px apart; the
+  list at y = 76; and 8 px below it the status line.
+- **List.** Folders first, then files, each by name without regard to letter case. Folders and
+  files have their [icons](#icons), so the kind does not rest on the order alone. The detail is
+  a file's size, rounded down: "17 B", "1.5 KiB", "3.6 MiB". One entry is always selected,
+  unless the folder is empty. After going up it is the folder one came from.
+- **Status line.** The number of items, in `surface-text-muted`. A message takes its place in
+  `surface-text` until the next choice or action: what it is about, a colon, and what is wrong
+  in the words of the system, as in "notes: already exists".
+- **Mouse.** A click selects, a double click opens.
+- **Keyboard.** The list has the focus when the window opens. Up, Down, Home and End select,
+  Enter opens, Backspace goes up and Delete asks to delete. Tab goes on to the path and the
+  buttons. In the path field, Enter goes to the path that was typed, or opens it if it is a
+  file, and Escape brings the old text back.
+- **New folder and Rename.** The question takes the place of the three buttons: "New folder:"
+  or "Rename to:", a text field with the focus, a primary button (Create or Rename) and Cancel.
+  Renaming starts with the old name. The rest of the window is disabled so long, but stays in
+  view. The primary button is disabled while the field is empty. A name that cannot be used
+  stays in the field, with the reason in the status line. A name that exists is refused:
+  renaming never replaces a file. Escape cancels.
+- **Deleting.** The question takes the place of the path and the buttons, because there is no
+  trash. It names the entry and says how many items go with it, at any depth: `Delete "docs"
+  and the 5 items in it?`, `Delete the empty folder "old"?` or `Delete "notes.txt"?`. Below
+  it are Delete, Cancel and "This cannot be undone." Neither button is primary, and Cancel has
+  the focus, so Enter cancels, and so does Escape. If any file or folder changes before the
+  answer, Delete asks again, with the new number and "files have changed since, look again" in
+  the status line. A click on Delete counts only once half a second has passed without one
+  since the question was asked, so a double click cannot answer a question that nobody has
+  read. Cancel always works at once.
+- **Changes from elsewhere.** The list follows changes that the shell makes within a second, but
+  not while a question is open. If the folder itself is removed, the window shows the nearest
+  folder above that is left, and says so in the status line.
+
+It uses the widgets above and no colors of its own.
 
 ## Target look for v0.3.0
 

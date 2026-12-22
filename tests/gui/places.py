@@ -122,6 +122,7 @@ SYSTEM = SYSTEM.masked(SYSTEM.inside(84, 52, 80, 34),       # the Used and Free 
 WELCOME = Window("Welcome", 680, 40, 324, 130)
 WIDGETS = Window("Widgets", 172, 200, 776, 276)
 SETTINGS = Window("Settings", 264, 244, 488, 220)
+FILES = Window("Files", 252, 132, 520, 356)
 
 # A maximized window fills the desktop, down to the taskbar.
 MAXIMIZED = Window("maximized", 0, 0, SCREEN_W - 2 * BORDER,
@@ -160,7 +161,7 @@ def taskbar_button(window, opened=OPEN_AT_BOOT):
 
 # ---- the start menu ----
 
-START_MENU_APPS = [TERMINAL, SYSTEM, WELCOME, WIDGETS, SETTINGS]    # in its order, see gui.c
+START_MENU_APPS = [TERMINAL, FILES, SYSTEM, WELCOME, WIDGETS, SETTINGS]     # its order, see gui.c
 
 
 def _menu(apps):

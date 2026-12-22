@@ -9,8 +9,9 @@ An app is a `struct app` (`gui/app.h`): a name, a 16x16 icon and an entry point,
 which takes nothing and returns the app's window. Every app defines its own next to its
 code, for example `system_app` at the end of `apps/system.c`, and its header declares it.
 `gui_run` registers them with `app_register`, in the order the start menu lists them. The
-registry keeps up to `APP_MAX` (16) pointers; `app_count` and `app_at` list them, and `app_launch` opens an app and raises its window, which brings a
-window that is open already, or minimized or closed, to the front. Since `open` takes no
+registry keeps up to `APP_MAX` (16) pointers; `app_count` and `app_at` list them, and
+`app_launch` opens an app and raises its window, which brings a window that is open already,
+or minimized or closed, to the front. Since `open` takes no
 arguments, an app asks the kernel for anything else it needs: the System window reads the
 boot loader's name from `bootinfo_loader_name` (`kernel/bootinfo.h`), which `kernel_main`
 saves before anything else runs, instead of being handed the Multiboot information.
@@ -34,6 +35,43 @@ over another one, so that Enter launches it.
 A taskbar button stands for a window that is open or minimized; every app, open or not, is
 in the start menu. So a closed app has no button, and the start menu opens it again.
 
+## Opening files
+
+An app that opens files says which in its `struct app`, and any other app can ask for it
+without knowing it:
+
+| Name | What it is |
+| --- | --- |
+| `extensions` | The extensions of the files that the app opens, in lower case and without the dot, with a `NULL` at the end. `""` stands for names without one. `NULL`, as in every app without files, for none |
+| `open_file(path)` | Shows the file at `path` and returns the app's window. The path is absolute and normalized (`path_normalize`), and gone after the call, so the app keeps a copy of its own. An app with one window returns that window; if it holds changes that are not saved, it asks there first and shows the file only after the answer. If the file cannot be read, the app says so in its window; `NULL` is only for a window that could not be opened |
+| `app_for_file(path)` | The app for the file's name, or `NULL`. If two take the same extension, the one registered first. An app without `open_file` is passed over |
+| `app_open_file(app, path)` | Opens the file at an absolute, normalized path in the app and raises its window |
+
+```c
+static const char *const text_files[] = { "txt", "md", "", NULL };
+
+const struct app editor_app = {
+    .name = "Text Editor",
+    .icon = icon_editor,
+    .open = editor_open,
+    .extensions = text_files,
+    .open_file = editor_open_file,
+};
+```
+
+```c
+const struct app *app = app_for_file("/docs/Notes.TXT");
+if (app)
+    app_open_file(app, "/docs/Notes.TXT");
+```
+
+The extension is what follows the last dot of the name, and its letter case does not matter:
+`b.tar.gz` has `gz`. A name with nothing after its last dot, or with its only dot at the front
+like `.profile`, has none. Only the name counts, not what is in the file. A normalized path
+still is not the only one for its file on a file system that ignores letter case, so
+`vfs_same` answers whether two paths are the same file. No app opens files
+yet: the first is the text editor (#19), so the example above is one to come.
+
 ## App windows
 
 Each app opens its window with the `open` of its `struct app`, a function called
@@ -45,6 +83,7 @@ command opens the Widgets window too:
 | Window | Content size | Resizable | Close button | Content |
 | --- | --- | --- | --- | --- |
 | Terminal | 640x400 (80x25 cells of 8x16) | No: the console is a fixed grid | Hides it as closed (`wm_hide_closed`) | The console grid, in the theme's terminal colors (the VGA palette, six text colors tuned for contrast) |
+| Files | 520x356 | Yes, down to 440x176: three rows of the list | Destroys it | The path of a folder, buttons, the list of what is in the folder, and a status line |
 | System | 300x148 | Yes, down to 300x148: its labels have a fixed layout | Destroys it | Labels: usable memory, used and free memory, screen mode, uptime, clock, boot loader name |
 | Welcome | 324x130 | Yes, down to 324x130: its labels have a fixed layout | Destroys it | Labels: short usage notes |
 | Widgets | 776x276 | No: a fixed layout of widgets | Destroys it | Every kind of widget, a status line that shows the last change, and a checkbox that disables the rest |
@@ -55,6 +94,50 @@ window is open or not, so destroying it would free little, and the panic screen 
 window to show in without allocating one. It hides it with `wm_hide_closed`, which sets the
 window's `closed` flag: the taskbar leaves the window out, as if it were destroyed, until
 `wm_raise` shows it again and clears the flag. The start menu raises it like any open app.
+
+## Files
+
+The Files app (`apps/files.c`) shows one folder at a time, starting with `/`, and creates,
+renames and deletes. How it looks and answers is in the
+[design guidelines](../design/README.md#files-window); this is how it works:
+
+- **Listing.** `listing_read` reads the whole folder into two blocks on the heap that grow as
+  needed: an array of entries, and their names one after the other. The one `struct
+  vfs_dirent` it needs is static, because its 264 bytes are much for a 16 KiB stack. A heapsort,
+  which takes no memory and does not recurse, puts folders first and then goes by name,
+  whatever the letter case. The list widget asks for the rows in view with `widget_on_row`, so a
+  size is formatted only when it is drawn.
+- **Following changes.** The shell can change the same folder at any time, so once a second,
+  while the window is visible, it lists the folder again if `vfs_changes`
+  ([File systems](filesystem.md#using-files)) has moved. It also does so after each of its own
+  actions and when the start menu brings the window back. The chosen entry stays chosen, by its
+  name; if it is gone, the one in its place is. While a question is open the list waits, so that
+  what the question is about stays on the screen.
+- **A folder that goes away.** If the folder itself is gone, the nearest one above that is still
+  there takes its place, and the status line says which one was not found.
+- **Out of memory.** A new listing replaces the old one only when it is complete. If there is no
+  memory for it, the old one stays with an error in the status line, and the app tries again
+  every second. After any other error it waits for the next change instead, because each try on a
+  disk that has failed can take seconds. The old list does not stay for a folder that went away:
+  its names would stand for other files in the folder above, so the list is empty then.
+- **Paths.** The folder is a `struct path` (`fs/path.h`), which has no limit. The path field
+  takes 1,023 characters and shows the end of a longer path.
+- **Names.** The name for a new folder or for renaming must not have a `/`; every other rule is
+  the file system's. `vfs_rename` would replace a file without a word, so the app looks first,
+  and refuses a name that exists. `vfs_same` tells the one exception: on a file system that
+  ignores letter case, the new name can find the file itself, and then only its spelling changes.
+- **Deleting.** `tree_count` counts what is in a folder for the question, and `tree_remove`, which
+  the shell's `rm -r` uses too, deletes it. A folder with another file system on it or in it is
+  refused before the question. The app remembers `vfs_changes` from before it counted. If that
+  has moved when the answer comes, whatever changed, it counts and asks again, so what goes is
+  always what the last question was about, and each question needs a press of its own
+  (`widget_panel_ask`, see [Widgets](widgets.md)). `tree_remove` stops at the first thing
+  that does not go, and the status line names that. Neither recurses. Up to a path of 255
+  characters, a file or an empty folder goes without any memory, and a folder with contents
+  needs only what `vfs_open` takes, so files can be deleted when they have filled the memory.
+  Without the memory to count, the question says "and everything in it".
+- **Opening a file** asks `app_for_file`. Without an app, the status line says that no app opens
+  this kind of file yet.
 
 ## Settings and change listeners
 

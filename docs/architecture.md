@@ -43,10 +43,10 @@ A new subsystem gets a new file there and a line in this list.
 | `drivers/` | One `.c`/`.h` pair per device, and `block`, the interface to the disks | `arch/x86/` |
 | `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine, lists of change listeners (`listeners`) | nothing |
 | `kernel/` | `kernel_main`, the console, `bootinfo` (what the boot loader reported), the boot memory map, the page frame allocator (`pmm`), paging (`vmm`), the kernel heap (`heap`, with its stress test in `heap_stress.c`), `panic` | `arch/x86/`, `drivers/`, `lib/`; `kernel.c` starts every subsystem |
-| `fs/` | The virtual file system (`vfs`), what a file system implements (`filesystem.h`), the RAM file system (`ramfs`), the initial files (`initrd`, `ustar`), and the tests (`fs_selftest`, `fs_stress`, `fs_files`) | `kernel/`, `lib/` |
+| `fs/` | The virtual file system (`vfs`), what a file system implements (`filesystem.h`), the RAM file system (`ramfs`), the text of paths (`path`), whole directory trees (`tree`), the initial files (`initrd`, `ustar`), and the tests (`fs_selftest`, `fs_stress`, `fs_files`) | `kernel/`, `lib/` |
 | `gui/` | `gfx` (drawing), `theme` (colors and sizes), `icons`, `wm` (window manager), `widget` (widget toolkit), `desktop` (background) and `wallpaper` (its wallpapers), `taskbar` and `clock` (its clock format), `app` (the app registry), `startmenu`, and `gui` (start-up and event loop) | `drivers/`, `kernel/`, `lib/`, `shell/`; `gui.c` also `apps/` |
-| `apps/` | The apps, one `.c`/`.h` pair each with the app's window and its `struct app` | `drivers/`, `gui/`, `kernel/`, `lib/`, `shell/` |
-| `shell/` | Line editor and built-in commands (`shell`), the commands for files (`files`, and `transfer` for `cp` and `mv`) with their test (`files_test`), paths with the current directory (`path`), and the disk test (`disktest`) | `arch/x86/`, `drivers/`, `fs/`, `gui/theme`, `gui/wallpaper`, `gui/clock`, `kernel/`, `lib/`; `apps/widgets` |
+| `apps/` | The apps, one `.c`/`.h` pair each with the app's window and its `struct app` | `drivers/`, `fs/`, `gui/`, `kernel/`, `lib/`, `shell/` |
+| `shell/` | Line editor and built-in commands (`shell`), the commands for files (`files`, and `transfer` for `cp` and `mv`) with their test (`files_test`), the current directory (`path`), and the disk test (`disktest`) | `arch/x86/`, `drivers/`, `fs/`, `gui/theme`, `gui/wallpaper`, `gui/clock`, `kernel/`, `lib/`; `apps/widgets` |
 
 Dependencies point one way: `lib/` at the bottom, then `arch/x86/` and `drivers/`, then the
 console and the heap, then `fs/`, then `gui/` and `shell/`, then `apps/` on top, with

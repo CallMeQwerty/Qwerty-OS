@@ -41,7 +41,8 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
   key sends it on the release, and only if no other key was pressed since it went down, so
   that a later shortcut can combine it with another key; until then the other key arrives as
   if it were pressed alone. For that the handler remembers the key pressed last
-  (`last_pressed`). Ctrl+Esc sends it on the press of Esc, instead of the Escape character.
+  (`last_pressed`), which also tells a repeat from a press: `keyboard_repeated` says which of
+  the two the key polled last was. Ctrl+Esc sends it on the press of Esc, instead of the Escape character.
   What Esc stands for is decided then (`esc_starts`), so while it is held down its repeats do
   nothing, even once Ctrl is let go. Ctrl+Shift+Esc is still Escape. The desktop opens and
   closes the [start menu](apps.md#app-registry-and-start-menu) with the code; in text mode it

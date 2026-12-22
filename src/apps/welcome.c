@@ -59,4 +59,4 @@ struct window *welcome_open(void)
     return welcome_window;
 }
 
-const struct app welcome_app = { "Welcome", icon_welcome, welcome_open };
+const struct app welcome_app = { .name = "Welcome", .icon = icon_welcome, .open = welcome_open };

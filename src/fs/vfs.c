@@ -32,6 +32,15 @@ struct mount {
 
 static struct mount mounts[VFS_MOUNT_MAX];
 
+/* Goes up with each call that has a file system change something, whatever becomes of it: one
+ * that fails can have done a part of it. */
+static uint32_t changes;
+
+uint32_t vfs_changes(void)
+{
+    return changes;
+}
+
 const char *vfs_error_text(int error)
 {
     /* No default: the compiler warns about a code without a text. */
@@ -290,6 +299,7 @@ static int open_node(const char *path, int flags, struct vnode **out)
     r = step(&place.dir, &place.name);
     struct vnode *node = place.dir;             /* still the directory if r is not 0 */
     if (r == VFS_ERR_NOT_FOUND && (flags & VFS_CREATE)) {
+        changes++;
         r = place.slash ? VFS_ERR_IS_DIR : node->fs->ops->create(node, &place.name, VFS_FILE, out);
         vfs_put(node);
         return r;
@@ -300,8 +310,10 @@ static int open_node(const char *path, int flags, struct vnode **out)
         r = check_slash(&place, node);
     if (r == 0 && node->type == VFS_DIR && flags != VFS_READ)
         r = VFS_ERR_IS_DIR;
-    if (r == 0 && (flags & VFS_TRUNCATE))
+    if (r == 0 && (flags & VFS_TRUNCATE)) {
+        changes++;
         r = node->fs->ops->truncate(node, 0);
+    }
     if (r != 0) {
         vfs_put(node);
         return r;
@@ -393,6 +405,7 @@ int32_t vfs_write(int fd, const void *buf, uint32_t len)
         len = VFS_SIZE_MAX - pos;
     if (len > INT32_MAX)
         len = INT32_MAX;
+    changes++;
     int32_t n = f->node->fs->ops->write(f->node, pos, buf, len);
     if (n > 0)
         f->pos = pos + (uint32_t)n;
@@ -424,7 +437,10 @@ int vfs_truncate(int fd, uint32_t size)
 {
     struct open_file *f;
     int r = file_for(fd, VFS_WRITE, &f);
-    return r != 0 ? r : f->node->fs->ops->truncate(f->node, size);
+    if (r != 0)
+        return r;
+    changes++;
+    return f->node->fs->ops->truncate(f->node, size);
 }
 
 static void fill_stat(const struct vnode *node, struct vfs_stat *out)
@@ -472,6 +488,7 @@ int vfs_mkdir(const char *path)
     int r = find_place(path, &place);
     if (r != 0)
         return r;
+    changes++;
     const struct fs_ops *ops = place.dir->fs->ops;
     r = no_entry(&place.name) ? 0 : ops->lookup(place.dir, &place.name, &node);
     if (r == 0)
@@ -493,6 +510,7 @@ int vfs_unlink(const char *path)
         return r;
     r = no_entry(&place.name) ? VFS_ERR_IS_DIR : find_entry(&place, &node);
     if (r == 0) {
+        changes++;
         r = node->type == VFS_DIR ? VFS_ERR_IS_DIR : node->fs->ops->remove(place.dir, node);
         vfs_put(node);
     }
@@ -518,6 +536,7 @@ int vfs_rmdir(const char *path)
             r = VFS_ERR_BUSY;
         else
             r = node->fs->ops->remove(place.dir, node);
+        changes++;
         vfs_put(node);
     }
     vfs_put(place.dir);
@@ -547,6 +566,7 @@ static int move_entry(struct vnode *node, const struct place *from, const struct
         return VFS_ERR_CROSS_FS;
     if (is_inside(to->dir, node))
         return VFS_ERR_INTO_ITSELF;
+    changes++;
     const struct fs_ops *ops = node->fs->ops;
     struct vnode *there = NULL;
     int r = ops->lookup(to->dir, &to->name, &there);
@@ -631,7 +651,7 @@ int vfs_has_mount(const char *path)
     if (r != 0)
         return r;
     for (int i = 1; i < VFS_MOUNT_MAX && r == 0; i++)
-        r = mounts[i].fs && is_inside(mounts[i].covered, node);
+        r = mounts[i].fs && (node == mounts[i].fs->root || is_inside(mounts[i].covered, node));
     vfs_put(node);
     return r;
 }
@@ -666,6 +686,7 @@ int vfs_mount(const char *path, struct filesystem *fs)
     vfs_hold(fs->root);
     m->fs = fs;
     m->covered = covered;                       /* keeps the hold */
+    changes++;
     return 0;
 }
 
@@ -689,5 +710,6 @@ int vfs_unmount(const char *path)
     m->covered = NULL;
     vfs_put(fs->root);
     fs->ops->destroy(fs);
+    changes++;
     return 0;
 }

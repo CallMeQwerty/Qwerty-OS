@@ -136,9 +136,14 @@ int vfs_same(const char *a, const char *b);
 /* Is the directory at path the one at dir, or anywhere below it, also in a file system mounted
  * there? Returns 1 or 0, or an error, such as VFS_ERR_NOT_DIR if one of them is a file. */
 int vfs_is_inside(const char *path, const char *dir);
-/* Is a file system mounted on a directory somewhere below the one at path? Returns 1 or 0, or
- * an error. Ask before removing a whole tree. */
+/* Is a file system, other than the one at "/", mounted on the directory at path or on one
+ * somewhere below it? Returns 1 or 0, or an error. Ask before removing a whole tree. */
 int vfs_has_mount(const char *path);
+
+/* A number that is another one after every call that may have changed the tree: a name, a type
+ * or a size in it, or what is mounted. A window that shows a directory compares it with the
+ * number from its last listing, and lists again only if they differ. */
+uint32_t vfs_changes(void);
 
 /* ---------- mounting ---------- */
 

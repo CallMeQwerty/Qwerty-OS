@@ -14,6 +14,8 @@ added later is gone after a reboot.
 | `fs/vfs.c` | Paths, the mount table, open files and descriptors |
 | `fs/filesystem.h` | What a file system implements: `struct vnode`, `struct fs_ops`, `struct filesystem` |
 | `fs/ramfs.c` | The RAM file system |
+| `fs/path.c` | The text of a path, to put together and take apart: `struct path` |
+| `fs/tree.c` | Removing a directory with everything in it, and counting what that is |
 | `fs/initrd.c`, `fs/ustar.c` | The initial files: finding the archive at boot, and unpacking it |
 | `fs/fs_selftest.c`, `fs/fs_stress.c`, `fs/fs_files.c` | The self-test at boot, and the `fstest` command |
 
@@ -42,7 +44,8 @@ vfs_close(fd);
 | `vfs_read`, `vfs_write`, `vfs_seek`, `vfs_truncate`, `vfs_fstat` | An open file |
 | `vfs_readdir` | The next entry of a directory opened with `VFS_READ`, with its name, type and size |
 | `vfs_stat`, `vfs_mkdir`, `vfs_unlink`, `vfs_rmdir`, `vfs_rename` | Files and directories by path |
-| `vfs_same`, `vfs_is_inside`, `vfs_has_mount` | How paths relate: the same file, a directory in another one, a mount point below a directory |
+| `vfs_same`, `vfs_is_inside`, `vfs_has_mount` | How paths relate: the same file, a directory in another one, a mount point at or below a directory |
+| `vfs_changes` | A number that changes with the tree: is a listing still right? |
 | `vfs_mount`, `vfs_unmount` | File systems |
 | `vfs_error_text` | Words for an error code |
 
@@ -66,6 +69,11 @@ vfs_close(fd);
   directory, check that every `vfs_write` returned its full length, close it, and only then
   `vfs_rename` it over the old file, which that replaces in one step. If anything fails
   before the rename, the old file is untouched.
+- **Following changes.** Nobody is told when a file changes. `vfs_changes` returns a number that
+  is another one after every call that may have changed a name, a type or a size in the tree, or
+  what is mounted; it can also change without a difference to see. A window that shows a
+  directory takes the number before it lists the directory, compares it later, and lists again
+  only if it is another one, as the [Files app](apps.md#files) does once a second.
 - **Sizes.** Sizes are 32-bit, as on FAT32: a file has at most 4 GiB minus one byte.
 - **No interrupts, no lock.** The VFS uses the kernel heap, so an interrupt handler must never
   call it. Like the heap, it has no lock. When the scheduler arrives (v0.5.0), it needs one.
@@ -182,7 +190,10 @@ its size.
 - **Tree.** Each file and directory is a `struct node` with its vnode inside. A directory's
   entries are a list in the order they were added, each with a number one higher than the last.
   A listing's position is the number of the last entry it returned, so it stays valid whatever
-  is removed. A lookup goes through the list.
+  is removed. The directory remembers which entry a listing returned last (`listed`), so the
+  next step starts there and not at the front, and listing thousands of files takes one pass. A
+  second listing of the same directory at the same time is right too, only slower. A lookup
+  goes through the list.
 - **Contents.** A file is a table of pointers to blocks of 4 KiB. An append writes into the
   last block or adds one, and never copies the ones before. The table doubles when it is full,
   which copies 4 bytes for each 4 KiB of the file, and shrinks to the last block when the file
