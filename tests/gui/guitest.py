@@ -3,9 +3,9 @@
 mouse and keyboard input through the QEMU monitor (and with typing over the serial port),
 and compares screenshots pixel by pixel with the PNGs in tests/gui/reference/. Regions
 that change from run to run, such as the clock, are masked; scenarios.py lists the
-scenarios and the masks.
+scenarios and the masks. Scenarios run at the same time, each in a QEMU of its own.
 
-    guitest.py --kernel K [--qemu Q] [--out DIR] [--update] [SCENARIO ...]
+    guitest.py --kernel K [--qemu Q] [--out DIR] [--jobs N] [--update] [SCENARIO ...]
 
 Without --update, a check passes once the screen has matched its reference outside the
 masks for HOLD seconds, across a tick of the clock. It fails once the screen has stopped
@@ -28,6 +28,7 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True                          # no __pycache__ in tests/gui/
 
@@ -61,6 +62,13 @@ HOLD = 1.2              # a check passes once the screen has matched this long: 
 SETTLE = 1.5            # --update: how long the screen must stay the same; >= HOLD
 GIVE_UP = 3.0           # a check fails once the screen has stayed the same this long
 TIMEOUT = float(os.environ.get("GUITEST_TIMEOUT", "30"))
+# How many scenarios run at the same time. They mostly wait, so a CPU has room for two. More
+# than 8 gain little, as the longest scenario alone takes 13 s, and would crowd out whatever
+# else runs on the machine.
+JOBS_PER_CPU = 2
+MAX_JOBS = 8
+
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 # sendkey names for the characters keys() can type; letters and digits are their own.
 KEY_NAMES = {" ": "spc", "\n": "ret", "-": "minus", "=": "equal", ".": "dot", ",": "comma",
@@ -82,6 +90,39 @@ def key_name(ch):
     raise ValueError(f"keys() cannot type {ch!r}; add it to KEY_NAMES")
 
 
+class Machines:
+    """The QEMU processes that are running. Each scenario starts and ends its own in its own
+    thread; stop() ends them all from the main thread, which is where signals arrive."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.running = set()
+        self.stopped = False
+
+    def start(self, command):
+        with self.lock:                                 # so stop() misses no new process
+            if self.stopped:
+                raise TestError("the run was stopped")
+            proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT)
+            self.running.add(proc)
+            return proc
+
+    def end(self, proc):
+        proc.kill()                                     # does nothing if it has exited
+        proc.wait()
+        with self.lock:
+            self.running.discard(proc)
+
+    def stop(self):
+        """Kills every QEMU and starts no more. The scenarios then fail at their next step and
+        clean up after themselves."""
+        with self.lock:
+            self.stopped = True
+            for proc in self.running:
+                proc.kill()
+
+
 class Desktop:
     """One boot of the kernel in QEMU. Input goes through QMP: the monitor commands
     mouse_move, mouse_button and sendkey. Typed lines go to the serial port."""
@@ -94,14 +135,13 @@ class Desktop:
         self.last_check = None                          # (name, screenshot) of the last check
         self.proc = None
         self.qmp_sock = None
-        self.dir = tempfile.mkdtemp(prefix="guitest-")
+        self.dir = tempfile.mkdtemp(dir=tester.tmp)
         self.shot_path = os.path.join(self.dir, "screen.ppm")
         sock_path = os.path.join(self.dir, "qmp.sock")
         try:
-            self.proc = subprocess.Popen(
+            self.proc = tester.machines.start(
                 [tester.qemu, "-kernel", tester.kernel, *QEMU_OPTIONS, "-serial", "stdio",
-                 "-qmp", f"unix:{sock_path},server=on,wait=off"],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                 "-qmp", f"unix:{sock_path},server=on,wait=off"])
             threading.Thread(target=self._read_serial, daemon=True).start()
             self._connect(sock_path)
             # The kernel clears the UART FIFO when it sets up COM1, so nothing may be typed
@@ -192,9 +232,7 @@ class Desktop:
 
     def close(self):
         if self.proc:
-            if self.proc.poll() is None:
-                self.proc.kill()
-            self.proc.wait()
+            self.tester.machines.end(self.proc)
         if self.qmp_sock:
             self.qmp_sock.close()
         shutil.rmtree(self.dir, ignore_errors=True)
@@ -289,11 +327,15 @@ class Desktop:
             return images.read_ppm(self.shot_path)
         except ValueError as e:
             raise TestError(f"QEMU wrote a bad screenshot: {e}") from e
+        finally:
+            # A file that is gone at once never reaches the disk. ext4 writes one that is
+            # overwritten each time, and scenarios that run together would wait for the disk.
+            os.remove(self.shot_path)
 
     def wait_for(self, want, masks):
         """Takes screenshots until they have matched want (masked bytes) for HOLD seconds,
-        or the screen has stayed the same, without a match, for GIVE_UP seconds. Returns the
-        last screenshot and whether it matched."""
+        or the screen has stayed the same, without a match, for GIVE_UP seconds, or does not
+        match after TIMEOUT seconds. Returns the last screenshot and whether it matched."""
         deadline = time.monotonic() + TIMEOUT
         last, since, matched = None, time.monotonic(), None
         while True:
@@ -308,10 +350,8 @@ class Desktop:
                     return shot, True
             else:
                 matched = None
-                if now - since >= GIVE_UP:
+                if now - since >= GIVE_UP or now > deadline:
                     return shot, False
-            if now > deadline:
-                return shot, False
             time.sleep(POLL)
 
     def settle(self, masks):
@@ -332,19 +372,30 @@ class Desktop:
 
 
 class Tester:
-    def __init__(self, args):
+    """Runs one scenario and collects its output and its results: scenarios run at the same
+    time, so the main thread prints the output of each in one piece."""
+
+    def __init__(self, args, tmp, machines, name, steps):
+        self.name = name
+        self.steps = steps
+        self.machines = machines
         self.qemu = args.qemu
-        self.kernel = args.kernel
+        self.tmp = tmp
+        self.kernel = os.path.join(tmp, "kernel.elf")
         self.update = args.update
         self.out = args.out
-        self.checked = set()
+        self.lines = []
+        self.took = 0.0
         self.passed = 0
         self.written = 0
-        self.failed = []
+        self.failed = []                                # "check: what is wrong"
+
+    def log(self, line):
+        self.lines.append(line)
 
     def fail(self, name, message):
-        print(f"  FAIL  {name}: {message}")
-        self.failed.append(name)
+        self.log(f"  FAIL  {name}: {message}")
+        self.failed.append(f"{name}: {message}")
 
     def save(self, name, kind, image):
         os.makedirs(self.out, exist_ok=True)
@@ -360,12 +411,6 @@ class Tester:
                 f"({box.w}x{box.h})")
 
     def check(self, desktop, name, masks):
-        if not CHECK_NAME.fullmatch(name):
-            self.fail(name, "a check name has only a-z, 0-9 and -, as it names the reference")
-            return
-        if name in self.checked:
-            raise ValueError(f"two checks are named {name}")
-        self.checked.add(name)
         path = os.path.join(REFERENCE_DIR, name + ".png")
         expected = images.read_png(path) if os.path.exists(path) else None
         if self.update:
@@ -384,7 +429,7 @@ class Tester:
         if expected is not None:
             diff = images.Difference(expected, actual, masks)
             if not diff:
-                print(f"  same  {name}")
+                self.log(f"  same  {name}")
                 return
             against = "the old reference"
         elif previous:
@@ -395,12 +440,12 @@ class Tester:
         os.makedirs(REFERENCE_DIR, exist_ok=True)
         images.write_png(path, actual)
         self.written += 1
-        print(f"  {'wrote' if expected is not None else 'new  '} {os.path.relpath(path)}")
+        self.log(f"  {'wrote' if expected is not None else 'new  '} {os.path.relpath(path)}")
         if diff and not diff.size_differs:
-            print(f"        {self.describe(diff)} from {against}")
-            print(f"        diff     {self.save(name, 'diff', diff.image())}")
+            self.log(f"        {self.describe(diff)} from {against}")
+            self.log(f"        diff     {self.save(name, 'diff', diff.image())}")
         elif diff is not None and not diff:
-            print(f"        the same as {against}: did the kernel miss the input?")
+            self.log(f"        the same as {against}: did the kernel miss the input?")
 
     def compare(self, desktop, name, masks, path, expected):
         if expected is None:
@@ -410,7 +455,7 @@ class Tester:
             return
         actual, matched = desktop.wait_for(images.masked(expected, masks), masks)
         if matched:
-            print(f"  ok    {name}")
+            self.log(f"  ok    {name}")
             self.passed += 1
             return
         diff = images.Difference(expected, actual, masks)
@@ -420,33 +465,85 @@ class Tester:
             self.save(name, "actual", actual)
             return
         self.fail(name, self.describe(diff))
-        print(f"        expected {os.path.relpath(path)}")
-        print(f"        actual   {self.save(name, 'actual', actual)}")
-        print(f"        diff     {self.save(name, 'diff', diff.image())}")
+        self.log(f"        expected {os.path.relpath(path)}")
+        self.log(f"        actual   {self.save(name, 'actual', actual)}")
+        self.log(f"        diff     {self.save(name, 'diff', diff.image())}")
         self.save(name, "expected", expected)
 
-    def run(self, name, steps):
-        print(f"{name}:")
+    def run(self):
+        start = time.monotonic()
         try:
             with Desktop(self) as desktop:
                 try:
-                    for step in steps:
+                    for step in self.steps:
                         step(desktop)
                 except TestError:
-                    print("--- serial output ---")
-                    print(desktop.log_text().rstrip())
-                    print("--- end of serial output ---")
+                    self.log("--- serial output ---")
+                    self.log(desktop.log_text().rstrip())
+                    self.log("--- end of serial output ---")
                     raise
         except TestError as e:
-            self.fail(name, str(e))
+            self.fail(self.name, str(e))
+        self.took = time.monotonic() - start
 
-    def unused_references(self):
-        """References that a check could have written but none did. Other files stay."""
-        if not os.path.isdir(REFERENCE_DIR):
-            return []
-        return sorted(f for f in os.listdir(REFERENCE_DIR)
-                      if f.endswith(".png") and CHECK_NAME.fullmatch(f[:-4])
-                      and f[:-4] not in self.checked)
+
+def check_names(steps):
+    return [step.name for step in steps if isinstance(step, scenarios.Check)]
+
+
+def bad_check_name():
+    """What is wrong with the check names in scenarios.py, or None."""
+    seen = set()
+    for steps in scenarios.SCENARIOS.values():
+        for name in check_names(steps):
+            if not CHECK_NAME.fullmatch(name):
+                return (f"the check name {name!r} may have only a-z, 0-9 and -, as it names the "
+                        "reference")
+            if name in seen:
+                return f"two checks are named {name}"
+            seen.add(name)
+    return None
+
+
+def longest_first(names):
+    """The scenarios by how long they take, so that no long one runs alone at the end. HOLD
+    is most of a check, so the number of checks comes first, then the number of steps."""
+    def length(name):
+        steps = scenarios.SCENARIOS[name]
+        return len(check_names(steps)), len(steps)
+    return sorted(names, key=length, reverse=True)
+
+
+def run_all(args, names, jobs):
+    """Runs the scenarios, jobs at a time, prints the output of each in the order of names, and
+    returns their testers."""
+    machines = Machines()
+    with tempfile.TemporaryDirectory(prefix="guitest-") as tmp:
+        # QEMU must not open files in the checkout. In WSL that is usually on the Windows
+        # drive, and killing QEMUs while they load the kernel from there, as Ctrl+C does, can
+        # hang the drive for everything in WSL until it is mounted again. So they load a copy
+        # from the temporary directory, which is on the Linux disk.
+        shutil.copyfile(args.kernel, os.path.join(tmp, "kernel.elf"))
+        testers = [Tester(args, tmp, machines, name, scenarios.SCENARIOS[name]) for name in names]
+        pool = ThreadPoolExecutor(jobs)
+        try:
+            for tester, done in [(t, pool.submit(t.run)) for t in testers]:
+                done.result()
+                print(f"{tester.name} ({tester.took:.1f} s):", *tester.lines, sep="\n")
+        finally:                                        # also after Ctrl+C or an exception
+            machines.stop()
+            pool.shutdown(cancel_futures=True)
+    return testers
+
+
+def unused_references():
+    """References that no check in scenarios.py uses. Files that a check could not have
+    written stay out."""
+    if not os.path.isdir(REFERENCE_DIR):
+        return []
+    used = {name for steps in scenarios.SCENARIOS.values() for name in check_names(steps)}
+    return sorted(f for f in os.listdir(REFERENCE_DIR)
+                  if f.endswith(".png") and CHECK_NAME.fullmatch(f[:-4]) and f[:-4] not in used)
 
 
 def clean_out(out):
@@ -458,9 +555,19 @@ def clean_out(out):
 
 
 def stop(signum, frame):
-    """SIGTERM and SIGHUP end the runner like Ctrl+C: the with blocks stop QEMU and delete
-    its temporary directory on the way out."""
-    raise SystemExit(128 + signum)
+    """Ends the runner on Ctrl+C, SIGTERM and SIGHUP: run_all stops every QEMU and deletes the
+    temporary files on the way out. A second signal must not cut that short, so from here on
+    they are ignored."""
+    for s in STOP_SIGNALS:
+        signal.signal(s, signal.SIG_IGN)
+    raise KeyboardInterrupt if signum == signal.SIGINT else SystemExit(128 + signum)
+
+
+def cpu_count():
+    """The CPUs this process may use, which taskset or a container can limit."""
+    if hasattr(os, "sched_getaffinity"):                # Linux
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
 
 
 def main():
@@ -470,6 +577,9 @@ def main():
     parser.add_argument("--out", default=os.path.join(BUILD_DIR, "guitest", "images"),
                         help="where the images of failed checks go, and with --update the "
                         "screenshots with their masks; must be inside build/")
+    parser.add_argument("--jobs", type=int, default=min(JOBS_PER_CPU * cpu_count(), MAX_JOBS),
+                        help="how many scenarios run at the same time (default: "
+                        f"{JOBS_PER_CPU} per CPU, at most {MAX_JOBS})")
     parser.add_argument("--update", action="store_true",
                         help="write the screenshots as the new references")
     parser.add_argument("scenario", nargs="*", help="scenarios to run (default: all)")
@@ -485,42 +595,52 @@ def main():
     if unknown:
         parser.error(f"no scenario {', '.join(unknown)}; there are "
                      f"{', '.join(scenarios.SCENARIOS)}")
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGHUP, stop)
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1")
+    if bad_check_name():
+        parser.error(f"scenarios.py: {bad_check_name()}")
+    for s in STOP_SIGNALS:
+        signal.signal(s, stop)
     sys.stdout.reconfigure(line_buffering=True)        # progress shows up in CI logs
     clean_out(args.out)
-    tester = Tester(args)
+    names = longest_first(s for s in scenarios.SCENARIOS if not args.scenario or s in args.scenario)
+    jobs = min(args.jobs, len(names))
+    if len(names) > 1:                                  # the first result takes a while
+        print(f"Running {len(names)} scenarios, {jobs} at a time, the longest first.")
     start = time.monotonic()
-    for name, steps in scenarios.SCENARIOS.items():
-        if not args.scenario or name in args.scenario:
-            tester.run(name, steps)
+    testers = run_all(args, names, jobs)
+    failed = [failure for tester in testers for failure in tester.failed]
+    passed = sum(tester.passed for tester in testers)
+    written = sum(tester.written for tester in testers)
 
-    # A scenario that stopped early leaves its checks out, so only a full run that went
-    # through can tell which references no check uses.
-    if not args.scenario and not tester.failed:
-        for f in tester.unused_references():
+    # Only after a full run without failures: until then a reference may still be wanted.
+    if not args.scenario and not failed:
+        for f in unused_references():
             path = os.path.join(REFERENCE_DIR, f)
             if args.update:
                 os.remove(path)
                 print(f"removed {os.path.relpath(path)}: no check uses it")
             else:
-                tester.fail(f, "no check uses this reference; delete it or run make guitest-update")
+                failed.append(f"{f}: no check uses this reference; delete it or run make "
+                              "guitest-update")
 
     took = f"{time.monotonic() - start:.1f} s"
-    if tester.failed:
-        print(f"{len(tester.failed)} failed, {tester.passed} passed ({took}). Failed: "
-              f"{', '.join(tester.failed)}")
+    if failed:
+        print(f"{len(failed)} failed, {passed} passed ({took}):")
+        for failure in failed:
+            print(f"  {failure}")
         if not args.update:
             print(f"Images of the failures are in {os.path.relpath(args.out)}/. If the change "
                   "is intended, run make guitest-update and commit the new references.")
         return 1
-    if args.update and tester.written:
-        print(f"Wrote {tester.written} of {len(tester.checked)} references ({took}). Look at "
+    checks = sum(len(check_names(tester.steps)) for tester in testers)
+    if args.update and written:
+        print(f"Wrote {written} of {checks} references ({took}). Look at "
               f"them, and at the masks drawn in red in {os.path.relpath(args.out)}/*.masks.png.")
     elif args.update:
-        print(f"All {len(tester.checked)} references are up to date ({took}).")
+        print(f"All {checks} references are up to date ({took}).")
     else:
-        print(f"All {len(tester.checked)} screenshots match ({took}).")
+        print(f"All {checks} screenshots match ({took}).")
     return 0
 
 

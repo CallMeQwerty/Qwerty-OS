@@ -2,6 +2,7 @@
 
 Each scenario boots the kernel once (light theme, blue accent, windows where the kernel
 puts them, the mouse pointer in the middle of the screen) and runs its steps in order.
+Scenarios run at the same time, so none may depend on another.
 check("name") compares the screen with tests/gui/reference/name.png; the other steps are
 input. Coordinates are screen pixels, 1024x768, from the top left corner. Check names are
 lower case: a-z, 0-9 and -.
@@ -58,10 +59,22 @@ SHELL_CLOCK_LINES = [terminal_text(19, 23, 5), terminal_text(21, 23, 5)]
 
 # ---- steps ----
 
+class Check:
+    """The step that check() makes. Unlike the other steps it is not a plain function, so that
+    the runner can read which checks a scenario has without running it."""
+
+    def __init__(self, name, masks):
+        self.name = name
+        self.masks = masks
+
+    def __call__(self, desktop):
+        desktop.check(self.name, self.masks)
+
+
 def check(name, masks=DESKTOP):
     """Waits until the screen has matched reference/<name>.png outside the masks for
     a little longer than a second (guitest.HOLD)."""
-    return lambda desktop: desktop.check(name, masks)
+    return Check(name, masks)
 
 
 def click(x, y):
