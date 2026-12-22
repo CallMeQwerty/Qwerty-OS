@@ -175,7 +175,6 @@ def taskbar_button(window, opened=OPEN_AT_BOOT):
 
 ALWAYS_CHANGING = [*CLOCK.masks, *CLOCK_12H.masks, *SYSTEM.masks]
 POINTER = Rect(0, 0, 12, 19)
-POINTER_AT_BOOT = POINTER.moved(SCREEN_W // 2, SCREEN_H // 2)
 
 # ---- the start menu ----
 

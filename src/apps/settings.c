@@ -5,6 +5,7 @@
 #include "gui/display.h"
 #include "gui/gfx.h"
 #include "gui/icons.h"
+#include "gui/settings_file.h"
 #include "gui/theme.h"
 #include "gui/wallpaper.h"
 #include "gui/widget.h"
@@ -31,6 +32,7 @@
 #define LABEL2_Y   104                           /* the second group */
 #define CONTROL2_Y 124
 #define NOTE_Y     192
+#define NOTE_LEN   ((WIN_W - LEFT) / GFX_GLYPH_W)
 
 /* The wallpaper page: the list, and a preview of the wallpaper beside it, as high as the
  * list: its rows are 20 px high, inside a 1 px border. */
@@ -81,7 +83,8 @@ static struct widget *const *const page_widgets[NUM_PAGES] = {
 };
 
 /* The accents' and wallpapers' names as the window shows them, from the lower-case names
- * that the shell takes, the resolutions, the line below them and the speed as text. */
+ * that the shell takes, the resolutions, the line below them, the speed as text and the line at
+ * the bottom of the window. */
 static char accent_names[THEME_NUM_ACCENTS][NAME_MAX];
 static char wallpaper_names[WALLPAPER_COUNT][NAME_MAX];
 static const char *wallpaper_items[WALLPAPER_COUNT];
@@ -89,6 +92,7 @@ static char mode_names[DISPLAY_MODES_MAX][NAME_MAX];
 static const char *mode_items[DISPLAY_MODES_MAX];
 static char mode_text[DISPLAY_ERROR_LEN + 1];
 static char speed_text[4];
+static char note_text[NOTE_LEN + 1];
 
 /* Copies a lower-case name with its first letter in upper case: "dusk" becomes "Dusk". */
 static void title_case(char *dst, size_t size, const char *name)
@@ -115,6 +119,22 @@ static void show_mode_hint(void)
                   DISPLAY_DEFAULT_H);
     widget_set_style(&mode_hint, error ? WIDGET_NORMAL : WIDGET_MUTED);
     widget_set_text(&mode_hint, mode_text);
+}
+
+/* Sets the line at the bottom: what becomes of the choices. */
+static void show_note(void)
+{
+    const char *error = settings_file_error();
+    if (error)
+        ksnprintf(note_text, sizeof(note_text), "Not saved. %s.", error);
+    else if (settings_file_has_disk())
+        ksnprintf(note_text, sizeof(note_text),
+                  "Changes apply at once and are saved in " SETTINGS_PATH ".");
+    else
+        ksnprintf(note_text, sizeof(note_text),
+                  "No disk: changes apply at once and last until the restart.");
+    widget_set_style(&note, error ? WIDGET_NORMAL : WIDGET_MUTED);
+    widget_set_text(&note, note_text);
 }
 
 /* ---------- following the settings ---------- */
@@ -230,6 +250,7 @@ static void settings_destroy(struct window *w)
     display_remove_listener(follow_settings);
     mouse_remove_listener(follow_settings);
     clock_remove_listener(follow_settings);
+    settings_file_remove_listener(show_note);
     settings_window = NULL;
     widget_panel_init(&panel, NULL);            /* forget the window and the widgets */
 }
@@ -296,9 +317,8 @@ static void add_widgets(void)
     widget_segmented(p, &format, PAGE_X, CONTROL_Y, formats, 2, clock_get_format());
     widget_on_change(&format, format_changed, NULL);
 
-    widget_label(p, &note, LEFT, NOTE_Y, 0,
-                 "Changes apply at once. Saving comes with the file system.");
-    widget_set_style(&note, WIDGET_MUTED);
+    widget_label(p, &note, LEFT, NOTE_Y, NOTE_LEN * GFX_GLYPH_W, note_text);
+    show_note();
 }
 
 struct window *settings_open(void)
@@ -327,7 +347,7 @@ struct window *settings_open(void)
 
     if (theme_add_listener(follow_settings) || wallpaper_add_listener(follow_settings) ||
         display_add_listener(follow_settings) || mouse_add_listener(follow_settings) ||
-        clock_add_listener(follow_settings))
+        clock_add_listener(follow_settings) || settings_file_add_listener(show_note))
         panic("Settings: a list of setting listeners is full");
     return settings_window;
 }

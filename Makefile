@@ -132,14 +132,15 @@ iso-test: iso
 
 # Runs on this machine, not in QEMU: the IDE driver with simulated drives that are slow or stop,
 # the keyboard driver with the scan codes of real keyboards, the screen resolution with display
-# adapters that refuse a mode and a heap that runs out, the Text Editor's text with random edits
-# and files that cannot be saved, the FAT32 driver with disks that fail or are switched off, and
-# the script that makes the image.
+# adapters that refuse a mode and a heap that runs out, the settings file with a disk that fails,
+# the Text Editor's text with random edits and files that cannot be saved, the FAT32 driver with
+# disks that fail or are switched off, and the script that makes the image.
 hosttest: build/hosttest/ata_test build/hosttest/keyboard_test build/hosttest/display_test \
-    build/hosttest/text_test build/hosttest/fat32.so
+    build/hosttest/settings_test build/hosttest/text_test build/hosttest/fat32.so
 	build/hosttest/ata_test
 	build/hosttest/keyboard_test
 	build/hosttest/display_test
+	build/hosttest/settings_test
 	build/hosttest/text_test
 	LD_PRELOAD="$$($(HOSTCC) -print-file-name=libasan.so)" \
 	    ASAN_OPTIONS=detect_leaks=0:detect_odr_violation=0:quarantine_size_mb=16 \
@@ -164,6 +165,13 @@ build/hosttest/text_test: tests/host/text_test.c src/apps/text.c src/apps/text_f
 
 build/hosttest/display_test: tests/host/display_test.c src/gui/display.c src/gui/gfx.c \
     src/drivers/bga.c src/lib/listeners.c src/lib/printf.c \
+    $(wildcard src/*/*.h tests/host/include/*/*/*.h)
+	@mkdir -p $(@D)
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
+
+build/hosttest/settings_test: tests/host/settings_test.c src/gui/settings_file.c \
+    src/apps/settings.c src/gui/theme.c src/gui/wallpaper.c src/gui/clock.c src/fs/vfs.c \
+    src/fs/ramfs.c src/lib/listeners.c src/lib/printf.c \
     $(wildcard src/*/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)

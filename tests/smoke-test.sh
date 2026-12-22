@@ -713,8 +713,9 @@ new_disk() {
     sh "$ROOT/tools/make-disk.sh" "$1" "$2" > /dev/null || error "no image $1"
 }
 
-# check_disk_files IMAGE DIR: the files on the disk must be those in DIR, when the reader above
-# copies them and, where it is installed, mtools does.
+# check_disk_files IMAGE DIR [START]: the files on the disk must be those in DIR, when the reader
+# above copies them and, where it is installed, mtools does. mtools does not look for a partition,
+# so START is the byte at which it starts. The geometry that mtools would check has no meaning here.
 check_disk_files() {
     rm -rf "$WORK/copied"
     if python3 "$ROOT/tests/host/fat32_image.py" "$1" get "$WORK/copied" 2> /dev/null &&
@@ -729,7 +730,8 @@ check_disk_files() {
     fi
     rm -rf "$WORK/copied"
     mkdir "$WORK/copied"
-    if mcopy -s -Q -i "$1" '::*' "$WORK/copied" && diff -r "$2" "$WORK/copied"; then
+    if MTOOLS_SKIP_CHECK=1 mcopy -s -Q -i "$1${3:+@@$3}" '::*' "$WORK/copied" &&
+        diff -r "$2" "$WORK/copied"; then
         echo "ok    mtools reads the same files"
     else
         error "mtools does not read the files in $(basename "$2") (< expected, > found)"
@@ -1003,7 +1005,8 @@ fi
 # Third boot: 'reboot' must reset the machine. -action reboot=reset overrides
 # -no-reboot for this boot, so the kernel must start again and reach the shell; a
 # power-off or a crash would end QEMU instead. Of two new disks the kernel formats the first and
-# must not touch the second, also when it starts again. 'reboot' brings the first up to date.
+# must not touch the second, also when it starts again. 'reboot' brings the first up to date, and
+# saves a setting that changed right before it.
 new_disk "$WORK/first.img" 64M
 new_disk "$WORK/second.img" 64M
 cp --sparse=always "$WORK/second.img" "$WORK/second.orig"
@@ -1012,13 +1015,17 @@ boot reboot -action reboot=reset $(disk 0 "$WORK/first.img") $(disk 1 "$WORK/sec
 wait_for_shell &&
     run 'mkdir /disk/new' &&
     run 'disks' &&
+    type_line 'mouse 8' &&
     type_line 'reboot' &&
-    wait_until "the shell to start again after 'reboot'" prompts_at_least $((prompts + 1))
+    prompts=$((prompts + 2)) &&
+    wait_until "the shell to start again after 'reboot'" prompts_at_least "$prompts" &&
+    run 'cat /disk/settings.txt'
 stop_qemu
 
 check "Rebooting..."
 check "^  FAT32 at /disk, 62\.9 MiB, 62\.9 MiB free"
 check "^  Not mounted: another disk is, at /disk\."
+check "^mouse=8"
 check_volume "$WORK/first.img" clean
 check_up_to_date "$WORK/first.img" reboot
 if grep -q '^/new' "$WORK/files" && cmp "$WORK/second.img" "$WORK/second.orig"; then
@@ -1243,22 +1250,29 @@ check "Graphics: 1024x768, 32-bit"
 # failed. The files before that one must be there, and no part of it. This PC has a display
 # adapter that the desktop cannot use, so the files must be there in text mode too. Small files
 # take more memory than they do in the archive, so the kernel would overwrite the rest of the
-# archive if it gave that memory back too early.
+# archive if it gave that memory back too early. It has a disk as well, on which text mode must save
+# a setting after the command that changes it.
 mkdir "$WORK/cut"
 seq 100 | while read -r n; do echo "small $n" > "$WORK/cut/$n.txt"; done
 seq 20000 > "$WORK/cut/last.txt"
 tar --format=ustar --sort=name -cf "$WORK/whole.tar" -C "$WORK/cut" .
 head -c 150000 "$WORK/whole.tar" > "$WORK/cut.tar"
 rm "$WORK/cut/last.txt"
-boot cut -initrd "$WORK/cut.tar" -vga cirrus
+mkdir "$WORK/cut/disk" # not in the archive: where the disk is
+new_disk "$WORK/text-mode.img" 64M
+# shellcheck disable=SC2046
+boot cut -initrd "$WORK/cut.tar" -vga cirrus $(disk 0 "$WORK/text-mode.img")
 wait_for_shell &&
-    run 'fstest files'
+    run 'fstest files' &&
+    run 'clock 12' &&
+    run 'cat /disk/settings.txt'
 stop_qemu
 
 check_files "$WORK/cut"
 check "^Initial files: the archive is damaged at byte 102912: a file runs past the end"
 check "^Initial files: 100 unpacked, 0 left out, the rest not read"
 check "No Bochs/QEMU display adapter found, staying in text mode\."
+check "^clock=12"
 [ "$boot_failed" -eq 0 ] || dump_log "eleventh boot"
 
 # Twelfth boot: 7 MiB of RAM cannot hold 700 files of one byte, 4 KiB each, next to the kernel
@@ -1523,6 +1537,59 @@ else
     error "the disk changed in a session that only read"
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "twenty-first boot"
+
+# Twenty-second boot: the settings from a file that was made on another system, with its own
+# spelling and a value that makes no sense. The desktop must come up in its resolution. A save that
+# was cut off has left a file behind, which is read-only now: 'halt' must say so, and leave every
+# file as it is.
+mkdir -p "$WORK/settings/disk"
+printf '# mine\r\nTheme = Dark\r\nfont=big\r\nmouse=fast\r\ndisplay=800x600\r\n' \
+    > "$WORK/settings/disk/SETTINGS.TXT"
+cp -r "$WORK/settings" "$WORK/settings2"
+echo "left over" > "$WORK/settings/disk/settings.new"
+chmod a-w "$WORK/settings/disk/settings.new"
+for name in settings settings2; do
+    python3 "$ROOT/tests/host/fat32_image.py" "$WORK/$name.img" make "$WORK/$name/disk" ||
+        error "no image with $name"
+done
+# shellcheck disable=SC2046
+boot settings -m 64M $(disk 0 "$WORK/settings.img")
+wait_for_shell &&
+    run 'accent pink' &&
+    type_line 'halt' &&
+    wait_until "QEMU to power off after 'halt'" qemu_stopped
+stop_qemu
+
+check "^Graphics: 800x600, 32-bit"
+check "^Theme: dark, accent pink"
+check "^The settings were not saved\. /disk/settings\.new: read-only\."
+check_disk_files "$WORK/settings.img" "$WORK/settings/disk" $((63 * 512))
+[ "$boot_failed" -eq 0 ] || dump_log "twenty-second boot"
+
+# Twenty-third boot: the same with a directory in the place of the new file. Once that is gone,
+# the next change saves both, at once with 'halt', and changes nothing else in the file.
+# shellcheck disable=SC2046
+boot settings2 -m 64M $(disk 0 "$WORK/settings2.img")
+wait_for_shell &&
+    run 'mkdir /disk/settings.new' &&
+    run 'theme light' &&
+    sleep 1 &&
+    run 'cat /disk/settings.txt' &&
+    run 'rm -r /disk/settings.new' &&
+    run 'accent pink' &&
+    type_line 'halt' &&
+    wait_until "QEMU to power off after 'halt'" qemu_stopped
+stop_qemu
+
+check "^Theme = Dark"
+if seen "^The settings were not saved"; then
+    error "the settings were not saved in the end"
+fi
+printf '# mine\r\nTheme = light\r\nfont=big\r\nmouse=fast\r\ndisplay=800x600\r\naccent=pink\r\n' \
+    > "$WORK/settings2/disk/SETTINGS.TXT"
+check_volume "$WORK/settings2.img"
+check_disk_files "$WORK/settings2.img" "$WORK/settings2/disk" $((63 * 512))
+[ "$boot_failed" -eq 0 ] || dump_log "twenty-third boot"
 
 # The boot with the bad disks, which ran beside the others.
 wait "$BAD_DISKS_PID" || failed=1

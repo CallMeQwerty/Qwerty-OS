@@ -16,6 +16,7 @@
 #include "gui/clock.h"
 #include "gui/display.h"
 #include "gui/gfx.h"
+#include "gui/settings_file.h"
 #include "gui/startmenu.h"
 #include "gui/taskbar.h"
 #include "gui/theme.h"
@@ -187,11 +188,13 @@ int gui_run(const struct multiboot_info *mbi)
     wm_compose();
     gfx_cursor_move(mouse_x, mouse_y);
 
+    settings_file_watch();
     uint32_t last_second = timer_ticks() / TIMER_HZ;
     for (;;) {
         handle_mouse();
         handle_keys();
         display_update();                       /* between two events, not inside a callback */
+        settings_file_update(SETTINGS_FILE_SETTLE);
         terminal_sync();
         wm_compose();
 

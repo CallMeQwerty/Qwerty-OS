@@ -457,7 +457,8 @@ class Builder:
 
 def make(path, folder):
     """An image with a partition and the files in folder, in pieces. Directories only in the
-    folder itself. The number of free clusters is unknown, as after a session that was cut off."""
+    folder itself. A file that its owner may not write is read-only. The number of free clusters is
+    unknown, as after a session that was cut off."""
     b = Builder(1000, start=63, junk=True)
     b.order = iter([*range(4, 1002, 3), *range(5, 1002, 3), *range(3, 1002, 3)])
     number = 0
@@ -473,7 +474,9 @@ def make(path, folder):
                 continue
             with open(entry.path, "rb") as f:
                 data = f.read()
-            slots += long_slots(entry.name, short) + short_slot(short, b.chain(data), len(data))
+            attributes = 0x20 if entry.stat().st_mode & 0o200 else 0x21
+            slots += long_slots(entry.name, short)
+            slots += short_slot(short, b.chain(data), len(data), attributes)
         return slots
 
     files = add_files(folder)                   # adds the directories to b.slots

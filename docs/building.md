@@ -60,7 +60,7 @@ This uses `i686-elf-gcc` and `i686-elf-ld`; NASM stays the same. The
 | `make run` | Boots the kernel in a QEMU window: the desktop |
 | `make run-term` | Boots without a window, with the shell on the serial port in your terminal. Quit with Ctrl+A, then X |
 | `make test` | Boots without a display, types shell commands over the serial port and checks the output |
-| `make hosttest` | Runs the IDE, FAT32 and keyboard drivers on your machine, without QEMU, with simulated disks that are slow, fail or are switched off and the scan codes of real keyboards, the change of the screen resolution with a simulated display adapter, and the Text Editor's text with random edits and files that cannot be saved. Also tests the script that makes `disk.img` ([Host tests](architecture/tests.md#host-tests)). Needs Python 3. With PowerShell (`pwsh`) it tests `run-windows.ps1` too |
+| `make hosttest` | Runs the IDE, FAT32 and keyboard drivers on your machine, without QEMU, with simulated disks that are slow, fail or are switched off and the scan codes of real keyboards, the change of the screen resolution with a simulated display adapter, the saved settings with a disk that fails, and the Text Editor's text with random edits and files that cannot be saved. Also tests the script that makes `disk.img` ([Host tests](architecture/tests.md#host-tests)). Needs Python 3. With PowerShell (`pwsh`) it tests `run-windows.ps1` too |
 | `make guitest` | Boots without a display, clicks and types through the QEMU monitor and compares screenshots with `tests/gui/reference/` ([GUI tests](architecture/tests.md#gui-tests)) |
 | `make guitest-update` | Like `make guitest`, but writes the screenshots that changed as the new references |
 | `make disk` | Makes the [disk image](#the-hard-disk), `disk.img`, if there is none. `run`, `run-term` and `run-iso` do the same |
@@ -232,8 +232,7 @@ same message.
   Windows, 7-Zip opens it to copy files out. Close QEMU first. It takes up to 512 MiB on your
   drive.
 
-`make test` and `make guitest` never use it. The smoke test makes disks of its own in a temporary
-folder.
+`make test` and `make guitest` never use it. They make disks of their own in a temporary folder.
 
 ## Bootable ISO
 
@@ -318,6 +317,13 @@ other `-vga` or `-device` display option from `QEMUFLAGS`.
 If it says `Display adapter found, but setting up graphics failed` instead, the adapter is
 there but the kernel could not map its framebuffer, get the 3 MiB back buffer from the
 heap, or switch the mode. `vm` shows what is mapped.
+
+### The desktop is too large for the monitor
+
+The resolution was chosen in Settings and is saved on the disk. Close QEMU and start it again
+first: the keys then go to the Terminal, not to Settings any more. Type `rm /disk/settings.txt` and
+then `reboot`, also if you cannot see what you type. Another way is in
+[Saved settings](architecture/apps.md#saved-settings).
 
 ### The clock shows the wrong time
 

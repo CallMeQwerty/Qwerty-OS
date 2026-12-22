@@ -50,7 +50,7 @@ widgets' check mark: each row is `(w + 7) / 8` bytes, the leftmost pixel in the 
   widths are multiples of 8, because the adapter rounds others down, so there is no 1366x768.
 - **Choosing.** `display_choose(mode)` only notes the mode. Before `display_start` it is the
   one that the desktop starts in, or 1024x768 if the adapter does not offer it or the switch
-  fails: this is where a saved resolution goes in. Later the event loop calls `display_update`
+  fails: this is how the [saved](apps.md#saved-settings) one gets in. Later the event loop calls `display_update`
   between two events, which switches, so a mouse or key callback can choose a mode without the
   windows moving while one of them handles its input.
 - **After a switch** the listeners run, first the desktop's (`apply_display`): it keeps the

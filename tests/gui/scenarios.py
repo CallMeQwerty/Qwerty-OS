@@ -150,6 +150,12 @@ def switched_to(mode):
     return lambda desktop: desktop.switched_to(mode)
 
 
+def restart(on=DEFAULT, damage=()):
+    """Kills QEMU and boots again with the same disk, in the resolution on: see Desktop.restart.
+    The scenario must be in DISKS."""
+    return lambda desktop: desktop.restart(on, damage)
+
+
 def remember_heap():
     """Notes how much of the kernel heap is in use, for same_heap(). It types `free` into the
     shell, so plain_terminal() comes after it."""
@@ -758,6 +764,34 @@ SCENARIOS = {
         click(*SPEED_8),                        # the thumb jumps to 8 on the press
         check("settings-speed", SETTINGS),
     ],
+    # Every setting is another one than the default when QEMU is killed, a second after the last
+    # change. The desktop then starts as it was. Then the file's line for the accent is damaged:
+    # the accent alone is the default again. At last the file is removed, with the keyboard alone
+    # and right after a start, as somebody would who cannot see the screen.
+    "settings-saved": [
+        key("meta_l", "end", "ret"),            # Settings, the last row
+        key("tab", "down", "down", "tab", "home"),  # Display, and the smallest resolution
+        switched_to(SMALL),
+        click(SETTINGS.close),
+        move(SMALL.w // 2, SMALL.h // 2),       # where the pointer is after a start
+        shell("theme dark", "accent purple", "wallpaper lagoon", "clock 12", "mouse 8"),
+        plain_terminal(),
+        check("settings-saved", screen(on=SMALL), on=SMALL),
+        restart(on=SMALL),
+        plain_terminal(),
+        check("settings-saved", screen(on=SMALL), on=SMALL, again=True),
+        restart(on=SMALL, damage=[(b"accent=purple", b"accent=\xff\0\r\n=#")]),
+        plain_terminal(),
+        key("meta_l", "end", "ret"),
+        key("tab", "down", "down", "down"),     # Mouse: the speed, and where it is saved
+        check("settings-saved-damaged", screen(on=SMALL), on=SMALL),
+        restart(on=SMALL),
+        keys("rm /disk/settings.txt\n"),
+        pause(),
+        restart(),
+        plain_terminal(),
+        check("settings-saved-removed", screen()),
+    ],
     # The Settings window with the keyboard: opened from the start menu with End and Enter,
     # then Tab, Shift+Tab and the arrows through the pages and their controls. Then the
     # pointer at the fastest speed, and at the slowest, which the shell sets while the window
@@ -1344,3 +1378,6 @@ SCENARIOS = {
 MACHINES = {
     "resolution-memory": ["-m", "10M"],
 }
+
+# The scenarios with a disk. The others have none.
+DISKS = {"settings-saved"}

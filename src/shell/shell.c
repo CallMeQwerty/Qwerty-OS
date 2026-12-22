@@ -11,6 +11,7 @@
 #include "fs/vfs.h"
 #include "gui/clock.h"
 #include "gui/gfx.h"
+#include "gui/settings_file.h"
 #include "gui/theme.h"
 #include "gui/wallpaper.h"
 #include "kernel/console.h"
@@ -399,6 +400,13 @@ static void cmd_crash(const char *args)
                       : : : "eax", "ecx", "edx");
 }
 
+/* The last choice may be too fresh to be on the disk. */
+static void save_settings(void)
+{
+    if (settings_file_save() != 0)
+        kprintf("The settings were not saved. %s.\n", settings_file_error());
+}
+
 /* Before the power may go. The files are on the disks already, but a disk may still have them in
  * its own cache. */
 static void flush_disks(void)
@@ -411,6 +419,7 @@ static void flush_disks(void)
 static void cmd_reboot(const char *args)
 {
     (void)args;
+    save_settings();
     flush_disks();
     kprintf("Rebooting...\n");
     power_reboot();
@@ -419,6 +428,7 @@ static void cmd_reboot(const char *args)
 static void cmd_halt(const char *args)
 {
     (void)args;
+    save_settings();
     flush_disks();
     kprintf("Powering off.\n");
     power_off();                                /* returns only if it did not work */
