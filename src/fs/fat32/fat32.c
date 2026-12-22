@@ -44,6 +44,7 @@ static struct vnode *use_node(struct fat_volume *v, struct fat_node *n, struct f
     n->v.type = raw[ENTRY_ATTRIBUTES] & ATTR_DIRECTORY ? VFS_DIR : VFS_FILE;
     n->first = fat_entry_first(raw);
     n->attributes = raw[ENTRY_ATTRIBUTES];
+    n->dir = dir->first;
     if (n->v.type == VFS_DIR)
         n->v.parent = vfs_hold(&dir->v);
     else
@@ -127,6 +128,9 @@ static int fat32_lookup(struct vnode *dir, const struct vfs_name *name, struct v
         return r ? r : VFS_ERR_NOT_FOUND;
     struct fat_node *n = find_node(v, e.sector, e.slot);
     if (n) {
+        /* n->slot is right in one directory only. In another one it is that of another file. */
+        if (n->dir != d->first)
+            fat_damaged(v, "two directories share a cluster");
         *out = vfs_hold(&n->v);
         return 0;
     }
@@ -253,11 +257,17 @@ static int fat32_rename(struct vnode *node, struct vnode *from_dir, struct vnode
 {
     int r = fat_rename(to_volume(node->fs), to_node(node), to_node(from_dir), to_node(to_dir), name,
                        replaced ? to_node(replaced) : NULL);
-    if (r == 0 && node->type == VFS_DIR && from_dir != to_dir) {
+    if (r != 0)
+        return r;
+    to_node(node)->dir = to_node(to_dir)->first;
+    /* The parent need not be from_dir: on a damaged disk a directory can have two entries, and
+     * node was found through one of them before. It is the parent that node holds. */
+    struct vnode *parent = node->parent;
+    if (node->type == VFS_DIR && parent != to_dir) {
         node->parent = vfs_hold(to_dir);
-        vfs_put(from_dir);
+        vfs_put(parent);
     }
-    return r;
+    return 0;
 }
 
 static int fat32_readdir(struct vnode *dir, uint64_t *pos, struct vfs_dirent *out)

@@ -25,8 +25,9 @@ struct fat_node {
     uint32_t first;                             /* its first cluster, or 0 */
     uint32_t sector;                            /* of its short entry; 0 for the root and for a
                                                  * removed one */
+    uint32_t dir;                               /* the first cluster of the directory it is in */
     uint32_t slot;                              /* of its short entry, counted from the start of
-                                                 * the directory */
+                                                 * that directory */
     uint32_t long_slots;                        /* of its long name, right before that */
     uint8_t attributes;
     /* The cluster looked up last, so that reading on does not start from the first one. */

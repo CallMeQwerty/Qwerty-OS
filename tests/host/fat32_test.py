@@ -25,7 +25,7 @@ import tempfile
 import time
 import traceback
 
-from fat32_image import FREE_UNKNOWN, Builder, Volume, long_slots, short_slot
+from fat32_image import FREE_UNKNOWN, Builder, Entry, Volume, long_slots, short_slot
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 LIBRARY = None                                  # set by main
@@ -995,6 +995,112 @@ def as_c(value):
     return ctypes.c_uint32(value) if isinstance(value, int) else value
 
 
+def directory_twice():
+    """Two entries for one directory. What is in it can be held through one of them and changed
+    through the other."""
+    m = Machine()
+    b = Builder(100)
+    b.add_directory(b"INNER      ", short_slot(b"FILE    TXT"))
+    inner = b.slots[None][-32:]
+    b.slots[None] = b.slots[None][:-32]
+    b.add_directory(b"DIR        ", inner + short_slot(b"OTHER   TXT"))
+    b.slots[None] += short_slot(b"AGAIN      ", Entry("", b"", b.slots[None][-32:], 0, 0).first, 0,
+                                0x10)
+    b.add(b"KEEP    TXT", b"keep" * 300)
+    image = b.finish()
+    count = 0
+    for held in ("/DIR/INNER", "/DIR/OTHER.TXT", "/DIR", "/DIR/INNER/FILE.TXT"):
+        for name, *args in (("vfs_rename", "/AGAIN/INNER", "/moved"),
+                            ("vfs_rename", "/AGAIN/INNER", "/AGAIN/moved"),
+                            ("vfs_rename", "/AGAIN/INNER", "/DIR/moved"),
+                            ("vfs_rename", "/AGAIN/OTHER.TXT", "/moved"),
+                            ("vfs_rename", "/KEEP.TXT", "/AGAIN/OTHER.TXT"),
+                            ("vfs_unlink", "/AGAIN/OTHER.TXT"),
+                            ("vfs_rmdir", "/AGAIN/INNER"),
+                            ("vfs_rename", "/AGAIN", "/DIR/AGAIN"),
+                            ("vfs_unlink", "/AGAIN/INNER/FILE.TXT")):
+            m.load(image)
+            check(m.mount() is None)
+            fd = m.open(held, "READ")
+            attempt(lambda: m.call(name, *args))
+            for path in ("/AGAIN", "/DIR", "/AGAIN/INNER", "/moved", "/"):
+                attempt(lambda: m.list(path))
+            m.close(fd)
+            m.unmount()                         # everything was put back
+            check(b"keep" * 300 in Volume(m.image()).tree().values(), held, name, *args,
+                  "changed another file")
+            count += 1
+    return f"{count} calls"
+
+
+def directories_meet():
+    """The chains of three directories end in the same cluster. An entry in it has another number
+    in each of them, and so have the slots before it with its long name."""
+    def names(prefix, count):
+        return b"".join(short_slot(b"%c%02d        " % (prefix, i)) for i in range(count))
+    long_name = "a name that starts before.txt"
+    b = Builder(100)
+    # One cluster is 16 slots, two of them for "." and "..". The long name takes the last two or
+    # three of the first cluster, and the short one the first of the shared cluster.
+    long = long_slots(long_name, b"LONG    TXT")
+    b.add_directory(b"INNER      ")
+    inner = b.slots[None][-32:]
+    b.slots[None] = b""
+    before = 14 - len(long) // 32
+    b.add_directory(b"FIRST      ", names(0x41, before) + long + short_slot(b"LONG    TXT") +
+                    inner + names(0x42, 4))
+    first = Entry("", b"", b.slots[None][-32:], 0, 0).first
+    b.add_directory(b"SECOND     ", names(0x43, 14))
+    b.add_directory(b"THIRD      ", names(0x44, 30))
+    b.add(b"KEEP    TXT", b"keep" * 300)
+    b.finish()
+    shared = b.fat[first]
+    chains = {"/FIRST": [first, shared], "/SECOND": [shared + 1, shared],
+              "/THIRD": [shared + 2, shared + 3, shared]}
+    for *_, last, end in chains.values():
+        b.fat[last] = end
+    image = b.finish()
+
+    def slots(image):
+        """What is in the slots of the clusters above, without deleted ones."""
+        found = []
+        for c in sorted({c for chain in chains.values() for c in chain}):
+            at = (b.start + b.data + c - 2) * 512
+            found += [(c, i, bytes(image[at + i * 32:at + i * 32 + 11])) for i in range(16)
+                      if image[at + i * 32] not in (0, 0xE5)]
+        return found
+
+    m = Machine()
+    was, count = slots(image), 0
+    for one in chains:
+        for other in chains:
+            for name, *args in (("vfs_unlink", f"{other}/LONG.TXT"),
+                                ("vfs_rename", f"{other}/LONG.TXT", "/moved"),
+                                ("vfs_rename", f"{other}/LONG.TXT", f"{other}/new name"),
+                                ("vfs_rename", f"{other}/LONG.TXT", f"{one}/new name"),
+                                ("vfs_rename", f"{other}/INNER", f"{other}/new name"),
+                                ("vfs_rename", f"{other}/INNER", "/moved"),
+                                ("vfs_rename", "/KEEP.TXT", f"{other}/LONG.TXT")):
+                m.load(image)
+                check(m.mount() is None)
+                held = [m.open(f"{one}/{path}", "READ") for path in ("LONG.TXT", "INNER")]
+                done = attempt(lambda: m.call(name, *args))
+                check(done in (0, "DAMAGED", "READ_ONLY"), name, *args, "->", done)
+                for fd in held:
+                    m.close(fd)
+                m.unmount()
+                found = slots(m.image())
+                gone = [s for s in was if s not in found and
+                        not (s[2] == b"LONG    TXT" or s[2] == b"INNER      " or
+                             s[0] == first and s[1] >= 16 - len(long) // 32)]
+                check(not gone, name, *args, "->", done, "with the file held through", one,
+                      "removed", gone)
+                check(b"keep" * 300 in Volume(m.image()).tree().values(), name, *args,
+                      "changed another file")
+                count += 1
+    return f"{count} calls"
+
+
 def refused_disks():
     """What must not be mounted, and what is read-only."""
     m = Machine()
@@ -1642,6 +1748,8 @@ TESTS = [
     ("chains in circles", loops),
     ("impossible first clusters", impossible_first),
     ("numbers that no cluster has", lowest_layer),
+    ("a directory with two entries", directory_twice),
+    ("directories that meet", directories_meet),
     ("disks that are refused", refused_disks),
     ("disks of others", foreign_images),
     ("attributes and times", attributes),

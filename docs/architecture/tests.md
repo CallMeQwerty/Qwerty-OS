@@ -317,7 +317,9 @@ that returned.
 - **Damaged disks.** 1,200 images with random damage where it hurts, and chains and directories
   that lead into themselves. Every call must return, and none may go past the end of the disk.
   Entries with a first cluster that the volume does not have: whatever is done with such a file, no
-  other one may change. The functions for the FAT get such numbers directly, too.
+  other one may change. The functions for the FAT get such numbers directly, too. Directories with
+  two entries, and directories whose chains meet: what is in them is held through one of them and
+  changed through the other.
 - **Never formatted.** 48 disks that are almost new, among them zeros, a mark with one byte
   changed, and a mark with something behind it. The driver must not write a single sector to any of
   them. Formatting must write the first sector last, and when it is stopped before that, the next

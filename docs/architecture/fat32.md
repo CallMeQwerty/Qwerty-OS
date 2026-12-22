@@ -145,6 +145,10 @@ that is too high, the sector of the FAT would be one inside somebody's file. Bef
 removed or replaced, the driver goes along its whole chain: if that is broken, the file stays and
 none of its clusters is freed, because it may lead into the chain of another file.
 
+An entry in use is known by its place on the disk, so on a damaged disk the same file can be found
+through two directories. If the two are different ones whose chains meet, the volume becomes
+read-only: the place of an entry within its directory is only right for the one it was found in.
+
 The other codes that only a disk returns are `VFS_ERR_IO` (the disk failed), `VFS_ERR_NO_SPACE`
 and `VFS_ERR_READ_ONLY`, also for changing or removing a file with the read-only attribute.
 
