@@ -125,6 +125,11 @@ the desktop.
 - [#19] Text Editor app
 - [#102] Save settings to the file system
 - [#103] Change the screen resolution at run time
+- [#134] Warn about unsaved text before halt and reboot
+
+The milestone also has a fix found in the review of FAT32:
+
+- [#130] Keep every file sound after a power cut
 
 The milestone starts with a short polish round, before the storage work and without a
 release of its own. Its first three items make every later change faster to test and merge:
@@ -299,3 +304,5 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [#108]: https://github.com/CallMeQwerty/Qwerty-OS/issues/108
 [#109]: https://github.com/CallMeQwerty/Qwerty-OS/issues/109
 [#110]: https://github.com/CallMeQwerty/Qwerty-OS/issues/110
+[#130]: https://github.com/CallMeQwerty/Qwerty-OS/issues/130
+[#134]: https://github.com/CallMeQwerty/Qwerty-OS/issues/134

@@ -61,6 +61,21 @@ Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `heap
 `disks`, `disktest`, `crash`, `reboot`, `halt`, and for files `ls`, `cd`, `pwd`, `cat`, `touch`,
 `mkdir`, `rm`, `cp` and `mv`. The [README](../../README.md#shell) describes each one.
 
+### Leaving
+
+`halt` and `reboot` end the session, so first they ask the windows whether one of them holds
+something unsaved (`wm_unsaved` in the [window manager](window-manager.md)), hidden ones too. If
+so, they name it and do nothing else:
+
+```text
+> halt
+one.txt is not saved in the Text Editor. Save it, or use "halt now".
+```
+
+`halt now` and `reboot now` go on in any case. Then both save the
+[settings](apps.md#saved-settings) and flush the disks. Without the desktop there are no windows,
+so nothing is in the way. Closing the QEMU window asks nobody.
+
 ### Files and directories
 
 `shell/files.c` has the commands for files, on top of `fs/vfs.h`
@@ -210,7 +225,8 @@ Disk 0: QEMU HARDDISK, 512.0 MiB (1048576 sectors), primary master
   FAT32 at /disk, 510.9 MiB, 510.9 MiB free
 ```
 
-`halt` and `reboot` have the disks write out their own caches first.
+`halt` and `reboot` have the disks write out their own caches first
+([Leaving](#leaving)).
 
 `disktest` (`shell/disktest.c`) checks a disk through the block device interface.
 

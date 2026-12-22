@@ -60,6 +60,7 @@ included, knows the apps only through the registry. The shell's `widgets` comman
 Widgets window through `apps/widgets`. The shell's `theme` and `accent` commands use
 `gui/theme`, which depends only on `lib/`, its `wallpaper` command uses `gui/wallpaper`,
 which draws through `gfx` but in text mode only records the choice, its `clock` command
-`gui/clock` and its `mouse` command the mouse driver. Everything that uses files includes
-`fs/vfs.h`; `fs/filesystem.h` is for file systems only. Headers are included by their path
-from `src/`, for example `#include "drivers/pci.h"`.
+`gui/clock` and its `mouse` command the mouse driver. `halt` and `reboot` ask `gui/wm` whether a
+window holds unsaved text. Everything that uses files includes `fs/vfs.h`; `fs/filesystem.h` is for
+file systems only. Headers are included by their path from `src/`, for example
+`#include "drivers/pci.h"`.

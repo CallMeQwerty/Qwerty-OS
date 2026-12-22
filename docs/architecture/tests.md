@@ -22,8 +22,8 @@ system can be tested without a display:
    `fstest shell`, a [session with files](#sessions), `help files`, `uptime`, a bad `color`,
    switches of the theme and the accent, a bad `theme` and `accent`, a switch of the
    wallpaper, a bad `wallpaper`, `clock 12`, `clock 24` and a bad `clock`, `mouse 8`, a bad
-   `mouse` and `mouse 5`, `widgets`, `disks`, an unknown command and `halt`, and wait for
-   QEMU to power off.
+   `mouse` and `mouse 5`, `widgets`, `disks`, an unknown command, a bad `halt` and `reboot`, and
+   `halt`, and wait for QEMU to power off.
 4. Check the serial log for the version, the init and graphics messages, each command's
    output, about 3 GiB of usable RAM below 4 GiB and none above (the test expects
    `-m 3G`) and the memory map entry at 1 MiB, and that there was no kernel panic. The
@@ -64,8 +64,8 @@ system can be tested without a display:
    there after `reboot`, and so must the mouse speed that was set right before it, in
    `/disk/settings.txt`. The number of free clusters must be back in FSInfo.
 7. Boot a fourth time on a PC without ACPI (`-machine pc,acpi=off`), with the clock 30
-   seconds after midnight (`-rtc base=2026-01-01T00:00:30`), and run `clock 12` and `halt`.
-   `clock` must show the time as `12:0x:xx AM`. `halt` must print that it is safe to turn
+   seconds after midnight (`-rtc base=2026-01-01T00:00:30`), and run `clock 12` and
+   `halt now`. `clock` must show the time as `12:0x:xx AM`. `halt now` must print that it is safe to turn
    off the computer, and QEMU must still be running afterwards.
 8. Boot a fifth time with `-m 4G`, which puts 1 GiB above 4 GiB, and run `mem` and `free`.
    The boot line and `mem` must show that 1 GiB on a line of its own, about 3 GiB below
@@ -93,6 +93,7 @@ system can be tested without a display:
     that the root file system leaves of its first 64 KiB, so this checks that the test trims
     the heap before it compares the heap (#81). Last, `wallpaper`, `clock` and `mouse` must
     say that they apply to the desktop only, and `widgets` that the desktop is not running.
+    `halt` must power off without it, too.
 12. Boot a ninth time with `build/initrd.tar`, and run `fstest`, `fstest files` and `free`. The
     files in `/` must be those of the folder `initrd/`, with the same `cksum`, and nothing about
     them may be printed at boot. As much memory must be reserved as without the archive. The

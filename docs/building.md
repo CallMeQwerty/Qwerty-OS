@@ -212,7 +212,9 @@ your `disk.img`, rename the file and start again: you get a new one. Do not dele
 unless you know that it is blank, because a disk with files whose first sector is damaged gives the
 same message.
 
-- **Closing the window is safe.** What was saved is in the image as soon as the command is done.
+- **Closing the window is safe** for what is saved: it is in the image as soon as the command is
+  done. But it ends the session at once, like pulling the plug, and nothing asks about unsaved
+  text. Save it first, or leave with the shell's `halt`, which names it instead of going on.
 - **Keep a copy.** Your files are in this one file. Close QEMU and copy it to
   back it up. `git clean -x` deletes ignored files, this one too, and so does deleting the
   repository folder. Each clone and each git worktree has a disk of its own.
