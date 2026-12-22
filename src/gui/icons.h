@@ -17,6 +17,7 @@ extern const uint8_t icon_widgets[];           /* three sliders */
 extern const uint8_t icon_settings[];          /* a gear */
 extern const uint8_t icon_folder[];            /* a folder: the Files app, and one in a list */
 extern const uint8_t icon_file[];              /* a page with a folded corner */
+extern const uint8_t icon_editor[];            /* a page and a pencil */
 
 /* Draws the keycap, the start button's ICON_SIZE x ICON_SIZE logo, with its top left corner
  * at (x, y): a title_active square, an accent_hover top face and an accent_text Q. */

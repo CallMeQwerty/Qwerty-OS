@@ -21,7 +21,23 @@ Files
   The Files app in the start menu shows one folder at a time. A double click
   or Enter opens a folder, and Backspace goes back up. The buttons make a
   new folder, and rename or delete what is selected. Deleting asks first,
-  because there is no trash to get it back from.
+  because there is no trash to get it back from. Text files open in the
+  Text Editor.
+
+Text Editor
+
+  Type, and save with Ctrl+S or the Save button. A new text needs a name:
+  /docs/list.txt puts it into the folder /docs.
+
+  Arrow keys          move. Home and End go to the ends of the line, and
+                      with Ctrl to the start and the end of the text
+  Page Up, Page Down  move by a window
+  Shift with these    selects, and so does dragging with the mouse
+  Ctrl+A              selects everything
+  Ctrl+C and Ctrl+X   copy and cut what is selected, Ctrl+V pastes it
+
+  There is no undo. Small boxes stand for characters that this system cannot
+  show; they are saved as they were.
 
 Keys inside a window
 

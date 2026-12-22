@@ -138,11 +138,13 @@ test: $(KERNEL) $(INITRD)
 iso-test: iso
 	QEMU=$(QEMU) QEMUFLAGS="$(QEMUFLAGS)" sh tests/smoke-test.sh --iso build/qwerty-os.iso
 
-# Runs drivers on this machine, not in QEMU: the IDE driver with simulated drives that are slow or
-# stop, and the keyboard driver with the scan codes of real keyboards.
-hosttest: build/hosttest/ata_test build/hosttest/keyboard_test
+# Runs parts of the kernel on this machine, not in QEMU: the IDE driver with simulated drives that
+# are slow or stop, the keyboard driver with the scan codes of real keyboards, and the Text
+# Editor's text with random edits and with files that cannot be saved.
+hosttest: build/hosttest/ata_test build/hosttest/keyboard_test build/hosttest/text_test
 	build/hosttest/ata_test
 	build/hosttest/keyboard_test
+	build/hosttest/text_test
 
 build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/block.c \
     $(wildcard src/drivers/*.h tests/host/include/*/*/*.h)
@@ -151,6 +153,12 @@ build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/blo
 
 build/hosttest/keyboard_test: tests/host/keyboard_test.c src/drivers/keyboard.c \
     $(wildcard src/drivers/*.h) src/arch/x86/idt.h $(wildcard tests/host/include/*/*/*.h)
+	@mkdir -p $(@D)
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
+
+build/hosttest/text_test: tests/host/text_test.c src/apps/text.c src/apps/text_file.c \
+    src/fs/vfs.c src/fs/ramfs.c src/fs/path.c src/apps/text.h src/apps/text_file.h \
+    $(wildcard src/fs/*.h src/kernel/*.h src/lib/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 

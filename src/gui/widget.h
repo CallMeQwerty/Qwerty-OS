@@ -8,7 +8,7 @@
 
 /* The widget toolkit: labels, buttons, checkboxes, radio groups, segmented controls, sliders,
  * text fields, lists, scrollbars and swatch groups that draw themselves in the theme's colors
- * and handle the mouse and the keyboard.
+ * and handle the mouse and the keyboard, and views, whose inside the app draws.
  *
  * Widgets live in a panel, one per window, which keeps them in a list: the order they were
  * added is the order Tab moves the focus in. The app owns the memory of the panel and its
@@ -41,6 +41,7 @@ enum widget_kind {
     WIDGET_LIST,                                /* one of a column of items: value its index */
     WIDGET_SCROLLBAR,                           /* the first line of a view: value, 0 up */
     WIDGET_SWATCHES,                            /* one of a row of colors: value its index */
+    WIDGET_VIEW,                                /* lines that the app draws, such as a text */
 };
 
 /* WIDGET_PRIMARY marks the window's default action, which Enter runs: at most one button
@@ -71,6 +72,20 @@ struct widget_row {
  * call. It runs while the list is drawn, for the rows in view: it must only look things up. */
 typedef void (*widget_row_fn)(int item, struct widget_row *row, void *user);
 
+/* The app's part of a view. The callbacks run for a view that takes input, but draw always. area
+ * is where the lines are (widget_view_area). */
+struct widget_view_class {
+    /* Paints the lines in view, from wd->scroll. The background and the border are there already,
+     * and the clip is area and one pixel to the left of it, for a caret. focused: the keys go
+     * here now. Like a window's draw it must only paint. */
+    void (*draw)(struct widget *wd, struct rect area, int focused);
+    /* A key, with KEY_SHIFT and KEY_CTRL. Returns 1 if it was used. */
+    int (*key)(struct widget *wd, int c);
+    /* A press beside the scrollbar, WM_MOUSE_DOWN, and each WM_MOUSE_MOVE until the button is
+     * let go, also outside area. */
+    void (*mouse)(struct widget *wd, struct rect area, const struct wm_mouse_event *e);
+};
+
 struct widget {
     /* Read these. Change them only through the functions below, which repaint. */
     enum widget_kind kind;
@@ -79,7 +94,7 @@ struct widget {
     const char *text;                           /* label, button, checkbox; not copied */
     const char *const *options;                 /* radio group, segmented, list; not copied.
                                                  * NULL for a list with on_row */
-    int count;                                  /* how many options, items or colors */
+    int count;                                  /* how many options, items, colors or lines */
     int value;                                  /* see enum widget_kind */
     int min, max;                               /* slider */
     int enabled;
@@ -88,8 +103,8 @@ struct widget {
     char *buf;                                  /* text field: the app's text; not copied */
     int max_len;                                /* text field: buf holds max_len chars + NUL */
     const char *placeholder;                    /* text field: shown while it is empty */
-    int scroll;                                 /* text field, list: the first char or item shown */
-    int rows;                                   /* list: how many items show at once */
+    int scroll;                                 /* the first char, item or line shown */
+    int rows;                                   /* list, view: how many show at once */
     int total, page;                            /* scrollbar: lines in all, and in view */
     const uint32_t *colors;                     /* swatch group; NULL: theme_accents */
 
@@ -101,6 +116,7 @@ struct widget {
     void *submit_user;
     widget_row_fn on_row;                       /* list: what its rows show */
     void *row_user;
+    const struct widget_view_class *view;       /* view */
 
     /* The toolkit's own. */
     struct widget_panel *panel;
@@ -135,12 +151,13 @@ void widget_panel_init(struct widget_panel *p, struct window *win);
 void widget_panel_draw(struct widget_panel *p, struct rect damage);
 /* Hover, press, click and drag, from a window's mouse callback. */
 void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e);
-/* Tab, Shift+Tab, Enter, Space, the arrows, Home and End, and in a text field the characters,
- * Backspace and Delete, from a window's key callback. Returns 1 if a widget used the key, 0 if
- * the window may use it for something else. KEY_SHIFT and KEY_CTRL make no difference. What a
- * key does can put the focus on something else, so while it is held down, its repeats do not go
- * into a text field that did not get the press, nor to the window if a widget used the press, and
- * Enter and Space act once for each press outside a text field. */
+/* Tab, Shift+Tab, Enter, Space, the arrows, Home and End, in a text field the characters,
+ * Backspace and Delete, and in a view all but Shift+Tab, from a window's key callback. Returns 1
+ * if a widget used the key, 0 if the window may use it for something else. KEY_SHIFT and KEY_CTRL
+ * make no difference but in a view. What a key does can put the focus on something else, so while
+ * it is held down, its repeats do not go into a text field or a view that did not get the press,
+ * nor to the window if a widget used the press, and Enter and Space act once for each press
+ * outside text fields and views. */
 int widget_panel_key(struct widget_panel *p, int c);
 /* For a question that has appeared or changed, so that it gets an answer of its own: a button
  * that is held loses its press, and until the time of a double click has passed without a press,
@@ -204,6 +221,12 @@ void widget_swatches(struct widget_panel *p, struct widget *wd, int x, int y,
 /* The same with the accent options of theme_accents; value is an index into it. */
 void widget_accent_swatches(struct widget_panel *p, struct widget *wd, int x, int y, int selected);
 
+/* A view, with a border like a list's and room for whole lines, 16 px each, inside it. The app
+ * draws them and takes the keys and the mouse (view, which must stay). It has no lines until
+ * widget_set_lines, and with more than fit, a scrollbar at its right end scrolls them. */
+void widget_view(struct widget_panel *p, struct widget *wd, int x, int y, int w, int h,
+                 const struct widget_view_class *view);
+
 /* fn runs when the button is clicked, with the mouse or with Space or Enter. */
 void widget_on_click(struct widget *wd, widget_fn fn, void *user);
 /* fn runs after the user changed the value, with wd->value already the new one; for a text
@@ -234,8 +257,19 @@ void widget_set_value(struct widget *wd, int value);
  * allow, so that the view does not jump; widget_set_value scrolls it into view if it was not.
  * Does not call on_change. */
 void widget_set_items(struct widget *wd, const char *const *items, int count, int selected);
+/* How many lines a view has. It scrolls back if it is past the last ones now. */
+void widget_set_lines(struct widget *wd, int count);
+/* Scrolls a view: line first to its top, as far as the lines go, or as little as it takes to show
+ * line. */
+void widget_scroll_to(struct widget *wd, int first);
+void widget_show_line(struct widget *wd, int line);
+/* Where a view's lines are: inside its border and beside the scrollbar, if it has one now. */
+struct rect widget_view_area(const struct widget *wd);
+/* Repaints wd, after a change to what a view shows. */
+void widget_repaint(struct widget *wd);
 /* Moves wd to r, or gives it another size: for the resize callback of a window. Keep the height
- * of its kind, but for a list, which shows as many whole rows as fit, and a scrollbar. */
+ * of its kind, but for a list or a view, which shows as many whole rows as fit, and a
+ * scrollbar. */
 void widget_set_rect(struct widget *wd, struct rect r);
 /* A disabled widget is drawn dimmed and takes no input; a hidden one is not drawn at all.
  * Either loses the focus. */
@@ -245,8 +279,14 @@ void widget_set_visible(struct widget *wd, int visible);
  * click. */
 void widget_focus(struct widget *wd);
 
+/* The most characters in one line of text: as many as fit across the screen. */
+#define WIDGET_LINE_MAX 128
 /* Copies text to out, max characters at most and the NUL. One that is longer gets "..." in
  * place of its middle, so that the end, such as a file's extension, still shows. */
 void widget_shorten(char *out, const char *text, int max);
+/* Puts before, name and after together in out, which has room for WIDGET_LINE_MAX characters and
+ * the NUL. If they do not fit in width pixels, the name is shortened, so that the rest still
+ * shows. */
+void widget_compose(char *out, int width, const char *before, const char *name, const char *after);
 
 #endif

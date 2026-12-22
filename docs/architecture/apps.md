@@ -48,7 +48,7 @@ without knowing it:
 | `app_open_file(app, path)` | Opens the file at an absolute, normalized path in the app and raises its window |
 
 ```c
-static const char *const text_files[] = { "txt", "md", "", NULL };
+static const char *const text_files[] = { "txt", "md", "log", "", NULL };
 
 const struct app editor_app = {
     .name = "Text Editor",
@@ -69,8 +69,8 @@ The extension is what follows the last dot of the name, and its letter case does
 `b.tar.gz` has `gz`. A name with nothing after its last dot, or with its only dot at the front
 like `.profile`, has none. Only the name counts, not what is in the file. A normalized path
 still is not the only one for its file on a file system that ignores letter case, so
-`vfs_same` answers whether two paths are the same file. No app opens files
-yet: the first is the text editor (#19), so the example above is one to come.
+`vfs_same` answers whether two paths are the same file. The
+[Text Editor](#text-editor) is the first app that opens files.
 
 ## App windows
 
@@ -84,9 +84,10 @@ command opens the Widgets window too:
 | --- | --- | --- | --- | --- |
 | Terminal | 640x400 (80x25 cells of 8x16) | No: the console is a fixed grid | Hides it as closed (`wm_hide_closed`) | The console grid, in the theme's terminal colors (the VGA palette, six text colors tuned for contrast) |
 | Files | 520x356 | Yes, down to 440x176: three rows of the list | Destroys it | The path of a folder, buttons, the list of what is in the folder, and a status line |
+| Text Editor | 692x440 | Yes, down to 440x168: three lines of the text | Destroys it, after a question if the text is not saved | The file's path, buttons, the text, and a status line |
 | System | 300x148 | Yes, down to 300x148: its labels have a fixed layout | Destroys it | Labels: usable memory, used and free memory, screen mode, uptime, clock, boot loader name |
 | Welcome | 324x130 | Yes, down to 324x130: its labels have a fixed layout | Destroys it | Labels: short usage notes |
-| Widgets | 776x276 | No: a fixed layout of widgets | Destroys it | Every kind of widget, a status line that shows the last change, and a checkbox that disables the rest |
+| Widgets | 776x276 | No: a fixed layout of widgets | Destroys it | Every kind of widget but the view, a status line that shows the last change, and a checkbox that disables the rest |
 | Settings | 488x220 | No: a fixed layout of widgets | Destroys it | A list of pages and the page shown: the theme and the accent, the wallpaper with a preview, the mouse speed, the clock format |
 
 The Terminal's close callback hides it instead of destroying it. The shell runs whether the
@@ -138,6 +139,60 @@ renames and deletes. How it looks and answers is in the
   Without the memory to count, the question says "and everything in it".
 - **Opening a file** asks `app_for_file`. Without an app, the status line says that no app opens
   this kind of file yet.
+
+## Text Editor
+
+The Text Editor (`apps/editor.c`) edits one file at a time in one window. How it looks and answers
+is in the [design guidelines](../design/README.md#text-editor-window). It opens `.txt`, `.md`,
+`.log`, `.csv`, `.ini`, `.cfg`, `.c`, `.h` and `.asm` files and those without an extension. The
+window is only one of three parts, so that a [host test](tests.md#host-tests) can run the others:
+
+| File | What it does |
+| --- | --- |
+| `apps/text` | `struct text`: the text in memory, the caret, the selection, every edit, and what was copied (`struct clip`) |
+| `apps/text_file` | Loading and saving, and finding out whether a file has changed |
+| `apps/editor` | The window: it draws the text in a [view](widgets.md), passes on keys and presses, and asks the questions |
+
+- **One block of bytes.** The text is what the file is: its bytes, one after the other in a single
+  heap block with some room at the end. An edit moves what comes after it, up to 1 MiB, and nothing
+  else has to be kept in step with it. A gap buffer or a list of lines would save that move, which
+  is not what an edit waits for: with a text of 1 MiB, a key and its repaint together took less
+  than 20 ms in QEMU without hardware acceleration. The places of the lines are not kept either:
+  `text_line_start` counts line ends from the start, or from the line it found last, whichever is
+  closer.
+- **Known limit: very long lines.** A column is counted from the start of its line, so a key takes
+  longer the further along a line the caret is. At the end of a single line of 1 MiB, a key and
+  its repaint took about 55 ms in the same QEMU, so a key that is held down there lags.
+- **What it does not show stays.** Loading changes no byte. A line ends at LF, and a CR right
+  before that LF belongs to the line end: the caret passes both as one character. Every other byte
+  that is no character of the font, and no tab, is drawn as a small box, so a UTF-8 letter shows as
+  two or more, and is saved as it was. A file keeps its line ends, also when it has both kinds.
+  Enter, and text pasted from a file with other line ends, use the kind that the first line has. A
+  file that does not end with a line end gets none.
+- **Limits.** `TEXT_MAX` is 1 MiB. Larger files are refused before anything is read, and so is a
+  file with a zero byte, which no text has. The message says which, and the text that was open
+  stays. An edit takes the memory it needs before it changes anything, so without memory it does
+  nothing but say so. Deleting needs none, and saving only what the file system takes and the
+  path of the new file.
+- **Saving.** `text_save` follows the rule for [saving safely](filesystem.md#using-files). It
+  writes a new file `~save00.tmp` in the same folder, or the next number up to 99 if there is one
+  already (`VFS_EXCLUSIVE`), checks each write, closes the file and renames it over the old one. If
+  anything fails it removes the new file. The old one is as it was, the text is still in the
+  window, and the status line has the reason.
+- **Changes by somebody else.** The file systems keep no time of the last change, so
+  `struct text_print` holds the size and a 64-bit hash of what was loaded or saved last, and
+  `vfs_changes` from then. Before it saves, the editor compares: if `vfs_changes` has not moved,
+  nothing in any file has, and otherwise it reads the file again. If something else is in it, it
+  asks before it overwrites it. A file that is there already under a new name gets a question too.
+  The answer counts only for what was in the file when it was asked; after another change it asks
+  again. If the file is gone, it is written again without a question.
+- **Changes that are not saved.** Closing the window and opening another file ask first, with Save,
+  Don't save and Cancel. What waits for the answer (`then`) goes on only once the text is saved or
+  given up; if saving fails, it does not. A new text that is empty again is not asked about.
+- **Opening the same file again** (`vfs_same`) only raises the window, so nothing is lost. If the
+  file has changed on the disk, and the text has not, it is loaded again.
+- **Not there yet.** Undo, search, and copying between apps: what was copied stays in the editor,
+  also after its window is closed.
 
 ## Settings and change listeners
 
