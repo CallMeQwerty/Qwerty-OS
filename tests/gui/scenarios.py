@@ -96,10 +96,12 @@ def key(*names):
     return lambda desktop: desktop.sendkeys(names)
 
 
-def hold_key(name, repeats=5):
+def hold_key(name, repeats=5, meanwhile=None):
     """Holds a key down until it has repeated that often, and lets it go. With repeats=0 it is a
-    press that is over at once, before a click that comes next."""
-    return lambda desktop: desktop.hold_key(name, repeats)
+    press that is over at once, before a click that comes next. meanwhile is a step with the
+    mouse, after which the key repeats as often again; it must take less than a second, or the
+    kernel takes the next repeat for a press."""
+    return lambda desktop: desktop.hold_key(name, repeats, meanwhile)
 
 
 def pause(seconds=1.0):
@@ -711,7 +713,9 @@ SCENARIOS = {
         key("tab", "tab"),                      # Up, then the path
         keys("er\n"),
         check("files-keys-bad-path", FILES),    # says so, and stays in /docs/old
-        key("esc"),
+        # A click that takes the focus from the path, below the list: it does not go up now
+        hold_key("backspace", meanwhile=click(500, 492)),
+        key("esc", "down"),                     # the old path; Down shows the focus again
         serial("theme dark"),
         check("files-keys-escape-dark", FILES),
     ],

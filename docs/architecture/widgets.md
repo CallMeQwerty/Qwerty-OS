@@ -173,7 +173,9 @@ void appearance_open(void)
   its repeats (`keyboard_repeated`) could act there. Enter and Space therefore act once for each
   press outside a text field, and a text field takes only the repeats of a key that was pressed
   in it (`key_focus`): Space held on New folder in Files puts no spaces into the name. A repeat
-  that no widget would use is left to the window, like the press.
+  that no widget would use is left to the window only if the press was, too (`key_used`):
+  Backspace held in the path of Files does not go up a folder once a click has taken the focus
+  from the path.
 - **Focus ring.** Each panel has one focused widget. Its ring shows once a key has been
   used and while the window has the focus: `draw` checks `wm_focused()`, and a focus change
   repaints the whole window. A click moves the focus but hides the ring until the next key;

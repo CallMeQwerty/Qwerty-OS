@@ -849,6 +849,7 @@ void widget_panel_init(struct widget_panel *p, struct window *win)
     p->first = p->last = NULL;
     p->focus = p->hot = p->pressed = p->clicked = NULL;
     p->key_focus = NULL;
+    p->key_used = 0;
     p->focus_shown = 0;
     p->safe = NULL;
     p->hot_part = p->pressed_part = PART_NONE;
@@ -1116,10 +1117,10 @@ static int move_value(struct widget *f, int c)
     return 1;
 }
 
-int widget_panel_key(struct widget_panel *p, int c)
+/* Returns 1 if a widget used the key; if it returns 0, no handler was called. */
+static int use_key(struct widget_panel *p, int c, int repeated)
 {
     struct widget *f = p->focus, *target;
-    int repeated = keyboard_repeated();
 
     c = KEY_PLAIN(c);                           /* no widget selects with Shift, for example */
     if (!repeated)
@@ -1175,6 +1176,18 @@ int widget_panel_key(struct widget_panel *p, int c)
         return f ? move_value(f, c) : 0;
     }
     return 0;
+}
+
+int widget_panel_key(struct widget_panel *p, int c)
+{
+    int repeated = keyboard_repeated();
+    if (!repeated)
+        p->key_used = 1;                        /* now: a handler may destroy the window */
+    if (use_key(p, c, repeated))
+        return 1;
+    if (!repeated)
+        p->key_used = 0;
+    return p->key_used;
 }
 
 void widget_window_draw(struct window *w, struct rect damage)
