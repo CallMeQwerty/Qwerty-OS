@@ -13,6 +13,7 @@
 #include "gui/app.h"
 #include "gui/clock.h"
 #include "gui/gfx.h"
+#include "gui/startmenu.h"
 #include "gui/taskbar.h"
 #include "gui/theme.h"
 #include "gui/wallpaper.h"
@@ -97,10 +98,15 @@ static void handle_mouse(void)
 static void handle_keys(void)
 {
     int c;
-    /* Keyboard input goes to the window with the focus; the Terminal passes it to the
-     * shell. */
-    while ((c = keyboard_poll()) >= 0)
-        wm_key(c);
+    /* The start menu's shortcut works whatever has the focus, and nothing else sees it. The
+     * other keys go to the open popup or the window with the focus; the Terminal passes them
+     * to the shell. */
+    while ((c = keyboard_poll()) >= 0) {
+        if (c == KEY_START)
+            startmenu_toggle();
+        else
+            wm_key(c);
+    }
     /* Serial input always reaches the shell (that is how the tests drive it). */
     while ((c = serial_getkey()) >= 0)
         shell_input((char)c);

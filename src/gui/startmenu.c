@@ -194,6 +194,17 @@ void startmenu_open(void)
     wm_invalidate(taskbar_start_rect());
 }
 
+void startmenu_toggle(void)
+{
+    if (startmenu_is_open()) {
+        wm_close_popup();
+        return;
+    }
+    startmenu_open();
+    if (app_count() > 0)
+        select_row(0);                          /* even with the pointer over another row */
+}
+
 int startmenu_is_open(void)
 {
     return wm_current_popup() == &menu;

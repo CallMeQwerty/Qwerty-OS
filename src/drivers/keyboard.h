@@ -14,6 +14,9 @@ void keyboard_init(void);
 #define KEY_END     0x85
 #define KEY_BACKTAB 0x86                        /* Shift+Tab */
 #define KEY_DELETE  0x87
+#define KEY_START   0x88                        /* the start menu: a Windows key pressed and
+                                                 * let go with no other key in between, or
+                                                 * Ctrl+Esc */
 
 /* Next key from the PS/2 keyboard, or -1: a character, or one of the KEY_ codes. Ctrl+letter
  * arrives as 1-26. */

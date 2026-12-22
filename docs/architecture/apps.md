@@ -24,6 +24,13 @@ the selection; a click on a row, or Enter, calls `app_launch` and then closes th
 that the hover is worked out with the app's window up: a window that comes up under the
 pointer is hovered at once. Escape or a press outside closes it.
 
+The Windows key and Ctrl+Esc open and close the menu too. The
+[keyboard driver](drivers.md) turns both into one key code, `KEY_START`, and `handle_keys` in
+`gui/gui.c` calls `startmenu_toggle` for it instead of passing it to `wm_key`. So the
+shortcut works whichever window has the focus, and neither the window nor the menu gets it as
+a key. `startmenu_toggle` opens the menu with the first row selected, even if the pointer is
+over another one, so that Enter launches it.
+
 A taskbar button stands for a window that is open or minimized; every app, open or not, is
 in the start menu. So a closed app has no button, and the start menu opens it again.
 

@@ -279,6 +279,29 @@ SCENARIOS = {
         key("home"),                            # Terminal
         check("start-menu-dark"),
     ],
+    # The start menu's shortcuts, from a fresh boot and without the mouse. The Windows key opens
+    # the menu, with the first row selected, and closes it; with another key pressed before it
+    # is let go it does nothing. Ctrl+Esc does the same as the key, and an app opens. Then the
+    # menu over a focused text field, which gets none of the keys, and Enter on the first row,
+    # the Terminal: the command typed there runs, so nothing was left on the shell's line.
+    "start-menu-shortcut": [
+        key("meta_l-down"),                     # not a shortcut: the menu stays closed
+        key("meta_l"),
+        check("start-menu-shortcut"),           # open, Terminal selected
+        key("meta_r"),
+        check("start-menu-shortcut-closed"),    # the desktop as after boot
+        key("ctrl-esc"),
+        key("down", "down", "down", "ret"),     # System, Welcome, then Widgets: opened
+        key("tab"),                             # OK, the first widget
+        key("shift-tab", "shift-tab", "shift-tab", "shift-tab"),  # round to the text field
+        keys("hi"),
+        key("ctrl-esc", "ctrl-esc"),            # opens and closes it
+        key("meta_l", "esc"),                   # so does this
+        check("start-menu-shortcut-launched"),  # Widgets, with "hi" in the field
+        key("meta_l", "ret"),                   # Terminal: raised
+        keys("theme dark\n"),
+        check("start-menu-shortcut-terminal"),
+    ],
     # An app launched from the start menu whose window comes up under the pointer: the
     # Terminal, dragged so that its minimize button is on the menu's Terminal row, then
     # minimized and launched from that row. The button is hovered at once, with no move.

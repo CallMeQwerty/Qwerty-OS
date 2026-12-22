@@ -10,7 +10,13 @@
 #define SC_RSHIFT 0x36
 #define SC_CTRL   0x1D
 #define SC_CAPS   0x3A
+#define SC_ESC    0x01
 #define SC_EXT    0xE0
+
+/* A key behind the 0xE0 prefix, told apart from the one with the same scan code without it. */
+#define EXTENDED  0x100
+#define SC_LWIN   (EXTENDED | 0x5B)
+#define SC_RWIN   (EXTENDED | 0x5C)
 
 /* Indexed by scan code 0x00-0x39. Split literals keep \x1b and \0 from eating the next char. */
 static const char keymap[] =
@@ -35,6 +41,7 @@ static volatile char buf[BUF_SIZE];
 static volatile unsigned head, tail;            /* head: write (IRQ), tail: read */
 
 static int shift, ctrl, caps, extended;
+static int last_pressed;                        /* the key pressed last, or 0 once it is let go */
 
 static void push(char c)
 {
@@ -47,7 +54,7 @@ static void push(char c)
 
 /* The keys after an 0xE0 prefix byte that arrive as KEY_ codes, by scan code. The others are
  * ignored: right Ctrl, keypad / and Enter, and the fake Shift presses that keyboards send
- * around the arrows while Num Lock is on. */
+ * around the arrows while Num Lock is on. The Windows keys act on the release instead. */
 static const uint8_t extended_keys[][2] = {
     { 0x48, KEY_UP },   { 0x50, KEY_DOWN }, { 0x4B, KEY_LEFT },   { 0x4D, KEY_RIGHT },
     { 0x47, KEY_HOME }, { 0x4F, KEY_END },  { 0x53, KEY_DELETE },
@@ -72,18 +79,27 @@ static void keyboard_irq(struct regs *r)
     uint8_t sc = inb(0x60);
 
     if (sc == SC_EXT) {                         /* arrows, Home, End, right Ctrl, keypad / */
-        extended = 1;
+        extended = EXTENDED;
         return;
     }
-    if (extended) {
-        extended = 0;
-        if (!(sc & 0x80))                       /* releases do not matter */
-            extended_key(sc);
-        return;
-    }
-
     int released = sc & 0x80;
     sc &= 0x7F;
+    int key = extended | sc;
+    extended = 0;
+
+    int last = last_pressed;                    /* before this one; key itself if it repeats */
+    if (!released)
+        last_pressed = key;
+    else if (key == last)
+        last_pressed = 0;
+
+    if (key & EXTENDED) {
+        if (!released)
+            extended_key(sc);
+        else if (key == last && (key == SC_LWIN || key == SC_RWIN))
+            push((char)KEY_START);              /* let go with no other key pressed since */
+        return;
+    }
 
     switch (sc) {
     case SC_LSHIFT:
@@ -101,6 +117,12 @@ static void keyboard_irq(struct regs *r)
 
     if (released || sc >= sizeof(keymap) - 1)
         return;
+
+    if (sc == SC_ESC && ctrl && !shift) {       /* once, however long it is held down */
+        if (last != key)
+            push((char)KEY_START);
+        return;
+    }
 
     char c = shift ? keymap_shift[sc] : keymap[sc];
     if (!c)

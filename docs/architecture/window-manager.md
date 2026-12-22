@@ -161,7 +161,9 @@ of the screen.
   **Resize** above). Releasing the button ends the drag or the resize.
 - **Keyboard.** `wm_key` passes keys from the keyboard to the open popup, if there is one,
   or else to the focused window's `key` callback; the Terminal's passes them to the shell.
-  Serial input always goes to the shell; that is how `make test` drives it.
+  The one exception is `KEY_START`, the Windows key or Ctrl+Esc: `handle_keys` in `gui.c`
+  opens or closes the [start menu](apps.md#app-registry-and-start-menu) with it before
+  `wm_key`. Serial input always goes to the shell; that is how `make test` drives it.
 - **Terminal output.** `terminal_sync` turns the console's dirty rows into damage inside the
   Terminal window.
 - **Once a second** `second_passed` repaints what changes with time, and only that: the
@@ -219,7 +221,7 @@ window, in the popup's coordinates:
 | --- | --- |
 | `draw(p, damage)` | To paint; it paints the whole box, background and border included, with the origin and the clip in the popup's coordinates. Required |
 | `mouse(p, e)` | The moves while the pointer is over the popup, `WM_MOUSE_LEAVE` when it leaves, `WM_MOUSE_DOWN` for a press inside, then every move and the `WM_MOUSE_UP` wherever the pointer is |
-| `key(p, c)` | Every key from the keyboard while the popup is open |
+| `key(p, c)` | Every key from the keyboard while the popup is open, except `KEY_START` |
 | `closed(p)` | After it closed: by `wm_close_popup`, a press outside it or another popup opening |
 
 While a popup is open it takes the input. Keys from the keyboard go to it, not to the
