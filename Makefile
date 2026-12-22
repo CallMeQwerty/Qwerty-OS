@@ -139,10 +139,12 @@ iso-test: iso
 	QEMU=$(QEMU) QEMUFLAGS="$(QEMUFLAGS)" sh tests/smoke-test.sh --iso build/qwerty-os.iso
 
 # Runs drivers on this machine, not in QEMU: the IDE driver with simulated drives that are slow or
-# stop, and the keyboard driver with the scan codes of real keyboards.
-hosttest: build/hosttest/ata_test build/hosttest/keyboard_test
+# stop, the keyboard driver with the scan codes of real keyboards, and the screen resolution with
+# display adapters that refuse a mode and a heap that runs out.
+hosttest: build/hosttest/ata_test build/hosttest/keyboard_test build/hosttest/display_test
 	build/hosttest/ata_test
 	build/hosttest/keyboard_test
+	build/hosttest/display_test
 
 build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/block.c \
     $(wildcard src/drivers/*.h tests/host/include/*/*/*.h)
@@ -151,6 +153,12 @@ build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/blo
 
 build/hosttest/keyboard_test: tests/host/keyboard_test.c src/drivers/keyboard.c \
     $(wildcard src/drivers/*.h) src/arch/x86/idt.h $(wildcard tests/host/include/*/*/*.h)
+	@mkdir -p $(@D)
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
+
+build/hosttest/display_test: tests/host/display_test.c src/gui/display.c src/gui/gfx.c \
+    src/drivers/bga.c src/lib/listeners.c src/lib/printf.c \
+    $(wildcard src/*/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 

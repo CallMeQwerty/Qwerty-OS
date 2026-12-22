@@ -1,0 +1,506 @@
+/* Runs the screen resolution, src/gui/display.c, on the host, with src/gui/gfx.c, the driver
+ * src/drivers/bga.c and a simulated adapter and heap. The adapter in QEMU offers every mode and
+ * never refuses one. Here it can have less memory, be an older one that does not tell its
+ * limits, or refuse a mode, and the heap can run out at any time: the screen must stay as it was.
+ *
+ * Each test runs in a process of its own, because the modules have no way to start over. */
+#include "arch/x86/io.h"
+#include "drivers/bga.h"
+#include "drivers/pci.h"
+#include "gui/display.h"
+#include "gui/gfx.h"
+#include "kernel/heap.h"
+#include "kernel/vmm.h"
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define MIB   (1024u * 1024)
+#define ALL   DISPLAY_MODES_MAX                 /* what an adapter without limits offers */
+#define GUARD 0x5A                              /* fills the video memory */
+
+#define CHECK(ok, ...)                           \
+    do {                                         \
+        if (!(ok)) {                             \
+            printf("      line %d: ", __LINE__); \
+            printf(__VA_ARGS__);                 \
+            printf("\n");                        \
+            exit(1);                             \
+        }                                        \
+    } while (0)
+
+/* ---------- the adapter ---------- */
+
+enum { ID, XRES, YRES, BPP, ENABLE, VIRT_WIDTH = 6, MEMORY = 10, REGISTERS = 16 };
+enum { ENABLED = 0x01, GET_CAPS = 0x02 };
+
+static struct {
+    uint16_t id;
+    int max_w, max_h;
+    uint32_t memory;
+    int stays_off;                              /* a mode that does not fit is not turned on, as
+                                                 * in VirtualBox; or it gets fewer rows, as in
+                                                 * QEMU */
+    uint16_t reg[REGISTERS], index;
+    int switches;                               /* how often a mode was turned on */
+    int writes;
+} adapter;
+
+static uint8_t *video;                          /* adapter.memory bytes, and as many after them */
+
+static void enable(uint16_t value)
+{
+    uint16_t *reg = adapter.reg;
+    int on = (value & ENABLED) && !(reg[ENABLE] & ENABLED);
+    reg[ENABLE] = value;
+    if (!on)
+        return;
+    if (reg[XRES] > adapter.max_w)
+        reg[XRES] = (uint16_t)adapter.max_w;
+    if (reg[YRES] > adapter.max_h)
+        reg[YRES] = (uint16_t)adapter.max_h;
+    uint32_t row = reg[XRES] * 4u;
+    if (row * reg[YRES] > adapter.memory) {
+        if (adapter.stays_off) {
+            reg[ENABLE] = 0;
+            return;
+        }
+        reg[YRES] = (uint16_t)(adapter.memory / row);
+    }
+    reg[VIRT_WIDTH] = reg[XRES];
+    memset(video, 0, adapter.memory);
+    adapter.switches++;
+}
+
+void outw(uint16_t port, uint16_t value)
+{
+    if (port == 0x01CE) {
+        adapter.index = value;
+        return;
+    }
+    CHECK(port == 0x01CF && adapter.index < REGISTERS, "a write to port %#x", port);
+    adapter.writes++;
+    if (adapter.index == ENABLE)
+        enable(value);
+    else if (adapter.index == XRES || adapter.index == YRES || adapter.index == BPP)
+        adapter.reg[adapter.index] = value;
+}
+
+uint16_t inw(uint16_t port)
+{
+    CHECK(port == 0x01CF && adapter.index < REGISTERS, "a read from port %#x", port);
+    int caps = adapter.id >= 0xB0C3 && (adapter.reg[ENABLE] & GET_CAPS);
+    switch (adapter.index) {
+    case ID:     return adapter.id;
+    case XRES:   return caps ? (uint16_t)adapter.max_w : adapter.reg[XRES];
+    case YRES:   return caps ? (uint16_t)adapter.max_h : adapter.reg[YRES];
+    case MEMORY: return adapter.id >= 0xB0C5 ? (uint16_t)(adapter.memory >> 16) : 1;
+    default:     return adapter.reg[adapter.index];
+    }
+}
+
+uint32_t pci_config_read32(struct pci_address a, uint8_t offset)
+{
+    (void)a;
+    (void)offset;
+    return 0xFD000008u;
+}
+
+int pci_find_device(uint16_t vendor, uint16_t device, struct pci_address *out)
+{
+    *out = (struct pci_address){ 0, 2, 0 };
+    return vendor == 0x1234 && device == 0x1111;
+}
+
+/* ---------- the memory ---------- */
+
+static int blocks;                              /* in use */
+static int no_memory, cannot_map;
+
+void *kmalloc(size_t size)
+{
+    void *p = no_memory ? NULL : malloc(size);
+    if (!p)
+        return NULL;
+    memset(p, 0xEE, size);
+    blocks++;
+    return p;
+}
+
+void kfree(void *p)
+{
+    if (p)
+        blocks--;
+    free(p);
+}
+
+uintptr_t vmm_map_device(uint32_t phys, uint32_t size)
+{
+    CHECK(phys == 0xFD000000u, "the framebuffer is mapped at %#x", phys);
+    CHECK(size <= 2 * adapter.memory, "%u bytes of video memory are mapped", size);
+    return cannot_map ? 0 : (uintptr_t)video;
+}
+
+/* ---------- the screen ---------- */
+
+static int calls;                               /* of the listener */
+
+static void count_call(void)
+{
+    calls++;
+}
+
+static void plug_in(uint16_t id, int max_w, int max_h, uint32_t memory)
+{
+    adapter.id = id;
+    adapter.max_w = max_w;
+    adapter.max_h = max_h;
+    adapter.memory = memory;
+    video = malloc(2 * memory);
+    CHECK(video, "no memory for the test");
+    memset(video, GUARD, 2 * memory);
+    CHECK(display_add_listener(count_call) == 0, "no room for a listener");
+}
+
+/* The usual adapter, in its default mode. */
+static void start(void)
+{
+    plug_in(0xB0C5, 16000, 12000, 16 * MIB);
+    CHECK(display_start(), "the display did not start");
+}
+
+static int in_list(int w, int h)
+{
+    int found = 0;
+    for (int i = 0; i < display_mode_count(); i++)
+        found += display_mode_at(i).w == w && display_mode_at(i).h == h;
+    return found;
+}
+
+static void choose(int w, int h)
+{
+    display_choose((struct display_mode){ w, h });
+}
+
+static uint32_t pixel(int x, int y)
+{
+    uint32_t p;
+    memcpy(&p, video + ((uint32_t)y * adapter.reg[VIRT_WIDTH] + (uint32_t)x) * 4, 4);
+    return p;
+}
+
+/* Paints the whole screen in color, with its last pixel in another, and shows it. */
+static void paint(uint32_t color)
+{
+    int w = gfx_width(), h = gfx_height();
+    gfx_fill(0, 0, w, h, color);
+    gfx_fill(w - 1, h - 1, 1, 1, ~color);
+    gfx_present(rect_make(0, 0, w, h));
+}
+
+static void check_painted(uint32_t color)
+{
+    int w = gfx_width(), h = gfx_height();
+    CHECK(pixel(0, 0) == color && pixel(w - 1, 0) == color && pixel(0, h - 1) == color,
+          "the screen does not show what was painted");
+    CHECK(pixel(w - 1, h - 1) == ~color, "the last pixel is not in its place");
+    for (uint32_t i = adapter.memory; i < 2 * adapter.memory; i++)
+        CHECK(video[i] == GUARD, "byte %u of the video memory was written", i);
+}
+
+/* The adapter, gfx and the list agree on the mode, and there is one back buffer. */
+static void check_mode(int w, int h)
+{
+    CHECK(adapter.reg[ENABLE] & ENABLED, "the adapter is in text mode");
+    CHECK(adapter.reg[XRES] == w && adapter.reg[YRES] == h && adapter.reg[BPP] == 32,
+          "the adapter shows %dx%dx%d, not %dx%d", adapter.reg[XRES], adapter.reg[YRES],
+          adapter.reg[BPP], w, h);
+    CHECK(gfx_width() == w && gfx_height() == h, "gfx has %dx%d", gfx_width(), gfx_height());
+    int i = display_current();
+    CHECK(i >= 0 && display_mode_at(i).w == w && display_mode_at(i).h == h,
+          "the current mode is number %d", i);
+    CHECK(blocks == 1, "%d blocks are in use", blocks);
+}
+
+static void check_error(const char *want)
+{
+    const char *error = display_error();
+    CHECK(want ? error && strcmp(error, want) == 0 : !error, "the error is '%s'",
+          error ? error : "none");
+}
+
+/* ---------- the tests ---------- */
+
+static void test_all_modes(void)
+{
+    start();
+    CHECK(display_mode_count() == ALL, "%d modes", display_mode_count());
+    for (int i = 1; i < ALL; i++) {
+        struct display_mode a = display_mode_at(i - 1), b = display_mode_at(i);
+        CHECK(a.w < b.w || (a.w == b.w && a.h < b.h), "%dx%d comes before %dx%d", a.w, a.h, b.w,
+              b.h);
+    }
+    CHECK(in_list(800, 600) && in_list(1024, 768) && in_list(1920, 1080), "a mode is missing");
+    check_mode(1024, 768);
+    check_error(NULL);
+    CHECK(adapter.switches == 1, "%d switches", adapter.switches);
+}
+
+static void test_little_memory(void)
+{
+    plug_in(0xB0C5, 16000, 12000, 4 * MIB);
+    CHECK(display_start(), "the display did not start");
+    CHECK(display_mode_count() == 6, "%d modes", display_mode_count());
+    CHECK(in_list(1360, 768) && !in_list(1280, 1024) && !in_list(1920, 1080), "the wrong modes");
+    for (int i = 0; i < display_mode_count(); i++) {
+        struct display_mode m = display_mode_at(i);
+        choose(m.w, m.h);
+        display_update();
+        check_error(NULL);
+        check_mode(m.w, m.h);
+    }
+}
+
+static void test_small_limits(void)
+{
+    plug_in(0xB0C5, 1280, 800, 16 * MIB);
+    CHECK(display_start(), "the display did not start");
+    CHECK(display_mode_count() == 4, "%d modes", display_mode_count());
+    CHECK(in_list(1280, 800) && !in_list(1152, 864) && !in_list(1360, 768), "the wrong modes");
+}
+
+/* VirtualBox has no register for the memory, but answers with 1 there. */
+static void test_unknown_memory(void)
+{
+    plug_in(0xB0C4, 16384, 16384, 4 * MIB);
+    adapter.stays_off = 1;
+    CHECK(display_start(), "the display did not start");
+    CHECK(display_mode_count() == ALL, "%d modes", display_mode_count());
+    check_mode(1024, 768);
+}
+
+static void test_unknown_limits(void)
+{
+    plug_in(0xB0C2, 1024, 768, 4 * MIB);
+    CHECK(display_start(), "the display did not start");
+    CHECK(display_mode_count() == ALL, "%d modes", display_mode_count());
+    check_mode(1024, 768);
+}
+
+/* The adapter has less memory than 1920x1080 takes, but does not tell. */
+static void check_refused(void)
+{
+    CHECK(display_start(), "the display did not start");
+    paint(0x123456);
+    choose(1920, 1080);
+    display_update();
+    check_error("The display does not support 1920x1080.");
+    check_mode(1024, 768);
+    check_painted(0x123456);
+    CHECK(calls == 1, "%d calls of the listener", calls);
+
+    choose(800, 600);                           /* and it goes on */
+    display_update();
+    check_error(NULL);
+    check_mode(800, 600);
+    paint(0x654321);
+    check_painted(0x654321);
+}
+
+static void test_refused_stays_off(void)
+{
+    plug_in(0xB0C4, 16384, 16384, 4 * MIB);
+    adapter.stays_off = 1;
+    check_refused();
+}
+
+static void test_refused_fewer_rows(void)
+{
+    plug_in(0xB0C4, 16384, 16384, 4 * MIB);
+    check_refused();
+}
+
+static void test_no_adapter(void)
+{
+    plug_in(0xFFFF, 0, 0, 4 * MIB);
+    CHECK(!display_start(), "the display started");
+    CHECK(display_current() == -1 && display_mode_count() == 0, "there is a mode");
+}
+
+/* What a file with the settings will do. */
+static void test_chosen_before_start(void)
+{
+    plug_in(0xB0C5, 16000, 12000, 16 * MIB);
+    choose(1280, 720);
+    CHECK(display_start(), "the display did not start");
+    check_mode(1280, 720);
+    CHECK(adapter.switches == 1, "%d switches", adapter.switches);
+    display_update();                           /* nothing is left to do */
+    CHECK(adapter.switches == 1 && calls == 0, "the switch came twice");
+}
+
+static void test_chosen_not_offered(void)
+{
+    plug_in(0xB0C5, 16000, 12000, 4 * MIB);
+    choose(1920, 1080);
+    CHECK(display_start(), "the display did not start");
+    check_mode(1024, 768);
+    check_error(NULL);
+}
+
+static void test_chosen_nonsense(void)
+{
+    plug_in(0xB0C5, 16000, 12000, 16 * MIB);
+    choose(-5, 0x7FFFFFFF);
+    CHECK(display_start(), "the display did not start");
+    check_mode(1024, 768);
+}
+
+static void test_no_memory_at_start(void)
+{
+    plug_in(0xB0C5, 16000, 12000, 16 * MIB);
+    no_memory = 1;
+    CHECK(!display_start(), "the display started");
+    CHECK(!(adapter.reg[ENABLE] & ENABLED), "the adapter is not in text mode");
+    CHECK(display_current() == -1 && gfx_width() == 0 && blocks == 0, "something is left");
+}
+
+static void fail_to_1920(void)
+{
+    paint(0xABCDEF);
+    int writes = adapter.writes;
+    choose(1920, 1080);
+    display_update();
+    check_error("Not enough memory for 1920x1080.");
+    check_mode(1024, 768);
+    check_painted(0xABCDEF);
+    CHECK(adapter.writes == writes, "the adapter was touched");
+    CHECK(calls == 1, "%d calls of the listener", calls);
+}
+
+static void test_no_memory(void)
+{
+    start();
+    no_memory = 1;
+    fail_to_1920();
+    no_memory = 0;
+    choose(1920, 1080);
+    display_update();
+    check_error(NULL);
+    check_mode(1920, 1080);
+}
+
+static void test_no_mapping(void)
+{
+    start();
+    cannot_map = 1;
+    fail_to_1920();
+}
+
+/* The error goes when the user chooses the mode that is on, and nothing is switched. */
+static void test_error_goes(void)
+{
+    start();
+    no_memory = 1;
+    fail_to_1920();
+    choose(1024, 768);
+    display_update();
+    check_error(NULL);
+    CHECK(calls == 2 && adapter.switches == 1, "%d calls, %d switches", calls, adapter.switches);
+}
+
+static void test_last_choice_counts(void)
+{
+    start();
+    choose(1280, 720);
+    choose(1600, 900);
+    choose(800, 600);
+    check_mode(1024, 768);                      /* until the event is over */
+    display_update();
+    check_mode(800, 600);
+    CHECK(adapter.switches == 2 && calls == 1, "%d switches", adapter.switches);
+}
+
+/* A pointer in the corner of a large screen is in the corner of a small one. */
+static void test_pointer(void)
+{
+    start();
+    choose(1920, 1080);
+    display_update();
+    gfx_set_cursor_colors(0x111111, 0x222222);
+    paint(0x777777);
+    gfx_cursor_move(1919, 1079);
+    CHECK(pixel(1919, 1079) == 0x111111, "there is no pointer");
+    choose(800, 600);
+    display_update();
+    gfx_fill(0, 0, 800, 600, 0x777777);
+    gfx_present(rect_make(0, 0, 800, 600));
+    CHECK(pixel(799, 599) == 0x111111, "the pointer is not in the corner");
+    CHECK(pixel(798, 599) == 0x777777 && pixel(799, 598) == 0x777777, "it is somewhere else");
+    gfx_cursor_move(400, 300);
+    CHECK(pixel(799, 599) == 0x777777, "the pointer left something behind");
+}
+
+static void test_hundred_switches(void)
+{
+    start();
+    for (int i = 1; i <= 100; i++) {
+        struct display_mode m = display_mode_at(i * 7 % ALL);   /* larger and smaller ones */
+        choose(m.w, m.h);
+        display_update();
+        check_error(NULL);
+        check_mode(m.w, m.h);
+        paint(0x10101u * (uint32_t)i);
+        check_painted(0x10101u * (uint32_t)i);
+        CHECK(calls == i, "%d calls of the listener after %d switches", calls, i);
+    }
+}
+
+static const struct {
+    const char *name;
+    void (*run)(void);
+} tests[] = {
+    { "an adapter without limits offers every mode", test_all_modes },
+    { "little video memory: fewer modes", test_little_memory },
+    { "a small largest mode: fewer modes", test_small_limits },
+    { "an adapter that does not tell its memory", test_unknown_memory },
+    { "an adapter that does not tell its largest mode", test_unknown_limits },
+    { "a refused mode, and the adapter stays off", test_refused_stays_off },
+    { "a refused mode, and the adapter shows fewer rows", test_refused_fewer_rows },
+    { "no adapter", test_no_adapter },
+    { "a mode chosen before the start", test_chosen_before_start },
+    { "a mode chosen before the start that is not offered", test_chosen_not_offered },
+    { "nonsense chosen before the start", test_chosen_nonsense },
+    { "no memory at the start", test_no_memory_at_start },
+    { "no memory for a back buffer", test_no_memory },
+    { "no room to map the screen", test_no_mapping },
+    { "choosing the mode that is on clears the error", test_error_goes },
+    { "the last choice in an event counts", test_last_choice_counts },
+    { "the pointer moves onto a smaller screen", test_pointer },
+    { "100 switches", test_hundred_switches },
+};
+
+int main(void)
+{
+    int failed = 0;
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        fflush(stdout);
+        pid_t child = fork();
+        if (child == 0) {
+            tests[i].run();
+            fflush(stdout);
+            _exit(0);
+        }
+        int status = 1;
+        waitpid(child, &status, 0);
+        printf("%s  %s\n", status == 0 ? "ok  " : "FAIL", tests[i].name);
+        failed += status != 0;
+    }
+    if (failed)
+        printf("display_test: %d of the tests failed\n", failed);
+    return failed != 0;
+}
