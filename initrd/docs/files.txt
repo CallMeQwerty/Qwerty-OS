@@ -11,7 +11,11 @@ Paths
 
   A path starts at the top of the tree, "/", and names every directory on
   the way: /docs/files.txt is the file files.txt in the directory docs.
-  "." is the directory itself, and ".." is the one above it.
+  "." is the directory itself, and ".." is the one above it. A path without
+  "/" in front starts at the current directory, which "cd" changes.
+
+  In the Terminal, "ls /docs" lists that directory, "cat /docs/files.txt"
+  prints this file, and /docs/commands.txt has the other commands.
 
   Names can have capital and small letters, and they matter: Notes.txt and
   notes.txt are two files. A name has at most 255 characters.

@@ -17,6 +17,9 @@ added later is gone after a reboot.
 | `fs/initrd.c`, `fs/ustar.c` | The initial files: finding the archive at boot, and unpacking it |
 | `fs/fs_selftest.c`, `fs/fs_stress.c`, `fs/fs_files.c` | The self-test at boot, and the `fstest` command |
 
+The shell's commands for files are in `shell/files.c` and `shell/transfer.c`
+([Files and directories](shell.md#files-and-directories)).
+
 ## Using files
 
 ```c
@@ -39,6 +42,7 @@ vfs_close(fd);
 | `vfs_read`, `vfs_write`, `vfs_seek`, `vfs_truncate`, `vfs_fstat` | An open file |
 | `vfs_readdir` | The next entry of a directory opened with `VFS_READ`, with its name, type and size |
 | `vfs_stat`, `vfs_mkdir`, `vfs_unlink`, `vfs_rmdir`, `vfs_rename` | Files and directories by path |
+| `vfs_same`, `vfs_is_inside`, `vfs_has_mount` | How paths relate: the same file, a directory in another one, a mount point below a directory |
 | `vfs_mount`, `vfs_unmount` | File systems |
 | `vfs_error_text` | Words for an error code |
 
@@ -78,8 +82,12 @@ last name, which the calls then look up, create or remove.
 - A slash at the end says that the path names a directory. `/notes.txt/` is
   `VFS_ERR_NOT_DIR` if `/notes.txt` is a file.
 - `vfs_rmdir` and `vfs_rename` refuse a path whose last name is `.` or `..`.
-- There is no current directory. The shell will keep its own and put it in front of relative
-  paths ([#17](https://github.com/CallMeQwerty/Qwerty-OS/issues/17)).
+- There is no current directory. The shell keeps its own and puts it in front of relative
+  paths.
+- Never compare two paths as text to find out whether they are the same file: `/a/../b` is `/b`,
+  and on FAT32 so is `/B`. `vfs_same` looks both up and compares the vnodes, and a file system
+  returns the same vnode for the same file. `vfs_is_inside` goes up from one directory, across
+  mount points, and looks for the other.
 
 **Names belong to the file system.** The VFS knows `/`, `.` and `..`, and that a name has at
 most 255 bytes (`VFS_NAME_MAX`, which sizes `struct vfs_dirent`). It never compares two names
@@ -274,3 +282,10 @@ it starts with any archive too, apart from the last 16 KiB of RAM above its limi
   each file the line that `cksum <path>` prints on Linux, with a CRC of the contents and the
   size. The smoke test compares that with the folder `initrd/`, and boots with damaged archives
   and with too little memory ([Test harness](tests.md#smoke-test)).
+- **`fstest shell`** (`shell/files_test.c`) runs the shell's commands and checks what they leave
+  behind. It works in a RAM file system at `/fstest` and in one at `/fstest/m` that behaves like
+  a disk: it ignores letter case, and can run full, write less than it was asked to, or fail to
+  read, remove or look up a name. So `cp` and `mv` are stopped at many points, also by letting the heap fail at
+  each allocation in turn. Every time, the source and the old target must be intact, byte by
+  byte. It also copies, moves and removes 300 directories inside each other, which would
+  overflow the 16 KiB stack if the commands were recursive.

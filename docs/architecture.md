@@ -45,7 +45,7 @@ A new subsystem gets a new file there and a line in this list.
 | `fs/` | The virtual file system (`vfs`), what a file system implements (`filesystem.h`), the RAM file system (`ramfs`), the initial files (`initrd`, `ustar`), and the tests (`fs_selftest`, `fs_stress`, `fs_files`) | `kernel/`, `lib/` |
 | `gui/` | `gfx` (drawing), `theme` (colors and sizes), `icons`, `wm` (window manager), `widget` (widget toolkit), `desktop` (background) and `wallpaper` (its wallpapers), `taskbar` and `clock` (its clock format), `app` (the app registry), `startmenu`, and `gui` (start-up and event loop) | `drivers/`, `kernel/`, `lib/`, `shell/`; `gui.c` also `apps/` |
 | `apps/` | The apps, one `.c`/`.h` pair each with the app's window and its `struct app` | `drivers/`, `gui/`, `kernel/`, `lib/`, `shell/` |
-| `shell/` | Line editor and built-in commands | `arch/x86/`, `drivers/`, `fs/`, `gui/theme`, `gui/wallpaper`, `gui/clock`, `kernel/`, `lib/`; `apps/widgets` |
+| `shell/` | Line editor and built-in commands (`shell`), the commands for files (`files`, and `transfer` for `cp` and `mv`) with their test (`files_test`), and paths with the current directory (`path`) | `arch/x86/`, `drivers/`, `fs/`, `gui/theme`, `gui/wallpaper`, `gui/clock`, `kernel/`, `lib/`; `apps/widgets` |
 
 Dependencies point one way: `lib/` at the bottom, then `arch/x86/` and `drivers/`, then the
 console and the heap, then `fs/`, then `gui/` and `shell/`, then `apps/` on top, with

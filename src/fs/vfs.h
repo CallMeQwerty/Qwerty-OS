@@ -129,6 +129,17 @@ int vfs_rmdir(const char *path);
  * contents along, mount points included, but cannot be a mount point itself. */
 int vfs_rename(const char *from, const char *to);
 
+/* Do both paths lead to the same file or directory? Returns 1 or 0, or an error if one of them
+ * leads nowhere. Only the file system can tell: "/a/../b" is "/b", and where letter case does
+ * not matter so is "/B". */
+int vfs_same(const char *a, const char *b);
+/* Is the directory at path the one at dir, or anywhere below it, also in a file system mounted
+ * there? Returns 1 or 0, or an error, such as VFS_ERR_NOT_DIR if one of them is a file. */
+int vfs_is_inside(const char *path, const char *dir);
+/* Is a file system mounted on a directory somewhere below the one at path? Returns 1 or 0, or
+ * an error. Ask before removing a whole tree. */
+int vfs_has_mount(const char *path);
+
 /* ---------- mounting ---------- */
 
 struct filesystem;

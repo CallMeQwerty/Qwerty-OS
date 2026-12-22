@@ -136,6 +136,28 @@ run() {
     wait_until "the prompt after '$1'" prompts_at_least "$prompts"
 }
 
+# session NAME: types the commands of the transcript on standard input, one after the other
+# without waiting, and compares the shell's answers with it line by line. A command is a line
+# that starts with "> "; lines that start with "#" are comments.
+session() {
+    sed '/^#/d' > "$WORK/$1.expected"
+    first=$(($(wc -l < "$LOG") + 1))
+    sed -n 's/^> //p' "$WORK/$1.expected" > "$WORK/$1.typed"
+    while IFS= read -r line; do
+        type_line "$line" || return 1
+        prompts=$((prompts + 1))
+    done < "$WORK/$1.typed"
+    wait_until "the end of the $1 session" prompts_at_least "$prompts" || return 1
+    # The last line is the prompt after the session.
+    tail -n "+$first" "$LOG" | tr -d '\r' | sed '$d' > "$WORK/$1.actual"
+    if diff "$WORK/$1.expected" "$WORK/$1.actual" > "$WORK/$1.diff"; then
+        echo "ok    the $1 session: $(wc -l < "$WORK/$1.typed") commands"
+    else
+        error "the $1 session: '<' is what the shell should have printed, '>' what it did"
+        cat "$WORK/$1.diff"
+    fi
+}
+
 dump_log() {
     echo "--- serial output ($1) ---"
     tr -d '\r' < "$LOG"
@@ -405,6 +427,186 @@ if [ -n "$ISO" ]; then
     exit 0
 fi
 
+# The commands for files and directories, with the mistakes that must not cost a file. What they
+# leave behind is checked with ls here, and byte by byte in 'fstest shell'.
+file_session() {
+    session files <<'EOF'
+# mkdir, touch, ls, in a directory of their own: / can have files from elsewhere.
+> pwd
+/
+> mkdir t
+> cd t
+> ls
+> mkdir docs docs/old "my files"
+> touch docs/a docs/b 'my files/to do.txt'
+> touch docs/a
+> ls
+         -  docs/
+         -  my files/
+> ls docs "my files" docs/a none
+         0  docs/a
+ls: none: no such file or directory
+
+docs:
+         -  old/
+         0  a
+         0  b
+
+my files:
+         0  to do.txt
+> mkdir docs none/new docs/a/new
+mkdir: docs: already exists
+mkdir: none/new: no such file or directory
+mkdir: docs/a/new: not a directory
+> touch none/new ""
+touch: none/new: no such file or directory
+touch: "": no such file or directory
+> touch docs/ none/ docs/a/
+touch: none/: no such file or directory
+touch: docs/a/: not a directory
+> ls -l
+usage: ls [path]...
+> touch 'a b
+touch: a quote is not closed
+# cd, pwd
+> cd docs/./old//../../my files
+usage: cd [directory]
+> cd "docs/./old//../../my files/"
+> pwd
+/t/my files
+> ls
+         0  to do.txt
+> cd "to do.txt"
+cd: to do.txt: not a directory
+> cd none
+cd: none: no such file or directory
+> cd ../..
+> pwd
+/
+> cd t/docs
+# cat
+> cat a old none
+cat: old: is a directory
+cat: none: no such file or directory
+> cat
+usage: cat <file>...
+# cp
+> cp a c
+> cp a ./a
+cp: ./a: is the source itself
+> cp a b old
+> cp a old/a .
+cp: ./a: is the source itself
+cp: ./a: is another source of this command
+> cp old copy
+cp: old: is a directory
+> cp -r old copy
+> cp -r old copy/..
+cp: copy/../old: is the source itself
+> cp -r . old/new
+cp: .: a directory cannot be copied into itself
+> cp none new
+cp: none: no such file or directory
+> cp a none/new
+cp: none/new: no such file or directory
+> cp a b c
+cp: c: not a directory
+> cp a old/a copy
+cp: copy/a: was just put there
+> cp a
+usage: cp [-r] <from>... <to>
+> ls . copy
+.:
+         -  old/
+         0  a
+         0  b
+         0  c
+         -  copy/
+
+copy:
+         0  b
+         0  a
+# mv
+> mv a ./a
+mv: ./a: is the source itself
+> mv a .
+mv: ./a: is the source itself
+> mv copy copy/copy
+mv: copy: a directory cannot be moved into itself
+> mv c copy ../new
+mv: ../new: no such file or directory
+> mv c copy "../my files"
+> mv c new
+mv: c: no such file or directory
+> mv a new
+> mv b new
+> mv old new
+mv: new: already exists
+> mv / newer
+mv: /: in use by the system
+> ls
+         -  old/
+         0  new
+> ls "../my files"
+         0  to do.txt
+         0  c
+         -  copy/
+# The current directory goes along.
+> mv ../docs ../papers
+> pwd
+/t/papers
+> mv new .. "../my files"
+mv: ..: is the current directory or contains it, so move it on its own
+> cd old
+> mv ../../papers "/t/my files"
+> pwd
+/t/my files/papers/old
+# rm
+> rm ..
+rm: ..: is a directory
+> rm -r ..
+rm: ..: is the current directory or contains it
+> rm -r .
+rm: .: is the current directory or contains it
+> rm -r /
+rm: /: is the current directory or contains it
+> rm -x a
+usage: rm [-r] <path>...
+> rm a none b
+rm: none: no such file or directory
+> ls
+> touch -- -r ./-x
+> rm -- -r ./-x
+> cd
+> pwd
+/
+# In /, and into it: the messages have the path as it was typed.
+> touch f
+> cp f .
+cp: ./f: is the source itself
+> cp f /
+cp: /f: is the source itself
+> cp f t/..
+cp: t/../f: is the source itself
+> cp t f .
+cp: t: is a directory
+cp: ./f: is the source itself
+> mv t/none f ./
+mv: t/none: no such file or directory
+mv: ./f: is the source itself
+> cd t
+> cp /f ..
+cp: ../f: is the source itself
+> cd
+> rm f
+> rm t
+rm: t: is a directory
+> rm -r t
+> ls t
+ls: t: no such file or directory
+EOF
+}
+
 # First boot: run a few commands, then power off with 'halt'. There is no archive with initial
 # files, so / must be empty, and that is not worth a message.
 boot shell
@@ -418,6 +620,9 @@ wait_for_shell &&
     run 'heaptest' &&
     run 'free' &&
     run 'fstest' &&
+    run 'fstest shell' &&
+    file_session &&
+    run 'help files' &&
     run 'uptime' &&
     run 'color 0015' &&
     run 'theme dark' &&
@@ -470,6 +675,18 @@ no_complaint
 # and the heap are back to where they started. The boot self-test panics if it fails.
 check "^fstest: 20000 random calls"
 check "^fstest: passed"
+# 'fstest shell' is the second one. Its cat must keep the bytes of a binary file that would
+# clear the screen or move the cursor away from the terminal.
+check "^fstest: 300 directories inside each other, copied, moved and removed"
+check "^tab	here.\?$"
+check "^bytes ?\[2J?????\..\?$"
+check "^no end?.\?$"
+check "^cp: /fstest/m/copy0\.tmp: an unfinished copy may be left"
+check "^mv: b: the current directory is gone"
+if [ "$(grep -c '^fstest: passed' "$LOG")" -ne 2 ]; then
+    error "'fstest' or 'fstest shell' did not pass"
+fi
+check "^  mv <from>\.\.\. <to>  *- move or rename files and directories"
 check "^hello from Qwerty OS"
 check "^30[67][0-9]\.[0-9] MiB of usable memory below 4 GiB\."
 check "Upper memory:"

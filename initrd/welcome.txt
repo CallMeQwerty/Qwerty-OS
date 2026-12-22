@@ -3,7 +3,8 @@ Welcome to Qwerty OS!
 This is a small operating system for 32-bit PCs, written from scratch in C
 and assembly. This file was unpacked into memory when the system started.
 
-More to read:
+In the Terminal, "ls" lists the files here, and "cat" prints one of them:
+cat /docs/files.txt. More to read:
 
   /docs/commands.txt   a tour of the commands in the Terminal
   /docs/desktop.txt    windows, keys and settings

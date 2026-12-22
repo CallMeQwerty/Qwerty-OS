@@ -87,6 +87,13 @@ static const char *test_paths(void)
     CHECK(make_file("/a\nb") == VFS_ERR_NAME, "a control character was accepted in a name");
     CHECK(vfs_rmdir("/dir") == VFS_ERR_NOT_EMPTY && vfs_rmdir("/") == VFS_ERR_BUSY,
           "vfs_rmdir removed a directory in use");
+    CHECK(vfs_same("/dir/file", "//dir/sub/../file") == 1 && vfs_same("/dir", "/dir/sub") == 0 &&
+              vfs_same("/dir/file", "/dir/none") == VFS_ERR_NOT_FOUND,
+          "vfs_same did not tell files apart");
+    CHECK(vfs_is_inside("/dir/sub", "/dir") == 1 && vfs_is_inside("/dir", "/dir/.") == 1 &&
+              vfs_is_inside("/dir", "/dir/sub") == 0 && vfs_is_inside("/", "/dir") == 0 &&
+              vfs_is_inside("/dir/file", "/dir") == VFS_ERR_NOT_DIR,
+          "vfs_is_inside did not know what a directory is in");
     return NULL;
 }
 
@@ -148,6 +155,10 @@ static const char *test_mounts(void)
     CHECK(make_file("/dir/sub/inner") == 0 && stat_error("/dir/sub/../sub/inner") == 0 &&
               stat_error("/dir/sub/../file") == 0,
           "a path did not cross a mount point both ways");
+    CHECK(vfs_is_inside("/dir/sub", "/dir") == 1 && vfs_is_inside("/dir", "/dir/sub") == 0,
+          "vfs_is_inside did not cross a mount point");
+    CHECK(vfs_has_mount("/") == 1 && vfs_has_mount("/dir") == 1 && vfs_has_mount("/dir/sub") == 0,
+          "vfs_has_mount did not find a mount point");
     CHECK(vfs_rename("/dir/sub/inner", "/inner") == VFS_ERR_CROSS_FS &&
               vfs_rmdir("/dir/sub") == VFS_ERR_BUSY &&
               vfs_rename("/dir/sub", "/sub") == VFS_ERR_BUSY,
