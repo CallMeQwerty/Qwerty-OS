@@ -978,6 +978,7 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
         p->pressed = wd;
         p->pressed_part = part;
         set_hot(p, wd, part);
+        repaint(wd);                            /* it can have the hover and the focus already */
         press(p, wd, part, e, twice);
         return;
 

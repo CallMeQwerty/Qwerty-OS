@@ -343,18 +343,20 @@ class Desktop:
             self.monitor(f"sendkey {name}")
             self.keys_sent = max(self.keys_sent, time.monotonic()) + SENDKEY_TIME
 
-    def hold_key(self, name, repeats, meanwhile=None):
+    def hold_key(self, name, repeats, meanwhile=None, ctrl=False):
         """Holds a key down, by its QEMU key code such as ret, until it has repeated that often,
         and lets it go. With meanwhile, runs that step then and lets the key repeat as often again
-        first. A keyboard repeats a key by sending its press again. These events do not go through
-        sendkey's queue, so this waits until the queue is empty. The key is up when this
-        returns."""
-        def send(down):
+        first. With ctrl, Ctrl is down all the time. A keyboard repeats a key by sending its press
+        again. These events do not go through sendkey's queue, so this waits until the queue is
+        empty. The keys are up when this returns."""
+        def send(down, code=name):
             self.qmp("input-send-event", events=[{"type": "key", "data": {
-                "down": down, "key": {"type": "qcode", "data": name}}}])
+                "down": down, "key": {"type": "qcode", "data": code}}}])
             time.sleep(INPUT_PAUSE)
 
         time.sleep(max(0, self.keys_sent - time.monotonic()))
+        if ctrl:
+            send(True, "ctrl")
         for _ in range(1 + repeats):
             send(True)
         if meanwhile:
@@ -362,6 +364,8 @@ class Desktop:
             for _ in range(repeats):
                 send(True)
         send(False)
+        if ctrl:
+            send(False, "ctrl")
 
     def serial(self, line, until=None):
         """Types line and Enter into the serial port. With until, waits until the serial

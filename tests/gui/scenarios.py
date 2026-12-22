@@ -101,12 +101,13 @@ def key(*names):
     return lambda desktop: desktop.sendkeys(names)
 
 
-def hold_key(name, repeats=5, meanwhile=None):
+def hold_key(name, repeats=5, meanwhile=None, ctrl=False):
     """Holds a key down until it has repeated that often, and lets it go. With repeats=0 it is a
     press that is over at once, before a click that comes next. meanwhile is a step with the
-    mouse, after which the key repeats as often again; it must take less than a second, or the
-    kernel takes the next repeat for a press."""
-    return lambda desktop: desktop.hold_key(name, repeats, meanwhile)
+    mouse, or a command that nothing waits for, after which the key repeats as often again; it
+    must take less than a second, or the kernel takes the next repeat for a press. With ctrl, Ctrl
+    is held down too."""
+    return lambda desktop: desktop.hold_key(name, repeats, meanwhile, ctrl)
 
 
 def pause(seconds=1.0):
@@ -208,6 +209,9 @@ SPEED_8 = (583, 340)
 # Clock: the format's two segments.
 FORMAT_24H, FORMAT_12H = (470, 344), (550, 344)
 
+# In the Widgets window.
+WIDGETS_CANCEL = Region(274, 256, 80, 24)
+
 # In the Files window, with its content at (254, 156): the way up; below it the buttons, or the
 # answers to a question in their place; and the list, with rows 20 high from y 233.
 FILES_UP = (306, 180)
@@ -254,6 +258,7 @@ ODD_BYTES = b"caf\xc3\xa9\r\n\ttab \x01\x7f \rCR\nLF only\r\nno end"
 # The files that are in / when a scenario starts, contents by path, for those that need more than
 # the empty ones that the shell can make. In the others / is empty.
 FILES_AT_BOOT = {
+    "editor-new": {"/b.txt": b"Another file\n"},
     "editor-keys": {"/long.txt": LONG_TEXT_TABS.encode()},
     "editor-mouse": {"/long.txt": LONG_TEXT.encode()},
     "editor-bytes": {"/a.txt": ODD_BYTES, "/b.txt": b"zero \0 byte", "/c.txt": b"x" * 1048577},
@@ -559,6 +564,8 @@ SCENARIOS = {
         check("widgets-pressed-dark", WIDGETS),
         release(),
         check("widgets-clicked-dark", WIDGETS),
+        press(314, 268),                        # and again, without moving the mouse
+        check("widgets-pressed-again-dark", WIDGETS_CANCEL),
     ],
     # The Widgets window, driven with the keyboard: Tab and Shift+Tab move the focus round,
     # the arrows, End and Space change the focused widget, and Enter runs the primary
@@ -945,6 +952,10 @@ SCENARIOS = {
         keys("five"),
         key("left", "left", "delete", "backspace"),  # "fe"
         check("editor-edited", EDITOR),
+        click(EDITOR.close),
+        check("editor-new-unsaved", EDITOR),    # a text without a file is not lost either
+        key("esc"),
+        move(menu_row(EDITOR)),                 # off the close button
         key("ctrl-s"),
         check("editor-save-as", EDITOR),        # no name yet: Save is disabled
         keys("none/a.txt\n"),
@@ -953,6 +964,12 @@ SCENARIOS = {
         hold_key("ret"),                        # saves, and adds no lines to the text after it
         check("editor-saved", EDITOR),
         holds("/a.txt", b"\tthree\n\nfourfeOne, two\n"),
+        keys("x"),
+        # Held down, Ctrl+S saves once. The shell changes the file after that, and the repeats
+        # neither ask nor overwrite it.
+        hold_key("s", meanwhile=serial("cp b.txt a.txt"), ctrl=True),
+        check("editor-held-save", EDITOR),
+        holds("/a.txt", b"Another file\n"),
     ],
     # Moving in a text that is longer and wider than the window: Page Down, End, which scrolls to
     # the right, Ctrl+End and Ctrl+Home, and a selection with Shift+Page Up over the edge.

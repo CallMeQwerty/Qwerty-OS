@@ -188,7 +188,8 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
   again. If the file is gone, it is written again without a question.
 - **Changes that are not saved.** Closing the window and opening another file ask first, with Save,
   Don't save and Cancel. What waits for the answer (`then`) goes on only once the text is saved or
-  given up; if saving fails, it does not. A new text that is empty again is not asked about.
+  given up; if saving fails, it does not. A new text that is empty again is not asked about,
+  nor is a text without changes whose file was removed meanwhile: it counts as saved.
 - **Opening the same file again** (`vfs_same`) only raises the window, so nothing is lost. If the
   file has changed on the disk, and the text has not, it is loaded again.
 - **Not there yet.** Undo, search, and copying between apps: what was copied stays in the editor,
