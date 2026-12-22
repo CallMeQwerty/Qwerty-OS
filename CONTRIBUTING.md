@@ -59,7 +59,7 @@ QEMU options can be overridden, for example `make run QEMUFLAGS="-m 512M"`.
 A change that alters what the desktop looks like runs `make guitest-update` and commits the
 changed PNGs in `tests/gui/reference/` in the same pull request, after checking them. A new
 GUI scenario is a few lines in `tests/gui/scenarios.py`; see
-[GUI tests](docs/architecture.md#gui-tests). `make guitest` needs Python 3.
+[GUI tests](docs/architecture/tests.md#gui-tests). `make guitest` needs Python 3.
 
 ## Workflow
 
