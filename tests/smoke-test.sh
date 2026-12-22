@@ -844,6 +844,7 @@ boot shell
 wait_for_shell &&
     run 'fstest files' &&
     run 'help' &&
+    run 'about' &&
     run 'echo hello from Qwerty OS' &&
     run 'mem' &&
     run 'vm' &&
@@ -895,6 +896,7 @@ check "^  fd000000-fd3fffff -> fd000000  4 MiB pages, read/write, uncached"
 check "^  fd400000-ffffffff  not mapped"
 check "Graphics: 1024x768, 32-bit"
 check "Type 'help' for a list of commands."
+check "^CMOS clock, 1024x768 desktop with windows"
 check "^  uptime  *- time since boot"
 # The heap stress test checks every byte it writes and the whole heap as it goes, and
 # prints "passed" only if the heap is back to where it started.
@@ -1122,7 +1124,8 @@ fi
 # is then all there is in the heap's first 64 KiB, so 'heaptest oom' starts with a free end
 # shorter than the 64 KiB that kfree unmaps (#81) and must still find the heap as it was.
 # Without a desktop, 'wallpaper', 'clock' and 'mouse' must say that they apply to the desktop
-# only, and 'widgets' that there is no desktop to open its window on.
+# only, 'widgets' that there is no desktop to open its window on, and 'about' must not name a
+# resolution.
 boot small -m 4M
 wait_for_shell &&
     run 'vm' &&
@@ -1131,7 +1134,8 @@ wait_for_shell &&
     run 'wallpaper dusk' &&
     run 'clock 12' &&
     run 'mouse 8' &&
-    run 'widgets'
+    run 'widgets' &&
+    run 'about'
 stop_qemu
 
 check "^Kernel heap at 0x00400000, self-test passed\."
@@ -1146,6 +1150,7 @@ check "^The wallpaper applies to the desktop only, which is not running\."
 check "^The clock format applies to the desktop only, which is not running\."
 check "^The mouse speed applies to the desktop only, which is not running\."
 check "^widgets: the desktop is not running"
+check "^CMOS clock, text mode, console"
 if seen "KERNEL PANIC" || seen "^Graphics:"; then
     error "kernel panicked or started the desktop with 4 MiB of RAM"
 fi

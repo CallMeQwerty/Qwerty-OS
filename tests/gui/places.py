@@ -5,6 +5,9 @@ They are where the kernel should put things, not where it did: a check that aske
 would follow a window that opened in the wrong place. So a change of the layout, such as another
 window at boot or a new app in the start menu, needs an edit here, mostly in OPEN_AT_BOOT or
 START_MENU_APPS, and the rest follows.
+
+The names are for the default resolution. Mode, at the end, finds what is at the right and the
+bottom edge of another one.
 """
 
 import copy
@@ -52,17 +55,19 @@ class Region(Rect):
         region.masks = self.masks + list(masks)
         return region
 
-    def on_screen(self):
-        """The part of the region that is on the desktop, for a window dragged past an edge."""
+    def on_screen(self, on=None):
+        """The part of the region that is on the desktop, for a window dragged past an edge. on
+        is the mode, if it is not the default."""
+        w, h = (on.w, on.h) if on else (SCREEN_W, SCREEN_H)
         x0, y0 = max(self.x, 0), max(self.y, 0)
-        x1, y1 = min(self.x + self.w, SCREEN_W), min(self.y + self.h, SCREEN_H - TASKBAR_H)
+        x1, y1 = min(self.x + self.w, w), min(self.y + self.h, h - TASKBAR_H)
         return Region(x0, y0, x1 - x0, y1 - y0, self.masks)
 
-    def problem(self):
-        """Why a check of this region would prove nothing, or None."""
+    def problem(self, mode):
+        """Why a check of this region in that mode would prove nothing, or None."""
         if self.w <= 0 or self.h <= 0:
             return f"the region {self} is empty"
-        if self.x < 0 or self.y < 0 or self.x + self.w > SCREEN_W or self.y + self.h > SCREEN_H:
+        if self.x < 0 or self.y < 0 or self.x + self.w > mode.w or self.y + self.h > mode.h:
             return f"the region {self} is not all on the screen"
         return None
 
@@ -124,9 +129,13 @@ WIDGETS = Window("Widgets", 172, 200, 776, 276)
 SETTINGS = Window("Settings", 264, 244, 488, 220)
 FILES = Window("Files", 252, 132, 520, 356)
 
-# A maximized window fills the desktop, down to the taskbar.
-MAXIMIZED = Window("maximized", 0, 0, SCREEN_W - 2 * BORDER,
-                   SCREEN_H - TASKBAR_H - TITLE_H - BORDER)
+
+def _maximized(w, h):
+    """A maximized window fills the desktop, down to the taskbar."""
+    return Window("maximized", 0, 0, w - 2 * BORDER, h - TASKBAR_H - TITLE_H - BORDER)
+
+
+MAXIMIZED = _maximized(SCREEN_W, SCREEN_H)
 
 # What the desktop starts with, in the order the windows are created (start_apps in gui.c).
 OPEN_AT_BOOT = [TERMINAL, WELCOME]
@@ -190,10 +199,32 @@ def menu_row(window):
                   MENU_W - 2 * MENU_ROWS_IN, MENU_ROW_H)
 
 
-# ---- the whole screen ----
+# ---- the whole screen, and other resolutions ----
 
-def screen(*windows, clock=CLOCK):
+class Mode:
+    """A resolution of the screen."""
+
+    def __init__(self, w, h):
+        self.w, self.h = w, h
+        self.maximized = _maximized(w, h)
+        self.clock = CLOCK.moved(w - SCREEN_W, h - SCREEN_H)
+
+    def __str__(self):
+        return f"{self.w}x{self.h}"
+
+    def low(self, region):
+        """Where a region at the bottom left of the default screen is: the start button, the
+        start menu and its rows, and the windows' buttons."""
+        return region.moved(0, self.h - SCREEN_H)
+
+
+DEFAULT = Mode(SCREEN_W, SCREEN_H)
+SMALL = Mode(800, 600)                  # the smallest and the largest that Settings offers
+LARGE = Mode(1920, 1080)
+
+
+def screen(*windows, clock=None, on=DEFAULT):
     """The whole screen, with the masks of the clock and of the windows on it: give those that
     are open, where they are now."""
-    return Region(0, 0, SCREEN_W, SCREEN_H,
-                  [m for part in (clock, *windows) for m in part.masks])
+    return Region(0, 0, on.w, on.h,
+                  [m for part in (clock or on.clock, *windows) for m in part.masks])

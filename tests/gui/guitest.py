@@ -40,7 +40,7 @@ sys.dont_write_bytecode = True                          # no __pycache__ in test
 
 import images  # noqa: E402
 import scenarios  # noqa: E402
-from places import ALWAYS_CHANGING, POINTER, POINTER_AT_BOOT, SCREEN_H, SCREEN_W  # noqa: E402
+from places import ALWAYS_CHANGING, DEFAULT, POINTER, POINTER_AT_BOOT  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REFERENCE_DIR = os.path.join(HERE, "reference")
@@ -148,6 +148,7 @@ class Desktop:
         self.tester = tester
         self.serial_log = b""
         self.lock = threading.Lock()
+        self.mode = DEFAULT                             # the resolution
         self.mouse = None                               # unknown until the first move
         self.pointer = POINTER_AT_BOOT                  # see Shot
         self.last_check = None                          # (name, screen) of the last check
@@ -162,7 +163,8 @@ class Desktop:
         sock_path = os.path.join(self.dir, "qmp.sock")
         try:
             self.proc = tester.machines.start(
-                [tester.qemu, "-kernel", tester.kernel, *QEMU_OPTIONS, "-serial", "stdio",
+                [tester.qemu, "-kernel", tester.kernel, *QEMU_OPTIONS,
+                 *scenarios.MACHINES.get(tester.name, []), "-serial", "stdio",
                  "-qmp", f"unix:{sock_path},server=on,wait=off"])
             threading.Thread(target=self._read_serial, daemon=True).start()
             self._connect(sock_path)
@@ -278,10 +280,10 @@ class Desktop:
     def move(self, x, y):
         """Moves the mouse pointer to (x, y). The first move pushes it into the top left
         corner, where the kernel stops it, so the tests do not depend on where it starts."""
-        if not (0 <= x < SCREEN_W and 0 <= y < SCREEN_H):
+        if not (0 <= x < self.mode.w and 0 <= y < self.mode.h):
             raise ValueError(f"({x}, {y}) is off the screen")
         if self.mouse is None:
-            self._move_by(-SCREEN_W, -SCREEN_H)
+            self._move_by(-self.mode.w, -self.mode.h)
             self.mouse = (0, 0)
         self._move_by(x - self.mouse[0], y - self.mouse[1])
         self.mouse = (x, y)
@@ -359,8 +361,33 @@ class Desktop:
         if until:
             self._wait(repr(until), lambda: self.log_text().count(until) > seen)
 
-    def check(self, name, regions):
-        self.tester.check(self, View(name, regions))
+    def switched_to(self, mode):
+        """Waits until the screen has this resolution. The pointer is where it was, or at the
+        nearest edge."""
+        self._wait(f"the resolution {mode}",
+                   lambda: images.size(self.screenshot()) == (mode.w, mode.h))
+        self.mode = mode
+        self.changing = [*ALWAYS_CHANGING, *mode.clock.masks]
+        if self.mouse:
+            self.mouse = min(self.mouse[0], mode.w - 1), min(self.mouse[1], mode.h - 1)
+            self.pointer = POINTER.moved(*self.mouse)
+
+    def heap_in_use(self):
+        """What the kernel heap holds, as the shell's free command says it."""
+        self.serial("free", until=" bytes free\n> ")
+        return re.findall(r"\d+ bytes in use in \d+ allocations", self.log_text())[-1]
+
+    def remember_heap(self):
+        self.heap = self.heap_in_use()
+
+    def same_heap(self):
+        """The heap must hold as much as at remember_heap(), in as many blocks."""
+        now = self.heap_in_use()
+        if now != self.heap:
+            raise TestError(f"the heap has {now}; it had {self.heap}")
+
+    def check(self, name, regions, mode, again):
+        self.tester.check(self, View(name, regions, mode), again)
 
     # ---- screenshots ----
 
@@ -420,15 +447,18 @@ class Desktop:
     def record(self):
         """Keeps what the screen shows after a step, or at boot."""
         screen = self.settle(lambda shot: images.masked(shot, self.changing), STEP_SETTLE)
+        if self.shots and images.size(self.shots[0].screen) != images.size(screen):
+            self.shots.clear()                          # another resolution: all has changed
         self.shots.append(Shot(screen, self.pointer))
 
 
 class View:
     """What a check looks at: its regions of the screen, without what their masks hide."""
 
-    def __init__(self, name, regions):
+    def __init__(self, name, regions, mode):
         self.name = name
         self.regions = regions
+        self.mode = mode
         self.masks = [m for r in regions for m in r.masks]
         self.size = images.parts_size(regions)
         self.path = os.path.join(REFERENCE_DIR, name + ".png")
@@ -438,9 +468,16 @@ class View:
 
     def compared(self, screen):
         """The pixels that count, as bytes. A screen of another size matches no reference."""
-        if (screen.width, screen.height) != (SCREEN_W, SCREEN_H):
+        if self.wrong_size(screen):
             return screen.rgb
-        return self.crop(images.Image(SCREEN_W, SCREEN_H, images.masked(screen, self.masks))).rgb
+        masked = images.Image(screen.width, screen.height, images.masked(screen, self.masks))
+        return self.crop(masked).rgb
+
+    def wrong_size(self, screen):
+        """That the screen does not have the check's resolution, or None if it has."""
+        if images.size(screen) == (self.mode.w, self.mode.h):
+            return None
+        return f"the screen is {screen.width}x{screen.height} instead of {self.mode}"
 
     def misfit(self, reference):
         """Why the reference cannot be one of these regions, or None."""
@@ -499,10 +536,11 @@ class Tester:
         return (f"{count} pixel{' differs' if count == 1 else 's differ'} in {box} "
                 f"({box.w}x{box.h})")
 
-    def check(self, desktop, view):
+    def check(self, desktop, view, again):
+        """again: an earlier check has this name, so --update has just written the reference."""
         self.checked.append(view.name)
         reference = images.read_png(view.path) if os.path.exists(view.path) else None
-        if self.update:
+        if self.update and not again:
             self.write_reference(desktop, view, reference)
             if self.listing:
                 desktop.changing += view.masks
@@ -518,8 +556,8 @@ class Tester:
         missed stands out."""
         name = view.name
         screen = desktop.settle(view.compared)
-        if (screen.width, screen.height) != (SCREEN_W, SCREEN_H):
-            raise TestError(f"the screen is {screen.width}x{screen.height} at {name}")
+        if view.wrong_size(screen):
+            raise TestError(f"{name}: {view.wrong_size(screen)}")
         previous = desktop.last_check
         desktop.last_check = (name, screen)
         self.save(name, "masks", view.crop(images.with_masks(screen, view.masks)))
@@ -531,7 +569,7 @@ class Tester:
                 self.log(f"  same  {name}")
                 return
             against = "the old reference"
-        elif reference is None and previous:
+        elif reference is None and previous and images.size(previous[1]) == images.size(screen):
             before = view.on(screen, view.crop(previous[1]))
             diff = images.Difference(before, screen, view.masks)
             against = previous[0]
@@ -584,15 +622,14 @@ class Tester:
             self.fail(name, f"{misfit}; run make guitest-update and check the new PNG "
                       f"(the screen is in {self.save(name, 'screen', screen)})")
             return
-        blank = images.Image(SCREEN_W, SCREEN_H, bytes(SCREEN_W * SCREEN_H * 3))
+        blank = images.Image(view.mode.w, view.mode.h, bytes(view.mode.w * view.mode.h * 3))
         screen, matched = desktop.wait_for(view.compared(view.on(blank, reference)), view)
         if matched:
             self.log(f"  ok    {name}")
             self.passed += 1
             return
-        if (screen.width, screen.height) != (SCREEN_W, SCREEN_H):
-            self.fail(name, f"the screen is {screen.width}x{screen.height} instead of "
-                      f"{SCREEN_W}x{SCREEN_H}")
+        if view.wrong_size(screen):
+            self.fail(name, view.wrong_size(screen))
             self.save(name, "screen", screen)
             return
         diff = images.Difference(view.on(screen, reference), screen, view.masks)
@@ -642,19 +679,26 @@ def bad_scenario():
     for scenario, steps in scenarios.SCENARIOS.items():
         if not checks_in(steps):
             return f"the scenario {scenario} has no check"
+        here = {}                                       # the checks of this scenario by name
         for check in checks_in(steps):
             if not CHECK_NAME.fullmatch(check.name):
                 return (f"the check name {check.name!r} may have only a-z, 0-9 and -, as it names "
                         "the reference")
+            if check.again:
+                first = here.get(check.name)
+                if not first or str(first.regions) != str(check.regions) or first.on != check.on:
+                    return f"no check before the second {check.name} compares the same regions"
+                continue
             if check.name in seen:
                 return f"two checks are named {check.name}"
             seen.add(check.name)
+            here[check.name] = check
             if not check.regions:
                 return f"the check {check.name} has no region"
             masks = [m for r in check.regions for m in r.masks]     # they hide all regions
             for region in check.regions:
-                if region.problem():
-                    return f"the check {check.name}: {region.problem()}"
+                if region.problem(check.on):
+                    return f"the check {check.name}: {region.problem(check.on)}"
                 if region.hidden_by(masks):
                     return f"the check {check.name}: its masks cover all of the region {region}"
     return None

@@ -131,11 +131,14 @@ iso-test: iso
 	QEMU=$(QEMU) QEMUFLAGS="$(QEMUFLAGS)" sh tests/smoke-test.sh --iso build/qwerty-os.iso
 
 # Runs on this machine, not in QEMU: the IDE driver with simulated drives that are slow or stop,
-# the keyboard driver with the scan codes of real keyboards, the FAT32 driver with disks that fail
-# or are switched off, and the script that makes the image.
-hosttest: build/hosttest/ata_test build/hosttest/keyboard_test build/hosttest/fat32.so
+# the keyboard driver with the scan codes of real keyboards, the screen resolution with display
+# adapters that refuse a mode and a heap that runs out, the FAT32 driver with disks that fail or
+# are switched off, and the script that makes the image.
+hosttest: build/hosttest/ata_test build/hosttest/keyboard_test build/hosttest/display_test \
+    build/hosttest/fat32.so
 	build/hosttest/ata_test
 	build/hosttest/keyboard_test
+	build/hosttest/display_test
 	LD_PRELOAD="$$($(HOSTCC) -print-file-name=libasan.so)" \
 	    ASAN_OPTIONS=detect_leaks=0:detect_odr_violation=0:quarantine_size_mb=16 \
 	    python3 -B tests/host/fat32_test.py build/hosttest/fat32.so
@@ -148,6 +151,12 @@ build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/blo
 
 build/hosttest/keyboard_test: tests/host/keyboard_test.c src/drivers/keyboard.c \
     $(wildcard src/drivers/*.h) src/arch/x86/idt.h $(wildcard tests/host/include/*/*/*.h)
+	@mkdir -p $(@D)
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
+
+build/hosttest/display_test: tests/host/display_test.c src/gui/display.c src/gui/gfx.c \
+    src/drivers/bga.c src/lib/listeners.c src/lib/printf.c \
+    $(wildcard src/*/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 

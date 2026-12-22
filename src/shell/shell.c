@@ -10,6 +10,7 @@
 #include "fs/storage.h"
 #include "fs/vfs.h"
 #include "gui/clock.h"
+#include "gui/gfx.h"
 #include "gui/theme.h"
 #include "gui/wallpaper.h"
 #include "kernel/console.h"
@@ -36,7 +37,11 @@ static void cmd_about(const char *args)
     (void)args;
     kprintf("Qwerty OS %s - a small 32-bit x86 operating system\n", QWERTY_VERSION);
     kprintf("Multiboot, flat GDT, IDT + remapped PIC, %u Hz PIT, PS/2 keyboard and mouse,\n", TIMER_HZ);
-    kprintf("CMOS clock, 1024x768 desktop with windows, console mirrored to COM1.\n");
+    if (gfx_width())
+        kprintf("CMOS clock, %dx%d desktop with windows, console mirrored to COM1.\n",
+                gfx_width(), gfx_height());
+    else
+        kprintf("CMOS clock, text mode, console mirrored to COM1.\n");
     if (boot_info->flags & MB_INFO_LOADER_NAME)
         kprintf("Booted by: %s\n", (const char *)(uintptr_t)boot_info->boot_loader_name);
     if ((boot_info->flags & MB_INFO_CMDLINE) && boot_info->cmdline)

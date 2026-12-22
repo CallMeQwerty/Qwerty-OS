@@ -13,6 +13,7 @@
 #include "drivers/vga.h"
 #include "gui/app.h"
 #include "gui/clock.h"
+#include "gui/display.h"
 #include "gui/gfx.h"
 #include "gui/startmenu.h"
 #include "gui/taskbar.h"
@@ -25,11 +26,6 @@
 #include "shell/shell.h"
 
 #include <stdint.h>
-
-/* The mode gui_run asks for. Everything after gfx_init reads gfx_width() and
- * gfx_height() instead. */
-#define MODE_W 1024
-#define MODE_H 768
 
 static uint16_t term_cells[CONSOLE_COLS * CONSOLE_ROWS];
 static uint8_t font[256 * 16];
@@ -56,6 +52,17 @@ static void apply_theme(void)
 static void apply_clock_format(void)
 {
     wm_invalidate(taskbar_rect());
+}
+
+/* The screen has another size, or the switch to one failed, which redrew the screen: brings the
+ * pointer and the windows onto it and repaints everything. */
+static void apply_display(void)
+{
+    if (mouse_x > gfx_width() - 1)
+        mouse_x = gfx_width() - 1;
+    if (mouse_y > gfx_height() - 1)
+        mouse_y = gfx_height() - 1;
+    wm_screen_changed(mouse_x, mouse_y);
 }
 
 /* Registers the apps, in the start menu's order, and opens the windows the desktop starts
@@ -140,7 +147,7 @@ uint32_t gui_heap_bytes(void)
 {
     /* The back buffer, and a few pages for its header, a page table and the windows that open
      * at boot, which take less than 1 KiB. */
-    return gfx_detect() ? MODE_W * MODE_H * 4 + 16 * 1024 : 0;
+    return gfx_detect() ? DISPLAY_DEFAULT_W * DISPLAY_DEFAULT_H * 4 + 16 * 1024 : 0;
 }
 
 int gui_run(const struct multiboot_info *mbi)
@@ -150,7 +157,7 @@ int gui_run(const struct multiboot_info *mbi)
 
     console_use_buffer(term_cells);             /* keep the boot messages */
     vga_font_load(font);                        /* must happen while still in text mode */
-    if (!gfx_init(MODE_W, MODE_H)) {
+    if (!display_start()) {
         console_use_vga();
         return -1;
     }
@@ -161,9 +168,11 @@ int gui_run(const struct multiboot_info *mbi)
     apply_theme();
     /* Whether UI Settings or the shell changes a setting, these repaint the desktop: the
      * whole screen for the theme, the accent and the wallpaper, the taskbar for the clock
-     * format. The windows that show a setting add listeners of their own. */
+     * format. A new resolution also moves the windows; this listener is the first, so that
+     * the others find them in their new places. The windows that show a setting add listeners of
+     * their own. */
     if (theme_add_listener(apply_theme) || wallpaper_add_listener(apply_theme) ||
-        clock_add_listener(apply_clock_format))
+        clock_add_listener(apply_clock_format) || display_add_listener(apply_display))
         panic("Desktop: a list of setting listeners is full");
     start_apps();
     console_set_flush_hook(panic_repaint);
@@ -180,6 +189,7 @@ int gui_run(const struct multiboot_info *mbi)
     for (;;) {
         handle_mouse();
         handle_keys();
+        display_update();                       /* between two events, not inside a callback */
         terminal_sync();
         wm_compose();
 
