@@ -169,16 +169,16 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
   two or more, and is saved as it was. A file keeps its line ends, also when it has both kinds.
   Enter, and text pasted from a file with other line ends, use the kind that the first line has. A
   file that does not end with a line end gets none.
-- **Limits.** `TEXT_MAX` is 1 MiB. Larger files are refused before anything is read, and so is a
-  file with a zero byte, which no text has. The message says which, and the text that was open
+- **Limits.** `TEXT_MAX` is 1 MiB. Larger files are refused before anything is read. A file with a
+  zero byte, which no text has, is refused too. The message says which, and the text that was open
   stays. An edit takes the memory it needs before it changes anything, so without memory it does
   nothing but say so. Deleting needs none, and saving only what the file system takes and the
   path of the new file.
 - **Saving.** `text_save` follows the rule for [saving safely](filesystem.md#using-files). It
   writes a new file `~save00.tmp` in the same folder, or the next number up to 99 if there is one
   already (`VFS_EXCLUSIVE`), checks each write, closes the file and renames it over the old one. If
-  anything fails it removes the new file. The old one is as it was, the text is still in the
-  window, and the status line has the reason.
+  anything fails it removes the new file, which only a disk that has failed can prevent. The old
+  one is as it was, the text is still in the window, and the status line has the reason.
 - **Changes by somebody else.** The file systems keep no time of the last change, so
   `struct text_print` holds the size and a 64-bit hash of what was loaded or saved last, and
   `vfs_changes` from then. Before it saves, the editor compares: if `vfs_changes` has not moved,
