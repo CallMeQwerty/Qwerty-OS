@@ -40,7 +40,7 @@ sys.dont_write_bytecode = True                          # no __pycache__ in test
 
 import images  # noqa: E402
 import scenarios  # noqa: E402
-from places import ALWAYS_CHANGING, DEFAULT, POINTER, POINTER_AT_BOOT  # noqa: E402
+from places import ALWAYS_CHANGING, DEFAULT, POINTER  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REFERENCE_DIR = os.path.join(HERE, "reference")
@@ -53,6 +53,10 @@ OUT_SUFFIXES = (".expected.png", ".actual.png", ".diff.png", ".screen.png", ".ma
 # every run; the masks hide its minutes and seconds. -m 3G as in `make run` and `make test`.
 QEMU_OPTIONS = ["-m", "3G", "-rtc", "base=2026-01-01T12:00:00,clock=vm",
                 "-display", "none", "-no-reboot"]
+
+# Scenarios in scenarios.DISKS have a new disk, made as `make run` makes it. FAT32 needs 33 MiB.
+MAKE_DISK = os.path.join(HERE, "..", "..", "tools", "make-disk.sh")
+DISK_SIZE = "40M"
 
 # QEMU's PS/2 mouse sends at most 127 pixels per packet and keeps the rest of a larger
 # move until its 16-byte queue has room, so a move goes in steps of up to 100 pixels with a
@@ -141,41 +145,78 @@ class Machines:
 
 
 class Desktop:
-    """One boot of the kernel in QEMU. Input goes through QMP: the monitor commands
+    """The kernel in QEMU, from its boot on. Input goes through QMP: the monitor commands
     mouse_move, mouse_button and sendkey. Typed lines go to the serial port."""
 
     def __init__(self, tester):
         self.tester = tester
-        self.serial_log = b""
         self.lock = threading.Lock()
-        self.mode = DEFAULT                             # the resolution
-        self.mouse = None                               # unknown until the first move
-        self.pointer = POINTER_AT_BOOT                  # see Shot
         self.last_check = None                          # (name, screen) of the last check
         self.shots = []                                 # one at the last check, or at boot, and
                                                         # one after each step since
-        self.changing = list(ALWAYS_CHANGING)           # and the masks of the checks so far
-        self.keys_sent = 0                              # when the keys in the queue are through
         self.proc = None
+        self.reader = None                              # the thread that reads the serial port
         self.qmp_sock = None
         self.dir = tempfile.mkdtemp(dir=tester.tmp)
         self.shot_path = os.path.join(self.dir, "screen.ppm")
-        sock_path = os.path.join(self.dir, "qmp.sock")
+        self.disk = os.path.join(self.dir, "disk.img") if tester.name in scenarios.DISKS else None
         try:
-            self.proc = tester.machines.start(
-                [tester.qemu, "-kernel", tester.kernel, *QEMU_OPTIONS,
-                 *scenarios.MACHINES.get(tester.name, []), "-serial", "stdio",
-                 "-qmp", f"unix:{sock_path},server=on,wait=off"])
-            threading.Thread(target=self._read_serial, daemon=True).start()
-            self._connect(sock_path)
-            # The kernel clears the UART FIFO when it sets up COM1, so nothing may be typed
-            # before the first prompt; the desktop is painted right after it.
-            self._wait("the shell prompt", lambda: re.search(r"(^|\n)> ", self.log_text()))
+            if self.disk:
+                subprocess.run(["sh", MAKE_DISK, self.disk, DISK_SIZE], check=True,
+                               stdout=subprocess.DEVNULL)
+            self._start()
         except BaseException:
             self.close()
             raise
 
     # ---- QEMU ----
+
+    def _start(self, mode=DEFAULT):
+        """Boots the kernel, and waits for the desktop in that resolution."""
+        self.serial_log = b""
+        self.mode = mode
+        self.mouse = None                               # unknown until the first move
+        self.pointer = POINTER.moved(mode.w // 2, mode.h // 2)      # see Shot
+        self.changing = [*ALWAYS_CHANGING, *mode.clock.masks]   # and the masks of the checks so far
+        self.keys_sent = 0                              # when the keys in the queue are through
+        sock_path = os.path.join(self.dir, "qmp.sock")
+        disk = ["-drive", f"if=ide,index=0,media=disk,format=raw,file={self.disk}"]
+        self.proc = self.tester.machines.start(
+            [self.tester.qemu, "-kernel", self.tester.kernel, *QEMU_OPTIONS,
+             *scenarios.MACHINES.get(self.tester.name, []), *(disk if self.disk else []),
+             "-serial", "stdio", "-qmp", f"unix:{sock_path},server=on,wait=off"])
+        self.reader = threading.Thread(target=self._read_serial, daemon=True)
+        self.reader.start()
+        self._connect(sock_path)
+        # The kernel clears the UART FIFO when it sets up COM1, so nothing may be typed
+        # before the first prompt; the desktop is painted right after it.
+        self._wait("the shell prompt", lambda: re.search(r"(^|\n)> ", self.log_text()))
+        if mode != DEFAULT:
+            self.switched_to(mode)
+
+    def _kill(self):
+        if self.proc:
+            self.tester.machines.end(self.proc)
+        if self.reader:
+            self.reader.join()
+        if self.qmp_sock:
+            self.qmp_sock.close()
+
+    def restart(self, mode, damage=()):
+        """Kills QEMU, which is what closing its window comes to, and boots again with the same
+        disk, which must bring up the desktop in that resolution. damage: pairs of bytes of the
+        same length; the first of each become the second, wherever they are on the disk."""
+        self._kill()
+        if damage:
+            with open(self.disk, "r+b") as f:
+                data = f.read()
+                for old, new in damage:
+                    if len(old) != len(new) or old not in data:
+                        raise TestError(f"cannot replace {old} on the disk with {new}")
+                    data = data.replace(old, new)
+                f.seek(0)
+                f.write(data)
+        self._start(mode)
 
     def _read_serial(self):
         while True:
@@ -255,10 +296,7 @@ class Desktop:
         time.sleep(INPUT_PAUSE)
 
     def close(self):
-        if self.proc:
-            self.tester.machines.end(self.proc)
-        if self.qmp_sock:
-            self.qmp_sock.close()
+        self._kill()
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def __enter__(self):
