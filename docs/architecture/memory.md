@@ -63,9 +63,9 @@ the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` 
 
 - **Bitmaps.** Two bitmaps in `.bss` hold one bit for each of the 1,048,576 frames below
   4 GiB. A bit set in `used` means the frame cannot be handed out now: it is allocated,
-  reserved or not RAM. A bit set in `reserved` means it can never be handed out. `reserved`
-  is a subset of `used`; keeping it apart lets `pmm_free_frame` tell a double free from the
-  free of a frame that was never handed out.
+  reserved or not RAM. A bit set in `reserved` means it can never be handed out, unless
+  `pmm_release_module` clears it. `reserved` is a subset of `used`; keeping it apart lets
+  `pmm_free_frame` tell a double free from the free of a frame that was never handed out.
 - **`pmm_init(mbi)`** starts with every frame marked not RAM. Each available (type 1) entry
   of the memory map frees the frames it covers completely, then every other entry takes back
   each frame it touches, so overlapping entries cannot turn reserved memory into RAM.
@@ -77,7 +77,7 @@ the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` 
   | 0 to 1 MiB | Real-mode IVT, BIOS data, EBDA, VGA memory and ROMs |
   | `kernel_start` to `kernel_end` | The kernel image with its `.bss`, which holds the bitmaps themselves |
   | Multiboot information, memory map, command line, boot loader name | The kernel reads them in place long after boot: `mem`, `about`, the System window |
-  | Modules, their list and their command lines | Nothing uses modules yet, but a boot loader may pass them |
+  | Modules, their list and their command lines | A module is the archive with the [initial files](filesystem.md#initial-files) |
 
 - **`pmm_alloc_frame()`** marks the lowest free frame used and returns its address. It scans
   `used` 32 frames at a time, starting at a word below which no frame is free. It returns 0
@@ -85,6 +85,12 @@ the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` 
 - **`pmm_free_frame(addr)`** refuses an address that is not 4 KiB aligned, a reserved frame or
   one that is not RAM, and a frame that is already free: it prints
   `pmm_free_frame: <address> is <reason>`, returns -1 and leaves the bitmaps as they were.
+- **`pmm_release_module(index)`** makes the frames of a boot module free RAM once its contents
+  are no longer needed, the last frame too, which the module may fill only in part. That is safe
+  only if nothing else is in those frames. `pmm_init` finds out: it reserves the modules last,
+  and if they reserve exactly as many frames as they touch, all of those were free RAM and none
+  was shared. The kernel asks the boot loader for modules on page boundaries, and QEMU and GRUB
+  do that. If a boot loader ever put a module elsewhere, its memory would stay reserved.
 - **Counts.** `pmm_total_frames()` counts the frames of usable RAM, `pmm_used_frames()` the
   ones among them that are reserved or allocated, and `pmm_free_frames()` the rest.
   `pmm_reserved_frames()` is the part of the used frames that `pmm_init` reserved; the rest

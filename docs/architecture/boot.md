@@ -27,7 +27,8 @@ flowchart TD
     fstest -->|yes| root["ramfs_create, vfs_mount: an empty RAM file system at /"]
     root --> drivers["timer_init, keyboard_init, mouse_init"]
     drivers --> sti["sti, print the boot messages"]
-    sti --> gui["gui_run"]
+    sti --> initrd["initrd_unpack: the initial files into /"]
+    initrd --> gui["gui_run"]
     gui --> bga{"Bochs display adapter?"}
     bga -->|yes| desktop["1024x768 desktop and event loop, never returns"]
     bga -->|no| text["Text mode: shell_init, then read keys forever"]
@@ -40,7 +41,8 @@ flowchart TD
    where the boot loader looks for it.
 2. **Boot loader.** GRUB or QEMU's `-kernel` loader reads the ELF program headers, loads the
    kernel at 1 MiB and jumps to `_start` in 32-bit protected mode with paging off, `EAX` set
-   to `0x2BADB002` and `EBX` pointing to the Multiboot information structure.
+   to `0x2BADB002` and `EBX` pointing to the Multiboot information structure. If it was told
+   to, it also loads the archive with the initial files, as a module on a page boundary.
 3. **`_start`.** Points `ESP` at the top of a 16 KiB stack in `.bss`, aligns it to 16 bytes,
    pushes `EBX` and `EAX` and calls `kernel_main(magic, mbi)`. If `kernel_main` ever returns,
    `_start` halts with interrupts off.
@@ -66,6 +68,7 @@ flowchart TD
    | `mouse_init()` | Enables the PS/2 aux port and the mouse, unmasks IRQ 12. It polls the controller, so it must run before `sti` |
    | `sti` | Interrupts on |
    | `kprintf` | Prints the version, `GDT, IDT, PIC, paging, timer, keyboard and mouse ready.`, the usable memory below 4 GiB (and on a line of its own any above it, which the kernel cannot use), `Page frames: <free> of <total> free, self-test passed.` and `Kernel heap at <address>, self-test passed.` |
+   | `initrd_unpack(mbi, ...)` | Unpacks the archive that the boot loader loaded as a module, if there is one, into `/` and frees its memory; see [Initial files](filesystem.md#initial-files). It prints only what goes wrong, and never stops the boot |
    | `gui_run(mbi)` | Starts the desktop; returns only if the desktop cannot run |
    | fallback | Prints that it stays in text mode, and why: no display adapter, or an adapter whose framebuffer, back buffer or mode switch failed. Then starts the shell and feeds it `console_getchar()` forever |
 

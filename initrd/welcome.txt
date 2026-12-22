@@ -1,0 +1,13 @@
+Welcome to Qwerty OS!
+
+This is a small operating system for 32-bit PCs, written from scratch in C
+and assembly. This file was unpacked into memory when the system started.
+
+More to read:
+
+  /docs/commands.txt   a tour of the commands in the Terminal
+  /docs/desktop.txt    windows, keys and settings
+  /docs/files.txt      where these files come from, and how paths work
+
+These files live in memory. Change or delete what you like: the next start
+brings the originals back, and what you added next to them is gone.

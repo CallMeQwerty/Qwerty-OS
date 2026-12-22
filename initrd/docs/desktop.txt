@@ -1,0 +1,29 @@
+THE DESKTOP
+
+Windows
+
+  Drag a window by its title bar. Click anywhere in it to bring it to the
+  front. The buttons at the right end of the title bar minimize, maximize
+  and close it. A double click on the title bar maximizes it too. Drag an
+  edge or a corner to change the size.
+
+  The taskbar has a button for every open window. A minimized window comes
+  back when you click its button.
+
+Start menu
+
+  Click the Qwerty OS button, or press the Windows key or Ctrl+Esc. Choose
+  an app with the mouse, or with the arrow keys and Enter. Escape closes
+  the menu.
+
+Keys inside a window
+
+  Tab and Shift+Tab   go to the next or the previous control
+  Space or Enter      press a button
+  Arrow keys          move in a list, a slider or a group of choices
+  Home and End        go to the first or the last one
+
+In QEMU
+
+  Click into the window to give Qwerty OS the mouse and the keyboard.
+  Ctrl+Alt+G takes them back.

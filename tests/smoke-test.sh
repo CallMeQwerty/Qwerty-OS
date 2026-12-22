@@ -7,15 +7,20 @@
 # time, so the test passes both with KVM and under slow TCG emulation (CI runners
 # have no KVM).
 #
-# Usage: sh tests/smoke-test.sh [kernel.elf]
+# Usage: sh tests/smoke-test.sh [kernel.elf [initrd.tar]]
+#        sh tests/smoke-test.sh --iso qwerty-os.iso   (only checks that the CD image boots)
 # Environment: QEMU, QEMUFLAGS, and SMOKE_TIMEOUT (seconds to wait for each step).
 set -u
 
+ISO=
+[ "${1:-}" != --iso ] || ISO=${2:-build/qwerty-os.iso}
 KERNEL=${1:-build/kernel.elf}
+INITRD=${2:-build/initrd.tar}
 QEMU=${QEMU:-qemu-system-i386}
 QEMUFLAGS=${QEMUFLAGS:--m 3G}
 TIMEOUT=${SMOKE_TIMEOUT:-60}
-VERSION=$(cat "$(dirname "$0")/../version.txt")
+ROOT=$(dirname "$0")/..
+VERSION=$(cat "$ROOT/version.txt")
 
 WORK=$(mktemp -d)
 QEMU_PID=
@@ -57,9 +62,14 @@ boot() {
     mkfifo "$WORK/$name.in" || exit 1
     # timeout is a backstop that ends QEMU even if this script is killed before
     # its EXIT trap runs; the waits below give up long before it fires.
+    if [ -n "$ISO" ]; then
+        set -- -cdrom "$ISO" "$@"
+    else
+        set -- -kernel "$KERNEL" "$@"
+    fi
     # QEMUFLAGS is split into words on purpose.
     # shellcheck disable=SC2086
-    timeout 600 "$QEMU" -kernel "$KERNEL" $QEMUFLAGS -display none -serial stdio \
+    timeout 600 "$QEMU" $QEMUFLAGS -display none -serial stdio \
         -no-reboot "$@" < "$WORK/$name.in" > "$LOG" 2>&1 &
     QEMU_PID=$!
     # Blocks until QEMU's side of the FIFO is open for reading.
@@ -324,9 +334,55 @@ free_page_frames() {
         sed -n 's/^Page frames: \([0-9][0-9]*\) of [0-9][0-9]* free.*/\1/p' | head -n 1
 }
 
-# First boot: run a few commands, then power off with 'halt'.
+# list_files DIR: prints the files in DIR as 'fstest files' prints those in /: a line of cksum for
+# each file, and the name of each directory.
+list_files() {
+    (cd "$1" && find . -type f -exec cksum {} + && find . -mindepth 1 -type d -exec printf '%s/\n' {} +) |
+        sed 's,^\([0-9]* [0-9]* \)*\./,\1/,' | LC_ALL=C sort
+}
+
+# check_files DIR: the output of 'fstest files' must be the files in DIR, no more and no less.
+check_files() {
+    list_files "$1" > "$WORK/expected"
+    tr -d '\r' < "$LOG" | sed -n '/^> fstest files$/,/^fstest: /{/^[0-9/]/p;}' |
+        LC_ALL=C sort > "$WORK/listed"
+    if cmp -s "$WORK/expected" "$WORK/listed"; then
+        echo "ok    / has the $(grep -c '^[0-9]' "$WORK/listed") files of $(basename "$1")," \
+            "with the right contents"
+    else
+        error "/ does not have the files of $(basename "$1") (< expected, > found):"
+        diff "$WORK/expected" "$WORK/listed"
+    fi
+}
+
+no_complaint() {
+    if seen "^Initial files:"; then
+        error "the kernel complained about the initial files"
+    fi
+}
+
+# With --iso: the CD image must boot, and GRUB must load the initial files with the kernel.
+if [ -n "$ISO" ]; then
+    boot iso
+    wait_for_shell &&
+        run 'fstest files' &&
+        run 'about'
+    stop_qemu
+    check "Graphics: 1024x768, 32-bit"
+    check "GRUB"
+    check_files "$ROOT/initrd"
+    no_complaint
+    [ "$boot_failed" -eq 0 ] || dump_log "boot from the CD image"
+    [ "$failed" -eq 0 ] || exit 1
+    echo "The CD image boots with its files."
+    exit 0
+fi
+
+# First boot: run a few commands, then power off with 'halt'. There is no archive with initial
+# files, so / must be empty, and that is not worth a message.
 boot shell
 wait_for_shell &&
+    run 'fstest files' &&
     run 'help' &&
     run 'echo hello from Qwerty OS' &&
     run 'mem' &&
@@ -382,6 +438,9 @@ check "^heaptest: [0-9]* operations"
 check "^heaptest: passed"
 # The file system test compares every call with a model, and prints "passed" only if the tree
 # and the heap are back to where they started. The boot self-test panics if it fails.
+mkdir "$WORK/nothing"
+check_files "$WORK/nothing"
+no_complaint
 check "^fstest: 20000 random calls"
 check "^fstest: passed"
 check "^hello from Qwerty OS"
@@ -425,11 +484,12 @@ if seen "KERNEL PANIC"; then
     error "kernel panicked"
 fi
 first_free=$(free_page_frames)
+first_reserved=$(free_row "$(free_output 1)" reserved)
 [ "$boot_failed" -eq 0 ] || dump_log "first boot"
 
 # Second boot: with a 64 KiB Multiboot module, which the page frame allocator must
-# reserve; its self-test checks that. Then the exception handler must catch a
-# divide by zero. The kernel halts after the panic screen, so QEMU is stopped here
+# reserve; its self-test checks that. It holds zeros, so the kernel must say that it is not an
+# archive with initial files. Then the exception handler must catch a divide by zero. The kernel halts after the panic screen, so QEMU is stopped here
 # instead of powering off.
 dd if=/dev/zero of="$WORK/module.bin" bs=4096 count=16 2>/dev/null
 boot crash -initrd "$WORK/module.bin"
@@ -452,6 +512,7 @@ elif [ $((first_free - module_free)) -lt 16 ] || [ $((first_free - module_free))
 else
     echo "ok    the 64 KiB module took $((first_free - module_free)) page frames"
 fi
+check "^Initial files: the boot module is not a ustar archive"
 if seen "KERNEL PANIC: Divide by zero (exception 0)"; then
     echo "ok    crash -> divide-by-zero panic screen"
 else
@@ -604,6 +665,114 @@ else
     echo "ok    the failed back buffer gave back its frames: $now_free KiB free, as at boot"
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "eighth boot"
+
+# Ninth boot: with the archive that make builds from the folder initrd/. Its files must be in /,
+# without a word at boot and still after 'fstest', and its memory must be free again: no more
+# reserved than without it.
+# The files must be plain ASCII with lines that fit the Terminal, too.
+boot initrd -initrd "$INITRD"
+wait_for_shell &&
+    run 'fstest' &&
+    run 'fstest files' &&
+    run 'free'
+stop_qemu
+
+check_files "$ROOT/initrd"
+no_complaint
+check "^fstest: passed"
+check "Graphics: 1024x768, 32-bit"
+reserved=$(free_row "$(free_output 1)" reserved)
+if [ -n "$reserved" ] && [ "$reserved" = "$first_reserved" ]; then
+    echo "ok    the archive's memory is free again: $reserved KiB reserved, as without it"
+else
+    error "${reserved:-no} KiB reserved with the archive, ${first_reserved:-no} KiB without it"
+fi
+if LC_ALL=C grep -rnE '[^ -~]|.{80}' "$ROOT/initrd"; then
+    error "a line in initrd/ has 80 characters or more, or is not plain ASCII"
+fi
+[ "$boot_failed" -eq 0 ] || dump_log "ninth boot"
+
+# Tenth boot: an archive made to do harm. What is good in it must be unpacked, up to the header
+# that is damaged, and the desktop must start. Each bad entry gets a line at boot. The file with
+# the 255-byte path, in directories the archive does not list, needs the prefix field.
+mkdir "$WORK/entries" "$WORK/hostile"
+for n in 1 2 3 4 5 6 7; do
+    echo "file $n" > "$WORK/entries/$n"
+done
+ln -s 1 "$WORK/entries/link"
+dir=$(printf '%077d' 0)
+long=$dir/$dir/$(printf '%099d' 0)
+tar --format=ustar -cPf "$WORK/hostile.tar" -C "$WORK/entries" --transform='flags=r' \
+    --transform='s,^1$,good.txt,' --transform='s,^2$,/absolute.txt,' \
+    --transform='s,^3$,docs/../../up.txt,' --transform='s,^4$,good.txt/below.txt,' \
+    --transform="s,^5\$,$long," --transform='s,^6$,last.txt,' \
+    --transform='s,^7$,damaged.txt,' 1 2 3 4 link 5 6 7
+mkdir -p "$WORK/hostile/$dir/$dir"
+cp "$WORK/entries/1" "$WORK/hostile/good.txt"
+cp "$WORK/entries/5" "$WORK/hostile/$long"
+cp "$WORK/entries/6" "$WORK/hostile/last.txt"
+at=$(grep -abo 'damaged\.txt' "$WORK/hostile.tar" | cut -d: -f1)
+printf 'D' | dd of="$WORK/hostile.tar" bs=1 seek="${at:-0}" conv=notrunc 2>/dev/null
+boot hostile -initrd "$WORK/hostile.tar"
+wait_for_shell &&
+    run 'fstest files'
+stop_qemu
+
+check_files "$WORK/hostile"
+check "^Initial files: /absolute\.txt: the name starts with /"
+check "^Initial files: docs/\.\./\.\./up\.txt: the name has \.\. in it"
+check "^Initial files: good\.txt/below\.txt: not a directory"
+check "^Initial files: link: not a file or directory"
+check "^Initial files: the archive is damaged at byte ${at:-?}: wrong checksum"
+check "^Initial files: 3 unpacked, 4 left out, the rest not read"
+check "Graphics: 1024x768, 32-bit"
+[ "$boot_failed" -eq 0 ] || dump_log "tenth boot"
+
+# Eleventh boot: an archive that was cut off in the middle of its last file, as by a copy that
+# failed. The files before that one must be there, and no part of it. This PC has a display
+# adapter that the desktop cannot use, so the files must be there in text mode too. Small files
+# take more memory than they do in the archive, so the kernel would overwrite the rest of the
+# archive if it gave that memory back too early.
+mkdir "$WORK/cut"
+seq 100 | while read -r n; do echo "small $n" > "$WORK/cut/$n.txt"; done
+seq 20000 > "$WORK/cut/last.txt"
+tar --format=ustar --sort=name -cf "$WORK/whole.tar" -C "$WORK/cut" .
+head -c 150000 "$WORK/whole.tar" > "$WORK/cut.tar"
+rm "$WORK/cut/last.txt"
+boot cut -initrd "$WORK/cut.tar" -vga cirrus
+wait_for_shell &&
+    run 'fstest files'
+stop_qemu
+
+check_files "$WORK/cut"
+check "^Initial files: the archive is damaged at byte 102912: a file runs past the end"
+check "^Initial files: 100 unpacked, 0 left out, the rest not read"
+check "No Bochs/QEMU display adapter found, staying in text mode\."
+[ "$boot_failed" -eq 0 ] || dump_log "eleventh boot"
+
+# Twelfth boot: 7 MiB of RAM cannot hold 600 files of one byte, 4 KiB each, next to the kernel
+# and the desktop. The kernel must unpack what fits, whole files only, say so, and leave enough
+# memory for the desktop to start.
+mkdir "$WORK/many"
+(cd "$WORK/many" && seq 600 | while read -r n; do printf x > "$n"; done)
+tar --format=ustar --sort=name -cf "$WORK/many.tar" -C "$WORK/many" .
+boot little-memory -m 7M -initrd "$WORK/many.tar"
+wait_for_shell &&
+    run 'fstest files'
+stop_qemu
+
+check "^Initial files: .*: out of memory"
+check "Graphics: 1024x768, 32-bit"
+count=$(tr -d '\r' < "$LOG" | sed -n 's/^Initial files: \([0-9]*\) unpacked, .*/\1/p')
+whole=$(tr -d '\r' < "$LOG" | grep -c "^$(printf x | cksum) /[0-9]*\$")
+if [ "${count:-0}" -gt 0 ] && [ "$count" -lt 600 ] && [ "$whole" -eq "$count" ] &&
+    seen "^fstest: $count files"; then
+    echo "ok    $count of 600 files fit, all of them whole"
+else
+    error "the kernel says it unpacked ${count:-no} of 600 files; $whole whole ones are there," \
+        "and in all $(tr -d '\r' < "$LOG" | sed -n 's/^fstest: \([0-9]* files\)$/\1/p')"
+fi
+[ "$boot_failed" -eq 0 ] || dump_log "twelfth boot"
 
 [ "$failed" -eq 0 ] || exit 1
 echo "All checks passed."

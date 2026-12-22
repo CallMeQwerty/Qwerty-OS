@@ -1,0 +1,17 @@
+FILES
+
+Where these files come from
+
+  They are in the folder "initrd" of the source code. The build packs them
+  into one archive, the boot loader loads it next to the kernel, and the
+  kernel unpacks it into memory at every start. To add a file of your own,
+  put it into that folder and build again.
+
+Paths
+
+  A path starts at the top of the tree, "/", and names every directory on
+  the way: /docs/files.txt is the file files.txt in the directory docs.
+  "." is the directory itself, and ".." is the one above it.
+
+  Names can have capital and small letters, and they matter: Notes.txt and
+  notes.txt are two files. A name has at most 255 characters.

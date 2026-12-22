@@ -12,6 +12,7 @@ Windows, the bootable ISO, and common problems.
 - [Running on Linux](#running-on-linux)
 - [Running in WSL](#running-in-wsl)
 - [Running on Windows](#running-on-windows)
+- [Initial files](#initial-files)
 - [Bootable ISO](#bootable-iso)
 - [Troubleshooting](#troubleshooting)
 
@@ -28,6 +29,7 @@ sudo apt install build-essential nasm qemu-system-x86
 | `build-essential` | `gcc`, `ld` (binutils), `make` | Every build |
 | `nasm` | The assembler for `src/arch/x86/*.asm` | Every build |
 | `qemu-system-x86` | `qemu-system-i386` | `make run`, `make run-term`, `make test`, `make guitest` |
+| `tar` (installed with Ubuntu) | GNU tar 1.28 or newer, for the initial files | Every build |
 | `python3` (installed with Ubuntu) | Python 3 | `make guitest` |
 | `grub-pc-bin`, `grub-common`, `xorriso`, `mtools` | `grub-mkrescue`, the BIOS GRUB modules, and `mformat` for hosts that also have EFI GRUB modules | `make iso` only |
 
@@ -52,13 +54,14 @@ This uses `i686-elf-gcc` and `i686-elf-ld`; NASM stays the same. The
 
 | Command | What it does |
 | --- | --- |
-| `make` | Builds `build/kernel.elf` (the default target, `all`) |
+| `make` | Builds `build/kernel.elf` and `build/initrd.tar`, the archive with the [initial files](#initial-files) (the default target, `all`) |
 | `make run` | Boots the kernel in a QEMU window: the desktop |
 | `make run-term` | Boots without a window, with the shell on the serial port in your terminal. Quit with Ctrl+A, then X |
 | `make test` | Boots without a display, types shell commands over the serial port and checks the output |
 | `make guitest` | Boots without a display, clicks and types through the QEMU monitor and compares screenshots with `tests/gui/reference/` ([GUI tests](architecture/tests.md#gui-tests)) |
 | `make guitest-update` | Like `make guitest`, but writes the screenshots that changed as the new references |
 | `make iso` | Builds a bootable GRUB CD image, `build/qwerty-os.iso` |
+| `make iso-test` | Builds the CD image, boots it without a display and checks that its files are there |
 | `make release-test` | Runs the tests of the release tool, `tools/release.py` ([Releasing](releasing.md#trying-it-out)) |
 | `make clean` | Removes `build/` |
 
@@ -154,7 +157,8 @@ The build itself needs WSL. QEMU for Windows then boots the kernel that WSL buil
    .\run-windows.ps1
    ```
 
-The script runs `qemu-system-i386.exe -kernel build\kernel.elf -m 3G -rtc base=localtime`
+The script runs
+`qemu-system-i386.exe -kernel build\kernel.elf -initrd build\initrd.tar -m 3G -rtc base=localtime`
 with the window title "Qwerty OS". If QEMU is installed somewhere else, change `$qemu` at the
 top of the script.
 
@@ -164,6 +168,26 @@ click into the window grabs it together with the mouse, and the title bar then s
 let go of both: Ctrl+Alt+G. Typing works without the grab, as long as the window has the
 focus.
 
+## Initial files
+
+What is in the folder `initrd/` is in `/` when Qwerty OS starts. To add a file, put it there and
+build again. `make` packs the folder into `build/initrd.tar`, and `make run`, `make run-term`,
+`run-windows.ps1` and the ISO all load that archive with the kernel. How the kernel unpacks it is
+in [File systems](architecture/filesystem.md#initial-files).
+
+- **Same input, same bytes.** The archive is sorted by name and has a fixed owner, mode and time.
+  So it does not matter who builds it, when, or whether the checkout is on a Windows drive, where
+  every file looks executable.
+- **What fits.** Files and directories; links are left out. A path has at most 255 bytes, and at
+  most 100 of them in the last name. The files take memory while Qwerty OS runs, at least 4 KiB
+  each.
+- **Another archive.** Make one with `tar --format=ustar -cf my.tar -C folder .` and start QEMU
+  with `-initrd my.tar`. QEMU cuts that path at a space or a comma. Without `-initrd` the kernel
+  starts with an empty `/`.
+
+The smoke test checks that the files are plain ASCII with lines under 80 characters, which is
+what the Terminal can show.
+
 ## Bootable ISO
 
 ```sh
@@ -171,8 +195,9 @@ sudo apt install grub-pc-bin grub-common xorriso mtools
 make iso
 ```
 
-`make iso` copies the kernel to `build/iso/boot/kernel.elf`, writes a `grub.cfg` that boots
-it immediately with GRUB's `multiboot` command, and packs both with `grub-mkrescue` into
+`make iso` copies the kernel to `build/iso/boot/kernel.elf` and the archive with the initial
+files to `build/iso/boot/initrd.tar`, writes a `grub.cfg` that boots them immediately with GRUB's
+`multiboot` and `module` commands, and packs everything with `grub-mkrescue` into
 `build/qwerty-os.iso`. GRUB loads the kernel through Multiboot, like QEMU's `-kernel`
 option; the System window then shows GRUB as the boot loader. To try the image in QEMU:
 
@@ -251,7 +276,7 @@ QEMU keeps the virtual clock in UTC unless it gets `-rtc base=localtime`. The de
 
 ### `run-windows.ps1` does not start
 
-- `No ...\build\kernel.elf yet`: build in WSL first (`make`).
+- `No ...\build\kernel.elf or ...\build\initrd.tar yet`: build in WSL first (`make`).
 - `running scripts is disabled on this system`: PowerShell's execution policy blocks
   scripts. Run it once without changing the policy:
 

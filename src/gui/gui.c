@@ -135,6 +135,12 @@ static void panic_repaint(void)
     wm_compose();
 }
 
+uint32_t gui_heap_bytes(void)
+{
+    /* The back buffer, and the rest is plenty for the windows that open at boot. */
+    return gfx_detect() ? MODE_W * MODE_H * 4 + 64 * 1024 : 0;
+}
+
 int gui_run(const struct multiboot_info *mbi)
 {
     if (!gfx_detect())

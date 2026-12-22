@@ -5,7 +5,8 @@ unless they say otherwise.
 
 Everything that uses files goes through the virtual file system (VFS), whichever file system
 they are in. Today there is one kind, the RAM file system, and one of it is mounted at `/` at
-boot. It starts empty, and what is in it is gone after a reboot.
+boot. The kernel unpacks the [initial files](#initial-files) into it, and what is changed or
+added later is gone after a reboot.
 
 | File | What is in it |
 | --- | --- |
@@ -13,7 +14,8 @@ boot. It starts empty, and what is in it is gone after a reboot.
 | `fs/vfs.c` | Paths, the mount table, open files and descriptors |
 | `fs/filesystem.h` | What a file system implements: `struct vnode`, `struct fs_ops`, `struct filesystem` |
 | `fs/ramfs.c` | The RAM file system |
-| `fs/fs_selftest.c`, `fs/fs_stress.c` | The self-test at boot, and the `fstest` command |
+| `fs/initrd.c`, `fs/ustar.c` | The initial files: finding the archive at boot, and unpacking it |
+| `fs/fs_selftest.c`, `fs/fs_stress.c`, `fs/fs_files.c` | The self-test at boot, and the `fstest` command |
 
 ## Using files
 
@@ -183,6 +185,50 @@ its size.
 - **Out of memory.** The size grows after each block, so a write that fails leaves a file that
   ends at the last byte written.
 
+## Initial files
+
+The files that ship with Qwerty OS are in the folder `initrd/` of the repository: what is in
+that folder is in `/` after boot. `make` packs it into `build/initrd.tar`, and the boot loader
+loads that next to the kernel as a Multiboot module, with QEMU's `-initrd` option or GRUB's
+`module` command ([Building and running](../building.md#initial-files)).
+
+`initrd_unpack` in `fs/initrd.c` runs once, right before the desktop starts. It takes the first
+module that starts with a ustar header, unpacks it with `ustar_unpack` and gives the module's
+memory back with `pmm_release_module` ([Physical memory](memory.md#physical-memory)). Without a
+module it does nothing: `/` stays empty and nothing is printed. When all goes well it prints
+nothing either.
+
+`fs/ustar.c` reads the ustar format of POSIX tar: files, directories, and paths up to 255 bytes
+with the prefix field. Directories that are missing from the archive are made. An entry with
+the name of an earlier file replaces it. The owner, the mode and the time are ignored, because
+the VFS has none of them. The older GNU format, which GNU tar writes without `--format=ustar`,
+is refused.
+
+**Nothing in an archive is trusted.** Whatever is wrong with it, the desktop starts, with what
+could be unpacked in `/`. The boot messages in the Terminal say what went wrong:
+
+| Problem | What happens |
+| --- | --- |
+| A name that starts with `/` or has `..` in it, or that the file system refuses | The entry is left out |
+| A file where a directory is needed, or the other way round | The entry is left out |
+| A link or a device | The entry is left out. Other kinds of entries describe the ones after them, and are skipped without a word |
+| Not enough memory for a file | The file is left out, never written in part. Smaller ones after it may still fit |
+| A wrong checksum, a size past the end of the module, no end mark | Unpacking stops, because the next header cannot be found. The files before it stay |
+| No module is a ustar archive | `/` stays empty |
+
+The first five entries that are left out get a line each, and then come the totals:
+
+```text
+Initial files: docs/../../up.txt: the name has .. in it
+Initial files: the archive is damaged at byte 6656: wrong checksum
+Initial files: 3 unpacked, 1 left out, the rest not read
+```
+
+**Memory.** Until the archive is unpacked, its files are in memory twice. A small file also takes
+a whole block of 4 KiB in the RAM file system. So that the files cannot take what the desktop
+needs, `initrd_unpack` holds that much (`gui_heap_bytes`, mostly the 3 MiB back buffer) while it
+unpacks. In text mode there is nothing to hold.
+
 ## Tests
 
 - **Self-test.** `fs_self_test()` runs at boot, before the root is mounted, so there is no tree
@@ -215,3 +261,7 @@ its size.
   last small blocks taken too, new files, directories and names must fail and leave nothing
   behind, while the two files can still be read, overwritten, cut and removed. It is meant for
   a small `-m`: the smoke test runs it with `-m 16M`.
+- **`fstest files`** (`fs/fs_files.c`) lists what is in `/`: the path of each directory, and for
+  each file the line that `cksum <path>` prints on Linux, with a CRC of the contents and the
+  size. The smoke test compares that with the folder `initrd/`, and boots with damaged archives
+  and with too little memory ([Test harness](tests.md#smoke-test)).

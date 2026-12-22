@@ -1,0 +1,49 @@
+A TOUR OF THE COMMANDS
+
+Type a command in the Terminal and press Enter. Backspace removes the last
+character, Ctrl+C drops the line, and Ctrl+L clears the screen.
+
+1. Getting around
+
+  help              list every command
+  about             the version, the hardware and the boot loader
+  echo hello        print some text
+  uptime            how long the system has been running
+  clear             clear the screen
+
+2. Looking inside
+
+  mem               the memory that the boot loader reported
+  free              how much memory is used and free
+  vm                which addresses are mapped to which memory
+
+3. Changing the desktop
+
+  theme dark        dark windows; "theme light" goes back
+  accent purple     another color for buttons and title bars
+  wallpaper dusk    another background
+  clock 12          a clock with AM and PM; "clock 24" goes back
+  mouse 8           a faster mouse pointer; 5 is normal
+  color 14 1        yellow text on blue; "color 7 0" goes back
+  widgets           a window with every kind of button and list
+
+The Settings app in the start menu changes most of these too.
+
+4. Testing the system
+
+  heaptest          many random requests for memory, all checked
+  fstest            many random changes to files, all checked
+  fstest files      every file, with its checksum and its size
+
+5. Trying the panic screen
+
+These stop the system on purpose. Restart the machine afterwards.
+
+  crash             divide by zero
+  crash null        read from address 0
+  crash heap        free the same memory twice
+
+6. Leaving
+
+  reboot            restart the machine
+  halt              power off

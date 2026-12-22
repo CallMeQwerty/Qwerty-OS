@@ -30,12 +30,18 @@ uint32_t pmm_alloc_frame(void);
  * the bitmap stays as it was and the error is printed. */
 int pmm_free_frame(uint32_t addr);
 
+/* Makes the frames of boot module number index free RAM, once nobody needs the module any more,
+ * and returns how many. Returns 0 and leaves them reserved if the boot loader did not put every
+ * module in RAM and in frames of its own. */
+uint32_t pmm_release_module(uint32_t index);
+
 /* Frames of usable RAM below 4 GiB. */
 uint32_t pmm_total_frames(void);
 /* Frames of usable RAM that are reserved or allocated. */
 uint32_t pmm_used_frames(void);
 /* Of the used frames, those reserved at boot: low memory, the kernel image and the
- * Multiboot data. The rest of pmm_used_frames() is allocated. */
+ * Multiboot data, without a module that was released. The rest of pmm_used_frames() is
+ * allocated. */
 uint32_t pmm_reserved_frames(void);
 /* pmm_total_frames() - pmm_used_frames(). */
 uint32_t pmm_free_frames(void);

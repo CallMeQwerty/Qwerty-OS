@@ -15,7 +15,8 @@
  * kernel image, so reserving the image reserves them too.
  *   used      set: the frame cannot be handed out now (allocated, reserved or not RAM)
  *   reserved  set: the frame can never be handed out (not RAM, or holds low memory,
- *             the kernel or Multiboot data); a subset of used
+ *             the kernel or Multiboot data); a subset of used. Only pmm_release_module()
+ *             clears it
  * The second bitmap lets pmm_free_frame() tell a double free (used clear) from a free
  * of a frame that was never handed out (reserved set). */
 static uint32_t used[BITMAP_WORDS];
@@ -26,6 +27,7 @@ static uint32_t used_frames;                    /* of those: reserved or allocat
 static uint32_t reserved_frames;                /* of those: reserved at boot */
 static uint32_t ram_end_frame;                  /* one past the highest frame of RAM */
 static uint32_t search_word;                    /* no free frame in the words below it */
+static int modules_apart;                       /* the modules share no frame with anything */
 
 static const struct multiboot_info *boot_info;
 
@@ -152,6 +154,7 @@ void pmm_init(const struct multiboot_info *mbi)
     reserved_frames = 0;
     ram_end_frame = 0;
     search_word = 0;
+    modules_apart = 0;
 
     if (mbi->flags & MB_INFO_MEM_MAP) {
         load_memory_map(mbi);
@@ -181,11 +184,19 @@ void pmm_init(const struct multiboot_info *mbi)
         const struct multiboot_module *mods =
             (const struct multiboot_module *)(uintptr_t)mbi->mods_addr;
         reserve_bytes(mbi->mods_addr, (uint64_t)mbi->mods_count * sizeof(*mods));
-        for (uint32_t i = 0; i < mbi->mods_count; i++) {
-            if (mods[i].mod_end > mods[i].mod_start)
-                reserve_bytes(mods[i].mod_start, mods[i].mod_end - mods[i].mod_start);
+        for (uint32_t i = 0; i < mbi->mods_count; i++)
             reserve_string(mods[i].string);
+        /* The modules come last. If they reserve as many frames as they touch, each of those
+         * was free RAM that nothing else is in. */
+        uint32_t before = reserved_frames, touched = 0;
+        for (uint32_t i = 0; i < mbi->mods_count; i++) {
+            uint32_t start = mods[i].mod_start, end = mods[i].mod_end;
+            if (end > start) {
+                reserve_bytes(start, end - start);
+                touched += frame_up(end) - frame_down(start);
+            }
         }
+        modules_apart = reserved_frames - before == touched;
     }
 }
 
@@ -230,6 +241,29 @@ int pmm_free_frame(uint32_t addr)
     if (frame / 32 < search_word)
         search_word = frame / 32;
     return 0;
+}
+
+uint32_t pmm_release_module(uint32_t index)
+{
+    if (!modules_apart || index >= boot_info->mods_count)
+        return 0;
+    const struct multiboot_module *m =
+        (const struct multiboot_module *)(uintptr_t)boot_info->mods_addr + index;
+    if (m->mod_end <= m->mod_start)
+        return 0;
+    uint32_t n = 0, first = frame_down(m->mod_start);
+    for (uint32_t frame = first; frame < frame_up(m->mod_end); frame++) {
+        if (test_bit(reserved, frame)) {        /* not if it was released before */
+            clear_bit(reserved, frame);
+            clear_bit(used, frame);
+            n++;
+        }
+    }
+    reserved_frames -= n;
+    used_frames -= n;
+    if (n && first / 32 < search_word)
+        search_word = first / 32;
+    return n;
 }
 
 uint32_t pmm_total_frames(void)
