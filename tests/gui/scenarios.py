@@ -261,6 +261,7 @@ FILES_AT_BOOT = {
     "editor-changed": {"/one.txt": b"The first file\n", "/three.txt": b"The third file\n",
                        "/two.txt": b"The second file\n"},
     "editor-resize": {"/long.txt": LONG_TEXT.encode()},
+    "resolution-maximized": {"/long.txt": LONG_TEXT.encode()},
 }
 
 SCENARIOS = {
@@ -1152,7 +1153,8 @@ SCENARIOS = {
     # A maximized window fills each desktop, and restored on another one it is where it was. The
     # mouse chooses the first resolution: the switch comes while the button is held. Then Welcome
     # is made larger than the small desktop and only moved there: on the large one it is where it
-    # was moved to, and has its size back.
+    # was moved to, and has its size back. Last, the Text Editor, maximized, with a selection near
+    # the end of a text: on the small desktop the view scrolls to the caret, and back again.
     "resolution-maximized": [
         plain_terminal(),
         click(WELCOME.maximize),
@@ -1177,6 +1179,19 @@ SCENARIOS = {
         key("end"),
         switched_to(LARGE),
         check("resolution-1920-moved", screen(on=LARGE), on=LARGE),
+        *OPEN_FIRST_FILE,
+        click(EDITOR.maximize),
+        key("ctrl-end", "shift-up", "shift-up", "shift-up"),
+        click(LARGE.low(taskbar_button(SETTINGS))),
+        key("home"),
+        switched_to(SMALL),
+        click(SMALL.maximized.title_bar),       # the Text Editor's
+        check("resolution-800-editor", screen(on=SMALL), on=SMALL),
+        click(SMALL.low(taskbar_button(SETTINGS))),
+        key("end"),
+        switched_to(LARGE),
+        click(LARGE.maximized.title_bar),
+        check("resolution-1920-editor", screen(on=LARGE), on=LARGE),
     ],
     # On a small desktop: a drag ends with the switch, a window that was minimized comes back
     # where it can be reached, and one that opens there is moved in. What the user moves there

@@ -59,7 +59,9 @@ looks; this file describes how they work.
 - **Long text.** `widget_shorten(out, text, max)` puts `...` in place of the middle of a text
   that is longer than `max` characters. A list does this with the text of a row.
   `widget_compose(out, width, before, name, after)` puts a line together and shortens only the
-  name in it, for a message or a question of Files or the Text Editor.
+  name in it, for a message or a question of Files or the Text Editor. Such a line, and the text
+  of a list's row, has at most `WIDGET_LINE_MAX` characters, 128, which fill 1024 pixels: in a
+  larger [resolution](graphics.md#resolution) a wider window shows no more of a long name.
 - **Views.** A view is a border with whole lines of 16 pixels in it that the app draws, such as the
   text in the Text Editor. Its `struct widget_view_class` has three callbacks: `draw` paints the
   lines from `wd->scroll` on, clipped to `widget_view_area` and one pixel to the left of it for a

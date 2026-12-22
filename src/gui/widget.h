@@ -279,7 +279,8 @@ void widget_set_visible(struct widget *wd, int visible);
  * click. */
 void widget_focus(struct widget *wd);
 
-/* The most characters in one line of text: as many as fit across the screen. */
+/* The most characters in one line that is put together or shortened to fit: as many as fit across
+ * 1024 px. A wider window shows no more of them. */
 #define WIDGET_LINE_MAX 128
 /* Copies text to out, max characters at most and the NUL. One that is longer gets "..." in
  * place of its middle, so that the end, such as a file's extension, still shows. */
