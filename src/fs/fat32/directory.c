@@ -82,8 +82,7 @@ static uint32_t slots_in(const struct fat_volume *v, uint32_t clusters)
     return clusters * (v->cluster_size / FAT_SLOT);
 }
 
-/* The sector of a slot, which is before the end of the directory's last cluster. */
-static int slot_sector(struct fat_volume *v, struct fat_node *dir, uint32_t slot, uint32_t *sector)
+int fat_slot_sector(struct fat_volume *v, struct fat_node *dir, uint32_t slot, uint32_t *sector)
 {
     uint32_t cluster, per_cluster = slots_in(v, 1);
     int r = fat_cluster_at(v, dir, slot / per_cluster, &cluster);
@@ -96,7 +95,7 @@ static int slot_sector(struct fat_volume *v, struct fat_node *dir, uint32_t slot
 static int get_slot(struct fat_volume *v, struct fat_node *dir, uint32_t slot, uint8_t **raw)
 {
     uint32_t sector;
-    int r = slot_sector(v, dir, slot, &sector);
+    int r = fat_slot_sector(v, dir, slot, &sector);
     if (r == 0)
         r = fat_sector(v, sector, raw);
     if (r == 0)
@@ -170,7 +169,7 @@ int fat_scan(struct fat_volume *v, struct fat_node *dir, uint32_t *slot, struct 
         return fat_damaged(v, "a directory is too large");
     for (; *slot < end; (*slot)++) {
         if (!p || *slot % FAT_SECTOR_SLOTS == 0) {
-            r = slot_sector(v, dir, *slot, &sector);
+            r = fat_slot_sector(v, dir, *slot, &sector);
             if (r == 0)
                 r = fat_sector(v, sector, &p);
             if (r != 0)
@@ -384,10 +383,7 @@ static void delete_slots(const struct fat_node *n, uint8_t *p)
         p[i * FAT_SLOT] = SLOT_DELETED;
 }
 
-/* Behind the end of a directory there should be zeros. If an entry goes over the end mark and
- * there are not, what is there must not show up between two writes, so it goes first. */
-static int clear_behind_end(struct fat_volume *v, struct fat_node *dir, uint32_t slot,
-                            uint32_t slots)
+int fat_clear_behind_end(struct fat_volume *v, struct fat_node *dir, uint32_t slot, uint32_t slots)
 {
     int r = fat_find_end(v, dir), ends = 0;
     uint32_t all = r == 0 ? slots_in(v, dir->clusters) : 0;
@@ -398,7 +394,7 @@ static int clear_behind_end(struct fat_volume *v, struct fat_node *dir, uint32_t
             return r;
         if (ends && raw[0] != 0) {
             uint32_t sector;
-            r = slot_sector(v, dir, at, &sector);
+            r = fat_slot_sector(v, dir, at, &sector);
             if (r != 0)
                 return r;
             raw[0] = 0;
@@ -410,13 +406,13 @@ static int clear_behind_end(struct fat_volume *v, struct fat_node *dir, uint32_t
 }
 
 int fat_write_entry(struct fat_volume *v, struct fat_node *dir, uint32_t slot,
-                    const struct fat_new_entry *entry, const struct fat_node *beside, int pending,
+                    const struct fat_new_entry *entry, const struct fat_node *beside,
                     uint32_t *sector)
 {
-    int r = clear_behind_end(v, dir, slot, entry->slots);
+    int r = fat_clear_behind_end(v, dir, slot, entry->slots);
     for (uint32_t i = 0; r == 0 && i < entry->slots;) {
         uint8_t *p, *raw;
-        r = slot_sector(v, dir, slot + i, sector);
+        r = fat_slot_sector(v, dir, slot + i, sector);
         if (r == 0)
             r = fat_sector(v, *sector, &p);
         if (r != 0)
@@ -428,8 +424,6 @@ int fat_write_entry(struct fat_volume *v, struct fat_node *dir, uint32_t slot,
             raw = p + (slot + i) % FAT_SECTOR_SLOTS * FAT_SLOT;
             make_slot(entry, i++, raw);
         } while (i < entry->slots && --left > 0);
-        if (i == entry->slots && pending)
-            raw[0] = SLOT_DELETED;
         r = fat_write_meta(v, *sector, p);
     }
     return r;
@@ -451,7 +445,7 @@ int fat_delete_rest(struct fat_volume *v, struct fat_node *dir, const struct fat
     while (at < end) {
         uint32_t sector;
         uint8_t *p;
-        int r = slot_sector(v, dir, at, &sector);
+        int r = fat_slot_sector(v, dir, at, &sector);
         if (r == 0)
             r = fat_sector(v, sector, &p);
         if (r != 0)

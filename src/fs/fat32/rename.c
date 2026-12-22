@@ -5,67 +5,33 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* A file must be in the FAT and in one directory entry at any time. If its old and its new entry
- * are in the same sector, one write moves it. If they are not, there is a moment with either two
- * entries for the same clusters or none. Two would be worse: whichever is removed later frees
- * the clusters of the other.
+/* If the old and the new entry of a file are in the same sector, one write moves it. If they are
+ * not, the new one is written first. For a moment the file then has two names, but it is never
+ * without one, whoever uses the disk next. Two names must not stay, though: whichever is removed
+ * first frees the clusters of the other.
  *
- * So the rename is written down first, in the last of the sectors that the volume keeps free
- * before its FATs, with what both entries are before and after. Then the old entry goes and the
- * new one comes, and the sector is cleared. If the session ends in between, the next
- * mount does the same steps again: they do no harm to what is done already. */
+ * So the rename is written down before, in the last of the sectors that the volume keeps free
+ * before its FATs. If the session ends in between, the next mount finds both names there and
+ * takes the old one away. */
 
-#define RECORD_MAGIC    "QWERTY RENAME\n\0"     /* 16 bytes with the NUL at the end */
-#define RECORD_OLD      16                      /* sector, from the start of the volume */
-#define RECORD_OLD_SLOT 20                      /* of the short name, in that sector */
-#define RECORD_OLD_LONG 24                      /* slots of the long name, in that sector too */
-#define RECORD_NEW      28                      /* sector */
-#define RECORD_NEW_SLOT 32
-#define RECORD_ABOVE    36                      /* the sector with "..", if that changes, or 0 */
-#define RECORD_ABOVE_TO 40                      /* the first cluster it gets */
-#define RECORD_WAS_OLD  64                      /* the old slot before */
-#define RECORD_WAS_NEW  96                      /* the new slot before */
-#define RECORD_BECOMES  128                     /* the new slot after */
-#define RECORD_SUM      508
+#define RECORD_MAGIC     "QWERTY RENAME\n\0"    /* 16 bytes with the NUL at the end */
+/* Where the short names are: a sector, counted from the start of the volume, and a slot in it. */
+#define RECORD_OLD       16
+#define RECORD_NEW       24
+#define RECORD_OLD_LONG  32                     /* slots of the old long name in that sector */
+#define RECORD_ABOVE     36                     /* 1 if a directory gets another parent */
+#define RECORD_PARENT    40                     /* what its ".." then leads to */
+#define RECORD_ENTRY     64                     /* the old slot as it was */
+#define RECORD_SUM       508
 
-static uint32_t checksum(const uint8_t *record)
+static uint8_t record[FAT_SECTOR];
+
+static uint32_t checksum(void)
 {
     uint32_t sum = 0;
     for (uint32_t i = 0; i < RECORD_SUM; i++)
         sum = (sum >> 1 | sum << 31) + record[i];
     return sum;
-}
-
-/* The record's steps. Each of them can be repeated. */
-static int do_steps(struct fat_volume *v, const uint8_t *record)
-{
-    uint32_t old = v->start + fat_get32(record + RECORD_OLD);
-    uint32_t new = v->start + fat_get32(record + RECORD_NEW);
-    uint32_t last = fat_get32(record + RECORD_OLD_SLOT), above = fat_get32(record + RECORD_ABOVE);
-    uint8_t *p;
-    int r = fat_sector(v, old, &p);
-    if (r != 0)
-        return r;
-    if (p[last * FAT_SLOT] != SLOT_DELETED) {
-        for (uint32_t i = last - fat_get32(record + RECORD_OLD_LONG); i <= last; i++)
-            p[i * FAT_SLOT] = SLOT_DELETED;
-        r = fat_write_meta(v, old, p);
-    }
-    if (r == 0 && above) {
-        r = fat_sector(v, v->start + above, &p);
-        if (r == 0) {
-            fat_set_entry_first(p + FAT_SLOT, fat_get32(record + RECORD_ABOVE_TO));
-            r = fat_write_meta(v, v->start + above, p);
-        }
-    }
-    if (r == 0)
-        r = fat_sector(v, new, &p);
-    if (r == 0) {
-        memcpy(p + fat_get32(record + RECORD_NEW_SLOT) * FAT_SLOT, record + RECORD_BECOMES,
-               FAT_SLOT);
-        r = fat_write_meta(v, new, p);
-    }
-    return r;
 }
 
 static int clear_record(struct fat_volume *v)
@@ -74,21 +40,87 @@ static int clear_record(struct fat_volume *v)
     return fat_write_meta(v, v->record, zeros);
 }
 
-/* Writes the record, does what it says and clears it again. If that stops halfway, the record
- * has to stay as it is, so nothing else may be written until the next mount. */
-static int do_recorded(struct fat_volume *v, uint8_t *record)
+/* ---------- entries ---------- */
+
+static uint8_t *slot_in(uint8_t *sector, uint32_t slot)
 {
+    return sector + slot % FAT_SECTOR_SLOTS * FAT_SLOT;
+}
+
+/* What an entry has behind its name, apart from the attributes. */
+#define REST      (ENTRY_CASE + 1)
+#define REST_SIZE (FAT_SLOT - REST)
+
+/* Gives raw, a slot with a name, everything else that the entry was has. */
+static void take_over(uint8_t *raw, const uint8_t *was)
+{
+    raw[ENTRY_ATTRIBUTES] = was[ENTRY_ATTRIBUTES];
+    memcpy(raw + REST, was + REST, REST_SIZE);
+}
+
+/* ---------- the steps ---------- */
+
+/* Writes down that n, whose slot is was, gets a new entry in another sector that is there already.
+ * new_parent is NULL if ".." stays as it is. */
+static int write_record(struct fat_volume *v, const struct fat_node *n, const uint8_t *was,
+                        uint32_t sector, uint32_t slot, const struct fat_node *new_parent)
+{
+    uint32_t last = n->slot % FAT_SECTOR_SLOTS;
+    memset(record, 0, FAT_SECTOR);
     memcpy(record, RECORD_MAGIC, 16);
-    fat_put32(record + RECORD_SUM, checksum(record));
+    fat_put32(record + RECORD_OLD, n->sector - v->start);
+    fat_put32(record + RECORD_OLD + 4, last);
+    fat_put32(record + RECORD_NEW, sector - v->start);
+    fat_put32(record + RECORD_NEW + 4, slot % FAT_SECTOR_SLOTS);
+    fat_put32(record + RECORD_OLD_LONG, n->long_slots < last ? n->long_slots : last);
+    if (new_parent) {
+        fat_put32(record + RECORD_ABOVE, 1);
+        fat_put32(record + RECORD_PARENT, new_parent == &v->root ? 0 : new_parent->first);
+    }
+    memcpy(record + RECORD_ENTRY, was, FAT_SLOT);
+    fat_put32(record + RECORD_SUM, checksum());
     int r = fat_flush(v);                       /* what the new entry points at comes first */
     if (r == 0)
         r = fat_write_meta(v, v->record, record);
+    return r ? r : fat_flush(v);
+}
+
+/* What the record says is left to do once the new entry is there. Each step can be repeated. */
+static int remove_old_name(struct fat_volume *v)
+{
+    uint32_t last = fat_get32(record + RECORD_OLD + 4);
+    uint32_t old = v->start + fat_get32(record + RECORD_OLD);
+    uint8_t *p;
+    int r = 0;
+    if (fat_get32(record + RECORD_ABOVE)) {
+        uint32_t above = fat_cluster_sector(v, fat_entry_first(record + RECORD_ENTRY));
+        r = fat_sector(v, above, &p);
+        /* On a damaged disk a file can be where ".." should be. */
+        if (r == 0 && fat_is_dot_entry(p + FAT_SLOT)) {
+            fat_set_entry_first(p + FAT_SLOT, fat_get32(record + RECORD_PARENT));
+            r = fat_write_meta(v, above, p);
+        }
+    }
     if (r == 0)
-        r = fat_flush(v);
+        r = fat_flush(v);                       /* the old entry must not go before this */
     if (r == 0)
-        r = do_steps(v, record);
+        r = fat_sector(v, old, &p);
+    if (r == 0) {
+        p[last * FAT_SLOT] = SLOT_DELETED;
+        for (uint32_t i = last - fat_get32(record + RECORD_OLD_LONG); i < last; i++)
+            if ((p[i * FAT_SLOT + ENTRY_ATTRIBUTES] & ATTR_LONG_MASK) == ATTR_LONG)
+                p[i * FAT_SLOT] = SLOT_DELETED;
+        r = fat_write_meta(v, old, p);
+    }
+    return r ? r : fat_flush(v);                /* it must be gone before the record is */
+}
+
+/* Ends a rename. r says whether the new entry has been written. If the steps stop halfway, the
+ * record has to stay as it is, so nothing else may be written until the next mount. */
+static int finish(struct fat_volume *v, int r)
+{
     if (r == 0)
-        r = fat_flush(v);
+        r = remove_old_name(v);
     if (r == 0)
         r = clear_record(v);
     if (r != 0 && !v->read_only)
@@ -98,69 +130,26 @@ static int do_recorded(struct fat_volume *v, uint8_t *record)
 
 /* ---------- renaming ---------- */
 
-static uint8_t *slot_in(uint8_t *sector, uint32_t slot)
-{
-    return sector + slot % FAT_SECTOR_SLOTS * FAT_SLOT;
-}
-
-/* Gives raw, a slot with a name, everything else that the entry was has. */
-static void take_over(uint8_t *raw, const uint8_t *was)
-{
-    raw[ENTRY_ATTRIBUTES] = was[ENTRY_ATTRIBUTES];
-    memcpy(raw + ENTRY_CASE + 1, was + ENTRY_CASE + 1, FAT_SLOT - ENTRY_CASE - 1);
-}
-
-/* Moves the entry of n, whose slot is was, to a slot in another sector that is there already: a
- * deleted one, or that of the file it replaces. becomes is what that gets. */
-static int move_recorded(struct fat_volume *v, const struct fat_node *n, const uint8_t *was,
-                         uint32_t sector, uint32_t slot, const uint8_t *becomes,
-                         const struct fat_node *new_parent)
-{
-    static uint8_t record[FAT_SECTOR];
-    uint32_t last = n->slot % FAT_SECTOR_SLOTS;
-    uint8_t *p;
-    int r = fat_sector(v, sector, &p);
-    if (r != 0)
-        return r;
-    memset(record, 0, FAT_SECTOR);
-    memcpy(record + RECORD_WAS_OLD, was, FAT_SLOT);
-    memcpy(record + RECORD_WAS_NEW, slot_in(p, slot), FAT_SLOT);
-    memcpy(record + RECORD_BECOMES, becomes, FAT_SLOT);
-    fat_put32(record + RECORD_OLD, n->sector - v->start);
-    fat_put32(record + RECORD_OLD_SLOT, last);
-    fat_put32(record + RECORD_OLD_LONG, n->long_slots < last ? n->long_slots : last);
-    fat_put32(record + RECORD_NEW, sector - v->start);
-    fat_put32(record + RECORD_NEW_SLOT, slot % FAT_SECTOR_SLOTS);
-    if (new_parent)
-        r = fat_sector(v, fat_cluster_sector(v, n->first), &p);
-    if (r != 0)
-        return r;
-    /* On a damaged disk a file can be where ".." should be. */
-    if (new_parent && fat_is_dot_entry(p + FAT_SLOT)) {
-        fat_put32(record + RECORD_ABOVE, fat_cluster_sector(v, n->first) - v->start);
-        fat_put32(record + RECORD_ABOVE_TO, new_parent == &v->root ? 0 : new_parent->first);
-    }
-    return do_recorded(v, record);
-}
-
-/* Puts n where replaced is. */
+/* Puts n where replaced is. One write turns the entry of the one file into that of the other. */
 static int replace(struct fat_volume *v, struct fat_node *n, const uint8_t *was,
                    struct fat_node *replaced)
 {
-    uint8_t *p, becomes[FAT_SLOT];
+    uint8_t *p;
+    int beside = replaced->sector == n->sector;
     int r = fat_check_chain(v, replaced);       /* it is freed later */
-    if (r == 0)
-        r = fat_sector(v, replaced->sector, &p);
     if (r != 0)
         return r;
-    memcpy(becomes, slot_in(p, replaced->slot), FAT_SLOT);
-    take_over(becomes, was);
-    if (replaced->sector == n->sector) {
-        memcpy(slot_in(p, replaced->slot), becomes, FAT_SLOT);
-        r = fat_delete_entry(v, n);             /* writes the sector */
-    } else {
-        r = move_recorded(v, n, was, replaced->sector, replaced->slot, becomes, NULL);
+    if (!beside)
+        r = write_record(v, n, was, replaced->sector, replaced->slot, NULL);
+    if (r == 0)
+        r = fat_sector(v, replaced->sector, &p);
+    if (r == 0) {
+        take_over(slot_in(p, replaced->slot), was);
+        r = beside ? fat_delete_entry(v, n)     /* writes the sector */
+                   : fat_write_meta(v, replaced->sector, p);
     }
+    if (!beside)
+        r = finish(v, r);
     if (r != 0)
         return r;
     n->sector = replaced->sector;
@@ -176,7 +165,7 @@ static int give_entry(struct fat_volume *v, struct fat_node *n, const uint8_t *w
 {
     uint16_t units[FAT_NAME_MAX];
     struct fat_new_entry entry;
-    uint32_t slot, sector, grow = 0;
+    uint32_t slot, last, sector, grow = 0;
     int beside = 0;
     int r = fat_name_entry(v, to, name, from == to ? n : NULL, units, &entry);
     if (r != 0)
@@ -193,14 +182,26 @@ static int give_entry(struct fat_volume *v, struct fat_node *n, const uint8_t *w
     }
     if (r < 0)
         return r;
-    r = fat_write_entry(v, to, slot, &entry, beside ? n : NULL, !beside, &sector);
-    if (r == 0 && !beside)
-        r = move_recorded(v, n, was, sector, slot + entry.slots - 1, entry.raw,
-                          from != to && n->v.type == VFS_DIR ? to : NULL);
+    last = slot + entry.slots - 1;
+    if (beside) {
+        r = fat_write_entry(v, to, slot, &entry, n, &sector);
+    } else {
+        /* Behind the end of the directory there can be an old name of this very file. The next
+         * mount must not take that for the new one. */
+        r = fat_clear_behind_end(v, to, slot, entry.slots);
+        if (r == 0)
+            r = fat_slot_sector(v, to, last, &sector);
+        if (r == 0)
+            r = write_record(v, n, was, sector, last,
+                             from != to && n->v.type == VFS_DIR ? to : NULL);
+        if (r == 0)
+            r = fat_write_entry(v, to, slot, &entry, NULL, &sector);
+        r = finish(v, r);
+    }
     if (r != 0)
         return r;
     n->sector = sector;
-    n->slot = slot + entry.slots - 1;
+    n->slot = last;
     n->long_slots = entry.slots - 1;
     return 0;
 }
@@ -227,48 +228,84 @@ int fat_rename(struct fat_volume *v, struct fat_node *n, struct fat_node *from, 
 
 /* ---------- after a session that was cut off ---------- */
 
-/* Is the slot in the sector, counted from the start of the volume, one of two versions? deleted
- * says that the second one is the first, deleted. */
-static int slot_is(struct fat_volume *v, uint32_t sector, uint32_t slot, const uint8_t *a,
-                   const uint8_t *b, int deleted)
+/* Is the name of a file or directory that starts with the cluster first at the place that the
+ * record has at at? Then *p is its slot, in the cache. */
+static int find_name(struct fat_volume *v, uint32_t at, uint32_t first, uint8_t **p)
 {
-    uint8_t *p;
+    uint32_t sector = fat_get32(record + at), slot = fat_get32(record + at + 4);
     if (sector < v->data - v->start || sector >= v->sectors || slot >= FAT_SECTOR_SLOTS ||
-        fat_sector(v, v->start + sector, &p) != 0)
+        fat_sector(v, v->start + sector, p) != 0)
         return 0;
-    p += slot * FAT_SLOT;
-    return memcmp(p, a, FAT_SLOT) == 0 ||
-           (deleted ? p[0] == SLOT_DELETED && memcmp(p + 1, b + 1, FAT_SLOT - 1) == 0
-                    : memcmp(p, b, FAT_SLOT) == 0);
+    *p += slot * FAT_SLOT;
+    return **p != 0 && **p != SLOT_DELETED && !((*p)[ENTRY_ATTRIBUTES] & ATTR_VOLUME) &&
+           !fat_is_dot_entry(*p) && fat_entry_first(*p) == first;
 }
 
-/* Is the volume as the rename left it? Another system may have used it since. That one has put a
- * number into the FSInfo sector, and has perhaps freed the clusters of a file without an entry. */
-static int can_finish(struct fat_volume *v, const uint8_t *record)
+/* Writes the sector with the slot p, which is at the place that the record has at at. */
+static int write_slot(struct fat_volume *v, uint32_t at, const uint8_t *p)
 {
-    const uint8_t *was_old = record + RECORD_WAS_OLD, *becomes = record + RECORD_BECOMES;
-    uint32_t first = fat_entry_first(becomes), above = fat_get32(record + RECORD_ABOVE);
-    uint32_t parent = fat_get32(record + RECORD_ABOVE_TO), next;
-    uint8_t *p;
-    if (!v->copy_unsure ||
-        fat_get32(record + RECORD_OLD_LONG) > fat_get32(record + RECORD_OLD_SLOT) ||
-        !slot_is(v, fat_get32(record + RECORD_OLD), fat_get32(record + RECORD_OLD_SLOT), was_old,
-                 was_old, 1) ||
-        !slot_is(v, fat_get32(record + RECORD_NEW), fat_get32(record + RECORD_NEW_SLOT),
-                 record + RECORD_WAS_NEW, becomes, 0))
+    return fat_write_meta(v, v->start + fat_get32(record + at),
+                          p - fat_get32(record + at + 4) * FAT_SLOT);
+}
+
+/* Can the record be from this driver? Its sum says so already. This keeps the steps inside the
+ * volume, whatever it says. */
+static int is_possible(const struct fat_volume *v)
+{
+    uint32_t first = fat_entry_first(record + RECORD_ENTRY);
+    uint32_t parent = fat_get32(record + RECORD_PARENT);
+    return memcmp(record + RECORD_OLD, record + RECORD_NEW, 8) != 0 &&
+           fat_get32(record + RECORD_OLD_LONG) <= fat_get32(record + RECORD_OLD + 4) &&
+           (first ? fat_is_cluster(v, first) : !fat_get32(record + RECORD_ABOVE)) &&
+           (!parent || fat_is_cluster(v, parent));
+}
+
+/* Finishes the rename if both names are there, also if another system has used the volume since.
+ * Without the new one it has not begun, and without the old one it is done. */
+static int finish_two_names(struct fat_volume *v)
+{
+    const uint8_t *was = record + RECORD_ENTRY;
+    uint32_t first = fat_entry_first(was);
+    uint8_t *old, *new;
+    if (!find_name(v, RECORD_OLD, first, &old) || !find_name(v, RECORD_NEW, first, &new))
         return 0;
-    if (first && (!fat_is_cluster(v, first) || fat_next(v, first, &next) != 0)) {
-        v->read_only = NULL;                    /* freed by another system: no damage */
+    int old_changed = memcmp(old + REST, was + REST, REST_SIZE) != 0;
+    int new_changed = memcmp(new + REST, was + REST, REST_SIZE) != 0;
+    /* Empty files share nothing. If one of the two was changed, they are two files by now. */
+    if (!first && (old_changed || new_changed))
         return 0;
+    /* The other system has written to the file under its old name, so that entry has the size. */
+    if (old_changed && !new_changed) {
+        take_over(new, old);
+        int r = write_slot(v, RECORD_NEW, new);
+        if (r != 0)
+            return r;
     }
-    return !above || (fat_is_cluster(v, first) && (!parent || fat_is_cluster(v, parent)) &&
-                      above == fat_cluster_sector(v, first) - v->start &&
-                      fat_sector(v, v->start + above, &p) == 0 && fat_is_dot_entry(p + FAT_SLOT));
+    return remove_old_name(v);
+}
+
+/* If another system has removed or emptied the file under one of its names, its clusters are free,
+ * and the name at the place at must not lead to them. A file is empty then, and a directory
+ * goes. */
+static int let_go_of_free(struct fat_volume *v, uint32_t at)
+{
+    uint32_t first = fat_entry_first(record + RECORD_ENTRY);
+    uint8_t *p;
+    int free;
+    if (!first || !find_name(v, at, first, &p))
+        return 0;
+    int r = fat_is_free(v, first, &free);
+    if (r != 0 || !free)
+        return r;
+    if (p[ENTRY_ATTRIBUTES] & ATTR_DIRECTORY)
+        p[0] = SLOT_DELETED;
+    fat_set_entry_first(p, 0);
+    fat_put32(p + ENTRY_SIZE, 0);
+    return write_slot(v, at, p);
 }
 
 void fat_finish_rename(struct fat_volume *v)
 {
-    static uint8_t record[FAT_SECTOR];
     uint8_t *p;
     if (v->read_only)
         return;
@@ -287,11 +324,17 @@ void fat_finish_rename(struct fat_volume *v)
         return;
     }
     int r = 0;
-    if (fat_get32(record + RECORD_SUM) == checksum(record) && can_finish(v, record))
-        r = do_steps(v, record);
+    /* With a wrong sum the record was not written to its end, so nothing else was done either. */
+    if (fat_get32(record + RECORD_SUM) == checksum() && is_possible(v)) {
+        r = let_go_of_free(v, RECORD_OLD);
+        if (r == 0)
+            r = let_go_of_free(v, RECORD_NEW);
+        if (r == 0)
+            r = finish_two_names(v);
+    }
     if (r == 0)
         r = fat_flush(v);
-    if (r == 0 && !v->read_only)
+    if (r == 0)
         r = clear_record(v);
     if (r != 0 && !v->read_only)
         v->read_only = "a rename that was cut off could not be finished";

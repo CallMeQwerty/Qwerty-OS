@@ -56,6 +56,9 @@ int fat_cluster_at(struct fat_volume *v, struct fat_node *n, uint32_t index, uin
 /* Fills in n->clusters and n->last, going to the end of the chain. */
 int fat_find_end(struct fat_volume *v, struct fat_node *n);
 
+/* The sector of a slot, which is before the end of the directory's last cluster. */
+int fat_slot_sector(struct fat_volume *v, struct fat_node *dir, uint32_t slot, uint32_t *sector);
+
 /* Finds the first entry at or after *slot, whatever it is, and moves *slot past it. Returns 1,
  * or 0 at the end of the directory, where *slot then is. */
 int fat_scan(struct fat_volume *v, struct fat_node *dir, uint32_t *slot, struct fat_entry *e);
@@ -77,12 +80,15 @@ int fat_find_slots_beside(struct fat_volume *v, struct fat_node *dir, const stru
                           uint32_t slots, uint32_t *slot);
 int fat_grow_directory(struct fat_volume *v, struct fat_node *dir, uint32_t clusters);
 
+/* Behind the end of a directory there should be zeros. If an entry in these slots would go over
+ * the end mark and there are not, this clears them, so that they do not show up between two
+ * writes. fat_write_entry does it too. */
+int fat_clear_behind_end(struct fat_volume *v, struct fat_node *dir, uint32_t slot, uint32_t slots);
 /* Writes the entry, the sector with the short name last: until then it is not there. That write
- * also deletes the slots of beside, if it is not NULL, in the same sector. With pending set the
- * short name's slot is written as deleted, but complete otherwise. *sector becomes that of the
- * short name. */
+ * also deletes the slots of beside, if it is not NULL, in the same sector. *sector becomes that
+ * of the short name. */
 int fat_write_entry(struct fat_volume *v, struct fat_node *dir, uint32_t slot,
-                    const struct fat_new_entry *entry, const struct fat_node *beside, int pending,
+                    const struct fat_new_entry *entry, const struct fat_node *beside,
                     uint32_t *sector);
 /* Deletes the slot of the node's short name and those of its long name in the same sector. The
  * file is gone then. fat_delete_rest deletes those in the sectors before. */

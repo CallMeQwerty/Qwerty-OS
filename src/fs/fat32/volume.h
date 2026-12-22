@@ -129,6 +129,8 @@ int fat_is_cluster(const struct fat_volume *v, uint32_t cluster);
 uint32_t fat_cluster_sector(const struct fat_volume *v, uint32_t cluster);
 /* The cluster after cluster in its chain, or 0 at the end. */
 int fat_next(struct fat_volume *v, uint32_t cluster, uint32_t *next);
+/* *free says whether the cluster belongs to nobody. */
+int fat_is_free(struct fat_volume *v, uint32_t cluster, int *free);
 /* Makes v->free known. */
 int fat_count_free(struct fat_volume *v);
 /* Takes up to want free clusters that follow each other, at least one: the caller knows that

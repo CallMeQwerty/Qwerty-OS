@@ -165,6 +165,13 @@ class Machine:
         finally:
             self.close(fd)
 
+    def write_at_end(self, path, data):
+        fd = self.open(path, "WRITE", "APPEND")
+        try:
+            self.call("vfs_write", fd, data, len(data))
+        finally:
+            self.close(fd)
+
     def truncate(self, path, size):
         fd = self.open(path, "WRITE")
         try:
@@ -264,7 +271,7 @@ ABSENT = object()
 
 def check_states(second, before, log, old, new, moved=None, every=1, rng=random):
     """Checks the image after each of the sectors in log, written over the image before. old and
-    new are the trees before and after the call. moved is the path that a rename moves."""
+    new are the trees before and after the call. moved are the paths of a rename, from and to."""
     image = bytearray(before)
     for i, (sector, data) in enumerate(log[:-1]):
         image[sector * 512:sector * 512 + 512] = data
@@ -274,14 +281,31 @@ def check_states(second, before, log, old, new, moved=None, every=1, rng=random)
             raise AssertionError(f"after {i + 1} of {len(log)} sectors: {e}") from None
 
 
+def below(tree, path):
+    """What is at path, and in it."""
+    return {p: d for p, d in tree.items() if p == path or p.startswith(path + "/")}
+
+
+def counted(image):
+    """The image after another system has used it and has counted the free clusters."""
+    image, volume = bytearray(image), Volume(image, contents=False)
+    at = (volume.start + 1) * 512 + 488
+    image[at:at + 4] = struct.pack("<I", volume.free)
+    return image
+
+
 def check_state(second, image, old, new, moved, deep):
     volume = check_image(image, clean=False)
     check(len(volume.fat_differences) <= 1, "the FATs differ in more than a sector")
     tree = volume.tree()
+    after = tree
     if moved:
-        lost = {p: d for p, d in old.items() if p != moved and not p.startswith(moved + "/")}
-        check(tree in (old, new) or (tree == lost and any(volume.record)),
-              "a rename that was cut off: neither before nor after")
+        # What moves has its old name, its new one or both, and what it replaces is there until
+        # the new contents are.
+        both = {**below(old, moved[0]), **new}
+        if tree == both and volume.places:
+            after = new
+        check(after in (old, new), "a rename that was cut off:", *tree.keys() ^ new.keys())
     else:
         for path in tree.keys() | old.keys() | new.keys():
             found, a, b = (t.get(path, ABSENT) for t in (tree, old, new))
@@ -290,16 +314,19 @@ def check_state(second, image, old, new, moved, deep):
                   (found is not ABSENT and in_between(found, b"" if a is ABSENT else a,
                                                       b"" if b is ABSENT else b)),
                   path, "is neither before nor after")
-    if not deep:
-        return
-    # The next session: everything is there, and new files take nobody's place.
+    if deep:
+        check_next_session(second, image, after)
+    if any(volume.record):
+        check_next_session(second, counted(image), after)
+
+
+def check_next_session(second, image, tree):
+    """Everything is there, and new files take nobody's place."""
+    volume = Volume(image, contents=False)
     second.load(image)
     check(second.mount() is None, "cannot be mounted")
     found = second.tree()
-    if moved:
-        check(found in (old, new), "the rename was not finished")
-    else:
-        compare(found, tree)
+    compare(found, tree)
     size = volume.cluster_size * 3
     data = bytes(range(256)) * (size // 256)
     try:
@@ -514,7 +541,8 @@ class Calls:
         if there is not ABSENT and not same and None in (old, there):
             return self.refused("EXISTS", self.rename_call, path, to)
         self.expect(None, self.rename_call, path, to)
-        self.moved = self.move_in_model(path, to, same)
+        old = self.move_in_model(path, to, same)
+        self.moved = old, self.model.nodes[to.upper()][0]
         return f"rename {path} to {to}"
 
     def move_in_model(self, path, to, same):
@@ -642,7 +670,7 @@ def places():
             elif step == "rename":
                 first.call("vfs_rename", "/" + old, "/" + new)
                 tree["/" + new] = tree.pop("/" + old)
-                moved = "/" + old
+                moved = "/" + old, "/" + new
             else:
                 first.call("vfs_unlink", "/" + new)
                 del tree["/" + new]
@@ -726,19 +754,16 @@ def device_errors(kind, every):
             check(set(e.split(": ")[1] for e in errors) <=
                   {"IO", "READ_ONLY", "NOT_FOUND", "EXISTS", "NOT_EMPTY"}, errors)
             for image_left in (left, m.image()):
-                tree = check_image(image_left, clean=False).tree()
+                volume = check_image(image_left, clean=False)
+                tree = volume.tree()
                 for path, data in untouched.items():
                     check(tree.get(path) == data, path, "was changed")
             second.load(m.image())
-            renaming = any(Volume(m.image()).record)
             check(second.mount() is None)
             found = second.tree()
-            if renaming:                        # the next session finishes it
-                gone = [d for p, d in tree.items() if p not in found]
-                check(all(d in found.values() for d in gone), "a rename lost a file")
-                tree = {p: found[p] if p == "/keep.txt" else d for p, d in tree.items()
-                        if p in found}
-                found = {p: d for p, d in found.items() if p in tree}
+            if volume.two_names:                # the next session finishes the rename
+                for path in below(tree, volume.two_names[0]):
+                    del tree[path]
             compare(found, tree)
             check(second.read_only() is None, second.read_only())
             second.write("/after", 0, b"after" * 1000)
@@ -1968,82 +1993,160 @@ def never_formatted():
 
 # ---------- a rename that was cut off ----------
 
-def stale_rename():
-    """The record of a rename is not followed on a disk that another system has used since."""
-    m, second = Machine(), Machine()
+def renames(m):
+    """A disk before each of some renames whose entries are in two sectors, what they change, and
+    the images after each of their sectors."""
     b = Builder(100)
     b.add_directory(b"DIR        ")
+    b.add_directory(b"MOVED      ", short_slot(b"INSIDE  TXT"))
     b.add(b"FILE    TXT", b"contents" * 100)
+    b.add(b"EMPTY   TXT")
+    b.add(b"OTHER   TXT", b"other" * 300)
     image = b.finish()
     m.load(image)
     check(m.mount() is None)
-    m.call("vfs_rename", "/file.txt", "/dir/moved.txt")
-    log = m.log()
-    before, after = Volume(image).tree(), m.tree()
-    cut = bytearray(image)
-    states = []
-    for sector, data in log:
-        cut[sector * 512:sector * 512 + 512] = data
-        if any(Volume(cut).record):
-            states.append(bytearray(cut))
-    check(len(states) == 3, len(states), "states with a record")
-
-    def mounted(state):
-        second.load(state)
-        check(second.mount() is None)
-        check(second.read_only() is None, second.read_only())
-        tree = second.tree()
-        second.unmount()
-        check_image(second.image(), tree, clean=False)
-        check(not any(Volume(second.image()).record))
-        return tree
-
-    for state in states:
-        check(mounted(state) == after, "not finished")
-        # fsck has counted the free clusters.
-        used = bytearray(state)
-        used[512 + 488:512 + 492] = struct.pack("<I", Volume(state).free)
-        check(mounted(used) == Volume(state).tree(), "followed after another system")
-        # Somebody has removed the file.
-        used = bytearray(state)
-        volume = Volume(state)
-        at = [i for i in range(volume.data * 512, len(state), 32) if state[i + 1:i + 11] in
-              (b"ILE    TXT", b"OVED   TXT")]
-        for i in at:
-            used[i:i + 32] = b"\xe5" + bytes(31)
-        tree = mounted(used)
-        check("/FILE.TXT" not in tree and "/DIR/moved.txt" not in tree, tree.keys())
-        # A damaged record is dropped.
-        used = bytearray(state)
-        used[31 * 512 + 30] ^= 1
-        check(mounted(used) == Volume(state).tree(), "a damaged record was followed")
-    check(before != after)
-    # The number that ".." gets in a directory that moves is none of the volume. The sum is
-    # right, so only that number says that something is wrong.
-    b = Builder(100)
-    b.add_directory(b"DIR        ")
-    b.add_directory(b"MOVED      ")
-    image = b.finish()
+    m.call("vfs_rename", "/other.txt", "/dir/other.txt")
+    m.write("/dir/none.txt", 0, b"")
     m.unmount()
-    m.load(image)
-    check(m.mount() is None)
-    m.call("vfs_rename", "/moved", "/dir/moved")
-    cut = bytearray(image)
-    for sector, data in m.log():
-        cut[sector * 512:sector * 512 + 512] = data
-        if any(Volume(cut).record):
-            break
-    for wrong in (1, 5000, 0x0FFFFFFF):
-        used = bytearray(cut)
-        record = used[31 * 512:32 * 512]
-        record[40:44] = struct.pack("<I", wrong)
-        total = 0
-        for byte in record[:508]:
-            total = ((total >> 1 | total << 31) + byte) & 0xFFFFFFFF
-        record[508:] = struct.pack("<I", total)
-        used[31 * 512:32 * 512] = record
-        check(mounted(used) == Volume(image).tree(), "a record with cluster", wrong, "was followed")
-    return f"{len(states) * 4 + 3} disks"
+    image = m.image()
+    for old, new in (("/FILE.TXT", "/DIR/a long new name.txt"), ("/FILE.TXT", "/DIR/other.txt"),
+                     ("/EMPTY.TXT", "/DIR/new.txt"), ("/EMPTY.TXT", "/DIR/none.txt"),
+                     ("/EMPTY.TXT", "/DIR/other.txt"), ("/FILE.TXT", "/DIR/none.txt"),
+                     ("/MOVED", "/DIR/moved")):
+        m.load(image)
+        check(m.mount() is None)
+        m.log()
+        m.call("vfs_rename", old, new)
+        before, after = Volume(image).tree(), m.tree()
+        cut, states = bytearray(image), []
+        for sector, data in m.log():
+            cut[sector * 512:sector * 512 + 512] = data
+            states.append(bytes(cut))
+        m.fail()
+        while attempt(m.unmount) is not None:
+            pass
+        yield old, new, before, after, states
+
+
+def cut_renames():
+    """A rename is cut off after each sector, and another system uses the disk before the next
+    session. The file is never lost, and it never leads to clusters that somebody else can get.
+
+    The other system is the driver too, on a disk without the record."""
+    m, second = Machine(), Machine()
+    cases = twice = apart = 0
+
+    def session(image, *call):
+        """What is on the disk after a session that makes a call. Without one it is the next one
+        of Qwerty OS, and with one another system."""
+        image, record = bytearray(image), None
+        if call:
+            at = (Volume(image, contents=False).reserved - 1) * 512
+            record, image[at:at + 512] = image[at:at + 512], bytes(512)
+        second.load(image)
+        check(second.mount() is None)
+        if call:
+            getattr(second, call[0])(*call[1:])
+        tree = None if call else second.tree()
+        check(second.read_only() is None, second.read_only())
+        second.unmount()
+        image = second.image()
+        if call:
+            image[at:at + 512] = record
+        else:
+            check_image(image, tree, clean=False)
+            check(not any(Volume(image).record), "the record is still there")
+        return image
+
+    for old, new, before, after, states in renames(m):
+        both = {**below(before, old), **after}
+        for image in states:
+            volume = Volume(image)
+            tree = volume.tree()
+            check(tree == before or tree == after or (tree == both and volume.places), old, new,
+                  "neither before nor after")
+            if not volume.places:
+                continue
+            what = f"{old} to {new}, with {sorted(tree.keys() - before.keys()) or 'the old name'}"
+            # An empty file that replaces another one: that is there before and after.
+            unclear = before == both
+            expected = after if tree == both else tree
+            cases += 1
+            twice += tree == both and not unclear
+            for state in (image, counted(image)):
+                found = Volume(session(state)).tree()
+                check(found == expected or unclear and found == before, what, "was not finished")
+            # A damaged record is dropped. It is not written while there are two names.
+            if tree == before:
+                state = bytearray(image)
+                state[(volume.reserved - 1) * 512 + 30] ^= 1
+                check(Volume(session(state)).tree() == before, what, "with a damaged record")
+            is_dir = before[old] is None
+            for name in {old, new} & tree.keys():
+                other = new if name == old else old
+                shared = tree == both and before[old]
+                # The other system removes one of the names.
+                if is_dir:
+                    state = session(image, "call", "vfs_unlink", name + "/INSIDE.TXT")
+                    state = session(state, "call", "vfs_rmdir", name)
+                else:
+                    state = session(image, "call", "vfs_unlink", name)
+                found = Volume(session(state)).tree()
+                left = {p: d for p, d in tree.items() if p not in below(tree, name)}
+                if tree == both and is_dir:
+                    left = {p: d for p, d in left.items() if p not in below(tree, other)}
+                elif shared:
+                    left[other] = b""           # not a name for clusters that are free
+                check(found == left, what, "and", name, "was removed:", found.keys())
+                if is_dir:
+                    continue
+                # Or it writes to the file.
+                for size, free in ((0, 2), (0, 60), (300, 2), (3000, 2)):
+                    data = b"written elsewhere"
+                    state = session(image, "truncate", name, size)
+                    at = (volume.start + 1) * 512 + 492
+                    state[at:at + 4] = struct.pack("<I", free)  # where it takes clusters from
+                    state = session(state, "write_at_end", name, data)
+                    contents = tree[name][:size].ljust(size, b"\0") + data
+                    found = Volume(session(state)).tree()
+                    left = {**tree, name: contents}
+                    if shared and Volume(state).two_names:
+                        del left[old]
+                        left[new] = contents
+                    elif shared:                # emptied, and written to other clusters
+                        left[other] = b""
+                        apart += 1
+                    check(found == left, what, "and", name, "got", size, "bytes and more:",
+                          {p: len(d or b"") for p, d in found.items()})
+    check(twice >= 7 and apart >= 4, "only", twice, "states with two names,", apart, "apart")
+    # Numbers in the record that are none of the volume. The sum is right.
+    *_, (old, new, before, after, states) = renames(m)
+    for image in states:
+        volume = Volume(image)
+        if volume.tree() in (before, after) or not volume.places:
+            continue
+        for at in range(16, 44, 4):
+            for wrong in (1, 5000, 0x0FFFFFFF, 0xFFFFFFFF):
+                state = bytearray(image)
+                record = state[31 * 512:32 * 512]
+                record[at:at + 4] = struct.pack("<I", wrong)
+                total = 0
+                for byte in record[:508]:
+                    total = ((total >> 1 | total << 31) + byte) & 0xFFFFFFFF
+                record[508:] = struct.pack("<I", total)
+                state[31 * 512:32 * 512] = record
+                second.load(state)
+                check(second.mount() is None)
+                check(second.disk.writes <= 3, "a record with", wrong, "at", at, "led to",
+                      second.disk.writes, "writes")
+                left = second.image()
+                attempt(second.unmount)
+                data = volume.data * 512
+                changed = [i for i in range(data, len(left), 32)
+                           if left[i:i + 32] != image[i:i + 32]]
+                check(len(changed) <= 3, "a record with", wrong, "at", at, "changed", changed)
+                cases += 1
+    return f"{cases} disks, {twice} with two names"
 
 
 def big_file():
@@ -2167,7 +2270,7 @@ TESTS = [
     ("formatting 128 MiB", formatting, 128 * 2048),
     ("formatting 512 MiB", formatting, 512 * 2048),
     ("never formatted", never_formatted),
-    ("a rename that was cut off", stale_rename),
+    ("a rename that was cut off", cut_renames),
     ("a file of 4 GiB", big_file),
     ("tools of others", other_tools),
 ]

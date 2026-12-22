@@ -215,7 +215,7 @@ static int fat32_create(struct vnode *dir, const struct vfs_name *name, enum vfs
     if (r == 0 && grow > 0)
         r = fat_grow_directory(v, d, grow);
     if (r == 0)
-        r = fat_write_entry(v, d, slot, &entry, NULL, 0, &n->sector);
+        r = fat_write_entry(v, d, slot, &entry, NULL, &n->sector);
     if (r != 0) {
         kfree(n);
         return r;

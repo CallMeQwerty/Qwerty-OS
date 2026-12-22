@@ -236,6 +236,15 @@ int fat_next(struct fat_volume *v, uint32_t cluster, uint32_t *next)
     return 0;
 }
 
+int fat_is_free(struct fat_volume *v, uint32_t cluster, int *free)
+{
+    uint8_t *p;
+    int r = read_entries(v, cluster, &p);
+    if (r == 0)
+        *free = get_entry(p, cluster) == 0;
+    return r;
+}
+
 int fat_count_free(struct fat_volume *v)
 {
     if (v->free != FAT_FREE_UNKNOWN)

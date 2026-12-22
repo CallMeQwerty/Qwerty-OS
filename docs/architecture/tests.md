@@ -312,6 +312,12 @@ that returned.
   must be as it was. For a part of these images a second copy of the driver mounts the disk, adds
   a file and must find everything else in place. This runs for random calls, compared with a model,
   for a file whose clusters are all over the disk, and for entries at each place in a sector.
+- **Renames.** After each sector a file that moves must have its old name, its new one or both, and
+  a file that is replaced must have its complete old contents or the complete new ones. The next
+  session must finish the rename, also when the number of free clusters was changed in between.
+  Before that session, another system removes the file under each of its names, or shortens it and
+  writes to it. No name may then lead to clusters that are free. Records with impossible numbers
+  must do no harm.
 - **A disk that fails.** Each read, write and flush fails in turn, once or for good, and so does
   each allocation. The files must be intact, and what the driver shows must be what is on the disk.
 - **Damaged disks.** 1,200 images with random damage where it hurts, and chains and directories

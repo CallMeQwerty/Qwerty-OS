@@ -34,6 +34,8 @@ class Entry:
         self.size = struct.unpack_from("<I", raw, 28)[0]
         self.raw = raw
         self.at = (sector, offset)
+        self.clusters = []
+        self.parents = []                       # what ".." may lead to
         self.children = {}
         self.data = b""
 
@@ -48,6 +50,9 @@ class Volume:
     errors: what must never be there. leftovers: what a session that was cut off may leave, and
     nothing else: lost clusters, clusters behind the end of a file, parts of names without a
     file, a second FAT that is one step behind, an unfinished rename.
+
+    While a rename is going on, a file or directory can have two names. That is only right if the
+    sector for renames says so. two_names are then the paths, the old one first.
     """
 
     def __init__(self, image, contents=True):
@@ -59,12 +64,18 @@ class Volume:
         self.read_boot_sector()
         self.read_fats()
         self.owner = {}
+        self.read_record()
         raw = bytearray(32)
         raw[11] = 0x10
         struct.pack_into("<HxxxxH", raw, 20, self.root_cluster >> 16, self.root_cluster & 0xFFFF)
         self.root = Entry("", b"", bytes(raw), 0, 0)
         self.label = None
+        self.two_names = None
+        self.dot_dots = []
         self.walk()
+        for path, directory, first in self.dot_dots:
+            if first not in directory.parents:
+                self.errors.append(f"{path}/..: points to {first}, not {directory.parents}")
         self.check_clusters()
 
     def sectors_at(self, first, count=1):
@@ -109,6 +120,29 @@ class Volume:
         if any(self.record):
             self.leftovers.append("an unfinished rename")
 
+    def read_record(self):
+        """The places that a rename moves an entry between: (sector, offset) of both slots."""
+        self.places = []
+        self.named = {}                         # the entries there: place to path and entry
+        total = 0
+        for byte in self.record[:508]:
+            total = ((total >> 1 | total << 31) + byte) & 0xFFFFFFFF
+        if self.record[:16] == b"QWERTY RENAME\n\0\0" and \
+                struct.unpack_from("<I", self.record, 508)[0] == total:
+            old, old_slot, new, new_slot = struct.unpack_from("<4I", self.record, 16)
+            self.places = [(self.start + old, old_slot * 32), (self.start + new, new_slot * 32)]
+
+    def other_name(self, path, entry):
+        """The entry with the other name of a file that is being renamed, if it was read before
+        this one."""
+        if entry.at not in self.places or not entry.first:
+            return None
+        self.named[entry.at] = path, entry
+        if len(self.named) < 2 or len({e.first for _, e in self.named.values()}) > 1:
+            return None
+        self.two_names = [self.named[at][0] for at in self.places]
+        return next(e for at, (_, e) in self.named.items() if at != entry.at)
+
     def read_fats(self):
         def read(i):
             fat = array.array("I", self.sectors_at(self.reserved + i * self.fat_sectors,
@@ -150,27 +184,31 @@ class Volume:
         return b"".join(self.sectors_at(self.data + (c - 2) * n, n) for c in clusters)
 
     def walk(self):
-        todo = [("", self.root, 0)]
+        todo = [("", self.root)]
         while todo:
-            path, directory, above = todo.pop()
+            path, directory = todo.pop()
             clusters = self.chain(directory.first, path or "/")
             slots = self.read_clusters(clusters)
-            self.read_directory(path, directory, above, clusters, slots)
-            for entry in directory.children.values():
+            for entry in self.read_directory(path, directory, clusters, slots):
                 child = f"{path}/{entry.name}"
+                other = self.other_name(child, entry)
                 if entry.is_dir:
                     if entry.size:
                         self.errors.append(f"{child}: a directory with a size")
-                    todo.append((child, entry, 0 if directory is self.root else directory.first))
+                    if other:
+                        entry.children, entry.parents = other.children, other.parents
+                    else:
+                        todo.append((child, entry))
+                    entry.parents.append(0 if directory is self.root else directory.first)
                 else:
-                    self.read_file(child, entry)
+                    self.read_file(child, entry, other)
 
-    def read_file(self, path, entry):
+    def read_file(self, path, entry, other=None):
         if not entry.first:
             if entry.size:
                 self.errors.append(f"{path}: {entry.size} bytes but no cluster")
             return
-        clusters = self.chain(entry.first, path)
+        clusters = entry.clusters = other.clusters if other else self.chain(entry.first, path)
         need = -(-entry.size // self.cluster_size)
         if len(clusters) < need:
             self.errors.append(f"{path}: {entry.size} bytes in {len(clusters)} clusters")
@@ -179,8 +217,9 @@ class Volume:
         if self.contents:
             entry.data = self.read_clusters(clusters[:need])[:entry.size]
 
-    def read_directory(self, path, directory, above, clusters, slots):
-        names = set()
+    def read_directory(self, path, directory, clusters, slots):
+        """Returns the entries: two can have the same name while one becomes the other."""
+        names, entries = {}, []
         parts = []                              # of a long name: number, checksum, units
         ended = False
         for i in range(0, len(slots), 32):
@@ -204,32 +243,36 @@ class Volume:
                 continue
             sector = self.data + (clusters[i // self.cluster_size] - 2) * self.cluster_sectors \
                 + i % self.cluster_size // 512
-            self.read_entry(path, directory, above, i // 32, raw, parts, names,
-                            (self.start + sector, i % 512))
+            entry = self.read_entry(path, directory, i // 32, raw, parts, names,
+                                    (self.start + sector, i % 512))
+            if entry:
+                directory.children[entry.name] = entry
+                entries.append(entry)
             parts = []
         self.orphans(path, parts)
         if directory is not self.root and slots and (slots[:11] != b".          " or
                                                      slots[32:43] != b"..         "):
             self.errors.append(f"{path}: no . and ..")
+        return entries
 
     def orphans(self, path, parts):
         if parts:
             self.leftovers.append(f"{path}/: {len(parts)} parts of a name without a file")
 
-    def read_entry(self, path, directory, above, slot, raw, parts, names, at):
+    def read_entry(self, path, directory, slot, raw, parts, names, at):
         short = raw[:11]
         if raw[11] & 0x08:
             if directory is not self.root or self.label is not None:
                 self.errors.append(f"{path}: a volume label in a wrong place")
             self.label = short
-            return
+            return None
         if directory is not self.root and slot < 2:
             first = Entry("", short, raw, 0, 0).first
             if short == b".          " and first != directory.first:
                 self.errors.append(f"{path}/.: points to {first}, not {directory.first}")
-            if short == b"..         " and first != above:
-                self.errors.append(f"{path}/..: points to {first}, not {above}")
-            return
+            if short == b"..         ":
+                self.dot_dots.append((path, directory, first))
+            return None
         if short[0] == 0x20 or any(c in SHORT_FORBIDDEN for c in short.rstrip(b" ")
                                    if c != 0x20):
             self.errors.append(f"{path}: the short name {short!r}")
@@ -240,10 +283,12 @@ class Volume:
             base = base.lower() if raw[12] & 0x08 else base
             extension = extension.lower() if raw[12] & 0x10 else extension
             name = base + ("." + extension if extension else "")
-        if name.upper() in names or short in names:
-            self.errors.append(f"{path}/{name}: the name is there twice")
-        names.update((name.upper(), short))
-        directory.children[name] = Entry(name, short, raw, *at)
+        entry = Entry(name, short, raw, *at)
+        for other in {names.get(name.upper()), names.get(short)} - {None}:
+            if {entry.at, other.at} != set(self.places) or entry.first != other.first:
+                self.errors.append(f"{path}/{name}: the name is there twice")
+        names[name.upper()] = names[short] = entry
+        return entry
 
     def long_name(self, path, short, parts):
         if not parts:

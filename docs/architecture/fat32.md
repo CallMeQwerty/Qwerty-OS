@@ -97,20 +97,35 @@ frees it, but no file is damaged and no two files share a cluster.
 
 ### Renaming
 
-If the old and the new entry are in the same sector, one write does it. If they are not, there is
-a moment with either two entries for the same clusters or none. Two would be dangerous: whoever
-removes one of them frees the clusters of the other.
+If the old and the new entry are in the same sector, one write does it. If they are not, the new
+one is written first. The file then has two names for a moment, but it is never without one,
+whoever opens the disk next. Two names must not stay, because whichever is removed first frees the
+clusters of the other. So the driver writes the rename down before, in the last reserved sector
+before the FATs, which is empty on every volume that common tools make:
 
-So the driver writes down first what it is going to do, in the last reserved sector before the
-FATs, which is empty on every volume that common tools make. Then the old entry goes, the new one
-comes, and the record is cleared. If the session is cut off in between, the next mount finds the
-record and finishes the rename.
+1. The record, with the places of both entries and the old one as it was.
+2. The new entry. If it replaces a file, one write turns that file's entry into the new one, so the
+   name has the complete old contents or the complete new ones.
+3. The entry `..` of a directory that gets another parent.
+4. The old entry goes.
+5. The record is cleared. Only then do the clusters of a replaced file come free.
 
-**The limit of this:** if QEMU is closed between those two writes, and the image is then opened on
-another system before Qwerty OS has mounted it again, the file is missing there. Its clusters are
-unharmed, but a repair tool would free them or save them under another name. The driver
-notices: a record is followed only if FSInfo still says "unknown" and both entries and the
-cluster are as the record has them. Otherwise it is dropped.
+The disk's cache is flushed after 1, 3 and 4. If only the case of a name changes, the directory has
+the same name twice for that moment. Both lead to the same contents.
+
+If the session is cut off, the next mount looks at both places. If both have a name that starts at
+the file's cluster, it does steps 3 to 5. If only one has, the rename has not begun or is done, and
+the record is cleared. This also works when another system has used the disk in between:
+
+- It wrote to the file under one of its names. The entry that was changed has the right size and
+  time, so the file keeps that one, under the new name.
+- It removed or emptied the file under one of its names, and the clusters are free. The other name
+  then becomes an empty file, or goes if it is a directory.
+
+**The limit of this:** between the cut and the next start of Qwerty OS, another system removes one
+of the two names and gives its clusters to a new file, or it moves one of them to a third place.
+Then two files share clusters, and nothing on the disk shows it without a walk through the whole
+volume. `fsck.fat` and `chkdsk` find it.
 
 ## Names
 
