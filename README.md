@@ -71,12 +71,15 @@ try it outside QEMU.
   areas that change are repainted
 - Six wallpapers, gradients and patterns, and a mouse cursor
 - Light and dark themes with six accent colors
-- Six apps: Terminal (the shell), Files, System (usable, used and free memory, updated live;
-  screen, uptime, clock, boot loader), Welcome, Widgets and Settings. Terminal and Welcome
-  open at boot, the others from the start menu
+- Seven apps: Terminal (the shell), Files, Text Editor, System (usable, used and free memory,
+  updated live; screen, uptime, clock, boot loader), Welcome, Widgets and Settings. Terminal and
+  Welcome open at boot, the others from the start menu
 - Files: browse the folders, make new ones, rename, and delete after a question, with the mouse
-  or the keyboard (arrows, Enter, Backspace, Delete). No app opens a file from it yet; the
-  text editor comes later in v0.4.0
+  or the keyboard (arrows, Enter, Backspace, Delete). A double click or Enter opens a text file
+  in the Text Editor
+- Text Editor: text files up to 1 MiB, with a selection (Shift or the mouse), cut, copy and paste
+  (Ctrl+X, Ctrl+C, Ctrl+V). It asks before changes would be lost, or before it writes over a file
+  that something else has changed, and keeps every byte that it cannot show. There is no undo yet
 - Settings: the theme, the accent color, the wallpaper (with a preview), the resolution, the
   mouse speed and a 12- or 24-hour clock, applied as they change and
   [saved](docs/architecture/apps.md#saved-settings) in `/disk/settings.txt`

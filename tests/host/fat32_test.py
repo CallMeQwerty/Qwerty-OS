@@ -9,6 +9,7 @@ same. A disk only takes memory where something is written, so large ones cost li
 
 runs only the tests with one of the words in their names; -x stops at the first that fails.
 """
+import collections
 import ctypes
 import faulthandler
 import itertools
@@ -293,10 +294,15 @@ def below(tree, path):
 
 
 def power_cuts(image, log, flushes, rng, most):
-    """The images that a power cut can leave. The disk has what was written before one of the
-    flushes. Of what came until the next one it has any part, because it saves its cache in any
-    order: a sector is as it was before or has any of its later contents. Between two flushes these
-    are all combinations, or some if there are more than most."""
+    """The images that a power cut can leave."""
+    return (cut for _, cut in power_cuts_after(image, log, flushes, rng, most))
+
+
+def power_cuts_after(image, log, flushes, rng, most):
+    """The images that a power cut can leave, each with the number of the last flush before it. The
+    disk has what was written before that. Of what came until the next one it has any part, because
+    it saves its cache in any order: a sector is as it was before or has any of its later contents.
+    Between two flushes these are all combinations, or some if there are more than most."""
     saved = bytearray(image)
     for last in sorted(set(flushes)):
         later = {}
@@ -312,7 +318,7 @@ def power_cuts(image, log, flushes, rng, most):
             for sector, data in zip(later, contents):
                 if data:
                     cut[sector * 512:sector * 512 + 512] = data
-            yield cut
+            yield last, cut
         for sector, contents in later.items():
             saved[sector * 512:sector * 512 + 512] = contents[-1]
 
@@ -2054,6 +2060,27 @@ def full_disk():
         check(str(e) == "NO_SPACE", e)
     check(check_image(m.image()).free == 1)
     m.unmount()
+
+    # Another system can leave clusters to a file without contents. If it can't grow, its entry
+    # still leads to the first one, which must not come free.
+    b = Builder(51)
+    b.slots[None] += short_slot(b"ZERO    TXT", b.chain(b"zero" * 200), 0)
+    m.load(b.finish())
+    check(m.mount() is None)
+    m.write("/ALL", 0, b"a" * (48 * 512))
+    for call in (lambda: m.truncate("/ZERO.TXT", 1025), lambda: m.write("/ZERO.TXT", 1024, b"x")):
+        try:
+            call()
+            check(False, "a file grew on a full disk")
+        except Error as e:
+            check(str(e) == "NO_SPACE", e)
+        check_image(m.image(), {"/ALL": b"a" * (48 * 512), "/ZERO.TXT": b""}, clean=False)
+    m.write("/NEW", 0, b"n" * 512)              # it gets the second one
+    m.unmount()
+    check(m.mount() is None)
+    m.write("/ZERO.TXT", 0, b"z" * 512)
+    check_image(m.image(), {"/ALL": b"a" * (48 * 512), "/NEW": b"n" * 512, "/ZERO.TXT": b"z" * 512})
+    m.unmount()
     return "50 clusters"
 
 
@@ -2248,7 +2275,8 @@ def safe_saves():
     """A file is saved as filesystem.md tells programs to do it: everything goes into a second file,
     which is then renamed over the first. After a power cut at any time, until the clusters of the
     old contents are free, the name has all of the old contents or all of the new ones. That is also
-    so if one of the flushes fails, each of them in turn."""
+    so if one of the flushes fails, each of them in turn. The next session can save the file again,
+    over what is left of the second one."""
     m, second, rng = Machine(), Machine(), random.Random(5)
     short, long = ("NOTES.TXT", "NOTES.NEW"), ("a file to be saved.txt", "a file to be saved.new")
     n = cases = apart = failed = 0
@@ -2296,13 +2324,236 @@ def safe_saves():
                          f"{sectors} sectors, flush {fail_at} fails:")
                 found = attempt(lambda: second.read(name))
                 check(found in (old, new), about, found)
+                if rng.random() < 0.3:
+                    second.write(temporary, 0, new + b"again" * 200, "TRUNCATE")
+                    second.call("vfs_rename", temporary, name)
+                    check(second.read(name) == new + b"again" * 200, about, "saved again")
                 check(second.read("/OTHER.TXT") == b"other" * 300, about, "another file")
                 check(second.read_only() is None, about, second.read_only())
                 second.unmount()
+                check_image(second.image(), clean=False)
                 n += 1
     check(0 < apart < cases)
     return (f"{cases} files, {apart} with entries in two sectors, {failed} flushes that fail, "
             f"{n} power cuts")
+
+
+class History:
+    """The trees after each of some calls, and what a power cut may leave of them.
+
+    A file is followed through its renames. It may be as it was after any call since the last
+    flush, and it may be missing only if one of them made or removed it. Its size is that of one of
+    these states, and so are its contents. Only where later calls wrote over them can they be
+    newer, unless the file was cut in between."""
+
+    def __init__(self, machine):
+        self.m, self.image = machine, machine.image()
+        self.states, self.log, self.flushes = [], [], []
+        self.ends = []                          # how long the log was after each call
+        self.ids = itertools.count()
+        machine.log()
+        self.add(machine.tree())
+
+    def add(self, tree, moved=None):
+        """tree is what there is after a call. moved are the paths of a rename, from and to."""
+        old, new = dict(self.states[-1] if self.states else {}), {}
+        if moved:
+            there = below(old, moved[0])
+            old = {p: f for p, f in old.items() if p not in there and p != moved[1]}
+            old.update((moved[1] + p[len(moved[0]):], f) for p, f in there.items())
+        for path, data in tree.items():
+            file, cuts, before = old.get(path, (None, 0, data))
+            if file is None:
+                file = next(self.ids)
+            new[path] = file, cuts + (data is not None and len(data) < len(before)), data
+        self.states.append(new)
+        self.log += self.m.log()
+        self.flushes += self.m.flushes
+        self.ends.append(len(self.log))
+
+    def candidates(self, states, path, data):
+        """Which files can this be? A new one is made empty before anything is in it."""
+        found, old = set(), {f for f, _, _ in states[0].values()}
+        for i, state in enumerate(states):
+            file, cuts, was = state.get(path, (None, 0, None))
+            if file is None or file in found or (was is None) != (data is None):
+                continue
+            if was != data and (data or file in old):
+                if len(was) != len(data):
+                    continue
+                later = [d for s in states[i:] for f, c, d in s.values()
+                         if f == file and c == cuts]
+                if not all(any(at < len(d) and d[at] == byte for d in later)
+                           for at, byte in enumerate(data)):
+                    continue
+            found.add(file)
+        return found
+
+    def check_tree(self, tree, last):
+        """Can this be there if last was the last flush?"""
+        start = self.flushes.index(last)
+        end = len(self.flushes) - self.flushes[::-1].index(last)
+        first = max(i for i, n in enumerate(self.ends) if n <= start)
+        states = self.states[first:next(i for i, n in enumerate(self.ends) if n >= end) + 1]
+        about = f"after call {first} of {len(self.ends) - 1}:"
+        seen = collections.Counter()
+        for path, data in tree.items():
+            files = self.candidates(states, path, data)
+            size = "a directory" if data is None else f"{len(data)} bytes"
+            check(files, about, path, "with", size, "is none of",
+                  [len(s[path][2] or b"") for s in states if path in s])
+            seen.update(files if len(files) == 1 else ())
+            seen.update({f: 0 for f in files})
+        check(all(n < 2 for n in seen.values()), about, "a file has two names", sorted(tree))
+        always = set.intersection(*({f for f, _, _ in s.values()} for s in states))
+        check(always <= seen.keys(), about, "lost:",
+              [p for p, f in states[0].items() if f[0] in always - seen.keys()])
+
+    def check(self, second, rng, most):
+        """Tries power cuts. Returns how many."""
+        n = 0
+        for last, cut in power_cuts_after(self.image, self.log, self.flushes, rng, most):
+            second.load(cut)
+            check(second.mount() is None)
+            try:
+                tree = second.tree()
+            except Error as e:
+                raise AssertionError(f"reading gives {e}: {second.read_only()}") from None
+            self.check_tree(tree, last)
+            check(second.read_only() is None, second.read_only())
+            if rng.random() < 0.1:              # everything can be changed and removed
+                for path in sorted(tree, reverse=True):
+                    if tree[path] is None:
+                        second.call("vfs_rmdir", path)
+                    else:
+                        second.write_at_end(path, b"more" * 300)
+                        second.call("vfs_unlink", path)
+                tree = {}
+            check(second.read_only() is None, second.read_only())
+            second.unmount()
+            check_image(second.image(), tree, clean=False)
+            n += 1
+        return n
+
+
+def changed_files():
+    """A power cut while a file is written, cut or removed, also if one of the flushes fails, each
+    of them in turn. In one disk the clusters of a file follow each other, and the free ones begin
+    right before the end of a sector of the FAT. In the other one each cluster is in another sector
+    of the FAT than the one before."""
+    m, second, rng = Machine(), Machine(), random.Random(6)
+    long = "/OLD/a long name that is in two sectors.txt"
+    n = failed = 0
+
+    def disk(pieces):
+        b = Builder(600, junk=True)
+        b.order = iter([c for row in zip(range(130, 160), range(3, 33), range(390, 420),
+                                         range(260, 290)) for c in row] if pieces
+                       else range(111, 600))
+        b.add(b"FILE    TXT", bytes(range(1, 252)) * 12)
+        b.add(b"SMALL   TXT", b"small" * 60)
+        b.add(b"EMPTY   TXT")
+        # The long name of this one starts in the sector before that of its short name.
+        b.add_directory(b"OLD        ",
+                        b"".join(short_slot(b"FILL%04d   " % i) for i in range(12)) +
+                        long_slots(long[5:], b"ALONGN~1TXT") +
+                        short_slot(b"ALONGN~1TXT", b.chain(b"old" * 400), 1200))
+        b.add(b"OTHER   TXT", b"other" * 200)
+        # Another system can leave a cluster to a file without contents.
+        b.slots[None] += short_slot(b"ZERO    TXT", b.chain(b"zero"), 0)
+        free = next(b.order)
+        image = b.finish()
+        image[1004:1008] = free.to_bytes(4, "little")   # where FSInfo says to look for one
+        return image
+
+    def in_turn(*calls):
+        for call in calls:
+            call()
+            yield
+
+    def pieces(path, count, start=0):
+        for i in range(count):
+            m.write(path, start + 700 * i, bytes([65 + i]) * 700)
+            yield
+
+    new = b"new contents " * 150
+    changes = {
+        "a new file": lambda: m.write("/new.txt", 0, new),
+        "contents for an empty file": lambda: m.write("/EMPTY.TXT", 0, new),
+        "contents for an empty file with a cluster": lambda: m.write("/ZERO.TXT", 0, new),
+        "longer, an empty file with a cluster": lambda: m.truncate("/ZERO.TXT", 3000),
+        "removed, an empty file with a cluster": lambda: m.call("vfs_unlink", "/ZERO.TXT"),
+        "more at the end": lambda: m.write_at_end("/FILE.TXT", new),
+        "more in the last cluster": lambda: m.write_at_end("/SMALL.TXT", b"new"),
+        "over the end": lambda: m.write("/FILE.TXT", 2500, new),
+        "behind the end": lambda: m.write("/SMALL.TXT", 1700, new),
+        "in the middle": lambda: m.write("/FILE.TXT", 700, new),
+        "longer": lambda: m.truncate("/FILE.TXT", 6000),
+        "shorter": lambda: m.truncate("/FILE.TXT", 700),
+        "shorter in the last cluster": lambda: m.truncate("/FILE.TXT", 2900),
+        "to nothing": lambda: m.truncate("/FILE.TXT", 0),
+        "removed": lambda: m.call("vfs_unlink", "/FILE.TXT"),
+        "removed, with a long name": lambda: m.call("vfs_unlink", long),
+        "removed, empty and with a long name": lambda: in_turn(
+            lambda: m.truncate(long, 0), lambda: m.call("vfs_unlink", long)),
+        "straight over it": lambda: in_turn(
+            lambda: m.truncate("/FILE.TXT", 0), lambda: m.write("/FILE.TXT", 0, new)),
+        "piece by piece": lambda: pieces("/new.txt", 4),
+        "piece by piece at the end": lambda: pieces("/SMALL.TXT", 4, 300),
+        "cut and written again": lambda: in_turn(
+            lambda: m.truncate("/SMALL.TXT", 40), lambda: m.write("/SMALL.TXT", 40, new[:700])),
+        "removed, and a new one": lambda: in_turn(
+            lambda: m.call("vfs_unlink", "/FILE.TXT"), lambda: m.write("/new.txt", 0, new)),
+    }
+    for in_pieces, (what, change) in itertools.product((False, True), changes.items()):
+        image = disk(in_pieces)
+        for fail_at in itertools.count(-1):     # -1: none fails
+            m.load(image)
+            check(m.mount() is None)
+            history = History(m)
+            m.fail("flush", fail_at)
+            try:
+                steps = change()
+                for _ in steps if hasattr(steps, "__next__") else ():
+                    history.add(m.tree())
+                error = None
+            except Error as e:
+                error = str(e)
+            flushes = m.disk.flushes
+            m.fail()
+            history.add(m.tree())
+            m.unmount()
+            if fail_at >= flushes:
+                break
+            failed += fail_at >= 0
+            try:
+                check(error is None or fail_at >= 0, error)
+                n += history.check(second, rng, 24 if fail_at < 0 else 6)
+            except AssertionError as e:
+                raise AssertionError(f"{what}{', in pieces' if in_pieces else ''}"
+                                     f"{f', flush {fail_at} fails' if fail_at >= 0 else ''}: {e}"
+                                     ) from None
+    return f"{2 * len(changes)} changes, {failed} flushes that fail, {n} power cuts"
+
+
+def random_cuts(seed, steps):
+    """Random calls, and after them a power cut at any time."""
+    m, second, rng = Machine(), Machine(), random.Random(seed)
+    m.load(Builder(300, junk=True).finish())
+    check(m.mount() is None)
+    calls, n = Calls(m, Model(), rng, 3000), 0
+    history, texts = History(m), []
+    for _ in range(steps):
+        texts.append(calls.step())
+        history.add(calls.model.tree(), calls.moved)
+    m.unmount()
+    try:
+        n = history.check(second, rng, 12)
+    except AssertionError as e:
+        at = re.search(r"after call (\d+)", str(e))
+        near = texts[int(at[1]):int(at[1]) + 4] if at else ""
+        raise AssertionError(f"{e}. The next calls: {near}") from None
+    return f"{steps} calls, {n} power cuts"
 
 
 # ---------- a rename that was cut off ----------
@@ -2613,6 +2864,9 @@ TESTS = [
     ("a power cut in the first change", count_unknown),
     ("a power cut in a long name", names_over_sectors),
     ("a power cut in a safe save", safe_saves),
+    ("a power cut while files change", changed_files),
+    ("a power cut after random calls", random_cuts, 1, 150),
+    ("a power cut after random calls 2", random_cuts, 2, 150),
     ("a rename that was cut off", cut_renames),
     ("a file of 4 GiB", big_file),
     ("tools of others", other_tools),

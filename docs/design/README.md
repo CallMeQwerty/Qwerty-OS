@@ -466,7 +466,8 @@ themes.
   color: `surface-text`, or `field` on the selected row. Terminal is a window with a
   2 px title bar and a `>_` prompt; System a chip with three pins on each side; Welcome a
   speech bubble with an i; Widgets three sliders with their thumbs at different places;
-  Settings a gear with eight teeth and a round hole; Files a folder with a tab at the top left.
+  Settings a gear with eight teeth and a round hole; Files a folder with a tab at the top left;
+  Text Editor a sheet with lines of text and a pencil across its right side.
   They are in `src/gui/icons.c`, with the keycap.
 - **List icons.** The same kind of bitmap, 16 x 16, in the row's text color: the folder of the
   Files app for a folder, and a page with a folded corner and three lines of text for a file.
@@ -628,6 +629,8 @@ The title-bar buttons, the widgets, the taskbar and the start menu have these st
 - A press acts at once where it moves something: it selects a list row, puts a text
   field's caret under the pointer, moves a slider's thumb there, and pages a scrollbar.
   A dragged thumb stays `surface-accent` until the release, wherever the pointer goes.
+- A second press within half a second at the same place does nothing if the first one put
+  something else there: it closed or maximized a window, or opened the start menu or an app.
 - Disabled controls ignore hover and press.
 - Hover shows while the pointer is over the control with no button held, and after a
   release over it. It ends when the pointer leaves the control or its window, when the
@@ -636,20 +639,20 @@ The title-bar buttons, the widgets, the taskbar and the start menu have these st
 ## Components
 
 The widget toolkit (#8) has the label, button, checkbox, radio group, segmented control,
-slider, text field, list, scrollbar and swatch group. The Widgets app, from the start menu
-or the shell's `widgets` command, opens a window with every widget, and its "Disable
-controls" checkbox shows them disabled. [Architecture](../architecture/widgets.md)
-describes the API.
+slider, text field, list, scrollbar and swatch group, and a view for text. The Widgets app,
+from the start menu or the shell's `widgets` command, opens a window with every widget but the
+view, and its "Disable controls" checkbox shows them disabled.
+[Architecture](../architecture/widgets.md) describes the API.
 
 Shared rules:
 
 - **Focus ring.** 2 px of `surface-accent`, 2 px outside the control's bounds. Leave
-  4 px free around every focusable control. Text fields and lists show focus with
+  4 px free around every focusable control. Text fields, lists and views show focus with
   their border instead. The ring shows once a key has been pressed in the window, whether a
   control or the window itself uses it, and while the window has the focus. A click moves the
   focus to the control but hides the ring until the next key; a click between controls
-  leaves none focused. A text field is the exception: its border and caret show as soon
-  as it has the focus, after a click too, because the caret shows where typing goes.
+  leaves none focused. Text fields and views are the exception: their border and caret show as
+  soon as they have the focus, after a click too, because the caret shows where typing goes.
 - **Disabled.** `control` background where the control has one, `text-disabled` text and
   marks, no hover, press or focus.
 - **Spacing.** 4 px between a label and the control below it, 8 px between related
@@ -775,8 +778,7 @@ Shared rules:
   the caret one character, Home and End to the start and the end. Enter runs the field's
   submit action, or the window's primary button if it has none. Tab moves on; Up and
   Down are left to the window.
-- **Selection.** Not yet. Selected text will be `surface-accent` with `field` text, like
-  the selected list row.
+- **Selection.** Not yet. Selected text will look as it does in a [view](#view).
 
 ### List
 
@@ -832,6 +834,28 @@ Shared rules:
   it fills the track and cannot be dragged. A list that may overflow needs at least 2
   rows.
 
+### View
+
+- **Use.** Several lines that the user edits, such as the text in the Text Editor.
+- **Size.** Lines of 16 px, 8 px in from the left and the right edge and 4 px from the top. The
+  app sets the height, and as many whole lines as fit show.
+- **Colors.** `field` background, 1 px `control-border`, `surface-text`. Focused, the border and
+  the caret are like a [text field's](#text-field). The caret does not blink.
+- **Selection.** Selected text is `field` on `surface-accent`, like the selected list row. The end
+  of a line is one more cell, so that a selected empty line shows too.
+- **Overflow.** With more lines than fit, a [scrollbar](#scrollbar) inside the right border
+  scrolls them. Lines do not wrap: one that is wider than the view goes on out of sight, and the
+  view follows the caret sideways, as little as it takes. There is no scrollbar for that.
+- **Tabs and unknown characters.** A tab goes on to the next multiple of 8 columns. A byte that
+  the font has no character for is a hollow box of 5 x 8 px in the color of the text.
+- **Mouse.** A press puts the caret in the gap between characters nearest to the pointer, and
+  dragging selects. Past an edge, each move of the mouse scrolls by as many lines or columns as
+  the pointer is away. No hover color.
+- **Disabled.** `control` background, 1 px `text-disabled` border, text in `text-disabled`,
+  selected text `field` on `text-disabled`, no caret.
+- **Keyboard.** A view takes every key but Shift+Tab, which goes back to the control before it:
+  Tab is a character of the text.
+
 ### Swatch group
 
 - **Use.** One color out of a few, such as the accent in UI Settings. It fills from the
@@ -864,11 +888,11 @@ Shared rules:
 ### Start menu
 
 - **Use.** Lists the apps, to open one or bring its window to the front. Every app is in
-  it, in a fixed order: Terminal, Files, System, Welcome, Widgets, Settings.
+  it, in a fixed order: Terminal, Files, Text Editor, System, Welcome, Widgets, Settings.
 - **Size.** 160 px wide (`start-menu-w`), with its left edge on the start button's
   (x = 4) and its bottom edge 4 px above the taskbar. A 2 px `frame` border, then the rows,
   2 px inside the border: 24 px high each (`start-menu-row-h`) and as wide as the menu
-  inside the border and the gap. With six apps it is 152 px high, y 580 to 731.
+  inside the border and the gap. With seven apps it is 176 px high, y 556 to 731.
 - **Rows.** The app's 16 x 16 icon at x = 12 and its name at x = 36, in line with the start
   button's keycap and label, both 4 px below the row's top. A name longer than the row is
   clipped 8 px before its end.
@@ -1001,6 +1025,47 @@ or more against the wallpaper inside.
 - **Changes from elsewhere.** The list follows changes that the shell makes within a second, but
   not while a question is open. If the folder itself is removed, the window shows the nearest
   folder above that is left, and says so in the status line.
+
+It uses the widgets above and no colors of its own.
+
+## Text Editor window
+
+![The Text Editor in the light theme: the path of the file, the buttons Save and Save as, a text of several lines with a part of it selected, a scrollbar, and the line and column of the caret at the bottom](../../tests/gui/reference/editor-dragged.png)
+
+- **Use.** The Text Editor, third in the start menu, edits one text file. The start menu opens it
+  with an empty text, and Files with a file.
+- **Size.** 692 x 440 content, which shows 20 lines of 80 characters beside the scrollbar, opened at
+  (280, 84). It can be resized, down to 440 x 168 with 3 lines; the text takes the width and the
+  height.
+- **Layout.** 12 px from the edges, top to bottom: the path of the file at y = 16; the buttons
+  "Save" and "Save as" at y = 44, 8 px apart; the text, a [view](#view), at y = 76; and 8 px below
+  it the status line.
+- **Path.** "New file" for a text without a file. While there are changes, " (not saved)" follows.
+  A path that is too long is shortened in its middle, never what follows it.
+- **Status line.** The caret's line and column, from 1, in `surface-text-muted`. A message takes
+  its place in `surface-text` until the next key or press in the text: the file's name, a colon,
+  and what happened, as in "notes.txt: saved" or "notes.txt: not a text file".
+- **Keyboard.** The text has the focus when the window opens. The arrows, Home, End, Page Up and
+  Page Down move the caret; Ctrl+Home and Ctrl+End go to the start and the end of the text. With
+  Shift they select. Left and Right without Shift go to that end of a selection. Up and Down keep
+  the column, also past shorter lines. What is typed replaces the selection, and Backspace and
+  Delete delete it. Ctrl+A selects everything, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes and
+  Ctrl+S saves. There is no undo yet.
+- **Save as.** The question takes the place of the buttons: "Save as:", a text field with the
+  file's path and the focus, the primary button Save, and Cancel. A name without a slash in front
+  goes into the folder of the file. A new text starts with "/". Save is disabled while the name is
+  empty or ends in a slash. A name that cannot be used stays in the field, with the reason in the
+  status line.
+- **Questions.** They take the place of the path, with the answers below, and the text stays in
+  view, disabled. Cancel has the focus, so Enter cancels, and so does Escape. No answer is primary.
+  - Closing the window or opening another file with changes that are not saved: `Save the changes
+    to "notes.txt"?`, or `Save the new file?`, with Save, Don't save and Cancel.
+  - Saving over a file that something else has changed since it was opened: `"notes.txt" has
+    changed on the disk. Overwrite it?`, with Overwrite, Save as and Cancel. If it changes again
+    before the answer, the editor asks again, and says so in the status line.
+  - Saving under the name of another file: `"notes.txt" exists already. Replace it?`, with Replace
+    and Cancel, which goes back to the name.
+  - As in Files, only Cancel counts within half a second of the last press.
 
 It uses the widgets above and no colors of its own.
 

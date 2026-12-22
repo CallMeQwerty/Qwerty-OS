@@ -145,11 +145,18 @@ static int grow_chain(struct fat_volume *v, struct fat_node *n, uint32_t least, 
             return VFS_ERR_NO_SPACE;
         *end = (uint32_t)fits;
     }
+    int leads = n->sector && n->first;
     while (n->clusters < want) {
         uint32_t first, count;
         r = fat_extend(v, n->last, want - n->clusters, &first, &count);
-        if (r != 0)
-            return r;
+        if (r == 0 && n->first) {
+            /* Nothing leads to the chain of a new file yet, nor to that of a removed one. */
+            r = leads ? fat_flush(v) : 0;
+            if (r == 0)
+                r = fat_link(v, n->last, first);
+        }
+        if (r < 0)
+            return r;                           /* the space may be lost */
         if (!n->first)
             n->first = first;
         n->last = first + count - 1;
@@ -158,11 +165,18 @@ static int grow_chain(struct fat_volume *v, struct fat_node *n, uint32_t least, 
     return 0;
 }
 
-/* Gives back what the chain has beyond its first keep clusters. */
+/* Gives back what the chain has beyond its first keep clusters. The first one stays as long as
+ * the entry leads there, which it can do in a file without contents from another system. */
 static int shrink_chain(struct fat_volume *v, struct fat_node *n, uint32_t keep)
 {
     uint32_t last = 0, first = n->first;
+    uint8_t *p;
     int r = fat_find_end(v, n);
+    if (r == 0 && keep == 0 && n->sector) {
+        r = fat_sector(v, n->sector, &p);
+        if (r == 0 && fat_entry_first(p + n->slot % FAT_SECTOR_SLOTS * FAT_SLOT))
+            keep = 1;
+    }
     if (r != 0 || keep >= n->clusters)
         return r;
     if (keep > 0) {
@@ -220,12 +234,17 @@ int32_t fat_write_file(struct fat_volume *v, struct fat_node *n, uint32_t offset
     else
         done = 0;
     if (done > 0) {
-        if (offset + done > size)
+        int error = 0;
+        if (offset + done > size) {
             n->v.size = offset + done;
-        int error = update_entry(v, n);
+            error = fat_flush(v);               /* the size must not get there before the rest */
+        }
+        if (error == 0)
+            error = update_entry(v, n);
         if (error != 0) {
             n->v.size = size;
-            return error;
+            done = 0;
+            r = error;
         }
     }
     /* If this fails, the file has clusters it does not need, until it grows or is removed. */
@@ -244,6 +263,8 @@ int fat_resize_file(struct fat_volume *v, struct fat_node *n, uint32_t size)
         r = grow_chain(v, n, size - 1, &end);
         if (r == 0)
             r = put_bytes(v, n, old, NULL, size - old, old, &done);
+        if (r == 0)
+            r = fat_flush(v);
     } else {
         r = fat_check_chain(v, n);
     }
@@ -252,6 +273,9 @@ int fat_resize_file(struct fat_volume *v, struct fat_node *n, uint32_t size)
         r = update_entry(v, n);
         if (r != 0)
             n->v.size = old;
+        /* Also if no cluster comes free: what is behind the new end can be written again. */
+        else if (size < old)
+            r = fat_flush_entry(v);
     }
     /* From here on the file is as it should be, or as it was. */
     if (!v->read_only)

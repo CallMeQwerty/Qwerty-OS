@@ -45,23 +45,9 @@ static enum { BROWSE, NEW_FOLDER, RENAME, DELETE } mode;
 
 /* ---------- lines of text ---------- */
 
-#define LINE_CHARS 128                          /* as many as fit across the screen */
-
-/* Puts before, name and after together in out, which has room for LINE_CHARS characters. If
- * they do not fit in width pixels, the name is shortened, so that the rest still shows. */
-static void compose(char *out, int width, const char *before, const char *name, const char *after)
-{
-    char fitted[LINE_CHARS + 1];
-    int chars = width / GFX_GLYPH_W;
-    if (chars > LINE_CHARS)
-        chars = LINE_CHARS;
-    widget_shorten(fitted, name, chars - (int)strlen(before) - (int)strlen(after));
-    ksnprintf(out, LINE_CHARS + 1, "%s%s%s", before, fitted, after);
-}
-
 /* The message in the status line: what it is about, and what is wrong with it. While there is
  * none (message is NULL), the line shows how many entries the folder has. */
-static char about[LINE_CHARS + 1];
+static char about[WIDGET_LINE_MAX + 1];
 static const char *message;
 static int about_list;                          /* it says that the list is an old one */
 
@@ -69,11 +55,11 @@ static uint32_t entry_count(void);
 
 static void show_status(void)
 {
-    static char text[LINE_CHARS + 1], tail[64];
+    static char text[WIDGET_LINE_MAX + 1], tail[64];
     uint32_t n = entry_count();
     if (message) {
         ksnprintf(tail, sizeof(tail), ": %s", message);
-        compose(text, status.r.w, "", about, tail);
+        widget_compose(text, status.r.w, "", about, tail);
     } else {
         ksnprintf(text, sizeof(text), "%u %s", n, n == 1 ? "item" : "items");
     }
@@ -83,7 +69,7 @@ static void show_status(void)
 
 static void say(const char *name, const char *what)
 {
-    widget_shorten(about, name, LINE_CHARS);
+    widget_shorten(about, name, WIDGET_LINE_MAX);
     message = what;
     about_list = 0;
     show_status();
@@ -447,7 +433,7 @@ static char name_buf[VFS_NAME_MAX + 1];
 
 static void show_prompt(void)
 {
-    static char text[LINE_CHARS + 1], tail[48];
+    static char text[WIDGET_LINE_MAX + 1], tail[48];
     const char *start = "Delete \"";
     if (mode == NEW_FOLDER) {
         widget_set_text(&prompt, "New folder:");
@@ -468,7 +454,7 @@ static void show_prompt(void)
         ksnprintf(tail, sizeof(tail), "\" and the %u %s in it?", target_items,
                   target_items == 1 ? "item" : "items");
     }
-    compose(text, prompt.r.w, start, target, tail);
+    widget_compose(text, prompt.r.w, start, target, tail);
     widget_set_text(&prompt, text);
 }
 
