@@ -495,7 +495,8 @@ SCENARIOS = {
         check("widgets-focus-slider", WIDGETS),
         key("shift-tab", "shift-right"),        # segmented control: Week, as without Shift
         key("shift-tab", "ctrl-down"),          # radio group: Large, as without Ctrl
-        key("shift-tab", "shift-tab", "spc"),   # Snap to edges: on
+        key("shift-tab", "shift-tab"),
+        hold_key("spc"),                        # Snap to edges: on, and its repeats do nothing
         check("widgets-keys", WIDGETS),
         key("ret"),                             # OK, the primary button
         check("widgets-enter", screen(TERMINAL)),
@@ -799,8 +800,8 @@ SCENARIOS = {
         check("files-delete-same-count", FILES),  # 3 again, but others: it asks again
         shell("rm docs/precious"),
         press(*DELETE_YES),
-        key("ret"),                             # on Delete too: it asks about 2
-        release(),
+        hold_key("ret"),                        # on Delete too: it asks about 2, and the
+        release(),                              # repeats do not press Cancel
         check("files-delete-held-button", FILES),
         key("shift-tab"),                       # Delete
         hold_key("ret"),
