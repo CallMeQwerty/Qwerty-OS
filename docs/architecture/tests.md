@@ -45,10 +45,12 @@ system can be tested without a display:
    `wallpaper`, `clock` and `mouse` must not say that the desktop is missing. `clock` must
    print the time from the RTC in the new format: an hour from 1 to 12 with AM or PM, then
    an hour from 00 to 23 without. `fstest` must print `fstest: passed`.
-5. Boot a second time with a 64 KiB Multiboot module (`-initrd`). The allocator's self-test
-   must pass with it, and the free frames must drop by the module's 16 frames (up to 2 more
-   for its list entry and command line). Then run `crash` and check for the divide-by-zero
-   panic screen.
+   The kernel boots without an archive, so `fstest files` must find `/` empty, and there must be
+   no message about it.
+5. Boot a second time with a 64 KiB Multiboot module of zeros (`-initrd`). The allocator's
+   self-test must pass with it, and the free frames must drop by the module's 16 frames (up to 2
+   more for its list entry and command line). The kernel must say that the module is not an
+   archive. Then run `crash` and check for the divide-by-zero panic screen.
 6. Boot a third time with `-action reboot=reset`, which overrides `-no-reboot`, and run
    `reboot`. The kernel must start again and reach the shell prompt; a power-off or a crash
    would end QEMU instead.
@@ -82,9 +84,34 @@ system can be tested without a display:
     that the root file system leaves of its first 64 KiB, so this checks that the test trims
     the heap before it compares the heap (#81). Last, `wallpaper`, `clock` and `mouse` must
     say that they apply to the desktop only, and `widgets` that the desktop is not running.
+12. Boot a ninth time with `build/initrd.tar`, and run `fstest`, `fstest files` and `free`. The
+    files in `/` must be those of the folder `initrd/`, with the same `cksum`, and nothing about
+    them may be printed at boot. As much memory must be reserved as without the archive. The
+    files must be plain ASCII with lines under 80 characters.
+13. Boot a tenth time with an archive made to do harm: a name that starts with `/`, one with
+    `..`, a file inside a file, a link, a pax header, an entry of an unusual type, a path of 255
+    bytes, and a header with a wrong checksum. The good files before that header must be in `/`
+    and nothing else. The first five bad entries must have their lines and all of them must be
+    counted, and the desktop must start.
+14. Boot an eleventh time with an archive cut off in its last file, and with a display adapter
+    that the desktop cannot use (`-vga cirrus`). The files before the cut must be there in text
+    mode, and no part of the last one.
+15. Boot a twelfth time with `-m 7M` and an archive with more files than fit. Those that the
+    kernel says it unpacked must be there and whole, no others, and the desktop must start.
+16. Boot a thirteenth time with `-m 5500K` and an archive of 1 MiB, so that the desktop fits only
+    once the archive is gone from memory. It must start. The archive has two names twice: the
+    second `twice` must replace the first, and the second `note`, which does not fit, must
+    leave the first as it was.
+17. Boot a fourteenth time with the same archive and `-m 4M`, too little for the desktop. All the
+    files must be there in text mode, the second `note` too.
+18. Boot a fifteenth time with two modules, of which the second is the archive. Its files must be
+    there, and only the first module's 64 KiB may stay reserved.
+
+`make iso-test` boots the CD image instead, with the same script (`--iso`). GRUB must start the
+kernel and load the archive: `fstest files` must show the files of `initrd/` there too.
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
-failure the script prints the serial log and exits with status 1. CI runs the same test on
+failure the script prints the serial log and exits with status 1. CI runs both on
 every pull request, after building with `-Werror`; see [Building and running](../building.md).
 
 ## GUI tests

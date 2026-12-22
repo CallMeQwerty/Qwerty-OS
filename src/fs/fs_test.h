@@ -22,4 +22,9 @@ int fs_stress_test(uint32_t operations);
  * for a small -m. Returns 0 if it passed. */
 int fs_oom_test(void);
 
+/* fstest files: prints every directory in the tree, and for every file the same line as the
+ * POSIX cksum command: the CRC, the size and the path. So a test can compare the files with
+ * those on another system. Returns 0, or -1 if something could not be read. */
+int fs_list_files(void);
+
 #endif

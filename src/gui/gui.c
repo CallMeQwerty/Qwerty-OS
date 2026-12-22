@@ -135,6 +135,13 @@ static void panic_repaint(void)
     wm_compose();
 }
 
+uint32_t gui_heap_bytes(void)
+{
+    /* The back buffer, and a few pages for its header, a page table and the windows that open
+     * at boot, which take less than 1 KiB. */
+    return gfx_detect() ? MODE_W * MODE_H * 4 + 16 * 1024 : 0;
+}
+
 int gui_run(const struct multiboot_info *mbi)
 {
     if (!gfx_detect())

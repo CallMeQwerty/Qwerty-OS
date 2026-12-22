@@ -26,14 +26,22 @@ merging a release pull request publishes it.
    `vX.Y.Z`, with the version's changelog section as its notes. The repository deletes
    `release/next` after the merge; if the branch is still there, the release tool reuses it for
    the next release PR or deletes it.
-5. In the same run, the `publish` job checks out the tag, runs `make`, `make test` and `make iso`,
-   and attaches these files to the release a few minutes later:
+5. In the same run, the `publish` job checks out the tag, runs `make`, `make test` and
+   `make iso-test`, which builds the CD image and boots it, and attaches these files to the
+   release a few minutes later:
 
    | File | What it is |
    | --- | --- |
    | `qwerty-os-X.Y.Z.iso` | Bootable CD image for VirtualBox or real hardware |
    | `qwerty-os-X.Y.Z-kernel.elf` | Multiboot kernel for `qemu-system-i386 -kernel` |
-   | `SHA256SUMS` | Checksums of both, for `sha256sum -c SHA256SUMS` |
+   | `qwerty-os-X.Y.Z-initrd.tar` | The [initial files](building.md#initial-files) for that kernel, for `-initrd`. The CD image has them already |
+   | `SHA256SUMS` | Checksums of all three, for `sha256sum -c SHA256SUMS` |
+
+   `SHA256SUMS` is uploaded last, when the other files are there: the release tool takes it as
+   the sign that the release is complete.
+
+   The kernel also starts without the archive, with no files in `/`. Releases up to v0.3.0 have
+   no archive.
 
 The release tool acts with the owner's release token (see [The release token](#the-release-token)),
 so the release PR, its commit, the tag and the release belong to the repository owner, and CI

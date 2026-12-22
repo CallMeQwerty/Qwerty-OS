@@ -324,8 +324,12 @@ static void cmd_fstest(const char *args)
         fs_oom_test();
         return;
     }
+    if (strcmp(args, "files") == 0) {
+        fs_list_files();
+        return;
+    }
     if (*args && (parse_uint(args, &operations) || operations == 0 || operations > FSTEST_MAX)) {
-        kprintf("usage: fstest [operations, 1 to %u] or fstest oom\n", FSTEST_MAX);
+        kprintf("usage: fstest [operations, 1 to %u], fstest oom or fstest files\n", FSTEST_MAX);
         return;
     }
     fs_stress_test(operations);
@@ -391,7 +395,7 @@ static const struct command commands[] = {
     { "free",      "used and free memory, and the kernel heap",                     cmd_free      },
     { "vm",        "paging state and the page map",                                 cmd_vm        },
     { "heaptest",  "heaptest [n|oom] - stress-test the kernel heap",                cmd_heaptest  },
-    { "fstest",    "fstest [n|oom] - stress-test the file systems",                 cmd_fstest    },
+    { "fstest",    "fstest [n|oom|files] - test the file systems, or list files",   cmd_fstest    },
     { "color",     "color <fg> [bg] - set text colors",                             cmd_color     },
     { "theme",     "theme light|dark - set the desktop theme",                      cmd_theme     },
     { "accent",    "accent <name> - set the accent color",                          cmd_accent    },

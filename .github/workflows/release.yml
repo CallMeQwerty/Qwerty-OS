@@ -107,15 +107,15 @@ jobs:
           sudo apt-get install -y build-essential nasm qemu-system-x86 \
             grub-pc-bin grub-common xorriso mtools
 
-      - name: Build kernel
+      - name: Build kernel and initial files
         run: make
 
       # Never ship a release that does not boot.
       - name: Run smoke test
         run: make test
 
-      - name: Build ISO
-        run: make iso
+      - name: Build ISO and boot it
+        run: make iso-test
 
       # Versioned names, so downloads of different releases do not overwrite each other.
       - name: Collect release assets
@@ -123,12 +123,17 @@ jobs:
           mkdir dist
           cp build/qwerty-os.iso "dist/qwerty-os-$VERSION.iso"
           cp build/kernel.elf "dist/qwerty-os-$VERSION-kernel.elf"
+          cp build/initrd.tar "dist/qwerty-os-$VERSION-initrd.tar"
           cd dist
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
 
       # --clobber makes "Re-run failed jobs" safe when an earlier attempt uploaded some files.
+      # SHA256SUMS goes last and alone: the release tool takes it as the sign that the release
+      # is complete.
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+        run: |
+          gh release upload "$TAG" dist/qwerty-os-* --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" dist/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"

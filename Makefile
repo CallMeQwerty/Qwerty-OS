@@ -37,6 +37,11 @@ OBJ    := $(OBJ_AS) $(OBJ_C)
 DEP    := $(OBJ_C:.o=.d)
 KERNEL := $(BUILD)/kernel.elf
 
+# The archive that the kernel unpacks into / at boot, made from the folder initrd/. The sed
+# escapes spaces in file names; the folders are in the list to notice a deleted file.
+INITRD     := $(BUILD)/initrd.tar
+INITRD_SRC := $(shell find initrd | sed 's/ /\\ /g')
+
 # The GUI tests' kernel has a fixed version, because the version is on the desktop and a
 # release, which changes version.txt, must not change the screenshots.
 GUITEST_DIR     := build/guitest
@@ -47,9 +52,9 @@ SCENARIOS :=
 # How many scenarios run at the same time, e.g. JOBS=2 make guitest; from the CPUs when empty.
 JOBS ?=
 
-.PHONY: all run run-term iso test guitest guitest-update guitest-kernel release-test clean
+.PHONY: all run run-term iso iso-test test guitest guitest-update guitest-kernel release-test clean
 
-all: $(KERNEL)
+all: $(KERNEL) $(INITRD)
 
 $(KERNEL): $(OBJ) linker.ld
 	$(LD) $(LDFLAGS) -o $@ $(OBJ)
@@ -64,24 +69,37 @@ $(BUILD)/%.asm.o: src/%.asm
 	@mkdir -p $(@D)
 	$(AS) $(ASFLAGS) $< -o $@
 
+# The same files give the same bytes on every computer: sorted, and with a fixed owner, time and
+# mode. In a Windows checkout every file looks executable, so the mode cannot come from there.
+$(INITRD): $(INITRD_SRC) Makefile
+	@mkdir -p $(@D)
+	tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
+	    --mode=a=r,u+w,a+X -cf $@.new -C initrd .
+	mv $@.new $@
+
 # QEMU window: the graphical desktop
-run: $(KERNEL)
-	$(QEMU) -kernel $(KERNEL) $(QEMUFLAGS)
+run: $(KERNEL) $(INITRD)
+	$(QEMU) -kernel $(KERNEL) -initrd $(INITRD) $(QEMUFLAGS)
 
 # Shell only, in this terminal over the serial port. Quit QEMU with Ctrl+A then X.
-run-term: $(KERNEL)
-	$(QEMU) -kernel $(KERNEL) $(QEMUFLAGS) -nographic
+run-term: $(KERNEL) $(INITRD)
+	$(QEMU) -kernel $(KERNEL) -initrd $(INITRD) $(QEMUFLAGS) -nographic
 
 # Bootable CD image for real hardware or VirtualBox (needs grub-pc-bin, grub-common, xorriso)
-iso: $(KERNEL)
+iso: $(KERNEL) $(INITRD)
 	mkdir -p build/iso/boot/grub
 	cp $(KERNEL) build/iso/boot/kernel.elf
-	printf 'set timeout=0\nmenuentry "Qwerty OS" {\n  multiboot /boot/kernel.elf\n  boot\n}\n' > build/iso/boot/grub/grub.cfg
+	cp $(INITRD) build/iso/boot/initrd.tar
+	printf 'set timeout=0\nmenuentry "Qwerty OS" {\n  multiboot /boot/kernel.elf\n  module /boot/initrd.tar\n  boot\n}\n' > build/iso/boot/grub/grub.cfg
 	grub-mkrescue -o build/qwerty-os.iso build/iso
 
 # Boots headless, types commands over serial and checks the answers.
-test: $(KERNEL)
-	QEMU=$(QEMU) QEMUFLAGS="$(QEMUFLAGS)" sh tests/smoke-test.sh $(KERNEL)
+test: $(KERNEL) $(INITRD)
+	QEMU=$(QEMU) QEMUFLAGS="$(QEMUFLAGS)" sh tests/smoke-test.sh $(KERNEL) $(INITRD)
+
+# Boots the ISO the same way and checks that it brings its files.
+iso-test: iso
+	QEMU=$(QEMU) QEMUFLAGS="$(QEMUFLAGS)" sh tests/smoke-test.sh --iso build/qwerty-os.iso
 
 # Boots headless, drives the desktop with the mouse and keyboard and compares screenshots
 # with tests/gui/reference/. guitest-update writes the screenshots as the new references.

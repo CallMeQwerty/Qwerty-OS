@@ -76,10 +76,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Build the bootable ISO
-        run: make iso
+      - name: Build the bootable ISO and boot it
+        run: make iso-test
 
-      - name: Upload the kernel and ISO
+      - name: Upload the kernel, the initial files and the ISO
         uses: actions/upload-artifact@v7
         with:
           # On pull requests github.sha is the temporary merge commit; name the
@@ -87,6 +87,7 @@ jobs:
           name: qwerty-os-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             build/kernel.elf
+            build/initrd.tar
             build/qwerty-os.iso
           if-no-files-found: error
           retention-days: 14

@@ -6,6 +6,7 @@
 #include "drivers/mouse.h"
 #include "drivers/timer.h"
 #include "fs/fs_test.h"
+#include "fs/initrd.h"
 #include "fs/ramfs.h"
 #include "fs/vfs.h"
 #include "gui/gui.h"
@@ -77,6 +78,7 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
     struct heap_stats heap;
     heap_get_stats(&heap);
     kprintf("Kernel heap at %p, self-test passed.\n", (void *)heap.start);
+    initrd_unpack(mbi, gui_heap_bytes());       /* prints only if something is wrong */
 
     if (gui_run(mbi) == 0)                      /* returns only if the desktop cannot run */
         kprintf("No Bochs/QEMU display adapter found, staying in text mode.\n");

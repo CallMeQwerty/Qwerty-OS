@@ -44,6 +44,8 @@ a time. See [Limits](#limits) before you try it outside QEMU.
   runs at boot
 - Virtual file system with mount points, and a RAM file system at `/`, checked by a self-test at
   boot; the commands and apps that work with files come later in v0.4.0
+- Initial files: the kernel unpacks a tar archive that the boot loader brings along into `/`; a
+  damaged one never stops the boot
 - Text console with `kprintf`, mirrored to the serial port
 
 ### Drivers
@@ -95,7 +97,7 @@ a time. See [Limits](#limits) before you try it outside QEMU.
 | `free` | Total, used and free memory from the page frame allocator, with the used memory split into reserved at boot and allocated since; then the kernel heap's mapped size, bytes in use and bytes free |
 | `vm` | Whether paging is on, and which addresses are mapped where |
 | `heaptest [n\|oom]` | Stress-test the kernel heap with n random calls, 20,000 by default, or with `oom` run it out of memory |
-| `fstest [n\|oom]` | Stress-test the file systems with n random calls, 20,000 by default, and more, or with `oom` fill memory with files; use that with a small `-m`, because the desktop stands still while it runs |
+| `fstest [n\|oom\|files]` | Stress-test the file systems with n random calls, 20,000 by default, and more, or with `oom` fill memory with files; use that with a small `-m`, because the desktop stands still while it runs. With `files`, list every file with its checksum and size |
 | `color <fg> [bg]` | Set the text colors, 0-15 |
 | `theme light\|dark` | Switch the desktop to the light or dark theme |
 | `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |
@@ -120,7 +122,7 @@ Ctrl+C to drop the line and Ctrl+L to clear the screen.
 sudo apt install build-essential nasm qemu-system-x86
 git clone https://github.com/CallMeQwerty/Qwerty-OS.git
 cd Qwerty-OS
-make          # builds build/kernel.elf
+make          # builds build/kernel.elf and build/initrd.tar, the files in /
 make run      # boots the desktop in a QEMU window
 make test     # boots without a display and checks the shell over the serial port
 make guitest  # drives the desktop and compares screenshots with the references
@@ -147,6 +149,18 @@ Use this route when `make run` in WSL opens no window.
 > Windows key and Ctrl+Esc open the Start menu of Windows, not the one of Qwerty OS. Press
 > Ctrl+Alt+G to get both back.
 
+### A release, without building
+
+Download `qwerty-os-X.Y.Z.iso` from the
+[latest release](https://github.com/CallMeQwerty/Qwerty-OS/releases/latest) and start it in QEMU:
+
+```sh
+qemu-system-i386 -cdrom qwerty-os-X.Y.Z.iso -m 3G -rtc base=localtime
+```
+
+From v0.4.0 on, the kernel and its files are attached one by one too:
+`-kernel qwerty-os-X.Y.Z-kernel.elf -initrd qwerty-os-X.Y.Z-initrd.tar` instead of `-cdrom`.
+
 [docs/building.md](docs/building.md) covers the build variables, the bootable ISO and
 troubleshooting.
 
@@ -157,11 +171,12 @@ troubleshooting.
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O, reboot and power-off |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA |
 | `src/kernel/` | `kernel_main`, the console, what the boot loader reported, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
-| `src/fs/` | The virtual file system, the RAM file system and their tests |
+| `src/fs/` | The virtual file system, the RAM file system, the unpacking of the initial files, and their tests |
 | `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`) and its clock format (`clock`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
 | `src/apps/` | The apps, each with its window: Terminal, System, Welcome, Widgets and Settings |
 | `src/shell/` | Line editor and the built-in commands |
 | `src/lib/` | Freestanding helpers: string functions, the `printf` engine and lists of change listeners |
+| `initrd/` | The files that are in `/` when Qwerty OS starts |
 | `tests/` | The smoke test behind `make test`, and the GUI tests and their reference screenshots behind `make guitest` |
 | `tools/` | The release tool, which opens the release pull requests and tags the releases, and its tests |
 | `docs/` | Documentation and images |
