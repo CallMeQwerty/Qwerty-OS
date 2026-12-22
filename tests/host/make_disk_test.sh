@@ -79,6 +79,16 @@ result $? "an image with data stays as it is"
 stays "$WORK/disk.img" make_disk "$WORK/disk.img" 1M
 result $? "an empty file stays as it is"
 
+# The lock of run-windows.ps1. Windows lets nobody open it, which is a missing permission in WSL.
+rm "$WORK/disk.img" && : > "$WORK/disk.img.lock"
+make_disk "$WORK/disk.img" 1M && is_marked "$WORK/disk.img" 1048576
+result $? "a lock that is left over does not matter"
+if [ "$(id -u)" -ne 0 ]; then
+    chmod 000 "$WORK/disk.img.lock"
+    ! make_disk "$WORK/disk.img" 1M && grep -q "running in Windows" "$WORK/out"
+    result $? "an image that is in use in Windows is an error"
+fi
+
 mkdir "$WORK/none" "$WORK/a folder"
 ! make_disk "$WORK/none/disk.img" 1X && nothing_left "$WORK/none"
 result $? "a size that is none leaves nothing behind"
@@ -101,6 +111,8 @@ if command -v pwsh > /dev/null; then
     result $? "run-windows.ps1: an image of zeros stays as it is"
     stays_unread "$windows/disk.img" run_windows "$windows"
     result $? "run-windows.ps1: an image is not read"
+    [ ! -e "$windows/disk.img.lock" ]
+    result $? "run-windows.ps1: no lock is left behind"
 else
     echo "skip make-disk: run-windows.ps1: PowerShell (pwsh) is not installed"
 fi

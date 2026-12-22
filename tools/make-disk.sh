@@ -14,6 +14,12 @@ if [ $# -ne 2 ]; then
     echo "usage: $0 IMAGE SIZE" >&2
     exit 2
 fi
+# run-windows.ps1 has this file open while Qwerty OS runs in Windows, so that nobody else can open
+# it. One that a power cut left behind can be opened, and does not matter.
+if [ -e "$image.lock" ] && ! (: < "$image.lock") 2>/dev/null; then
+    echo "Qwerty OS is running in Windows with $image. Close it there first." >&2
+    exit 1
+fi
 if [ ! -e "$image" ]; then
     trap 'rm -f "$new"' EXIT
     trap 'exit 1' HUP INT TERM

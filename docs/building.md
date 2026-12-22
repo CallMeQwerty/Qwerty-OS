@@ -220,8 +220,10 @@ which `disks` says that there is no FAT32 volume on it, delete the file and star
 - **One QEMU at a time.** Two virtual machines that write to one disk destroy its contents. On
   Linux, QEMU locks the image, and the second one stops with `Failed to get "write" lock`. QEMU
   for Windows has no such lock, so `run-windows.ps1` checks that nothing else has the image open
-  before it starts. Nothing checks between Windows and WSL: do not use `make run` in WSL while
-  `run-windows.ps1` is running, or the other way round.
+  before it starts, in Windows or in WSL. For the other way round it keeps the file
+  `disk.img.lock` open while QEMU runs, and `make run` in WSL stops when it cannot open that file.
+  Windows removes it at the end. One that is left over after a power cut does no harm. If you start
+  QEMU by hand, nothing checks.
 - **Other systems.** The image is raw: byte for byte what is on the disk, a FAT32 volume without
   a partition table. On Linux, `sudo mount -o loop disk.img /mnt` opens it, and with
   [mtools](https://www.gnu.org/software/mtools/) `mdir -i disk.img ::` works without root. On
