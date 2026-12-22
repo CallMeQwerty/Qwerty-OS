@@ -875,7 +875,7 @@ wait_for_shell &&
     run 'widgets' &&
     run 'disks' &&
     run 'nosuchcommand' &&
-    run 'halt later' &&
+    run 'halt nowx' &&
     run 'reboot later' &&
     type_line 'halt' &&
     wait_until "QEMU to power off after 'halt'" qemu_stopped

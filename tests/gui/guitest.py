@@ -206,17 +206,10 @@ class Desktop:
         if self.qmp_sock:
             self.qmp_sock.close()
 
-    def restart(self, mode, damage=(), leave=None):
+    def restart(self, mode, damage=()):
         """Kills QEMU, which is what closing its window comes to, and boots again with the same
-        disk, which must bring up the desktop in that resolution. leave: a shell command that must
-        end QEMU instead. damage: pairs of bytes of the same length; the first of each become the
-        second, wherever they are on the disk."""
-        if leave:
-            self.serial(leave)
-            try:
-                self.proc.wait(TIMEOUT)
-            except subprocess.TimeoutExpired:
-                raise TestError(f"QEMU still runs {TIMEOUT:.0f} s after {leave!r}") from None
+        disk, which must bring up the desktop in that resolution. damage: pairs of bytes of the
+        same length; the first of each become the second, wherever they are on the disk."""
         self._kill()
         if damage:
             with open(self.disk, "r+b") as f:
@@ -228,6 +221,14 @@ class Desktop:
                 f.seek(0)
                 f.write(data)
         self._start(mode)
+
+    def leave(self, command):
+        """Runs a shell command that must end QEMU. After it, only restart() works."""
+        self.serial(command)
+        try:
+            self.proc.wait(TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise TestError(f"QEMU still runs {TIMEOUT:.0f} s after {command!r}") from None
 
     def _archive(self, files):
         """Packs files, contents by path, as the kernel's initial files."""
@@ -712,7 +713,8 @@ class Tester:
                         desktop.record()
                     for step in self.steps:
                         step(desktop)
-                        if self.listing and not isinstance(step, scenarios.Check):
+                        if (self.listing and not isinstance(step, scenarios.Check) and
+                                desktop.proc.poll() is None):   # not after leave()
                             desktop.record()
                 except TestError:
                     self.log("--- serial output ---")
