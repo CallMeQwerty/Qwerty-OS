@@ -17,7 +17,7 @@ To add a scenario, add an entry to SCENARIOS, run
 """
 
 from places import (
-    ABOVE_WINDOWS, BELOW_WINDOWS, CLOCK_12H, CLOSED_START_MENU, MAXIMIZED, SETTINGS,
+    ABOVE_WINDOWS, BELOW_WINDOWS, CLOCK_12H, CLOSED_START_MENU, MAXIMIZED, OPEN_AT_BOOT, SETTINGS,
     START_BUTTON, START_MENU, SYSTEM, TASKBAR, TERMINAL, TERMINAL_FREE_FRAMES, WELCOME, WIDGETS,
     WINDOWS_END, Region, menu_row, screen, taskbar_button)
 
@@ -129,6 +129,8 @@ WELCOME_AT_LEFT_EDGE = WELCOME.moved(122 - WELCOME.x - WELCOME.w, 0)
 # start menu's Terminal row.
 TERMINAL_DRAGGED = TERMINAL.moved(37, 23)
 ON_ITS_ROW = TERMINAL.moved(-510, menu_row(TERMINAL).center[1] - TERMINAL.minimize.center[1])
+# Opens System, which is not open at boot. It opens below Welcome and gets the focus.
+OPEN_SYSTEM = (click(START_BUTTON), click(menu_row(SYSTEM)))
 # In the Settings window, with its content at (266, 268): the list of pages on the left, rows
 # 20 high from y 281, and the page from x 430.
 PAGE_APPEARANCE, PAGE_WALLPAPER = (330, 291), (330, 311)
@@ -148,42 +150,48 @@ FORMAT_24H, FORMAT_12H = (470, 344), (550, 344)
 PANIC_REGISTERS = TERMINAL.inside(2, 120, 432, 48)
 
 SCENARIOS = {
-    # The window manager: focus, close, reopen and move.
+    # The window manager: open, focus, close, reopen and move, up to the Terminal over both of
+    # the others.
     "windows": [
-        check("desktop", screen(TERMINAL.masked(TERMINAL_FREE_FRAMES), SYSTEM)),  # after boot
+        check("desktop", screen(TERMINAL.masked(TERMINAL_FREE_FRAMES))),  # after boot
         plain_terminal(),
-        click(800, 52),                         # System's title bar
-        check("system-focused", TERMINAL.title_bar, SYSTEM.title_bar, taskbar_button(TERMINAL),
-              taskbar_button(SYSTEM)),
+        *OPEN_SYSTEM,
+        check("system-opened", SYSTEM, TERMINAL.title_bar, TASKBAR),
+        click(TERMINAL.title_bar),
+        check("terminal-focused", TERMINAL.title_bar, SYSTEM.title_bar, TASKBAR),
         click(WELCOME.close),                   # destroys Welcome; its button goes too
         check("welcome-closed", screen(TERMINAL, SYSTEM)),
         click(START_BUTTON),
         click(menu_row(WELCOME)),               # opens it again
-        check("welcome-reopened", WELCOME, SYSTEM.title_bar, taskbar_button(WELCOME),
-              taskbar_button(SYSTEM)),
-        drag(300, 52, 400, 202),                # Terminal's title bar, 100 right, 150 down
-        check("terminal-dragged", screen(TERMINAL.moved(100, 150), SYSTEM)),
+        check("welcome-reopened", WELCOME, TERMINAL.title_bar,
+              taskbar_button(TERMINAL), taskbar_button(WELCOME, [TERMINAL, SYSTEM])),
+        drag(300, 52, 400, 152),                # Terminal's title bar, 100 right, 100 down
+        check("terminal-dragged", screen(TERMINAL.moved(100, 100), SYSTEM)),
     ],
     # Minimize to the taskbar and back, with the title bar's button and with the taskbar's.
     "minimize": [
+        *OPEN_SYSTEM,
         click(SYSTEM.minimize),
         # The next window, the Terminal, gets the focus.
         check("system-minimized", SYSTEM, TERMINAL.title_bar, TASKBAR),
+        click(taskbar_button(WELCOME)),         # an open window's button: raises it
+        check("welcome-raised-from-taskbar", WELCOME.title_bar, TERMINAL.title_bar, TASKBAR),
         move(taskbar_button(SYSTEM)),           # a minimized window's button, hovered
-        check("taskbar-button-hover", taskbar_button(SYSTEM)),
+        check("taskbar-button-hover", taskbar_button(WELCOME), taskbar_button(SYSTEM)),
         click(taskbar_button(SYSTEM)),
-        check("system-unminimized", SYSTEM, TERMINAL.title_bar, TASKBAR),
+        check("system-unminimized", SYSTEM, WELCOME.title_bar, TASKBAR),
         click(taskbar_button(SYSTEM)),          # the focused window's button: minimizes it
-        check("system-minimized-from-taskbar", SYSTEM, TERMINAL.title_bar, TASKBAR),
+        check("system-minimized-from-taskbar", SYSTEM, WELCOME.title_bar, TASKBAR),
     ],
     # Maximize and restore, with the buttons and by double-clicking the title bar.
     "maximize": [
         plain_terminal(),
+        *OPEN_SYSTEM,                           # to be covered, as the Terminal is
         click(WELCOME.maximize),
-        check("welcome-maximized", MAXIMIZED, taskbar_button(TERMINAL), taskbar_button(WELCOME)),
+        check("welcome-maximized", MAXIMIZED, taskbar_button(WELCOME), taskbar_button(SYSTEM)),
         click(MAXIMIZED.maximize),
         check("welcome-unmaximized", screen(TERMINAL, SYSTEM)),
-        double_click(800, 242),                 # Welcome's title bar
+        double_click(800, 52),                  # Welcome's title bar
         check("welcome-maximized-by-double-click", MAXIMIZED),
         double_click(500, 12),                  # the maximized title bar
         # All that it covered
@@ -191,21 +199,24 @@ SCENARIOS = {
     ],
     # Resizing from a corner and from an edge, and the minimum size.
     "resize": [
-        drag(1001, 211, 1017, 259),             # System's bottom right corner, 16 by 48
+        plain_terminal(),
+        *OPEN_SYSTEM,
+        click(TERMINAL.title_bar),              # takes the focus back
+        drag(981, 383, 997, 431),               # System's bottom right corner, 16 by 48
         check("system-resized-corner", SYSTEM.resized(right=16, bottom=48), TERMINAL.title_bar,
               taskbar_button(TERMINAL), taskbar_button(SYSTEM)),
-        drag(681, 330, 601, 330),               # Welcome's left edge, 80 to the left
+        drag(681, 140, 601, 140),               # Welcome's left edge, 80 to the left
         check("welcome-resized-edge", WELCOME.resized(left=80)),
-        drag(1005, 383, 700, 260),              # Welcome's bottom right corner, too far
+        drag(1005, 193, 700, 70),               # Welcome's bottom right corner, too far
         # 324x130 content, as it opens: its smallest
         check("welcome-min-size", WELCOME.resized(left=80)),
-        drag(701, 150, 1010, 150),              # System's left edge, far to the right
+        drag(681, 300, 990, 300),               # System's left edge, far to the right
         # 300 wide: System moved 16 to the right, off the strip on its left.
         check("system-min-width-left-edge", SYSTEM.moved(16, 0).resized(bottom=48),
               Region(SYSTEM.x, SYSTEM.y, 16, SYSTEM.h + 48)),
-        drag(601, 330, 200, 330),               # Welcome's left edge, 400 to the left
-        drag(400, 242, 1000, 242),              # its title bar, 600 to the right: to x 800
-        drag(801, 330, 1023, 330),              # its left edge, to the screen's right edge
+        drag(601, 140, 200, 140),               # Welcome's left edge, 400 to the left
+        drag(400, 52, 1000, 52),                # its title bar, 600 to the right: to x 800
+        drag(801, 140, 1023, 140),              # its left edge, to the screen's right edge
         # From x 800 on: 60 px of title bar stay on screen, and nothing where it was, from x 200.
         check("welcome-left-edge-at-screen-edge", WELCOME.resized(left=480, right=20).on_screen()),
     ],
@@ -213,13 +224,13 @@ SCENARIOS = {
     # buttons, whether its title bar is dragged there or its right edge.
     "left-edge": [
         plain_terminal(),
-        drag(681, 330, 281, 330),               # Welcome's left edge, 400 to the left
-        drag(900, 242, 0, 242),                 # its title bar, past the screen's left edge
+        drag(681, 140, 281, 140),               # Welcome's left edge, 400 to the left
+        drag(900, 52, 0, 52),                   # its title bar, past the screen's left edge
         # It stops at x -606: 122 px stay on screen, and nothing where it was.
         check("welcome-dragged-left-edge", WELCOME_AT_LEFT_EDGE.on_screen(),
               WELCOME.resized(left=400)),
-        drag(120, 330, 520, 330),               # its right edge, 400 to the right
-        drag(520, 384, 0, 484),                 # its bottom right corner, past the left edge
+        drag(120, 140, 520, 140),               # its right edge, 400 to the right
+        drag(520, 194, 0, 294),                 # its bottom right corner, past the left edge
         # The right edge stops at x 122 again; 100 taller.
         check("welcome-resized-left-edge",
               WELCOME_AT_LEFT_EDGE.resized(right=400, bottom=100).on_screen()),
@@ -227,6 +238,8 @@ SCENARIOS = {
     # Title-bar buttons under the mouse and held down. The action runs on the release,
     # and only over the button.
     "title-buttons": [
+        *OPEN_SYSTEM,
+        click(TERMINAL.title_bar),              # takes the focus back
         move(SYSTEM.close),                     # close of a window without the focus
         check("close-hover", SYSTEM.title_bar),
         move(TERMINAL.minimize),                # minimize of the focused window
@@ -234,7 +247,7 @@ SCENARIOS = {
         press(SYSTEM.maximize),                 # raises System, holds maximize down
         check("maximize-pressed", TERMINAL.title_bar, SYSTEM.title_bar, taskbar_button(TERMINAL),
               taskbar_button(SYSTEM)),
-        move(900, 120),
+        move(880, 292),
         release(),                              # let go elsewhere: nothing happens
         check("maximize-released-elsewhere", SYSTEM),
     ],
@@ -259,7 +272,7 @@ SCENARIOS = {
         press(START_BUTTON),
         check("start-pressed", START_BUTTON),
         release(),
-        check("start-menu", screen(TERMINAL, SYSTEM)),  # open above the start button
+        check("start-menu", screen(TERMINAL)),  # open above the start button
         move(menu_row(SYSTEM)),
         # The row under the mouse is selected.
         check("start-menu-hover", menu_row(TERMINAL), menu_row(SYSTEM)),
@@ -355,12 +368,15 @@ SCENARIOS = {
         check("start-menu-launch-hover", ON_ITS_ROW.title_bar.on_screen(), WELCOME.title_bar,
               taskbar_button(TERMINAL), taskbar_button(WELCOME)),
     ],
-    # The dark theme, typed into the Terminal, which has the focus after boot.
+    # The dark theme, typed into the Terminal, which has the focus after boot. The check waits
+    # for it before the mouse opens System.
     "dark": [
         plain_terminal(),
         keys("theme dark\n"),
-        check("theme-dark", screen(TERMINAL, SYSTEM)),
-        move(SYSTEM.minimize),                  # a hovered button in the dark theme
+        check("theme-dark", screen(TERMINAL)),
+        *OPEN_SYSTEM,
+        click(TERMINAL.title_bar),
+        move(SYSTEM.minimize),                  # a button without the focus, hovered
         check("theme-dark-hover", SYSTEM.title_bar),
     ],
     # A non-blue accent.
@@ -396,10 +412,10 @@ SCENARIOS = {
     # dark one.
     "widgets-mouse": [
         plain_terminal(),
-        serial("widgets"),
-        # The window as it opens
-        check("widgets", WIDGETS, TERMINAL.title_bar, taskbar_button(TERMINAL),
-              taskbar_button(WIDGETS)),
+        *OPEN_SYSTEM,                           # to be under it, as the Terminal is
+        click(START_BUTTON),
+        click(menu_row(WIDGETS)),
+        check("widgets", WIDGETS),              # the window as it opens
         click(430, 312),                        # radio group: Large
         click(622, 368),                        # segmented control: Month
         click(194, 324),                        # Show seconds: off, on its box
@@ -421,7 +437,7 @@ SCENARIOS = {
         click(194, 324),                        # disabled: Show seconds
         move(194, 372),                         # back on Disable controls, as before
         serial("theme dark"),                   # nothing above may have changed
-        check("widgets-disabled-dark", screen(TERMINAL, SYSTEM)),
+        check("widgets-disabled-dark", screen(TERMINAL)),
         click(194, 372),                        # Disable controls again
         press(314, 268),                        # Cancel, held down
         check("widgets-pressed-dark", WIDGETS),
@@ -435,7 +451,8 @@ SCENARIOS = {
         plain_terminal(),
         serial("widgets", until="Opened the Widgets window."),
         key("tab"),                             # OK, the first widget
-        check("widgets-focus-ok", WIDGETS),
+        check("widgets-focus-ok", WIDGETS, TERMINAL.title_bar, taskbar_button(TERMINAL),
+              taskbar_button(WIDGETS)),
         key("shift-tab"),                       # round to the swatches, the last
         key("shift-tab", "shift-tab", "shift-tab", "shift-tab"),  # scrollbar, list, text, slider
         key("right", "right", "end"),           # 4, 5, 6, then 10
@@ -445,7 +462,7 @@ SCENARIOS = {
         key("shift-tab", "shift-tab", "spc"),   # Snap to edges: on
         check("widgets-keys", WIDGETS),
         key("ret"),                             # OK, the primary button
-        check("widgets-enter", screen(TERMINAL, SYSTEM)),
+        check("widgets-enter", screen(TERMINAL)),
         serial("theme dark"),
         check("widgets-keys-dark", WIDGETS),
     ],
@@ -517,6 +534,8 @@ SCENARIOS = {
         move(750, 428),                         # green, under the pointer
         check("widgets-swatch-clicked", WIDGETS),
         press(782, 428),                        # purple, held down
+        move(782, 470),
+        move(782, 428),                         # off it and back, still held
         check("widgets-swatch-pressed", WIDGETS),
         move(782, 470),                         # off it
         release(),                              # not a click: teal stays
@@ -531,6 +550,7 @@ SCENARIOS = {
     # applies at once. The speed comes last: the runner's moves assume the default speed.
     "settings-mouse": [
         plain_terminal(),
+        *OPEN_SYSTEM,
         click(START_BUTTON),
         click(menu_row(SETTINGS)),
         check("settings", SETTINGS),            # light, blue, the Appearance page
@@ -538,7 +558,7 @@ SCENARIOS = {
         check("settings-dark", screen(SYSTEM)),
         click(*SWATCH_PURPLE),
         # The accent, and its name beside the swatches.
-        check("settings-purple", SETTINGS, taskbar_button(SETTINGS)),
+        check("settings-purple", SETTINGS, taskbar_button(SETTINGS, [*OPEN_AT_BOOT, SYSTEM])),
         click(*PAGE_WALLPAPER),
         click(*WALLPAPER_LAGOON),
         check("settings-wallpaper", SETTINGS_ON_DESKTOP),  # the desktop and the preview lagoon
@@ -584,6 +604,7 @@ SCENARIOS = {
     # each on its page. Then the window closes on its Wallpaper page and the wallpaper
     # changes: a listener left behind would repaint the preview through the freed window.
     "settings-shell": [
+        *OPEN_SYSTEM,
         click(START_BUTTON),
         click(menu_row(SETTINGS)),
         serial("theme dark", until="Theme: dark"),
@@ -600,13 +621,13 @@ SCENARIOS = {
         serial("clock 12", until="Clock: 12-hour"),
         check("settings-shell-clock-12h", SETTINGS, CLOCK_12H),
         serial("clock 24", until="Clock: 24-hour"),
-        # The taskbar as it was, and no AM or PM left in System
+        # The taskbar as it was, and no AM or PM left in System, beside Settings
         check("settings-shell-clock-24h", SETTINGS, SYSTEM, TASKBAR),
         click(*PAGE_WALLPAPER),
         click(SETTINGS.close),
         serial("wallpaper dusk", until="Wallpaper: dusk"),
         serial("clear"),                        # only the prompt, above where the window was
-        check("settings-closed", SETTINGS, TERMINAL.title_bar, TASKBAR),
+        check("settings-closed", SETTINGS, SYSTEM.title_bar, TASKBAR),
     ],
     # The page-fault panic screen, which closes the start menu and raises the Terminal, minimized
     # here, so that it shows.
@@ -615,13 +636,13 @@ SCENARIOS = {
         click(TERMINAL.minimize),
         click(START_BUTTON),
         serial("crash null"),
-        check("panic-page-fault", screen(TERMINAL.masked(PANIC_REGISTERS), SYSTEM)),
+        check("panic-page-fault", screen(TERMINAL.masked(PANIC_REGISTERS))),
     ],
     # The panic screen with the pointer on a taskbar button: the panic forgets the hover,
     # so the button is drawn plain.
     "panic-taskbar": [
-        move(taskbar_button(SYSTEM)),
+        move(taskbar_button(WELCOME)),
         serial("crash null"),
-        check("panic-taskbar-hover-cleared", taskbar_button(SYSTEM)),
+        check("panic-taskbar-hover-cleared", taskbar_button(WELCOME)),
     ],
 }

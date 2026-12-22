@@ -40,7 +40,7 @@ struct window *welcome_open(void)
 {
     if (welcome_window)
         return welcome_window;
-    welcome_window = wm_create(&welcome_class, "Welcome", 680, 230, 324, 130, &panel);
+    welcome_window = wm_create(&welcome_class, "Welcome", 680, 40, 324, 130, &panel);
     if (!welcome_window)
         return NULL;
     /* The labels have a fixed layout: the window can grow, but not shrink below it. */

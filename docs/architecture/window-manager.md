@@ -73,7 +73,7 @@ of the screen.
 
 - **Lists.** The window manager links the windows into two lists: every window, oldest
   first (`wm_first`, `wm_next`), and the stacking order from bottom to top. A new window goes
-  on top. At boot the Terminal is raised once the others are open, so it starts on top.
+  on top. At boot the Terminal is raised once Welcome is open, so it starts on top.
 - **Taskbar.** `wm.c` and `taskbar.c` call each other: the window manager paints the
   taskbar, passes it the mouse with `taskbar_mouse` and tells it with `taskbar_forget` when
   a window is destroyed; the taskbar reads the list of windows and raises and hides them.

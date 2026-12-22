@@ -497,6 +497,10 @@ The title bar ends in three buttons, right to left: close, maximize and minimize
 `close-size` square and `close-margin` apart. A window that cannot be resized, such as the
 Terminal with its fixed 80 x 25 grid, has no maximize button.
 
+The first screen has two windows: the Terminal, which has the focus, and Welcome to its
+right, both with their top edge at y = 40. System opens right below Welcome, in line with
+its left edge, and covers neither.
+
 These sizes belong to the window manager, not to the theme:
 
 | Size | Value | Notes |
