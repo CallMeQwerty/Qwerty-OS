@@ -28,6 +28,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True                          # no __pycache__ in tests/gui/
@@ -339,14 +340,15 @@ class Desktop:
         deadline = time.monotonic() + TIMEOUT
         last, since, matched = None, time.monotonic(), None
         while True:
-            shot = self.screenshot()
+            before = time.monotonic()                   # so a slow screenshot adds nothing to
+            shot = self.screenshot()                    # the time that the match has held
             got = images.masked(shot, masks)
             now = time.monotonic()
             if got != last:
                 last, since = got, now
             if got == want:
                 matched = matched or now
-                if now - matched >= HOLD:
+                if before - matched >= HOLD:
                     return shot, True
             else:
                 matched = None
@@ -359,12 +361,13 @@ class Desktop:
         deadline = time.monotonic() + TIMEOUT
         last, since = None, time.monotonic()
         while True:
+            before = time.monotonic()
             shot = self.screenshot()
             got = images.masked(shot, masks)
             now = time.monotonic()
             if got != last:
                 last, since = got, now
-            elif now - since >= SETTLE:
+            elif before - since >= SETTLE:
                 return shot
             if now > deadline:
                 raise TestError(f"the screen kept changing for {TIMEOUT:.0f} s")
@@ -386,6 +389,7 @@ class Tester:
         self.out = args.out
         self.lines = []
         self.took = 0.0
+        self.checked = []                               # the names of the checks that ran
         self.passed = 0
         self.written = 0
         self.failed = []                                # "check: what is wrong"
@@ -411,6 +415,7 @@ class Tester:
                 f"({box.w}x{box.h})")
 
     def check(self, desktop, name, masks):
+        self.checked.append(name)
         path = os.path.join(REFERENCE_DIR, name + ".png")
         expected = images.read_png(path) if os.path.exists(path) else None
         if self.update:
@@ -482,8 +487,15 @@ class Tester:
                     self.log(desktop.log_text().rstrip())
                     self.log("--- end of serial output ---")
                     raise
+            listed = check_names(self.steps)
+            if self.checked != listed:
+                raise TestError(f"{len(self.checked)} checks ran, but the scenario lists "
+                                f"{len(listed)}: a check must be a step of its own")
         except TestError as e:
             self.fail(self.name, str(e))
+        except Exception as e:                          # a bug: the other scenarios go on
+            self.log(traceback.format_exc().rstrip())
+            self.fail(self.name, f"{type(e).__name__}: {e}")
         self.took = time.monotonic() - start
 
 
@@ -491,10 +503,12 @@ def check_names(steps):
     return [step.name for step in steps if isinstance(step, scenarios.Check)]
 
 
-def bad_check_name():
-    """What is wrong with the check names in scenarios.py, or None."""
+def bad_scenario():
+    """What is wrong with the checks in scenarios.py, or None."""
     seen = set()
-    for steps in scenarios.SCENARIOS.values():
+    for scenario, steps in scenarios.SCENARIOS.items():
+        if not check_names(steps):
+            return f"the scenario {scenario} has no check"
         for name in check_names(steps):
             if not CHECK_NAME.fullmatch(name):
                 return (f"the check name {name!r} may have only a-z, 0-9 and -, as it names the "
@@ -597,8 +611,8 @@ def main():
                      f"{', '.join(scenarios.SCENARIOS)}")
     if args.jobs < 1:
         parser.error("--jobs must be at least 1")
-    if bad_check_name():
-        parser.error(f"scenarios.py: {bad_check_name()}")
+    if bad_scenario():
+        parser.error(f"scenarios.py: {bad_scenario()}")
     for s in STOP_SIGNALS:
         signal.signal(s, stop)
     sys.stdout.reconfigure(line_buffering=True)        # progress shows up in CI logs
@@ -610,10 +624,12 @@ def main():
     start = time.monotonic()
     testers = run_all(args, names, jobs)
     failed = [failure for tester in testers for failure in tester.failed]
+    checked = sum(len(tester.checked) for tester in testers)
     passed = sum(tester.passed for tester in testers)
     written = sum(tester.written for tester in testers)
 
-    # Only after a full run without failures: until then a reference may still be wanted.
+    # Only after a full run in which every listed check ran and nothing failed: until then a
+    # reference may still be wanted.
     if not args.scenario and not failed:
         for f in unused_references():
             path = os.path.join(REFERENCE_DIR, f)
@@ -633,14 +649,13 @@ def main():
             print(f"Images of the failures are in {os.path.relpath(args.out)}/. If the change "
                   "is intended, run make guitest-update and commit the new references.")
         return 1
-    checks = sum(len(check_names(tester.steps)) for tester in testers)
     if args.update and written:
-        print(f"Wrote {written} of {checks} references ({took}). Look at "
+        print(f"Wrote {written} of {checked} references ({took}). Look at "
               f"them, and at the masks drawn in red in {os.path.relpath(args.out)}/*.masks.png.")
     elif args.update:
-        print(f"All {checks} references are up to date ({took}).")
+        print(f"All {checked} references are up to date ({took}).")
     else:
-        print(f"All {checks} screenshots match ({took}).")
+        print(f"All {checked} screenshots match ({took}).")
     return 0
 
 

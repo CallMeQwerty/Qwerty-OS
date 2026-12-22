@@ -192,7 +192,8 @@ deletes it; other files in `reference/` stay.
 **Adding a scenario.** Add an entry to `SCENARIOS` in `tests/gui/scenarios.py`, run
 `make guitest-update SCENARIOS=<name>` and commit its references. `SCENARIOS` also limits
 `make guitest` to the scenarios it names. Check names are lower case: `a-z`, `0-9` and `-`.
-Scenarios run at the same time and in no fixed order, so none may depend on another.
+Every scenario needs a check, and each check is a step of its own. Scenarios run at the same
+time, so none may depend on another.
 If a window opens elsewhere, change its corner (`TERMINAL_AT`, `SYSTEM_AT`), and its masks
 move with it. If a step moves a window, pass its masks moved with it, as `terminal-dragged`
 does with `TERMINAL_FREE_FRAMES.moved(100, 150)`. The runner moves the mouse in PS/2 counts
