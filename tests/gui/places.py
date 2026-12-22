@@ -159,6 +159,14 @@ def taskbar_button(window, opened=OPEN_AT_BOOT):
                   START_BUTTON.y, TASKBAR_BUTTON_W, START_BUTTON.h)
 
 
+# ---- what changes by itself ----
+# The clock, in either format, and System's figures where it opens. The pointer moves in most
+# steps: its picture is this large, from its tip (cursor_shape in gfx.c), and starts in the middle.
+
+ALWAYS_CHANGING = [*CLOCK.masks, *CLOCK_12H.masks, *SYSTEM.masks]
+POINTER = Rect(0, 0, 12, 19)
+POINTER_AT_BOOT = POINTER.moved(SCREEN_W // 2, SCREEN_H // 2)
+
 # ---- the start menu ----
 
 START_MENU_APPS = [TERMINAL, FILES, SYSTEM, WELCOME, WIDGETS, SETTINGS]     # its order, see gui.c

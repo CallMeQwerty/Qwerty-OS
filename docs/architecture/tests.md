@@ -269,12 +269,15 @@ writes `NAME.diff.png`. A new reference is compared with the screen at the scena
 before it, so input that changed nothing stands out. Copies with the masks in red go to
 `build/guitest/images/NAME.masks.png`. Look at the new PNGs, check that the masks still cover
 the right text, and commit the PNGs with the change; the pull request shows them as changed
-images. A reference that no check uses fails `make guitest`, and `make guitest-update`
-deletes it; other files in `reference/` stay.
+images. A reference that still shows the rest of a region that is narrower now fails
+`make guitest`, and the update writes it again. One that no check uses fails too, and
+`make guitest-update` deletes it; other files in `reference/` stay.
 
 **Adding a scenario.** Add an entry to `SCENARIOS` in `tests/gui/scenarios.py`, run
-`make guitest-update SCENARIOS=<name>` and commit its references. `SCENARIOS` also limits
-`make guitest` to the scenarios it names. Check names are lower case: `a-z`, `0-9` and `-`.
+`make guitest-update SCENARIOS=<name>` and commit its references. Do the same after a change to
+its steps or regions: with a name, the update also takes a screenshot after every step and lists
+what [no region compares](#choosing-the-regions). `SCENARIOS` also limits `make guitest` to the
+scenarios it names. Check names are lower case: `a-z`, `0-9` and `-`.
 Every scenario needs a check, and each check is a step of its own. Scenarios run at the same
 time, so none may depend on another. The runner moves the mouse in PS/2 counts and assumes
 that the pointer moves 1:1, the default mouse speed; a scenario that changes the speed moves
@@ -306,6 +309,12 @@ that shows when it is dragged past an edge of the desktop.
 - These three rules may be left out only where the step prepares a check of something else, and
   another check does the same kind of step and compares it all. Opening the window whose widgets
   a scenario tests is such a step: `widgets-focus-ok` shows what the command changes.
+- `make guitest-update SCENARIOS=<name>` helps with these rules. Below each check it lists where
+  the steps before it changed the screen but no region compares it, also if a later step undid
+  the change. `NAME.uncompared.png` shows these places in magenta and hatches what is compared.
+  The pointer, the clock and what else the masks hide are left out. Go through the list: each
+  place is either a region that is missing or part of a step that only prepares the check. The
+  list never fails a run.
 - Compare the whole screen, `screen(...)`, for what a region cannot show: something drawn
   where it should not be. It takes the windows that are open, for their masks. Every change
   to the look of the desktop changes these references, so there is one for each thing that

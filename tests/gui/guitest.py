@@ -15,7 +15,9 @@ images to the --out directory, which must be inside build/, and prints how many 
 and where: NAME.expected.png and NAME.actual.png show the regions, NAME.diff.png and
 NAME.screen.png the whole screen. With --update, every check waits until its regions stop
 changing and writes them as the new reference, unless they match the old one outside the
-masks, and prints and draws what changed.
+masks, and prints and draws what changed. With --update and the names of scenarios, it also
+takes a screenshot after every step, and lists for each check where the steps before it changed
+the screen but the check does not compare it: NAME.uncompared.png.
 """
 
 import argparse
@@ -31,19 +33,21 @@ import tempfile
 import threading
 import time
 import traceback
+from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True                          # no __pycache__ in tests/gui/
 
 import images  # noqa: E402
 import scenarios  # noqa: E402
-from places import SCREEN_H, SCREEN_W  # noqa: E402
+from places import ALWAYS_CHANGING, POINTER, POINTER_AT_BOOT, SCREEN_H, SCREEN_W  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REFERENCE_DIR = os.path.join(HERE, "reference")
 BUILD_DIR = os.path.normpath(os.path.join(HERE, "..", "..", "build"))
 CHECK_NAME = re.compile(r"[a-z0-9-]+")                  # also the reference file's name
-OUT_SUFFIXES = (".expected.png", ".actual.png", ".diff.png", ".screen.png", ".masks.png")
+OUT_SUFFIXES = (".expected.png", ".actual.png", ".diff.png", ".screen.png", ".masks.png",
+                ".uncompared.png")
 
 # The clock starts at 12:00:00 and runs with the virtual machine, so it reads 12:0x:xx in
 # every run; the masks hide its minutes and seconds. -m 3G as in `make run` and `make test`.
@@ -63,6 +67,7 @@ POLL = 0.05             # seconds between screenshots while waiting
 HOLD = 1.2              # a check passes once the screen has matched this long: across a
                         # clock tick, so a repaint once a second cannot undo the match
 SETTLE = 1.5            # --update: how long the screen must stay the same; >= HOLD
+STEP_SETTLE = 0.3       # the same after a step, for the list of uncompared changes
 GIVE_UP = 3.0           # a check fails once the screen has stayed the same this long
 TIMEOUT = float(os.environ.get("GUITEST_TIMEOUT", "30"))
 # How many scenarios run at the same time. They mostly wait, so a CPU has room for two. More
@@ -70,6 +75,7 @@ TIMEOUT = float(os.environ.get("GUITEST_TIMEOUT", "30"))
 # else runs on the machine.
 JOBS_PER_CPU = 2
 MAX_JOBS = 8
+MAX_PLACES = 4          # how many uncompared places the list names for a check
 
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
@@ -77,6 +83,11 @@ STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 KEY_NAMES = {" ": "spc", "\n": "ret", "-": "minus", "=": "equal", ".": "dot", ",": "comma",
              "/": "slash", ";": "semicolon", "'": "apostrophe", "_": "shift-minus",
              "|": "shift-backslash", "\\": "backslash"}
+
+
+# A screenshot after a step, for the list of uncompared changes. pointer: what the mouse
+# pointer's picture covers, or None if the runner does not know where it is.
+Shot = namedtuple("Shot", "screen pointer")
 
 
 class TestError(Exception):
@@ -135,7 +146,11 @@ class Desktop:
         self.serial_log = b""
         self.lock = threading.Lock()
         self.mouse = None                               # unknown until the first move
+        self.pointer = POINTER_AT_BOOT                  # see Shot
         self.last_check = None                          # (name, screen) of the last check
+        self.shots = []                                 # one at the last check, or at boot, and
+                                                        # one after each step since
+        self.changing = list(ALWAYS_CHANGING)           # and the masks of the checks so far
         self.proc = None
         self.qmp_sock = None
         self.dir = tempfile.mkdtemp(dir=tester.tmp)
@@ -266,6 +281,7 @@ class Desktop:
             self.mouse = (0, 0)
         self._move_by(x - self.mouse[0], y - self.mouse[1])
         self.mouse = (x, y)
+        self.pointer = POINTER.moved(x, y)
 
     def nudge(self, dx, dy):
         """Moves the mouse by dx, dy PS/2 counts, up to MOUSE_STEP each, at another mouse
@@ -277,6 +293,7 @@ class Desktop:
             raise ValueError(f"nudge({dx}, {dy}) is more than {MOUSE_STEP} counts")
         self.monitor(f"mouse_move {dx} {dy}")
         self.mouse = None
+        self.pointer = None
 
     def click(self, x, y):
         self.move(x, y)
@@ -367,22 +384,28 @@ class Desktop:
                     return shot, False
             time.sleep(POLL)
 
-    def settle(self, view):
-        """Takes screenshots until the view stays the same for SETTLE seconds."""
+    def settle(self, compared, seconds=SETTLE):
+        """Takes screenshots until what compared() returns for them stays the same for so many
+        seconds."""
         deadline = time.monotonic() + TIMEOUT
         last, since = None, time.monotonic()
         while True:
             before = time.monotonic()
             shot = self.screenshot()
-            got = view.compared(shot)
+            got = compared(shot)
             now = time.monotonic()
             if got != last:
                 last, since = got, now
-            elif before - since >= SETTLE:
+            elif before - since >= seconds:
                 return shot
             if now > deadline:
                 raise TestError(f"the screen kept changing for {TIMEOUT:.0f} s")
             time.sleep(POLL)
+
+    def record(self):
+        """Keeps what the screen shows after a step, or at boot."""
+        screen = self.settle(lambda shot: images.masked(shot, self.changing), STEP_SETTLE)
+        self.shots.append(Shot(screen, self.pointer))
 
 
 class View:
@@ -404,6 +427,17 @@ class View:
             return screen.rgb
         return self.crop(images.Image(SCREEN_W, SCREEN_H, images.masked(screen, self.masks))).rgb
 
+    def misfit(self, reference):
+        """Why the reference cannot be one of these regions, or None."""
+        if reference is None:
+            return "no reference"
+        if (reference.width, reference.height) != self.size:
+            return (f"the reference is {reference.width}x{reference.height}, but the check's "
+                    f"regions make {self.size[0]}x{self.size[1]}")
+        if not images.only_parts(reference, self.regions):
+            return "the reference shows more than the check's regions: one of them was wider"
+        return None
+
     def on(self, screen, reference):
         """screen as it should be: with the regions from the reference."""
         return images.pasted(screen, reference, self.regions)
@@ -421,6 +455,7 @@ class Tester:
         self.tmp = tmp
         self.kernel = os.path.join(tmp, "kernel.elf")
         self.update = args.update
+        self.listing = args.update and args.scenario    # what the checks do not compare
         self.out = args.out
         self.lines = []
         self.took = 0.0
@@ -454,6 +489,11 @@ class Tester:
         reference = images.read_png(view.path) if os.path.exists(view.path) else None
         if self.update:
             self.write_reference(desktop, view, reference)
+            if self.listing:
+                desktop.changing += view.masks
+                desktop.record()
+                self.list_uncompared(desktop, view)
+                del desktop.shots[:-1]
         else:
             self.compare(desktop, view, reference)
 
@@ -462,14 +502,15 @@ class Tester:
         reference, or for a new one against the scenario's last check, so that input the kernel
         missed stands out."""
         name = view.name
-        screen = desktop.settle(view)
+        screen = desktop.settle(view.compared)
         if (screen.width, screen.height) != (SCREEN_W, SCREEN_H):
             raise TestError(f"the screen is {screen.width}x{screen.height} at {name}")
         previous = desktop.last_check
         desktop.last_check = (name, screen)
         self.save(name, "masks", view.crop(images.with_masks(screen, view.masks)))
         diff, against = None, None
-        if reference is not None and (reference.width, reference.height) == view.size:
+        misfit = view.misfit(reference)
+        if not misfit:
             diff = images.Difference(view.on(screen, reference), screen, view.masks)
             if not diff:
                 self.log(f"  same  {name}")
@@ -489,17 +530,37 @@ class Tester:
         elif diff is not None:
             self.log(f"        the same as at {against}: did the kernel miss the input?")
         elif reference is not None:
-            self.log(f"        {view.size[0]}x{view.size[1]} instead of "
-                     f"{reference.width}x{reference.height}: its regions have changed")
+            self.log(f"        {misfit}")
+
+    def list_uncompared(self, desktop, view):
+        """Prints where the steps since the check before this one changed the screen, also if a
+        later step undid it, but no region of this one compares it. Often that is as it should
+        be, so it is no failure. What changes by itself, and the pointer, are left out."""
+        shots = desktop.shots
+        hidden = [*view.regions, *desktop.changing]
+        pixels = set()
+        for before, now in zip(shots, shots[1:]):
+            pointers = [shot.pointer for shot in (before, now) if shot.pointer]
+            pixels.update(images.Difference(before.screen, now.screen, hidden + pointers).pixels)
+        diff = images.Difference(shots[0].screen, shots[-1].screen, hidden)
+        diff.pixels = list(pixels)
+        places = diff.places()
+        if not all(shot.pointer for shot in shots):     # one of them can be the pointer
+            places = [r for r in places if r.w > POINTER.w or r.h > POINTER.h]
+        if not places:
+            return
+        named = "; ".join(str(place) for place in places[:MAX_PLACES])
+        if len(places) > MAX_PLACES:
+            named += f"; {len(places) - MAX_PLACES} more"
+        self.log(f"        changed, but not compared: {named}")
+        self.log(f"        see      {self.save(view.name, 'uncompared', diff.image())}")
 
     def compare(self, desktop, view, reference):
         name = view.name
-        if reference is None or (reference.width, reference.height) != view.size:
-            screen = desktop.settle(view)
-            problem = "no reference" if reference is None else (
-                f"the reference is {reference.width}x{reference.height}, but the check's regions "
-                f"make {view.size[0]}x{view.size[1]}")
-            self.fail(name, f"{problem}; run make guitest-update and check the new PNG "
+        misfit = view.misfit(reference)
+        if misfit:
+            screen = desktop.settle(view.compared)
+            self.fail(name, f"{misfit}; run make guitest-update and check the new PNG "
                       f"(the screen is in {self.save(name, 'screen', screen)})")
             return
         blank = images.Image(SCREEN_W, SCREEN_H, bytes(SCREEN_W * SCREEN_H * 3))
@@ -526,8 +587,12 @@ class Tester:
         try:
             with Desktop(self) as desktop:
                 try:
+                    if self.listing:
+                        desktop.record()
                     for step in self.steps:
                         step(desktop)
+                        if self.listing and not isinstance(step, scenarios.Check):
+                            desktop.record()
                 except TestError:
                     self.log("--- serial output ---")
                     self.log(desktop.log_text().rstrip())
@@ -711,6 +776,9 @@ def main():
         print(f"All {checked} references are up to date ({took}).")
     else:
         print(f"All {checked} screenshots match ({took}).")
+    if args.update and not args.scenario:
+        print("After a change to a scenario, name it to see what its checks do not compare: "
+              "make guitest-update SCENARIOS=<name>.")
     return 0
 
 
