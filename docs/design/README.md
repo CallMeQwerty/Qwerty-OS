@@ -628,6 +628,8 @@ The title-bar buttons, the widgets, the taskbar and the start menu have these st
 - A press acts at once where it moves something: it selects a list row, puts a text
   field's caret under the pointer, moves a slider's thumb there, and pages a scrollbar.
   A dragged thumb stays `surface-accent` until the release, wherever the pointer goes.
+- A second press within half a second at the same place does nothing if the first one put
+  something else there: it closed or maximized a window, or opened the start menu or an app.
 - Disabled controls ignore hover and press.
 - Hover shows while the pointer is over the control with no button held, and after a
   release over it. It ends when the pointer leaves the control or its window, when the

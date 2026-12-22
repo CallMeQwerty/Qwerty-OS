@@ -199,6 +199,11 @@ FORMAT_24H, FORMAT_12H = (470, 344), (550, 344)
 FILES_UP = (306, 180)
 FILES_NEW_FOLDER, FILES_RENAME, FILES_DELETE = (318, 212), (418, 212), (506, 212)
 DELETE_YES, DELETE_NO = (306, 212), (394, 212)
+# Opens Settings and drags it so that its close button is over DELETE_YES.
+SETTINGS_OVER_DELETE = (
+    click(START_BUTTON), click(menu_row(SETTINGS)),
+    drag(500, 256, 500 + DELETE_YES[0] - SETTINGS.close.center[0],
+         256 + DELETE_YES[1] - SETTINGS.close.center[1]))
 
 
 def files_row(i):
@@ -256,6 +261,63 @@ SCENARIOS = {
         double_click(500, 12),                  # the maximized title bar
         # All that it covered
         check("welcome-unmaximized-by-double-click", MAXIMIZED.masked(*SYSTEM.masks)),
+    ],
+    # The second press of a double click does nothing if the first one put something else there:
+    # when it closes a window over a question of the Files window, or maximizes one. It counts at
+    # another place, and after half a second, also if others in between did not.
+    "second-press": [
+        shell("touch a.txt b.txt c.txt d.txt"),
+        click(START_BUTTON),
+        click(menu_row(FILES)),
+        key("delete"),
+        *SETTINGS_OVER_DELETE,
+        double_click(*DELETE_YES),
+        check("second-press-closed", FILES, TASKBAR),   # it still asks about a.txt
+        *SETTINGS_OVER_DELETE,
+        click(*DELETE_YES),
+        click(DELETE_YES[0], DELETE_YES[1] + 8),
+        check("second-press-elsewhere", FILES),         # a.txt is gone
+        double_click(*FILES.maximize.center),
+        check("second-press-maximized", MAXIMIZED),     # b.txt is selected, as before
+        click(taskbar_button(WELCOME)),
+        click(WELCOME.maximize),                        # over Files
+        click(MAXIMIZED.close),
+        pause(0.3),
+        click(MAXIMIZED.close),
+        pause(0.3),
+        click(MAXIMIZED.close),
+        check("second-press-stack", MAXIMIZED.title_bar, TASKBAR),  # both are closed
+    ],
+    # The same with the start menu: it stays open after a double click on the start button, and
+    # the Terminal, launched with one, whose minimize button comes up under the pointer.
+    "second-press-menu": [
+        drag(600, 52, 600 + ON_ITS_ROW.x - TERMINAL.x, 52 + ON_ITS_ROW.y - TERMINAL.y),
+        click(ON_ITS_ROW.minimize),
+        double_click(*START_BUTTON.center),
+        check("second-press-start", menu_row(TERMINAL), START_BUTTON),
+        double_click(*ON_ITS_ROW.minimize.center),      # the Terminal row
+        check("second-press-menu", ON_ITS_ROW.title_bar.on_screen(), WELCOME.title_bar,
+              taskbar_button(TERMINAL), taskbar_button(WELCOME)),
+    ],
+    # The same with a new resolution, which puts the taskbar under the pointer, or moves Settings
+    # away from over a question of the Files window.
+    "second-press-resolution": [
+        shell("touch a.txt b.txt"),
+        plain_terminal(),
+        click(START_BUTTON),
+        click(menu_row(FILES)),
+        key("delete"),
+        drag(400, 144, 400, 369),               # its Delete button to (306, 437)
+        click(START_BUTTON),
+        click(menu_row(SETTINGS)),
+        click(*PAGE_DISPLAY),
+        drag(500, 256, 326, 518),               # Settings to (90, 506)
+        double_click(306, 585),                 # 800x600: Welcome's button is there now
+        switched_to(SMALL),
+        check("second-press-800", screen(on=SMALL), on=SMALL),  # Settings, at y 338, is in front
+        double_click(306, 437),                 # 1024x768: Settings goes back to y 506
+        switched_to(DEFAULT),
+        check("second-press-1024", screen()),   # it still asks about a.txt
     ],
     # Resizing from a corner and from an edge, and the minimum size.
     "resize": [
