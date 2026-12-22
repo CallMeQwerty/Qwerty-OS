@@ -99,6 +99,10 @@ a cluster.
   It saves the sectors in any order. So the driver flushes it where one of them relies on another:
   - at `halt` and `reboot`, before the last sector of formatting, between the steps of a rename,
     and after the first change of a session has set the count to "unknown";
+  - before every rename, so that the contents of the file are there before its new name is, and
+    after a rename that takes one write, before the clusters of a replaced file come free and the
+    rest of the old long name goes. So a file that is [saved safely](filesystem.md#using-files) has
+    all of its old contents or all of the new ones;
   - after a new directory and the new clusters of one that grows were filled, before anything leads
     there. What was in the clusters before would show up as files;
   - between the sectors of an entry whose long name does not fit into one. The short name comes
@@ -112,11 +116,12 @@ a cluster.
 
 ### Renaming
 
-If the old and the new entry are in the same sector, one write does it. If they are not, the new
-one is written first. The file then has two names for a moment, but it is never without one,
-whoever opens the disk next. Two names must not stay, because whichever is removed first frees the
-clusters of the other. So the driver writes the rename down before, in the last reserved sector
-before the FATs, which is empty on every volume that common tools make:
+If the old and the new entry are in the same sector, one write does it, with a flush before and
+after. If they are not, the new one is written first. The file then has two names for a moment,
+but it is never without one, whoever opens the disk next. Two names must not stay, because
+whichever is removed first frees the clusters of the other. So the driver writes the rename down
+before, in the last reserved sector before the FATs, which is empty on every volume that common
+tools make:
 
 1. The record, with the places of both entries and the old one as it was.
 2. The new entry. If it replaces a file, one write turns that file's entry into the new one, so the

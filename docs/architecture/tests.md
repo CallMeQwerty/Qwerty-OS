@@ -400,7 +400,8 @@ that returned.
   directories whose names lie in up to three sectors. The first sector of a new volume may only be
   there if all others are, and the number of free clusters must be "unknown" if anything has
   changed. A name must be there in full or not at all, and a rename must be finished by the next
-  session or not have begun.
+  session or not have begun. A file that is saved safely, through a second one that is renamed over
+  it, must have all of its old contents or all of the new ones, also if one of the flushes fails.
 - **Renames.** After each sector a file that moves must have its old name, its new one or both, and
   a file that is replaced must have its complete old contents or the complete new ones. The next
   session must finish the rename, also when the number of free clusters was changed in between.

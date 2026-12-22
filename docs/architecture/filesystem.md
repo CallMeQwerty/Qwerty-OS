@@ -71,7 +71,8 @@ vfs_close(fd);
 - **Saving safely.** To save over a file, write everything to a second name in the same
   directory, check that every `vfs_write` returned its full length, close it, and only then
   `vfs_rename` it over the old file, which that replaces in one step. If anything fails
-  before the rename, the old file is untouched.
+  before the rename, the old file is untouched. On `/disk` this also holds in a power cut: the
+  name has the whole old file or the whole new one.
 - **Following changes.** Nobody is told when a file changes. `vfs_changes` returns a number that
   is another one after every call that may have changed a name, a type or a size in the tree, or
   what is mounted; it can also change without a difference to see. A window that shows a

@@ -2207,11 +2207,18 @@ def names_over_sectors():
             if place != "end":
                 inside += bytes(32) + short_slot(b"JUNK    TXT", 3, 9) * 30
         b.add_directory(b"DIR        ", inside)
+        # The long name of this one starts in the sector before that of its short name.
+        old = "a long name that is in two sectors.txt"
+        b.add_directory(b"OLD        ",
+                        b"".join(short_slot(b"FILL%04d   " % i) for i in range(12)) +
+                        long_slots(old, b"ALONGN~1TXT") +
+                        short_slot(b"ALONGN~1TXT", b.chain(b"old" * 100), 300))
         image = b.finish()
         new = "/DIR/" + "a long name".ljust(13 * slots - 15, "x")
         for what, *call in (("a file moves", "vfs_rename", "/FILE.TXT", new),
                             ("a directory moves", "vfs_rename", "/MOVED", new),
                             ("a file gets another name", "vfs_rename", "/DIR/BESIDE.TXT", new),
+                            ("a long name goes", "vfs_rename", "/OLD/" + old, "/OLD/b.txt"),
                             ("a new directory", "vfs_mkdir", new), ("a new file", None)):
             m.load(image)
             check(m.mount() is None)
@@ -2222,7 +2229,7 @@ def names_over_sectors():
             else:
                 m.write(new, 0, b"")
             log, after = m.log(), m.tree()
-            check(new in after)
+            check((call[-1] or new) in after)
             m.unmount()
             for cut in power_cuts(image, log, m.flushes, rng, 100):
                 second.load(cut)
@@ -2235,6 +2242,67 @@ def names_over_sectors():
                 check_image(second.image(), tree, clean=False)
                 n += 1
     return f"{n} power cuts"
+
+
+def safe_saves():
+    """A file is saved as filesystem.md tells programs to do it: everything goes into a second file,
+    which is then renamed over the first. After a power cut at any time, until the clusters of the
+    old contents are free, the name has all of the old contents or all of the new ones. That is also
+    so if one of the flushes fails, each of them in turn."""
+    m, second, rng = Machine(), Machine(), random.Random(5)
+    short, long = ("NOTES.TXT", "NOTES.NEW"), ("a file to be saved.txt", "a file to be saved.new")
+    n = cases = apart = failed = 0
+    # The slot in /DIR where the entry of the file starts. That of the second one comes next.
+    for sectors, (start, name, temporary), (old, new) in itertools.product(
+            (1, 4), ((2, *short), (2, *long), (14, *long), (15, *short), (13, short[0], long[1])),
+            ((700, 3000), (3000, 700), (0, 700), (700, 0))):
+        name, temporary = "/DIR/" + name, "/DIR/" + temporary
+        old, new = (b"old " * old)[:old], (b"new " * new)[:new]
+        b = Builder(80, cluster_sectors=sectors, junk=True)
+        b.add(b"OTHER   TXT", b"other" * 300)
+        b.add_directory(b"DIR        ", b"".join(short_slot(b"FILL%04d   " % i)
+                                                 for i in range(start - 2)))
+        m.load(b.finish())
+        check(m.mount() is None)
+        m.write(name, 0, old)
+        m.unmount()
+        image = m.image()
+        record = Volume(image, contents=False).reserved - 1
+        cases += 1
+        for fail_at in itertools.count(-1):     # -1: none fails
+            m.load(image)
+            check(m.mount() is None)
+            m.log()
+            m.fail("flush", fail_at)
+            try:
+                m.write(temporary, 0, new)
+                m.call("vfs_rename", temporary, name)
+                error = None
+            except Error as e:
+                error = str(e)
+            flushes, log = m.disk.flushes, m.log()
+            m.fail()
+            check(m.read(name) in ((old, new) if error else (new,)))
+            m.unmount()
+            if fail_at >= flushes:
+                break
+            check((error is None) == (fail_at < 0), "flush", fail_at, error)
+            failed += fail_at >= 0
+            apart += fail_at < 0 and any(sector == record for sector, _ in log)
+            for cut in power_cuts(image, log, m.flushes, rng, 60 if fail_at < 0 else 16):
+                second.load(cut)
+                check(second.mount() is None)
+                about = (f"{temporary} to {name}, {len(old)} to {len(new)} bytes, "
+                         f"{sectors} sectors, flush {fail_at} fails:")
+                found = attempt(lambda: second.read(name))
+                check(found in (old, new), about, found)
+                check(second.read("/OTHER.TXT") == b"other" * 300, about, "another file")
+                check(second.read_only() is None, about, second.read_only())
+                second.unmount()
+                n += 1
+    check(0 < apart < cases)
+    return (f"{cases} files, {apart} with entries in two sectors, {failed} flushes that fail, "
+            f"{n} power cuts")
 
 
 # ---------- a rename that was cut off ----------
@@ -2544,6 +2612,7 @@ TESTS = [
     ("never formatted", never_formatted),
     ("a power cut in the first change", count_unknown),
     ("a power cut in a long name", names_over_sectors),
+    ("a power cut in a safe save", safe_saves),
     ("a rename that was cut off", cut_renames),
     ("a file of 4 GiB", big_file),
     ("tools of others", other_tools),
