@@ -218,7 +218,7 @@ static int32_t disk_write(struct vnode *node, uint32_t offset, const void *buf, 
     if (len > space)
         len = space;
     if (len == 0)
-        return fail_with;
+        return space == 0 ? VFS_ERR_NO_SPACE : fail_with;
     changes++;
     space -= len;
     return ramfs->write(node, offset, buf, len);
@@ -738,7 +738,7 @@ static void test_next_change(void)
     theme_set_mode(THEME_DARK);
     settle();
     CHECK(settings_file_error() && settings_file_save() != 0, "a full disk is no error");
-    CHECK(strcmp(settings_file_error(), SETTINGS_PATH ": out of memory") == 0, "it says: %s",
+    CHECK(strcmp(settings_file_error(), SETTINGS_PATH ": the disk is full") == 0, "it says: %s",
           settings_file_error());
     check_file("theme=light\nclock=24\n");
     works_again();

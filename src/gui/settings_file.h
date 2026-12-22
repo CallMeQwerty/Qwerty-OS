@@ -2,6 +2,7 @@
 #define QWERTY_GUI_SETTINGS_FILE_H
 
 #include "drivers/timer.h"
+#include "fs/storage.h"
 
 #include <stdint.h>
 
@@ -12,8 +13,7 @@
  * Nobody has to report a change: settings_file_update compares the settings with what it saw
  * last, so it does not matter whether UI Settings or the shell changed one. */
 
-#define SETTINGS_DISK "/disk"
-#define SETTINGS_PATH SETTINGS_DISK "/settings.txt"
+#define SETTINGS_PATH STORAGE_PATH "/settings.txt"
 
 /* Reads the file and applies it, before the desktop starts. A setting whose line is missing or
  * makes no sense keeps its default. Prints nothing. */

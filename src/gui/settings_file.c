@@ -15,7 +15,7 @@
 #include <stdint.h>
 
 /* A save writes this file, which then takes the place of the old one. */
-#define NEW_PATH SETTINGS_DISK "/settings.new"
+#define NEW_PATH STORAGE_PATH "/settings.new"
 
 #define TEXT_MAX  4096                          /* a larger file is not ours: leave it alone */
 #define VALUE_MAX 16                            /* the longest value, with the NUL */
@@ -329,7 +329,7 @@ static int write_text(int fd)
     while (done < length) {
         int32_t n = vfs_write(fd, text + done, length - done);
         if (n <= 0)
-            return n < 0 ? n : VFS_ERR_NO_MEMORY;
+            return n < 0 ? n : VFS_ERR_NO_SPACE;
         done += (uint32_t)n;
     }
     return 0;
@@ -366,7 +366,7 @@ static struct listeners listeners;
 int settings_file_has_disk(void)
 {
     /* A directory with that name can be in memory, too. */
-    return vfs_has_mount(SETTINGS_DISK) == 1;
+    return vfs_has_mount(STORAGE_PATH) == 1;
 }
 
 void settings_file_load(void)
