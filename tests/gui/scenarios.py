@@ -97,7 +97,8 @@ def key(*names):
 
 
 def hold_key(name, repeats=5):
-    """Holds a key down until it has repeated that often, and lets it go."""
+    """Holds a key down until it has repeated that often, and lets it go. With repeats=0 it is a
+    press that is over at once, before a click that comes next."""
     return lambda desktop: desktop.hold_key(name, repeats)
 
 
@@ -172,7 +173,7 @@ FORMAT_24H, FORMAT_12H = (470, 344), (550, 344)
 # answers to a question in their place; and the list, with rows 20 high from y 233.
 FILES_UP = (306, 180)
 FILES_NEW_FOLDER, FILES_RENAME, FILES_DELETE = (318, 212), (418, 212), (506, 212)
-DELETE_YES = (306, 212)
+DELETE_YES, DELETE_NO = (306, 212), (394, 212)
 
 
 def files_row(i):
@@ -741,8 +742,9 @@ SCENARIOS = {
         check("files-rename-escaped-dark", FILES),
     ],
     # Delete in the Files window: the question with the number of items at any depth, Enter,
-    # which cancels, a folder that changes while the question is open, which asks again, and
-    # then the answer, with the mouse and with the keys.
+    # which cancels, clicks that count although something else came just before, a folder that
+    # changes while the question is open, which asks again, and then the answer, with the mouse
+    # and with the keys.
     "files-delete": [
         shell("mkdir docs docs/old docs/old/deep", "touch docs/a docs/old/b notes.txt"),
         click(START_BUTTON),
@@ -751,7 +753,16 @@ SCENARIOS = {
         check("files-delete", FILES),           # 4 items; Cancel has the focus
         key("ret"),
         check("files-delete-cancelled", FILES),
+        # Quick clicks that count: on a row right after Escape, and on Cancel at once
+        click(*files_row(1)),                   # notes.txt
+        hold_key("delete", 0),
+        hold_key("esc", 0),
+        click(*files_row(0)),                   # docs
         click(*FILES_DELETE),
+        click(*DELETE_NO),
+        check("files-delete-quick-clicks", FILES),  # docs is selected, and nothing is asked
+        click(506, 226),                        # just below Delete, and then on it
+        click(506, 222),
         shell("touch docs/old/deep/c"),
         pause(),
         click(*DELETE_YES),

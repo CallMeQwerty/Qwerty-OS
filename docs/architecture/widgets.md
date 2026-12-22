@@ -145,13 +145,15 @@ void appearance_open(void)
   goes until the next move, because a different item or no thumb is under the pointer
   now. The second press of a double click belongs to the widget that got the first
   (`clicked`): if another one is there by then, such as the button that took the place of a
-  question's, the press does nothing.
+  question's, the press does nothing. After a first press that missed every widget, the second
+  counts.
 - **Questions.** A window whose question appears, or changes while it is open, calls
-  `widget_panel_settle`, so that the question gets an answer of its own. A button that is held
-  loses its press, and presses do nothing until the time of a double click
-  (`WM_DOUBLE_CLICK_TICKS`, half a second) has passed without one. Counting clicks would not do,
-  because a third quick press counts as a first one. The window also moves the focus to the
-  safe answer.
+  `widget_panel_ask` with its safe answer, such as Cancel, so that the question gets an answer
+  of its own. The safe answer gets the focus. A button that is held loses its press, and until
+  the time of a double click (`WM_DOUBLE_CLICK_TICKS`, half a second) has passed without a
+  press, only presses on the safe answer count. Counting clicks would not do, because a third
+  quick press counts as a first one. When the question is over, the window calls it with `NULL`,
+  and every press counts again.
 - **Hover.** A move without a button, or a release, makes the widget under the pointer
   hovered. `WM_MOUSE_LEAVE`, which the window manager sends when the pointer leaves the
   content area or the window is hidden under it, ends the hover; `WM_MOUSE_CANCEL` ends

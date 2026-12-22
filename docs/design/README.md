@@ -980,9 +980,9 @@ or more against the wallpaper inside.
   it are Delete, Cancel and "This cannot be undone." Neither button is primary, and Cancel has
   the focus, so Enter cancels, and so does Escape. If any file or folder changes before the
   answer, Delete asks again, with the new number and "files have changed since, look again" in
-  the status line. A click counts as an answer only once half a second has passed without one
+  the status line. A click on Delete counts only once half a second has passed without one
   since the question was asked, so a double click cannot answer a question that nobody has
-  read.
+  read. Cancel always works at once.
 - **Changes from elsewhere.** The list follows changes that the shell makes within a second, but
   not while a question is open. If the folder itself is removed, the window shows the nearest
   folder above that is left, and says so in the status line.

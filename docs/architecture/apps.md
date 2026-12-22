@@ -131,7 +131,7 @@ renames and deletes. How it looks and answers is in the
   refused before the question. The app remembers `vfs_changes` from before it counted. If that
   has moved when the answer comes, whatever changed, it counts and asks again, so what goes is
   always what the last question was about, and each question needs a press of its own
-  (`widget_panel_settle`, see [Widgets](widgets.md)). `tree_remove` stops at the first thing
+  (`widget_panel_ask`, see [Widgets](widgets.md)). `tree_remove` stops at the first thing
   that does not go, and the status line names that. Neither recurses. Up to a path of 255
   characters, a file or an empty folder goes without any memory, and a folder with contents
   needs only what `vfs_open` takes, so files can be deleted when they have filled the memory.

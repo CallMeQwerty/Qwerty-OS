@@ -849,7 +849,7 @@ void widget_panel_init(struct widget_panel *p, struct window *win)
     p->first = p->last = NULL;
     p->focus = p->hot = p->pressed = p->clicked = NULL;
     p->focus_shown = 0;
-    p->settling = 0;
+    p->safe = NULL;
     p->hot_part = p->pressed_part = PART_NONE;
     p->grab = 0;
 }
@@ -889,23 +889,28 @@ static void press(struct widget_panel *p, struct widget *wd, int part,
     }
 }
 
-void widget_panel_settle(struct widget_panel *p)
+void widget_panel_ask(struct widget_panel *p, struct widget *safe)
 {
     if (p->pressed)
         repaint(p->pressed);
     p->pressed = NULL;
-    p->settling = 1;
-    p->settle_tick = timer_ticks();
+    p->safe = safe;
+    p->ignored_tick = timer_ticks();
+    if (safe)
+        widget_focus(safe);
 }
 
-/* Is a press now too soon after widget_panel_settle, or after another one that was? */
-static int too_soon(struct widget_panel *p)
+/* Is a press on wd now too soon to answer the question of widget_panel_ask, after that or after
+ * another press that was too soon? */
+static int too_soon(struct widget_panel *p, const struct widget *wd)
 {
     uint32_t now = timer_ticks();
-    if (p->settling && now - p->settle_tick > WM_DOUBLE_CLICK_TICKS)
-        p->settling = 0;
-    p->settle_tick = now;
-    return p->settling;
+    if (p->safe && now - p->ignored_tick > WM_DOUBLE_CLICK_TICKS)
+        p->safe = NULL;                         /* from now on every press counts */
+    if (!p->safe || wd == p->safe)
+        return 0;
+    p->ignored_tick = now;
+    return 1;
 }
 
 void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
@@ -917,12 +922,13 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
 
     switch (e->action) {
     case WM_MOUSE_DOWN:
-        if (too_soon(p))
+        if (too_soon(p, wd))
             return;
-        /* The second press of a double click belongs to what got the first one. If that has gone
-         * or has other items now, it can still choose in a list, but it does nothing else. */
+        /* The second press of a double click belongs to the widget that got the first one, if
+         * one did. If another is there now, it can still choose in a list, but does nothing
+         * else. */
         twice = e->clicks == 2 && wd == p->clicked;
-        if (e->clicks == 2 && !twice && !(wd && wd->kind == WIDGET_LIST))
+        if (e->clicks == 2 && !twice && p->clicked && !(wd && wd->kind == WIDGET_LIST))
             return;
         p->clicked = wd;
         /* A click moves the focus to the widget, or clears it between widgets, and hides

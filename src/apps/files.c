@@ -527,6 +527,7 @@ static void set_mode(int new_mode)
 /* Back to the list, which has not followed any changes while the question waited. */
 static void end_question(void)
 {
+    widget_panel_ask(&panel, NULL);
     set_mode(BROWSE);
     follow_changes();
     widget_focus(&list);
@@ -629,8 +630,7 @@ static int ask_about_target(void)
     widget_set_style(&yes, WIDGET_NORMAL);      /* Enter must not delete by default */
     set_mode(DELETE);
     widget_set_enabled(&yes, 1);
-    widget_focus(&no);
-    widget_panel_settle(&panel);
+    widget_panel_ask(&panel, &no);
     return 1;
 }
 

@@ -118,9 +118,9 @@ struct widget_panel {
     struct widget *pressed;                     /* got the press and holds the mouse */
     int pressed_part;
     int grab;                                   /* a dragged thumb: pointer y - its top */
-    struct widget *clicked;                     /* got the last press; NULL once its items change */
-    int settling;                               /* takes no press yet (widget_panel_settle) */
-    uint32_t settle_tick;                       /* since then, or since the last such press */
+    struct widget *clicked;                     /* got the last press, and has the same items */
+    struct widget *safe;                        /* an open question's safe answer, or none */
+    uint32_t ignored_tick;                      /* it was asked, or a press was ignored, then */
 };
 
 /* ---------- panels ---------- */
@@ -139,9 +139,10 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e);
  * are held down, their repeats do nothing outside a text field. */
 int widget_panel_key(struct widget_panel *p, int c);
 /* For a question that has appeared or changed, so that it gets an answer of its own: a button
- * that is held loses its press, and no press counts until the time of a double click has passed
- * without one. Give the focus to the safe answer as well. */
-void widget_panel_settle(struct widget_panel *p);
+ * that is held loses its press, and until the time of a double click has passed without a press,
+ * only one on safe counts. safe is the answer that changes nothing, such as Cancel; it gets the
+ * focus. Call it with NULL when the question is over, and every press counts again. */
+void widget_panel_ask(struct widget_panel *p, struct widget *safe);
 
 /* Window callbacks for a window whose data is its panel. */
 void widget_window_draw(struct window *w, struct rect damage);

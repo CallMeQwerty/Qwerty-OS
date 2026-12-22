@@ -308,7 +308,8 @@ class Desktop:
 
     def hold_key(self, name, repeats):
         """Holds a key down, by its QEMU key code such as ret, until it has repeated that often,
-        and lets it go. A keyboard repeats a key by sending its press again."""
+        and lets it go. A keyboard repeats a key by sending its press again. The key is up when
+        this returns, while sendkey lets it go 0.1 s later."""
         for down in [True] * (1 + repeats) + [False]:
             self.qmp("input-send-event", events=[{"type": "key", "data": {
                 "down": down, "key": {"type": "qcode", "data": name}}}])
