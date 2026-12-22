@@ -98,7 +98,9 @@ rm: ../papers: is the current directory or contains it
   ones. `cd` checks that the path leads to a directory and takes `.` and `..` out of it; `cd`
   alone goes to `/`.
   - `mv` of the current directory, or of one above it, takes it along, so `pwd` prints the
-    new path.
+    new path. Together with other sources it is refused, and then nothing moves at all: the
+    relative paths after it would lead somewhere else, and `mv` could replace a file that
+    nobody named.
   - `rm` refuses to remove it, one above it, or `/`. So does `mv` to another file system.
   - It is a path and not a hold on the directory. If something other than the shell removes
     or renames the directory, `pwd` and every relative path say `no such file or directory`
@@ -117,14 +119,15 @@ rm: ../papers: is the current directory or contains it
   - A source that is the target itself is refused, whatever the paths look like. `vfs_same`
     tells, so it holds on FAT32 for `Foo` and `foo` too, where `mv Foo foo` changes the
     spelling.
-  - Two sources of one command never land on each other: `mv a/x b/x dir` moves the first
-    and refuses the second.
+  - Two sources of one command never land on each other. `mv a/x b/x dir` moves the first
+    and refuses the second, and `mv a/x dir/x dir` moves neither.
   - Only a file replaces a file. Directories are never replaced or merged.
 - **Copies are complete or not there.** The copy is made next to the target under a free name,
   `copy0.tmp` or a higher number, and `vfs_rename` gives it the target's name once every byte is
-  written. If anything fails, the target is what it was, and the unfinished copy is removed; if
-  that fails too, `cp` says where it is. When QEMU is closed in the middle, only `copy0.tmp`
-  is left. The price is that replacing a file needs room for the old and the new one together.
+  written. If anything fails, the target is what it was, and the unfinished copy is removed. If
+  that fails too, or the file system cannot tell whether the copy is there, `cp` says where to
+  look. When QEMU is closed in the middle, only `copy0.tmp` is left. The price is that replacing
+  a file needs room for the old and the new one together.
 - **`mv` to another file system** copies in the same way, and removes the source only after
   the copy has its name. If the source cannot be removed then, it says so, and both are there.
 - **Whole trees.** `rm -r`, `cp -r` and `mv` keep the path of where they are and nothing else.
@@ -132,6 +135,9 @@ rm: ../papers: is the current directory or contains it
   listing again, and a copy goes on after the entry it came from. So stack and descriptors do
   not grow with the depth, only the path does, on the heap. Each step looks its path up from the
   root, so a very deep tree is slow: 300 levels take a fraction of a second, 1,000 some seconds.
+  A directory with very many subdirectories is slow to copy as well, because its listing is read
+  from the start again after each of them: 500 take a fraction of a second, 1,000 take 2 seconds
+  and 2,000 take 15.
   `cp -r` of a directory into itself is refused, also through a mount point.
 - **Mounted file systems.** `rm -r`, and `mv` to another file system, refuse a directory with
   another file system mounted in it before they touch anything. `cp -r` copies what is in it.

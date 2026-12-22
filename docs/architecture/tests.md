@@ -47,6 +47,7 @@ system can be tested without a display:
    print the time from the RTC in the new format: an hour from 1 to 12 with AM or PM, then
    an hour from 00 to 23 without. `fstest` and `fstest shell` must print `fstest: passed`,
    and the `cat` of a binary file in `fstest shell` must print `?` for its control characters.
+   Its `cp` to a disk that fails for good must say that an unfinished copy may be left.
    The kernel boots without an archive, so `fstest files` must find `/` empty, and there must be
    no message about it.
 5. Boot a second time with a 64 KiB Multiboot module of zeros (`-initrd`). The allocator's

@@ -433,6 +433,8 @@ static void touch(struct args *a)
             r = vfs_open(text(&p), VFS_WRITE | VFS_CREATE);
             if (r >= 0)
                 r = vfs_close(r);
+            else if (r == VFS_ERR_IS_DIR)
+                r = VFS_ERR_NOT_FOUND;          /* "touch new/": there is no such directory */
         }
         if (r != 0)
             fail(a->word[i], r);
@@ -457,12 +459,20 @@ static void mkdir(struct args *a)
 
 #define HAS_CWD   "is the current directory or contains it"
 #define HAS_MOUNT "another file system is mounted in it"
+#define MOVE_CWD_ALONE HAS_CWD ", so move it on its own"
+
+/* Does this result say that a path leads nowhere? After any other error it may lead somewhere:
+ * the file system could not tell. */
+static int nowhere(int r)
+{
+    return r == VFS_ERR_NOT_FOUND || r == VFS_ERR_NOT_DIR;
+}
 
 /* Is the current directory the directory at path, or below it? One that is gone is nowhere. */
 static int has_cwd(const char *path)
 {
     int r = vfs_is_inside(text(&cwd), path);
-    return r == VFS_ERR_NOT_FOUND || r == VFS_ERR_NOT_DIR ? 0 : r;
+    return nowhere(r) ? 0 : r;
 }
 
 /* Removes the files in the directory p up to its first subdirectory, whose name it adds to p.
@@ -544,6 +554,9 @@ static void rm(struct args *a)
 
 /* One source of cp or mv, and where it goes. */
 struct transfer {
+    int moving;                                 /* mv */
+    int alone;                                  /* the command has no other source */
+    int placed;                                 /* it is there now */
     const char *from_typed, *to_typed;
     struct path from, to;
     uint32_t to_top;                            /* in to, what follows the path as typed: the
@@ -670,6 +683,17 @@ static int temporary_path(struct path *temp, struct path *to)
     }
 }
 
+/* Is the directory where the target will be in the source, itself a directory? */
+static int target_in_source(struct transfer *t)
+{
+    struct path parent;
+    int r = parent_of(&parent, &t->to);
+    if (r == 0)
+        r = vfs_is_inside(text(&parent), text(&t->from));
+    path_free(&parent);
+    return r;
+}
+
 /* Copies the source to its new place, where there is nothing or, for a file, another file. The
  * copy is made under a temporary name next to it and renamed when it is complete. So what was
  * there stays until then, and a copy that fails, or that ends because QEMU is closed, never
@@ -679,7 +703,15 @@ static int copy(struct transfer *t)
     struct vfs_stat st;
     struct path temp;
     uint32_t top = t->from.len, temp_top;
-    int r = temporary_path(&temp, &t->to);
+    int r = t->type == VFS_DIR ? target_in_source(t) : 0;
+    if (r > 0) {
+        complain(t->from_typed, t->moving ? vfs_error_text(VFS_ERR_INTO_ITSELF)
+                                          : "a directory cannot be copied into itself");
+        return -1;
+    }
+    path_init(&temp);
+    if (r == 0)
+        r = temporary_path(&temp, &t->to);
     if (r != 0) {
         fail_to(t, r);
         path_free(&temp);
@@ -702,9 +734,15 @@ static int copy(struct transfer *t)
         r = vfs_rename(text(&temp), text(&t->to));
         if (r != 0)
             fail_to(t, r);
+        t->placed = r == 0;
     }
-    if (r != 0 && vfs_stat(text(&temp), &st) == 0 && remove_tree(&temp, NULL, st.type) != 0)
-        complain(text(&temp), "this unfinished copy is left");
+    if (r != 0) {
+        /* If the file system cannot tell whether the unfinished copy is there, say so. */
+        int found = vfs_stat(text(&temp), &st);
+        if (found != VFS_ERR_NOT_FOUND && remove_tree(&temp, NULL, t->type) != 0)
+            complain(text(&temp), found == 0 ? "this unfinished copy is left"
+                                             : "an unfinished copy may be left");
+    }
     path_free(&temp);
     return r != 0 ? -1 : 0;
 }
@@ -740,28 +778,6 @@ static int respells(struct transfer *t)
     return r;
 }
 
-/* Is the directory where the target will be in the source, itself a directory? */
-static int target_in_source(struct transfer *t)
-{
-    struct path parent;
-    int r = parent_of(&parent, &t->to);
-    if (r == 0)
-        r = vfs_is_inside(text(&parent), text(&t->from));
-    path_free(&parent);
-    return r;
-}
-
-static void cp_one(struct transfer *t)
-{
-    int r = t->type == VFS_DIR ? target_in_source(t) : 0;
-    if (r < 0)
-        fail_to(t, r);
-    else if (r > 0)
-        complain(t->from_typed, "a directory cannot be copied into itself");
-    else
-        copy(t);
-}
-
 /* Where the current directory will be once the source, which it is in, has moved. */
 static int moved_cwd(struct path *moved, struct transfer *t)
 {
@@ -787,30 +803,33 @@ static int moved_cwd(struct path *moved, struct transfer *t)
 /* mv to another file system: copies the source, and removes it only when the copy is there. */
 static void move_across(struct transfer *t)
 {
-    int r = t->type == VFS_DIR ? target_in_source(t) : 0;
-    int mounts = r == 0 && t->type == VFS_DIR ? vfs_has_mount(text(&t->from)) : 0;
+    int r = t->type == VFS_DIR ? vfs_has_mount(text(&t->from)) : 0;
     if (r < 0)
-        fail_to(t, r);
+        fail(t->from_typed, r);
     else if (r > 0)
-        fail(t->from_typed, VFS_ERR_INTO_ITSELF);
-    else if (mounts < 0)
-        fail(t->from_typed, mounts);
-    else if (mounts > 0)
         complain(t->from_typed, HAS_MOUNT);
     else if (copy(t) == 0 && remove_tree(&t->from, t->from_typed, t->type) != 0)
         complain(t->from_typed, "copied, but the original could not be removed completely");
 }
 
-static void mv_one(struct transfer *t)
+static void move(struct transfer *t)
 {
     struct path moved;
-    path_init(&moved);
     int with_cwd = t->type == VFS_DIR ? has_cwd(text(&t->from)) : 0;
     int r = with_cwd < 0 ? with_cwd : 0;
+    /* keeps_cwd saw to this before the first source moved, but a path can lead to another
+     * place since. */
+    if (with_cwd > 0 && !t->alone) {
+        complain(t->from_typed, MOVE_CWD_ALONE);
+        return;
+    }
+    path_init(&moved);
     if (with_cwd > 0)
         r = moved_cwd(&moved, t);
-    if (r == 0)
+    if (r == 0) {
         r = vfs_rename(text(&t->from), text(&t->to));
+        t->placed = r == 0;
+    }
     if (r == 0 && with_cwd)
         set_cwd(&moved);                        /* it goes along */
     else if (r == VFS_ERR_CROSS_FS && with_cwd)
@@ -837,31 +856,37 @@ static int add_name(struct path *to, struct path *from)
     return r;
 }
 
-/* Did one of the first count sources go to t->to already? "mv a/x b/x dir" must not lose a/x.
- * The ones that failed are NULL. */
-static int taken(const struct args *a, int count, struct transfer *t)
+/* Would the source with that index land on another one? "mv a/x b/x dir" must not lose a/x, and
+ * "mv a/x dir/x dir" not dir/x. A source that was placed is in the directory to now, and the
+ * others are where they were. Returns 1 with the reason in *why, 0, or an error. */
+static int lands_on_source(const struct args *a, const char *placed, int index, struct path *to,
+                           struct transfer *t, const char **why)
 {
     int r = 0;
-    for (int i = 0; i < count && r == 0; i++) {
-        struct path from, to;
-        if (!a->word[i])
+    for (int i = 0; i < a->count - 1 && r == 0; i++) {
+        struct path source, went;
+        if (i == index)
             continue;
-        r = resolve(&from, a->word[i]);
-        int s = resolve(&to, t->to_typed);
+        r = resolve(&source, a->word[i]);
+        path_init(&went);
+        if (r == 0 && placed[i]) {
+            r = path_copy(&went, to);
+            if (r == 0)
+                r = add_name(&went, &source);
+        }
         if (r == 0)
-            r = s != 0 ? s : add_name(&to, &from);
-        if (r == 0)
-            r = vfs_same(text(&t->to), text(&to));
-        if (r == VFS_ERR_NOT_FOUND)
-            r = 0;                              /* nothing is at t->to */
-        path_free(&from);
-        path_free(&to);
+            r = vfs_same(text(&t->to), text(placed[i] ? &went : &source));
+        if (nowhere(r))
+            r = 0;
+        *why = placed[i] ? "was just put there" : "is another source of this command";
+        path_free(&source);
+        path_free(&went);
     }
     return r;
 }
 
 /* May the source go to t->to? Checks what cp and mv have in common, and says what is wrong. */
-static int target_ok(struct transfer *t, int moving)
+static int target_ok(struct transfer *t)
 {
     struct vfs_stat st;
     int same = 0, r = vfs_stat(text(&t->to), &st);
@@ -877,19 +902,26 @@ static int target_ok(struct transfer *t, int moving)
     }
     if (r != 0)
         fail_to(t, r);
-    else if (same && !(moving && respells(t)))
+    else if (same && !(t->moving && respells(t)))
         complain_inside(t->to_typed, text(&t->to) + t->to_top, "is the source itself");
     else
         return 1;
     return 0;
 }
 
-/* cp or mv of the source with that index, to the path that is the last argument or, with into,
- * to its own name in that directory. */
-static void transfer(const struct args *a, int index, int into, int moving)
+/* cp or mv of the source with that index, to the path to or, with into, to its own name in that
+ * directory. Sets placed[index] if it is there afterwards. */
+static void transfer(const struct args *a, char *placed, int index, struct path *to, int into,
+                     int moving)
 {
-    const char *from_typed = a->word[index];
-    struct transfer t = { .from_typed = from_typed, .to_typed = a->word[a->count - 1] };
+    const char *from_typed = a->word[index], *why = "";
+    struct transfer t = {
+        .moving = moving,
+        .alone = a->count == 2,
+        .from_typed = from_typed,
+        .to_typed = a->word[a->count - 1],
+        .to_top = to->len,
+    };
     struct vfs_stat st;
     int r = resolve(&t.from, from_typed);
     if (r == 0)
@@ -903,31 +935,55 @@ static void transfer(const struct args *a, int index, int into, int moving)
     }
     t.type = st.type;
     path_strip_slashes(&t.from);
-    r = resolve(&t.to, t.to_typed);
-    t.to_top = t.to.len;
+    r = path_copy(&t.to, to);
     if (r == 0 && into && !(moving && respells(&t)))
         r = add_name(&t.to, &t.from);
     if (r == 0)
-        r = taken(a, index, &t);
+        r = lands_on_source(a, placed, index, to, &t, &why);
     if (r < 0)
         fail_to(&t, r);
     else if (r > 0)
-        complain_inside(t.to_typed, text(&t.to) + t.to_top, "was just put there");
-    else if (target_ok(&t, moving))
-        (moving ? mv_one : cp_one)(&t);
+        complain_inside(t.to_typed, text(&t.to) + t.to_top, why);
+    else if (target_ok(&t))
+        moving ? move(&t) : (void)copy(&t);
+    placed[index] = (char)t.placed;
     path_free(&t.from);
     path_free(&t.to);
 }
 
-static void transfer_all(struct args *a, int moving)
+/* mv of several sources cannot take the current directory along, because the paths after it
+ * would lead somewhere else. Returns 0 after a message for each source that would. */
+static int keeps_cwd(const struct args *a)
+{
+    int keeps = 1;
+    for (int i = 0; i < a->count - 1; i++) {
+        struct path from;
+        int r = resolve(&from, a->word[i]);
+        if (r == 0)
+            r = has_cwd(text(&from));
+        if (r < 0 && !nowhere(r))
+            fail(a->word[i], r);
+        else if (r > 0)
+            complain(a->word[i], MOVE_CWD_ALONE);
+        else
+            r = 0;
+        keeps = keeps && r == 0;
+        path_free(&from);
+    }
+    return keeps;
+}
+
+/* The target's path is worked out once, before anything changes. What the paths of the sources
+ * depend on stays as well: the current directory is the same until the last one is done. */
+static void transfer_all(const struct args *a, int moving)
 {
     const char *typed = a->word[a->count - 1];
+    char placed[SHELL_LINE_MAX / 2] = { 0 };
     struct vfs_stat st;
     struct path to;
     int r = resolve(&to, typed);
     if (r == 0)
         r = vfs_stat(text(&to), &st);
-    path_free(&to);
     int into = r == 0 && st.type == VFS_DIR;
     if (r == VFS_ERR_NOT_FOUND && a->count == 2 && *typed)
         r = 0;                                  /* a new name */
@@ -935,14 +991,13 @@ static void transfer_all(struct args *a, int moving)
         r = VFS_ERR_NOT_DIR;
     if (r != 0) {
         fail(typed, r);
-        return;
+    } else if (!moving || a->count == 2 || keeps_cwd(a)) {
+        if (into)
+            path_normalize(&to);                /* "mv a b a/../dir" takes a away */
+        for (int i = 0; i < a->count - 1; i++)
+            transfer(a, placed, i, &to, into, moving);
     }
-    for (int i = 0; i < a->count - 1; i++) {
-        int before = errors;
-        transfer(a, i, into, moving);
-        if (errors != before)
-            a->word[i] = NULL;
-    }
+    path_free(&to);
 }
 
 static void cp(struct args *a)

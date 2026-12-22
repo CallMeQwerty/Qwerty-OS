@@ -461,6 +461,9 @@ mkdir: docs/a/new: not a directory
 > touch none/new ""
 touch: none/new: no such file or directory
 touch: "": no such file or directory
+> touch docs/ none/ docs/a/
+touch: none/: no such file or directory
+touch: docs/a/: not a directory
 > ls -l
 usage: ls [path]...
 > touch 'a b
@@ -494,6 +497,7 @@ cp: ./a: is the source itself
 > cp a b old
 > cp a old/a .
 cp: ./a: is the source itself
+cp: ./a: is another source of this command
 > cp old copy
 cp: old: is a directory
 > cp -r old copy
@@ -514,9 +518,9 @@ usage: cp [-r] <from>... <to>
 > ls . copy
 .:
          -  old/
+         0  a
          0  b
          0  c
-         0  a
          -  copy/
 
 copy:
@@ -551,6 +555,8 @@ mv: /: in use by the system
 > mv ../docs ../papers
 > pwd
 /t/papers
+> mv new .. "../my files"
+mv: ..: is the current directory or contains it, so move it on its own
 > cd old
 > mv ../../papers "/t/my files"
 > pwd
@@ -656,6 +662,7 @@ check "^fstest: 300 directories inside each other, copied, moved and removed"
 check "^tab	here.\?$"
 check "^bytes ?\[2J?????\..\?$"
 check "^no end?.\?$"
+check "^cp: /fstest/m/copy0\.tmp: an unfinished copy may be left"
 if [ "$(grep -c '^fstest: passed' "$LOG")" -ne 2 ]; then
     error "'fstest' or 'fstest shell' did not pass"
 fi

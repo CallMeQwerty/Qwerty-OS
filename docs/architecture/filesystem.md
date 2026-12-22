@@ -285,7 +285,7 @@ it starts with any archive too, apart from the last 16 KiB of RAM above its limi
 - **`fstest shell`** (`shell/files_test.c`) runs the shell's commands and checks what they leave
   behind. It works in a RAM file system at `/fstest` and in one at `/fstest/m` that behaves like
   a disk: it ignores letter case, and can run full, write less than it was asked to, or fail to
-  read or remove. So `cp` and `mv` are stopped at many points, also by letting the heap fail at
+  read, remove or look up a name. So `cp` and `mv` are stopped at many points, also by letting the heap fail at
   each allocation in turn. Every time, the source and the old target must be intact, byte by
   byte. It also copies, moves and removes 300 directories inside each other, which would
   overflow the 16 KiB stack if the commands were recursive.

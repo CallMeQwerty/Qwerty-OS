@@ -53,11 +53,13 @@ static uint32_t disk_space = NEVER;             /* bytes that can still be writt
 static uint32_t disk_part = NEVER;              /* bytes that one call writes at most */
 static uint32_t disk_bad = NEVER;               /* reading the byte at this offset fails */
 static int disk_keeps;                          /* removing fails */
+static int disk_dies;                           /* a write that fails takes the names along: */
+static int disk_dead;                           /* looking one up fails too from then on */
 
 static void disk_repair(void)
 {
     disk_space = disk_part = disk_bad = NEVER;
-    disk_keeps = 0;
+    disk_keeps = disk_dies = disk_dead = 0;
 }
 
 static char lower(char c)
@@ -69,6 +71,8 @@ static int disk_lookup(struct vnode *dir, const struct vfs_name *name, struct vn
 {
     static struct vfs_dirent e;
     uint64_t pos = 0;
+    if (disk_dead)
+        return VFS_ERR_NO_MEMORY;
     while (ramfs->readdir(dir, &pos, &e) == 1) {
         uint32_t i = 0;
         while (i < name->len && e.name[i] && lower(e.name[i]) == lower(name->text[i]))
@@ -85,8 +89,10 @@ static int32_t disk_write(struct vnode *node, uint32_t offset, const void *buf, 
         len = disk_part;
     if (len > disk_space)
         len = disk_space;
-    if (len == 0)
+    if (len == 0) {
+        disk_dead = disk_dies;
         return VFS_ERR_NO_MEMORY;
+    }
     int32_t n = ramfs->write(node, offset, buf, len);
     if (n > 0 && disk_space != NEVER)
         disk_space -= (uint32_t)n;
@@ -236,6 +242,14 @@ static int test_same_file(void)
     CHECK(is("/fstest/m/x", 3) && is("/fstest/two/X", 4) && !there("/fstest/one/x"));
     FAILS("cp none/x two/x m");                 /* only the first of them fails */
     CHECK(is("/fstest/m/x", 5));
+
+    /* Nor may the first replace the second, which is in the target already. */
+    CHECK(make("/fstest/one/x", 6) && make("/fstest/one/y", 7));
+    FAILS("cp one/x two/x one/y two");          /* only y goes there */
+    CHECK(is("/fstest/two/x", 5) && is("/fstest/two/y", 7));
+    FAILS("mv one/x two/x two");
+    FAILS("mv one/x m/X m");
+    CHECK(is("/fstest/one/x", 6) && is("/fstest/two/x", 5) && is("/fstest/m/x", 5));
     WORKS("rm -r one two x m/x");
 
     /* Two names here that are one there: neither file may take the other's place. */
@@ -287,6 +301,20 @@ static int test_failures(void)
     CHECK(is("/fstest/m/old", 2) && is("/fstest/new", 2));
     disk_repair();
     WORKS("rm new");
+
+    /* The disk fails for good: the unfinished copy stays, and cp has to say so. The smoke test
+     * looks for the message. */
+    static const char *const lost[] = { "cp f m/new", "cp -r d m/new" };
+    for (int i = 0; i < 2; i++) {
+        disk_space = SIZE / 2;
+        disk_dies = 1;
+        files_quiet(0);
+        int failed = run(lost[i]);
+        files_quiet(1);
+        disk_repair();
+        CHECK(failed == -1 && there("/fstest/m/copy0.tmp") && !there("/fstest/m/new"));
+        WORKS("rm -r m/copy0.tmp");
+    }
 
     /* Memory runs out at each step on the way. With no memory at all, the unfinished copy of a
      * directory cannot be listed to remove it, so it may stay under its temporary name. */
@@ -380,6 +408,39 @@ static int test_cwd(void)
     FAILS("cd none");
     FAILS("cd ''");
     CHECK(strcmp(files_cwd(), "/fstest/y/z") == 0);
+
+    /* With other sources it does not move, and nothing else does: after it had moved to
+     * t/archive/docs, ../notes would be another file and ../archive another directory. */
+    WORKS("mkdir ../../t ../../t/docs ../../t/docs/in ../../t/archive ../../t/archive/archive");
+    CHECK(make("/fstest/t/notes", 1) && make("/fstest/t/archive/notes", 2) &&
+          make("/fstest/t/archive/archive/notes", 3));
+    static const char *const several[] = {
+        "mv ../docs ../notes ../archive", "mv ../notes ../docs ../archive",
+        "mv ../notes . ../archive",       "mv ../notes ../../t /fstest/m",
+        "mv ../../t/docs/ none ../archive",
+    };
+    WORKS("cd /fstest/t/docs");
+    for (unsigned i = 0; i < sizeof(several) / sizeof(several[0]); i++) {
+        FAILS(several[i]);
+        CHECK(strcmp(files_cwd(), "/fstest/t/docs") == 0 && there("/fstest/t/docs/in"));
+        CHECK(is("/fstest/t/notes", 1) && is("/fstest/t/archive/notes", 2) &&
+              is("/fstest/t/archive/archive/notes", 3));
+        CHECK(count("/fstest/t") == 3 && count("/fstest/t/archive") == 2);
+    }
+    /* The second source leads to the current directory only once the first has moved. */
+    WORKS("mkdir ../a");
+    FAILS("mv ../a ../archive/a/../../docs ../notes ../archive");
+    CHECK(strcmp(files_cwd(), "/fstest/t/docs") == 0 && there("/fstest/t/docs/in"));
+    CHECK(there("/fstest/t/archive/a") && !there("/fstest/t/notes"));
+    CHECK(is("/fstest/t/archive/notes", 1) && is("/fstest/t/archive/archive/notes", 3));
+    /* The way to the target leads through the first source. */
+    CHECK(make("/fstest/t/b", 4));
+    WORKS("mv in ../b in/../../archive");
+    CHECK(there("/fstest/t/archive/in") && is("/fstest/t/archive/b", 4));
+    WORKS("mv ../docs ../archive");             /* alone it goes along */
+    CHECK(strcmp(files_cwd(), "/fstest/t/archive/docs") == 0);
+    WORKS("cd /fstest/y/z");
+    WORKS("rm -r /fstest/t");
 
     CHECK(vfs_rmdir("/fstest/y/z") == 0);       /* as another program would */
     FAILS("pwd");
