@@ -396,12 +396,17 @@ that returned.
   for a file whose clusters are all over the disk, and for entries at each place in a sector.
 - **Power cuts.** The disk also records the flushes. After a power cut any of the sectors since the
   last one can be missing, and the tests try all combinations, or a part of them if there are too
-  many: for formatting, for the first change of a session, for renames, and for new files and
-  directories whose names lie in up to three sectors. The first sector of a new volume may only be
-  there if all others are, and the number of free clusters must be "unknown" if anything has
-  changed. A name must be there in full or not at all, and a rename must be finished by the next
-  session or not have begun. A file that is saved safely, through a second one that is renamed over
-  it, must have all of its old contents or all of the new ones, also if one of the flushes fails.
+  many: for formatting, for the first change of a session, for renames, for changes of files, and
+  for new files and directories whose names lie in up to three sectors. The first sector of a new
+  volume may only be there if all others are, and the number of free clusters must be "unknown" if
+  anything has changed. A name must be there in full or not at all, and a rename must be finished
+  by the next session or not have begun. A file that is saved safely, through a second one that is
+  renamed over it, must have all of its old contents or all of the new ones, also if one of the
+  flushes fails.
+  For files that are written, cut and removed, and after random calls, the test follows each file
+  through all calls: its size and contents must be those after one of the calls since the last
+  flush, no file may be missing that none of them made or removed, and the volume must stay
+  writable.
 - **Renames.** After each sector a file that moves must have its old name, its new one or both, and
   a file that is replaced must have its complete old contents or the complete new ones. The next
   session must finish the rename, also when the number of free clusters was changed in between.

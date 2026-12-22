@@ -87,8 +87,9 @@ a cluster.
 - **Overwriting.** A write inside a file replaces its sectors one by one. If it is cut off, some
   of them are new and some are old. Programs that need all or nothing write a second file and
   rename it ([Using files](filesystem.md#using-files)).
-- **Two FATs.** They can differ by the one sector that was written last. Everyone reads the first
-  one. The next session that changes something copies it over the second one before that.
+- **Two FATs.** They can differ by the one sector that was written last, and by more after a power
+  cut. Everyone reads the first one. The next session that changes something copies it over the
+  second one before that.
 - **FSInfo.** This sector has the number of free clusters, which would be wrong most of the
   time. The first change of a session sets it to "unknown", which every system understands.
   `halt` and `reboot` put the number back. The driver itself never believes it, and counts.
@@ -97,8 +98,14 @@ a cluster.
   nothing at all.
 - **Flushes.** The disk has its own cache, which only a power cut can empty, not the end of QEMU.
   It saves the sectors in any order. So the driver flushes it where one of them relies on another:
-  - at `halt` and `reboot`, before the last sector of formatting, between the steps of a rename,
-    and after the first change of a session has set the count to "unknown";
+  - when a file grows, after its chain and its contents and before the entry has the new size. If
+    the new clusters are in another sector of the FAT than the end of the old chain, also before
+    that end points to them;
+  - when a file is cut, after the entry has the new size and before anything behind it is used for
+    something else. If the rest of the chain has its end in another sector of the FAT than the
+    clusters that come free, also between the two;
+  - when a file is removed, after its short name is gone, before its clusters come free and the
+    rest of its long name goes;
   - before every rename, so that the contents of the file are there before its new name is, and
     after a rename that takes one write, before the clusters of a replaced file come free and the
     rest of the old long name goes. So a file that is [saved safely](filesystem.md#using-files) has
@@ -108,11 +115,17 @@ a cluster.
   - between the sectors of an entry whose long name does not fit into one. The short name comes
     last. If only that was saved, the file would have lost its long name. At the end of a directory
     it would not be there at all, because the end mark is in the sector before. And after a rename
-    the next mount would find both names and remove the old one, the only one that anybody sees.
-- **After a power cut** a file that was just written, cut or removed can still be damaged: its
-  contents and clusters are not flushed, which would make every write slow. It then has wrong
-  contents, or a chain that does not fit, and in that case the volume becomes read-only when the
-  file is opened. Other files are as they were.
+    the next mount would find both names and remove the old one, the only one that anybody sees;
+  - at `halt` and `reboot`, before the last sector of formatting, between the steps of a rename,
+    and after the first change of a session has set the count to "unknown".
+- **Without a flush** are writes inside a file, new files without contents, and removing such a
+  file. Nothing relies on them. The flushes cost some time: with QEMU for Windows and an SSD, `cp`
+  of 10 MiB, in 320 writes, takes 1.7 seconds instead of 1.4.
+- **After a power cut** every file can be opened, and the volume can still be changed. The last
+  calls may be lost, back to the last flush. Each file has its size from before or after one of
+  them, and everything up to that size is right. It has its full name or is gone. Only a write
+  inside a file can be there in part, as when it is cut off. Some clusters may belong to no file,
+  as above. `vfs_sync` makes sure that nothing is lost.
 
 ### Renaming
 

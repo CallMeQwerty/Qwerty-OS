@@ -103,8 +103,13 @@ int fat_write(struct fat_volume *v, uint32_t sector, uint32_t count, const void 
 int fat_write_meta(struct fat_volume *v, uint32_t sector, const uint8_t *buf);
 /* Zeroes count sectors, with fat_write. */
 int fat_zero(struct fat_volume *v, uint32_t sector, uint32_t count);
-/* Has the disk write out its cache. */
+/* Has the disk write out its cache. Whatever is written later cannot get there before what is
+ * written already. Without this it can: a power cut then leaves any part of it. */
 int fat_flush(struct fat_volume *v);
+/* The same after an entry has let go of clusters or of a part of its name, before that is used
+ * for something else. If it fails, the disk may still have the old entry, so the volume becomes
+ * read-only. */
+int fat_flush_entry(struct fat_volume *v);
 
 /* Makes the volume read-only because of what is on the disk. Returns VFS_ERR_DAMAGED. */
 int fat_damaged(struct fat_volume *v, const char *why);
@@ -135,14 +140,17 @@ int fat_is_free(struct fat_volume *v, uint32_t cluster, int *free);
 /* Makes v->free known. */
 int fat_count_free(struct fat_volume *v);
 /* Takes up to want free clusters that follow each other, at least one: the caller knows that
- * there are enough. Makes a chain of them and puts it behind last, the end of another chain,
- * unless that is 0. */
+ * there are enough. Makes a chain of them. last is the end of another chain, or 0. If all of this
+ * is in one sector of the FAT, the new chain goes behind last in the same write, and the function
+ * returns 1. If it returns 0, that is left for fat_link, after a flush if last belongs to a file:
+ * the link must not get to the disk before the chain it leads to. */
 int fat_extend(struct fat_volume *v, uint32_t last, uint32_t want, uint32_t *first,
                uint32_t *count);
 /* Puts the chain that starts with first behind last. */
 int fat_link(struct fat_volume *v, uint32_t last, uint32_t first);
 /* Frees the chain from first on. last is the cluster before it, where the rest of the chain
- * then ends, or 0. */
+ * then ends, or 0. The entry of the file must be on the disk already, flushed: it must not need
+ * these clusters any more. */
 int fat_cut(struct fat_volume *v, uint32_t last, uint32_t first);
 
 #endif

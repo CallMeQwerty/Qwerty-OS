@@ -79,9 +79,7 @@ static int write_record(struct fat_volume *v, const struct fat_node *n, const ui
     }
     memcpy(record + RECORD_ENTRY, was, FAT_SLOT);
     fat_put32(record + RECORD_SUM, checksum());
-    int r = fat_flush(v);                       /* no old name may be at the new place after it */
-    if (r == 0)
-        r = fat_write_meta(v, v->record, record);
+    int r = fat_write_meta(v, v->record, record);
     return r ? r : fat_flush(v);
 }
 
@@ -117,23 +115,17 @@ static int remove_old_name(struct fat_volume *v)
     return r ? r : fat_flush(v);                /* it must be gone before the record is */
 }
 
-/* If the disk failed between the steps, nothing else may be written until the next mount. */
-static int check_step(struct fat_volume *v, int r)
-{
-    if (r != 0 && !v->read_only)
-        v->read_only = "the disk failed in the middle of a rename";
-    return r;
-}
-
 /* Ends a rename. r says whether the new entry has been written. If the steps stop halfway, the
- * record has to stay as it is. */
+ * record has to stay as it is, so nothing else may be written until the next mount. */
 static int finish(struct fat_volume *v, int r)
 {
     if (r == 0)
         r = remove_old_name(v);
     if (r == 0)
         r = clear_record(v);
-    return check_step(v, r);
+    if (r != 0 && !v->read_only)
+        v->read_only = "the disk failed in the middle of a rename";
+    return r;
 }
 
 /* ---------- renaming ---------- */
@@ -195,9 +187,11 @@ static int give_entry(struct fat_volume *v, struct fat_node *n, const uint8_t *w
         r = fat_write_entry(v, to, slot, &entry, n, &sector);
     } else {
         /* Behind the end of the directory there can be an old name of this very file. The next
-         * mount must not take that for the new one. */
+         * mount must not take that for the new one, so it goes before the record comes. */
         r = fat_clear_behind_end(v, to, slot, entry.slots);
-        if (r >= 0)
+        if (r == 1)
+            r = fat_flush(v);
+        if (r == 0)
             r = fat_slot_sector(v, to, last, &sector);
         if (r == 0)
             r = write_record(v, n, was, sector, last,
@@ -233,7 +227,7 @@ int fat_rename(struct fat_volume *v, struct fat_node *n, struct fat_node *from, 
     /* One write has moved it within a sector. The rest of its old name must not go before that,
      * nor the clusters of a replaced file come free. With a record, finish has seen to it. */
     if (r == 0 && n->sector == old.sector)
-        r = check_step(v, fat_flush(v));
+        r = fat_flush_entry(v);
     /* The file has moved. If this fails, parts of its old name stay behind, which nobody sees. */
     if (r == 0)
         fat_delete_rest(v, from, &old);
