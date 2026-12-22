@@ -61,7 +61,8 @@ system can be tested without a display:
    `reboot`. The kernel must start again and reach the shell prompt; a power-off or a crash
    would end QEMU instead. This machine has two new disks. The kernel must format the first and
    leave the second as it is, byte for byte, in both starts. A directory made on the first must be
-   there after `reboot`, and the number of free clusters must be back in FSInfo.
+   there after `reboot`, and so must the mouse speed that was set right before it, in
+   `/disk/settings.txt`. The number of free clusters must be back in FSInfo.
 7. Boot a fourth time on a PC without ACPI (`-machine pc,acpi=off`), with the clock 30
    seconds after midnight (`-rtc base=2026-01-01T00:00:30`), and run `clock 12` and `halt`.
    `clock` must show the time as `12:0x:xx AM`. `halt` must print that it is safe to turn
@@ -103,7 +104,8 @@ system can be tested without a display:
     counted, and the desktop must start.
 14. Boot an eleventh time with an archive cut off in its last file, and with a display adapter
     that the desktop cannot use (`-vga cirrus`). The files before the cut must be there in text
-    mode, and no part of the last one.
+    mode, and no part of the last one. On a new disk, `clock 12` must be in `/disk/settings.txt`
+    right after the command.
 15. Boot a twelfth time with `-m 7M` and an archive with more files than fit. Those that the
     kernel says it unpacked must be there and whole, no others, and the desktop must start.
 16. Boot a thirteenth time with `-m 5500K` and an archive of 1 MiB, so that the desktop fits only
@@ -423,8 +425,9 @@ pointer.
 the place of the disk. Every call to that disk, and every allocation, fails once in turn: the file
 must be the old one or the new one, never a part, and Settings must know which. It also checks
 what each kind of line means, that a save changes nothing else in the file, when it writes and
-when it does not, and files that cannot be read. Then come thousands of files with random lines,
-whose meaning the test knows, and with random bytes.
+when it does not, and files that cannot be read. The Settings window, with stand-ins for the
+widgets, must say why a save failed, and must not follow any more once it is closed. Then come
+thousands of files with random lines, whose meaning the test knows, and with random bytes.
 
 ### FAT32
 

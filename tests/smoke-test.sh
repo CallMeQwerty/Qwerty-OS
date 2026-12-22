@@ -1005,7 +1005,8 @@ fi
 # Third boot: 'reboot' must reset the machine. -action reboot=reset overrides
 # -no-reboot for this boot, so the kernel must start again and reach the shell; a
 # power-off or a crash would end QEMU instead. Of two new disks the kernel formats the first and
-# must not touch the second, also when it starts again. 'reboot' brings the first up to date.
+# must not touch the second, also when it starts again. 'reboot' brings the first up to date, and
+# saves a setting that changed right before it.
 new_disk "$WORK/first.img" 64M
 new_disk "$WORK/second.img" 64M
 cp --sparse=always "$WORK/second.img" "$WORK/second.orig"
@@ -1014,13 +1015,17 @@ boot reboot -action reboot=reset $(disk 0 "$WORK/first.img") $(disk 1 "$WORK/sec
 wait_for_shell &&
     run 'mkdir /disk/new' &&
     run 'disks' &&
+    type_line 'mouse 8' &&
     type_line 'reboot' &&
-    wait_until "the shell to start again after 'reboot'" prompts_at_least $((prompts + 1))
+    prompts=$((prompts + 2)) &&
+    wait_until "the shell to start again after 'reboot'" prompts_at_least "$prompts" &&
+    run 'cat /disk/settings.txt'
 stop_qemu
 
 check "Rebooting..."
 check "^  FAT32 at /disk, 62\.9 MiB, 62\.9 MiB free"
 check "^  Not mounted: another disk is, at /disk\."
+check "^mouse=8"
 check_volume "$WORK/first.img" clean
 check_up_to_date "$WORK/first.img" reboot
 if grep -q '^/new' "$WORK/files" && cmp "$WORK/second.img" "$WORK/second.orig"; then
@@ -1245,22 +1250,29 @@ check "Graphics: 1024x768, 32-bit"
 # failed. The files before that one must be there, and no part of it. This PC has a display
 # adapter that the desktop cannot use, so the files must be there in text mode too. Small files
 # take more memory than they do in the archive, so the kernel would overwrite the rest of the
-# archive if it gave that memory back too early.
+# archive if it gave that memory back too early. It has a disk as well, on which text mode must save
+# a setting after the command that changes it.
 mkdir "$WORK/cut"
 seq 100 | while read -r n; do echo "small $n" > "$WORK/cut/$n.txt"; done
 seq 20000 > "$WORK/cut/last.txt"
 tar --format=ustar --sort=name -cf "$WORK/whole.tar" -C "$WORK/cut" .
 head -c 150000 "$WORK/whole.tar" > "$WORK/cut.tar"
 rm "$WORK/cut/last.txt"
-boot cut -initrd "$WORK/cut.tar" -vga cirrus
+mkdir "$WORK/cut/disk" # not in the archive: where the disk is
+new_disk "$WORK/text-mode.img" 64M
+# shellcheck disable=SC2046
+boot cut -initrd "$WORK/cut.tar" -vga cirrus $(disk 0 "$WORK/text-mode.img")
 wait_for_shell &&
-    run 'fstest files'
+    run 'fstest files' &&
+    run 'clock 12' &&
+    run 'cat /disk/settings.txt'
 stop_qemu
 
 check_files "$WORK/cut"
 check "^Initial files: the archive is damaged at byte 102912: a file runs past the end"
 check "^Initial files: 100 unpacked, 0 left out, the rest not read"
 check "No Bochs/QEMU display adapter found, staying in text mode\."
+check "^clock=12"
 [ "$boot_failed" -eq 0 ] || dump_log "eleventh boot"
 
 # Twelfth boot: 7 MiB of RAM cannot hold 700 files of one byte, 4 KiB each, next to the kernel
