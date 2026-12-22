@@ -131,7 +131,12 @@ static int move_recorded(struct fat_volume *v, const struct fat_node *n, const u
     fat_put32(record + RECORD_OLD_LONG, n->long_slots < last ? n->long_slots : last);
     fat_put32(record + RECORD_NEW, sector - v->start);
     fat_put32(record + RECORD_NEW_SLOT, slot % FAT_SECTOR_SLOTS);
-    if (new_parent) {
+    if (new_parent)
+        r = fat_sector(v, fat_cluster_sector(v, n->first), &p);
+    if (r != 0)
+        return r;
+    /* On a damaged disk a file can be where ".." should be. */
+    if (new_parent && fat_is_dot_entry(p + FAT_SLOT)) {
         fat_put32(record + RECORD_ABOVE, fat_cluster_sector(v, n->first) - v->start);
         fat_put32(record + RECORD_ABOVE_TO, new_parent == &v->root ? 0 : new_parent->first);
     }

@@ -995,6 +995,34 @@ def as_c(value):
     return ctypes.c_uint32(value) if isinstance(value, int) else value
 
 
+def no_parent_entry():
+    """A directory that has a file where ".." should be is moved. The file stays as it is."""
+    m = Machine()
+    b = Builder(100)
+    b.add(b"FILE    BIN", b"contents" * 100)
+    file, b.slots[None] = b.slots[None][-32:], b"\xe5" * 32 * 15
+    b.add_directory(b"TO         ")
+    b.add_directory(b"DIR        ")
+    first = Entry("", b"", b.slots[None][-32:], 0, 0).first
+    image = b.finish()
+    at = (b.data + first - 2) * 512
+    image[at + 32:at + 64] = file
+    m.load(image)
+    check(m.mount() is None)
+    for path in ("/TO/DIR", "/again"):
+        m.call("vfs_rename", "/DIR" if path == "/TO/DIR" else "/TO/DIR", path)
+        check(m[at + 32:at + 64] == file, "the entry of the file was changed for", path)
+        check(m.read(path + "/FILE.BIN") == b"contents" * 100)
+    m.unmount()
+    # Without "." either, it could be anything.
+    image[at:at + 32] = b"\xe5" * 32
+    m.load(image)
+    check(m.mount() is None)
+    check(attempt(lambda: m.call("vfs_rename", "/DIR", "/TO/DIR")) == "DAMAGED")
+    m.unmount()
+    return "3 moves"
+
+
 def directory_twice():
     """Two entries for one directory. What is in it can be held through one of them and changed
     through the other."""
@@ -2124,6 +2152,7 @@ TESTS = [
     ("chains in circles", loops),
     ("impossible first clusters", impossible_first),
     ("numbers that no cluster has", lowest_layer),
+    ("a directory without ..", no_parent_entry),
     ("a directory with two entries", directory_twice),
     ("directories that meet", directories_meet),
     ("clusters that are taken again", taken_again),
