@@ -541,8 +541,8 @@ def checks_in(steps):
 
 
 def bad_scenario():
-    """What is wrong with the checks in scenarios.py, or None. A check whose regions are empty
-    or off the screen would pass without proving anything."""
+    """What is wrong with the checks in scenarios.py, or None. A check whose regions are empty,
+    off the screen or hidden by its masks would pass without proving anything."""
     seen = set()
     for scenario, steps in scenarios.SCENARIOS.items():
         if not checks_in(steps):
@@ -556,9 +556,12 @@ def bad_scenario():
             seen.add(check.name)
             if not check.regions:
                 return f"the check {check.name} has no region"
+            masks = [m for r in check.regions for m in r.masks]     # they hide all regions
             for region in check.regions:
                 if region.problem():
                     return f"the check {check.name}: {region.problem()}"
+                if region.hidden_by(masks):
+                    return f"the check {check.name}: its masks cover all of the region {region}"
     return None
 
 

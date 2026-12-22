@@ -64,11 +64,14 @@ class Region(Rect):
             return f"the region {self} is empty"
         if self.x < 0 or self.y < 0 or self.x + self.w > SCREEN_W or self.y + self.h > SCREEN_H:
             return f"the region {self} is not all on the screen"
-        for m in self.masks:
-            if (m.x <= self.x and m.y <= self.y and m.x + m.w >= self.x + self.w
-                    and m.y + m.h >= self.y + self.h):
-                return f"a mask covers all of the region {self}"
         return None
+
+    def hidden_by(self, masks):
+        """Whether the masks, together, leave nothing of the region to compare."""
+        left = [self]
+        for m in masks:
+            left = [part for r in left for part in r.without(m)]
+        return not left
 
 
 class Window(Region):
@@ -156,8 +159,17 @@ def taskbar_button(window):
 # ---- the start menu ----
 
 START_MENU_APPS = [TERMINAL, SYSTEM, WELCOME, WIDGETS, SETTINGS]    # in its order, see gui.c
-_menu_h = 2 * MENU_ROWS_IN + len(START_MENU_APPS) * MENU_ROW_H
-START_MENU = Region(START_BUTTON.x, TASKBAR_Y - TASKBAR_INSET - _menu_h, MENU_W, _menu_h)
+
+
+def _menu(apps):
+    h = 2 * MENU_ROWS_IN + apps * MENU_ROW_H
+    return Region(START_BUTTON.x, TASKBAR_Y - TASKBAR_INSET - h, MENU_W, h)
+
+
+START_MENU = _menu(len(START_MENU_APPS))
+# Where the menu was, once it has closed: with room for nine apps, so that a new one leaves the
+# references alone.
+CLOSED_START_MENU = _menu(max(9, len(START_MENU_APPS)))
 
 
 def menu_row(window):

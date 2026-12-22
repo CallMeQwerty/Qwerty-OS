@@ -30,6 +30,19 @@ class Rect:
     def moved(self, dx, dy):
         return Rect(self.x + dx, self.y + dy, self.w, self.h)
 
+    def without(self, other):
+        """The parts of the rectangle that other does not cover: none to four, above, below,
+        left and right of it."""
+        x0, x1 = max(self.x, other.x), min(self.x + self.w, other.x + other.w)
+        y0, y1 = max(self.y, other.y), min(self.y + self.h, other.y + other.h)
+        if x0 >= x1 or y0 >= y1:
+            return [self]
+        parts = [Rect(self.x, self.y, self.w, y0 - self.y),
+                 Rect(self.x, y1, self.w, self.y + self.h - y1),
+                 Rect(self.x, y0, x0 - self.x, y1 - y0),
+                 Rect(x1, y0, self.x + self.w - x1, y1 - y0)]
+        return [r for r in parts if r.w > 0 and r.h > 0]
+
     def __repr__(self):
         return f"x {self.x}-{self.x + self.w - 1}, y {self.y}-{self.y + self.h - 1}"
 

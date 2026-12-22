@@ -225,7 +225,7 @@ check that shows the Terminal's text, so that a new boot message changes only `d
 | Scenario | Checks |
 | --- | --- |
 | `windows` | `desktop` after boot, `system-focused` after a click on System's title bar, `welcome-closed` after Welcome's close button destroys it, its taskbar button too, `welcome-reopened` after the start menu opens it again, `terminal-dragged` after dragging the Terminal 100 pixels right and 150 down |
-| `minimize` | `system-minimized` after System's minimize button, `taskbar-button-hover` with the pointer on its taskbar button, `system-unminimized` after a click on it |
+| `minimize` | `system-minimized` after System's minimize button, which gives the Terminal the focus, `taskbar-button-hover` with the pointer on its taskbar button, `system-unminimized` after a click on it, `system-minimized-from-taskbar` after another click on it, which minimizes the focused window |
 | `maximize` | `welcome-maximized` and `welcome-unmaximized` after Welcome's maximize and restore buttons; `welcome-maximized-by-double-click` and `welcome-unmaximized-by-double-click` after double clicks on its title bar |
 | `resize` | `system-resized-corner` after dragging System's bottom right corner, `welcome-resized-edge` after dragging Welcome's left edge, `welcome-min-size` after dragging Welcome's corner past the minimum size, `system-min-width-left-edge` after dragging System's left edge past the minimum width, `welcome-left-edge-at-screen-edge` after widening Welcome, dragging it right and its left edge to the screen's right edge, where 60 pixels of its title bar stay |
 | `left-edge` | `welcome-dragged-left-edge` after widening Welcome and dragging its title bar past the screen's left edge, where 60 pixels of title bar stay beside its buttons; `welcome-resized-left-edge` after widening it again and dragging its bottom right corner past that edge, where its right edge stops at the same place |
@@ -233,7 +233,7 @@ check that shows the Terminal's text, so that a new boot message changes only `d
 | `terminal-close` | `terminal-closed` after the Terminal's close button hides it and its taskbar button goes, `terminal-reopened` after the start menu shows it again |
 | `start-menu` | `start-hover` and `start-pressed`, the start button under the pointer and held down; `start-menu`, the menu open after the release; `start-menu-hover` with a row under the pointer; `start-menu-closed` after a click on Welcome's close button, which only closes the menu; `start-menu-launched` after Widgets is clicked in the menu, `start-menu-app-closed` after its close button, `start-menu-relaunched` after the menu opens it again |
 | `start-menu-keys` | `start-menu-keys` after Down twice in the open menu; `start-menu-escape` after Escape; `start-menu-enter` after End, Up, Up and Enter, which raise Welcome; `start-menu-dark`, the menu in the dark theme after Home |
-| `start-menu-shortcut` | Without the mouse: `start-menu-shortcut`, the menu opened with the Windows key, with the first row selected, after the Windows key with Down, which does not open it; `start-menu-shortcut-closed` after the other Windows key, which closes it; `start-menu-shortcut-launched` after Ctrl+Esc, Down three times and Enter, which open Widgets, "hi" typed into its text field, and the menu opened and closed over it with Ctrl+Esc and with Escape; `start-menu-shortcut-terminal` after the Windows key and Enter, which raise the Terminal, and `theme dark` typed there |
+| `start-menu-shortcut` | Without the mouse: `start-menu-shortcut`, the menu opened with the Windows key, with the first row selected, after the Windows key with Down, which does not open it; `start-menu-shortcut-closed` after the other Windows key, which closes it; `start-menu-shortcut-launched` after Ctrl+Esc, Down three times and Enter, which open Widgets, "hi" typed into its text field, and the menu opened and closed over it with Ctrl+Esc, with an "x" in between that must not reach the field, and with Escape; `start-menu-shortcut-terminal` after the Windows key and Enter, which raise the Terminal, and `theme dark` typed there |
 | `start-menu-shortcut-drag` | `start-menu-shortcut-dragged`, the Terminal while it is dragged by its title bar; `start-menu-shortcut-drag`, the menu opened with the Windows key during the drag, after the pointer went on to the menu's System row and the button was let go there: the Terminal stays where the drag had it, and nothing is launched; `start-menu-shortcut-drag-ended` after the Windows key closes the menu and the pointer moves on, which does not take the drag up again |
 | `start-menu-launch-hover` | `start-menu-launch-hover`, the Terminal launched from the menu after it was dragged so that its minimize button is on the menu's Terminal row, and minimized: the button comes up under the pointer and is hovered at once, without another move |
 | `dark` | `theme-dark`, after typing `theme dark` on the keyboard, and `theme-dark-hover` with the pointer on System's minimize button |
@@ -247,7 +247,7 @@ check that shows the Terminal's text, so that a new boot message changes only `d
 | `settings-mouse` | `settings`, the Settings window as the start menu opens it; `settings-dark` after a click on Dark; `settings-purple` after a click on the purple swatch, with its name beside the swatches; `settings-wallpaper` after a click on the Wallpaper page and on lagoon, with the desktop and the preview; `settings-clock-12h` after the Clock page and 12-hour, with the taskbar's clock and the System window's in the 12-hour format; `settings-speed` after the Mouse page and a click on the slider, which sets the speed to 8 |
 | `settings-keys` | `settings-keys-pages` after End and Enter in the start menu, which open Settings, Tab and Down on the list of pages; `settings-keys-wallpaper` after Tab and Down three times on the wallpapers; `settings-keys-appearance-dark` after Shift+Tab and Up back to Appearance, Tab and Right on the theme, Tab, End and Left on the swatches; `settings-keys-clock` after the Clock page and Right on the format; `settings-keys-speed` after the Mouse page and End on the slider: speed 10; `settings-pointer-fast` after two nudges of 100 counts right and up, which move the pointer 400 pixels each way; `settings-pointer-slow` after `mouse 1` over the serial port, which the slider follows, and a nudge of 25 counts, which moves it 5 pixels |
 | `settings-shell` | `settings-shell-appearance` after `theme dark` and `accent green` over the serial port while Settings is open; `settings-shell-wallpaper` after the Wallpaper page and `wallpaper pegboard`; `settings-shell-speed` after the Mouse page and `mouse 8`; `settings-shell-clock-12h` after the Clock page and `clock 12`; `settings-shell-clock-24h` after `clock 24`; `settings-closed` after the window is closed on its Wallpaper page and `wallpaper dusk`, which would repaint the preview through the freed window if the window's listeners stayed |
-| `panic` | `panic-page-fault`, the panic screen after `crash null` with the start menu open, which the panic closes |
+| `panic` | `panic-page-fault`, the panic screen after `crash null` with the Terminal minimized and the start menu open: the panic closes the menu and shows the Terminal |
 | `panic-taskbar` | `panic-taskbar-hover-cleared`, the panic screen after `crash null` with the pointer on System's taskbar button, which the panic draws without the hover |
 
 **Updating the references.** A change that is meant to look different runs
@@ -282,7 +282,15 @@ that shows when it is dragged past an edge of the desktop.
   alone if it is close by: a click that gives a window the focus changes two title bars and
   the taskbar.
 - Take the place where something was as well as where it went: a window's old place after a
-  drag, and `START_MENU` after the menu closes. What is left behind shows there.
+  drag, and `CLOSED_START_MENU` after the menu closes. What is left behind shows there.
+- **A step that moves the focus** compares the title bar and the taskbar button of the window
+  that lost it, and of the one that got it. That can be a window the step does not touch: when
+  one is closed or minimized, the next one gets the focus.
+- **A step that makes something smaller, or removes it,** compares the area that it used to
+  cover: a window's old frame, its taskbar button, the start menu, the 12-hour clock.
+- These two rules may be left out only where the step prepares a check of something else, and
+  another check does the same step and compares it all. Opening the window whose widgets a
+  scenario tests is such a step: `widgets` shows what the command changes.
 - Compare the whole screen, `screen(...)`, for what a region cannot show: something drawn
   where it should not be. It takes the windows that are open, for their masks. Every change
   to the look of the desktop changes these references, so there is one for each thing that
@@ -293,7 +301,7 @@ that shows when it is dragged past an edge of the desktop.
   | `desktop`, `theme-dark`, `panic-page-fault` | The desktop after boot, in the dark theme and in a panic |
   | `terminal-dragged` | A window moved, over others |
   | `welcome-closed` | A window closed |
-  | `welcome-unmaximized` | A window that covered the others, restored |
+  | `welcome-unmaximized`, `welcome-unmaximized-by-double-click` | A window that covered the others, restored; the second leaves out the taskbar |
   | `start-menu` | The menu open over the desktop |
   | `settings-dark`, `widgets-disabled-dark` | An app's window after a full repaint |
   | `widgets-enter` | Many keys and changed widgets, without a full repaint |
