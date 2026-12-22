@@ -31,8 +31,9 @@ sudo apt install build-essential nasm qemu-system-x86
 | `nasm` | The assembler for `src/arch/x86/*.asm` | Every build |
 | `qemu-system-x86` | `qemu-system-i386` | `make run`, `make run-term`, `make test`, `make guitest` |
 | `tar` (installed with Ubuntu) | GNU tar 1.28 or newer, for the initial files | Every build |
-| `python3` (installed with Ubuntu) | Python 3 | `make guitest` |
+| `python3` (installed with Ubuntu) | Python 3 | `make test`, `make hosttest`, `make guitest` |
 | `grub-pc-bin`, `grub-common`, `xorriso`, `mtools` | `grub-mkrescue`, the BIOS GRUB modules, and `mformat` for hosts that also have EFI GRUB modules | `make iso`, `make iso-test` |
+| `dosfstools`, `mtools` | `fsck.fat` and `mcopy`, other programs that know FAT32 | Nothing. With them, `make test` and `make hosttest` also check the disks of Qwerty OS with these programs; without them they print `skip` or `SKIPPED` |
 
 CI builds on Ubuntu 24.04 (GCC 13, NASM 2.16, QEMU 8.2) with the same packages.
 
@@ -59,7 +60,7 @@ This uses `i686-elf-gcc` and `i686-elf-ld`; NASM stays the same. The
 | `make run` | Boots the kernel in a QEMU window: the desktop |
 | `make run-term` | Boots without a window, with the shell on the serial port in your terminal. Quit with Ctrl+A, then X |
 | `make test` | Boots without a display, types shell commands over the serial port and checks the output |
-| `make hosttest` | Runs the IDE driver on your machine, without QEMU, with simulated drives that are slow or stop ([Host tests](architecture/tests.md#host-tests)) |
+| `make hosttest` | Runs the IDE and FAT32 drivers on your machine, without QEMU, with simulated disks that are slow, fail or are switched off, and tests the script that makes `disk.img` ([Host tests](architecture/tests.md#host-tests)). Needs Python 3 |
 | `make guitest` | Boots without a display, clicks and types through the QEMU monitor and compares screenshots with `tests/gui/reference/` ([GUI tests](architecture/tests.md#gui-tests)) |
 | `make guitest-update` | Like `make guitest`, but writes the screenshots that changed as the new references |
 | `make disk` | Makes the [disk image](#the-hard-disk), `disk.img`, if there is none. `run`, `run-term` and `run-iso` do the same |
@@ -83,7 +84,7 @@ Set variables on the command line, for example `make run QEMUFLAGS="-m 512M"`.
 | `CROSS` | empty | Prefix for `gcc` and `ld`, such as `i686-elf-` |
 | `CC` | `$(CROSS)gcc` | C compiler |
 | `LD` | `$(CROSS)ld` | Linker |
-| `HOSTCC` | `gcc` | C compiler for `hosttest`, whose program runs on your machine |
+| `HOSTCC` | `gcc` | C compiler for `hosttest`, whose programs run on your machine |
 | `QEMU` | `qemu-system-i386` | QEMU binary for `run`, `run-term`, `run-iso`, `test` and `guitest` |
 | `QEMUFLAGS` | `-m 3G -rtc base=localtime` | QEMU options for `run`, `run-term`, `run-iso` and `test`: 3 GiB of RAM and the clock in local time |
 | `DISK` | `disk.img` | The disk image of `run`, `run-term` and `run-iso`; `DISK=` runs without a disk |

@@ -56,7 +56,7 @@ try it outside QEMU.
 | Device | What the driver does |
 | --- | --- |
 | PIT | 100 Hz system tick and sleeping |
-| CMOS real-time clock | Wall-clock time for the taskbar and the System window |
+| CMOS real-time clock | Wall-clock time for the taskbar, the System window and the files on a disk |
 | PS/2 keyboard | US layout with Shift, Ctrl and Caps Lock |
 | PS/2 mouse | Movement, at an adjustable speed, and three buttons |
 | COM1 serial port | Console mirror and shell input |

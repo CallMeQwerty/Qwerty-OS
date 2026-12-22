@@ -53,7 +53,8 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
   queue is full, new input is dropped.
 - **RTC.** Waits for the update-in-progress flag to clear and reads seconds, minutes and
   hours until two reads in a row agree. Converts from BCD and from 12-hour format when
-  status register B says so. QEMU keeps the RTC in UTC unless it runs with
+  status register B says so. `rtc_now` also reads the date, for the times of files on a disk, and
+  always returns one that exists. QEMU keeps the RTC in UTC unless it runs with
   `-rtc base=localtime`, which the Makefile passes.
 - **Serial.** COM1 at 38400 baud, 8N1, FIFOs on, no interrupts. Output turns `\n` into
   CR LF and `\b` into backspace, space, backspace. Input turns CR into `\n` and DEL into `\b`.
