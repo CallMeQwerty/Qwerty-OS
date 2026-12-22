@@ -320,6 +320,13 @@ that returned.
   other one may change. The functions for the FAT get such numbers directly, too. Directories with
   two entries, and directories whose chains meet: what is in them is held through one of them and
   changed through the other.
+- **Damaged entries.** 900 small volumes with one to three wrong entries: a first cluster that is
+  outside the volume, free or somebody else's, a second entry for a file or directory, a wrong size
+  or type, a chain that leads elsewhere. Random calls then open, write, move and remove what is
+  damaged, and make new files beside it. A call may fail, but after each of them everything that has
+  no cluster in common with the damage must be the same, byte for byte: its entry, its chain in both
+  FATs and its contents. New files must keep their contents, too, unless they got a cluster that
+  something damaged leads to. The test counts those and fails if they are more than a fifth.
 - **Never formatted.** 48 disks that are almost new, among them zeros, a mark with one byte
   changed, and a mark with something behind it. The driver must not write a single sector to any of
   them. Formatting must write the first sector last, and when it is stopped before that, the next

@@ -1101,6 +1101,382 @@ def directories_meet():
     return f"{count} calls"
 
 
+def taken_again():
+    """Two entries for one file or directory. When one of them has been removed, new files get its
+    clusters, and the other entry must not lead to them."""
+    m = Machine()
+    b = Builder(40)
+    b.add_directory(b"DIR        ")
+    first = Entry("", b"", b.slots[None][-32:], 0, 0).first
+    b.slots[None] += short_slot(b"AGAIN      ", first, 0, 0x10)
+    b.add(b"FILE    BIN", b"f" * 1024)
+    first = Entry("", b"", b.slots[None][-32:], 0, 0).first
+    b.slots[None] += short_slot(b"FILE2   BIN", first, 1024) + \
+        short_slot(b"ROOT    BIN", 2, 512) + b"\xe5" + bytes(31)
+    b.add(b"KEEP    TXT", b"keep" * 300)
+    image = b.finish()
+    # Read as a directory this is full of free slots, and as the FAT full of clusters.
+    data = b"\xe5\0\0\0" * 128
+    count = 0
+    for held, remove, call in (
+            ("/AGAIN", ("vfs_rmdir", "/DIR"), lambda fd: m.write("/AGAIN/X", 0, b"")),
+            ("/DIR", ("vfs_rmdir", "/AGAIN"), lambda fd: m.call("vfs_mkdir", "/DIR/X")),
+            (None, ("vfs_rmdir", "/DIR"), lambda fd: m.write("/AGAIN/X", 0, b"")),
+            (None, ("vfs_rmdir", "/DIR"), lambda fd: m.call("vfs_rmdir", "/AGAIN")),
+            ("/FILE.BIN", ("vfs_unlink", "/FILE2.BIN"), lambda fd: m.write_at(fd, 0, b"x" * 1024)),
+            ("/FILE2.BIN", ("vfs_unlink", "/FILE.BIN"), lambda fd: m.write_at(fd, 0, b"x" * 1024)),
+            (None, ("vfs_sync",), lambda fd: m.write("/ROOT.BIN", 0, b"x" * 512))):
+        m.load(image)
+        check(m.mount() is None)
+        fd = held and m.open(held, "READ", *([] if "." not in held else ["WRITE"]))
+        attempt(lambda: m.call(*remove))
+        files = {"/KEEP.TXT": b"keep" * 300}
+        for i in range(40):                     # until the disk is full
+            if attempt(lambda: m.write(f"/F{i}", 0, data)) == 512:
+                files[f"/F{i}"] = data
+        done = attempt(lambda: call(fd))
+        if held:
+            m.close(fd)
+        m.unmount()
+        check(m.mount() is None)
+        for path, expected in files.items():
+            check(attempt(lambda: m.read(path)) == expected, "held:", held, *remove, "->", done,
+                  "changed", path, "of", len(files))
+        m.unmount()
+        count += 1
+    return f"{count} cases"
+
+
+# ---------- damaged entries ----------
+
+class Planted:
+    """A volume with files and directories, their clusters all over the disk, and damage to some
+    of its entries.
+
+    harmed are the paths of what is damaged: an entry that was changed, everything that has a
+    cluster in common with it, and what is in such a directory. Nothing that is done with those
+    may change anything else."""
+
+    FREE_SLOT = b"\xe5" + bytes(31)
+
+    def __init__(self, rng):
+        self.rng = rng
+        b = self.b = Builder(rng.choice([150, 300]), reserved=8)
+        clusters = list(range(3, b.clusters + 2))
+        rng.shuffle(clusters)
+        b.order = iter(clusters)
+        self.names = 0
+        inner = self.directory("/D0/D2", [], 3)
+        first = self.directory("/D0", [inner], 4)
+        second = self.directory("/D1", [], 4)
+        b.slots[None] = first + second + b"".join(self.file() for _ in range(5)) + \
+            self.FREE_SLOT * 2
+        image = b.finish()
+        for path, e in Volume(image).files():   # Builder makes directories for the root
+            if e.is_dir and path.count("/") > 1:
+                parent = dict(Volume(image).files())[path.rpartition("/")[0]].first
+                image[self.at(e.first) + 32:self.at(e.first) + 64] = \
+                    short_slot(b"..         ", parent, 0, 0x10)
+        self.good = check_image(image)
+        self.image = image
+        self.entries = dict(self.good.files())
+        self.chains = {path: self.chain(e.first) for path, e in self.entries.items()}
+
+    def at(self, cluster):
+        return (self.b.data + cluster - 2) * 512
+
+    def file(self):
+        self.names += 1
+        size = self.rng.choice([0, 100, 512, 700, 1500, 4000])
+        short = b"FILE%02d  BIN" % self.names
+        slot = short_slot(short, self.b.chain(data := self.rng.randbytes(size)), len(data))
+        if self.rng.random() < 0.3:
+            return long_slots(f"A longer name {self.names}.bin", short) + slot
+        return slot
+
+    def directory(self, path, inside, files):
+        saved, self.b.slots[None] = self.b.slots[None], b""
+        self.b.add_directory(path[-2:].encode().ljust(11), b"".join(
+            inside + [self.file() for _ in range(files)]) + self.FREE_SLOT * 2)
+        slot, self.b.slots[None] = self.b.slots[None], saved
+        return slot
+
+    def chain(self, first, fat=None):
+        """As far as it goes."""
+        chain, c = [], first
+        while 2 <= c < self.b.clusters + 2 and c not in chain:
+            chain.append(c)
+            c = (fat or self.good.fat)[c] & 0x0FFFFFFF
+        return chain
+
+    def slot_of(self, path):
+        sector, offset = self.entries[path].at
+        return sector * 512 + offset
+
+    def fat_at(self, cluster):
+        return [(self.b.reserved + i * self.b.fat_sectors) * 512 + cluster * 4 for i in range(2)]
+
+    def damage(self):
+        rng, b, image = self.rng, self.b, self.image
+        used = [c for chain in self.chains.values() for c in chain]
+        free = [c for c in range(2, b.clusters + 2) if not self.good.fat[c]]
+        outside = [1, b.clusters + 2, b.fat_sectors * 128, 0x0FFFFFF7, 0x0FFFFFFF, 0xFFFFFFFF,
+                   (b.data - b.reserved) * 128 + rng.randrange(128 * b.clusters)]
+        self.kinds, firsts, changed = [], [], set()
+        for _ in range(rng.choice([1, 1, 1, 2, 3])):
+            path = rng.choice(list(self.entries))
+            kind = rng.choice(["outside", "free", "shared", "shared", "twice", "twice", "size",
+                               "chain", "type"])
+            if kind == "twice" and rng.random() < 0.5:
+                path = rng.choice(["/D0", "/D0", "/D1", "/D0/D2"])
+            slot = self.slot_of(path)
+            raw = bytearray(image[slot:slot + 32])
+            if kind in ("outside", "free", "shared"):
+                first = rng.choice({"outside": outside, "free": free, "shared": used}[kind])
+                raw[20:22], raw[26:28] = struct.pack("<H", first >> 16), \
+                    struct.pack("<H", first & 0xFFFF)
+                if rng.random() < 0.7 and not raw[11] & 0x10:
+                    raw[28:32] = struct.pack("<I", rng.choice([1, 512, 600, 2000]))
+            elif kind == "size":
+                raw[28:32] = struct.pack("<I", rng.choice(
+                    [0, 1, 513, 5000, 100000, 0x7FFFFFFF, 0xFFFFFFFF]))
+            elif kind == "type":
+                raw[11] ^= 0x10
+            elif kind == "twice":
+                places = [i for d in ("", *self.entries) if d == "" or self.entries[d].is_dir
+                          for c in self.chain(self.entries[d].first if d else 2)
+                          for i in range(self.at(c), self.at(c) + 512, 32)
+                          if image[i:i + 32] == self.FREE_SLOT]
+                if not places:
+                    continue
+                slot = rng.choice(places)
+                raw[:11] = b"AGAIN%d     " % len(self.kinds)
+            elif kind == "chain":
+                if not self.chains[path]:
+                    continue
+                c = rng.choice(self.chains[path])
+                for at in self.fat_at(c):
+                    image[at:at + 4] = struct.pack("<I", value := rng.choice(
+                        [0, 1, rng.choice(used), rng.choice(free), rng.choice(outside)]))
+                firsts.append(c)
+                self.kinds.append((kind, path, c, value))
+                changed.add(path)
+                continue
+            image[slot:slot + 32] = raw
+            firsts.append(Entry("", b"", raw, 0, 0).first)
+            self.kinds.append((kind, path, bytes(raw[:11]).decode(), hex(firsts[-1])))
+            changed.add(path)
+        at = b.reserved * 512
+        fat = struct.unpack_from(f"<{b.fat_sectors * 128}I", image, at)
+        shared = {c for first in firsts for c in self.chain(first, fat)}
+        self.harmed = set()
+        while True:
+            more = {p for p, chain in self.chains.items() if p not in self.harmed and (
+                p in changed or shared & set(chain) or 2 in shared or
+                any(p.startswith(h + "/") for h in self.harmed))}
+            if not more:
+                break
+            self.harmed |= more
+            shared |= {c for p in more for c in self.chains[p] + self.chain(
+                self.entries[p].first, fat)}
+        self.shared = shared
+        self.others = [p for p in self.entries if p not in self.harmed]
+        self.keep = []                          # what must stay: where, what, whose
+        for p in self.others:
+            e, chain = self.entries[p], self.chains[p]
+            slot = self.slot_of(p)
+            self.keep.append((slot, bytes(image[slot:slot + 32]), p))
+            if e.is_dir:
+                chain = chain[:-1]              # it may grow
+            for c in chain:
+                self.keep += [(at, bytes(image[at:at + 4]), p) for at in self.fat_at(c)]
+                if not e.is_dir:
+                    self.keep.append((self.at(c), bytes(image[self.at(c):self.at(c) + 512]), p))
+
+
+def damaged_entries(seed, count):
+    """Entries that lead out of the volume, to free clusters or into other files, two entries for
+    one file, and sizes that are not true. Calls for what is damaged may fail, but they change
+    nothing else.
+
+    A damaged entry can lead to a cluster that is free, or is free once another entry has been
+    removed. The driver only sees that when it looks at the entry. If a new file gets the cluster
+    before that, it is part of the damage from then on. The test counts those files."""
+    rng = random.Random(seed)
+    m = Machine()
+    calls = failed = files = joined = 0
+    for number in range(count):
+        planted = Planted(rng)
+        planted.damage()
+        m.load(planted.image)
+        check(m.mount() is None)
+        session = Session(rng, m, planted)
+        try:
+            for _ in range(30):
+                session.step()
+            session.remount()
+        except AssertionError as e:
+            raise AssertionError(f"disk {number}, {planted.kinds}: {e}\n    " +
+                                 "\n    ".join(session.trace[-25:])) from None
+        session.close_all()
+        m.unmount()
+        files += session.files
+        joined += session.joined
+        calls += len(session.trace)
+        failed += sum("DAMAGED" in t or "READ_ONLY" in t for t in session.trace)
+    check(joined * 5 < files, joined, "of", files, "new files are part of the damage")
+    return f"{count} disks, {calls} calls, {failed} refused, {joined} of {files} files joined"
+
+
+class Session:
+    """Random calls for what is damaged on a disk, and for new files."""
+
+    def __init__(self, rng, m, planted):
+        self.rng, self.m, self.planted = rng, m, planted
+        self.new = {}                           # files made since, and what is in them
+        self.clusters = {}                      # that they have
+        self.shared = set(planted.shared)       # clusters that something damaged leads to
+        self.lost = set()                       # directories that have got one of those
+        self.files = self.joined = 0
+        self.held = []
+        self.trace = []
+        self.count = 0
+        self.taken = set()                      # clusters that the last call took
+
+    def call(self, name, *args):
+        """Returns what the call returns, or None if it failed as it may."""
+        before = self.fat()
+        try:
+            done = self.m.call(name, *args) if isinstance(name, str) else name(*args)
+        except Error as e:
+            done = str(e)
+        text = name if isinstance(name, str) else name.__name__
+        self.trace.append(f"{text} {[a if not isinstance(a, bytes) else len(a) for a in args]}"
+                          f" -> {done}")
+        check(done not in ("IO", "NO_MEMORY", "INVALID"), self.trace[-1])
+        for at, data, path in self.planted.keep:
+            check(self.m[at:at + len(data)] == data, path, "changed at", hex(at))
+        self.taken = {c for c, (a, b) in enumerate(zip(before, self.fat())) if b and not a}
+        return None if isinstance(done, str) else done
+
+    def fat(self):
+        b = self.planted.b
+        at = b.reserved * 512
+        return struct.unpack(f"<{b.clusters + 2}I", self.m[at:at + (b.clusters + 2) * 4])
+
+    def keep(self, path, data):
+        """The call before this one has put data into the new file path."""
+        self.files += path not in self.new
+        self.new[path] = data
+        self.clusters.setdefault(path, set()).update(self.taken)
+        if self.taken & self.shared:
+            # The directory may have grown, too.
+            self.lost.add(path.rpartition("/")[0])
+            for file in [f for f in self.new if f == path or f.rpartition("/")[0] in self.lost]:
+                self.joined += 1
+                self.shared |= self.clusters.pop(file)
+                del self.new[file]
+
+    def walk(self):
+        """What the driver lists: paths, and which of them are directories."""
+        found, todo = {}, [""]
+        while todo and len(found) < 80:
+            directory = todo.pop()
+            entries = attempt(lambda: self.m.list(directory or "/"))
+            for name, is_dir, _ in entries if isinstance(entries, list) else []:
+                path = f"{directory}/{name}"
+                found[path] = is_dir
+                if is_dir and path.count("/") < 4:
+                    todo.append(path)
+        return found
+
+    def step(self):
+        rng, m, new = self.rng, self.m, self.new
+        if m.read_only() and rng.random() < 0.4:    # the user starts the machine again
+            self.remount()
+        listed = self.walk()
+        targets = [p for p in listed if p not in self.planted.others and p not in new]
+        directories = [""] + [p for p, is_dir in listed.items() if is_dir]
+        self.count += 1
+        directory = rng.choice(directories)
+        path = f"{directory}/" + rng.choice([f"NEW{self.count}", f"a new file {self.count}"])
+        sound = {"", *self.planted.others} - self.lost
+        data = rng.randbytes(rng.choice([1, 400, 512, 1300, 5000]))
+        folders = [p for p in targets if listed[p]]
+        if folders and rng.random() < 0.3:      # there are fewer of them
+            targets = folders
+        target = rng.choice(targets) if targets else None
+        file = rng.choice(list(new)) if new else None
+        kind = rng.choice(["make", "make", "write", "write", "truncate", "remove", "remove",
+                           "move", "move", "over", "onto", "hold", "hold", "use", "use", "drop",
+                           "extend", "delete", "mkdir", "sync", "remount"])
+        if kind == "make":
+            if self.call(m.write, path, 0, data) == len(data) and directory in sound:
+                self.keep(path, data)
+                return
+        elif kind == "mkdir":
+            self.call("vfs_mkdir", path)
+        elif kind == "extend" and file:
+            at = rng.randrange(len(new[file]) + 1)
+            if self.call(m.write, file, at, data) == len(data):
+                self.keep(file, new[file][:at] + data + new[file][at + len(data):])
+                return
+        elif kind == "delete" and file:
+            if self.call("vfs_unlink", file) is not None:
+                del new[file], self.clusters[file]
+        elif kind == "write" and target:
+            self.call(m.write, target, rng.randrange(3000), data)
+        elif kind == "truncate" and target:
+            self.call(m.truncate, target, rng.choice([0, 1, 512, 600, 2000, 6000]))
+        elif kind == "remove" and target:
+            self.call("vfs_rmdir" if listed[target] else "vfs_unlink", target)
+        elif kind == "move" and target:
+            self.call("vfs_rename", target, path)
+        elif kind == "over" and target and file:
+            if self.call("vfs_rename", target, file) is not None:
+                del new[file], self.clusters[file]
+        elif kind == "onto" and target and file:
+            if self.call("vfs_rename", file, target) is not None:
+                data, clusters = new.pop(file), self.clusters.pop(file)
+                if target.rpartition("/")[0] in sound:
+                    new[target], self.clusters[target] = data, clusters
+                else:
+                    self.shared |= clusters
+        elif kind == "hold" and target and len(self.held) < 5:
+            fd = self.call(m.open, target, "READ", *([] if listed[target] else ["WRITE"]))
+            if fd is not None:
+                self.held.append((fd, listed[target]))
+        elif kind == "use" and self.held:
+            fd, is_dir = rng.choice(self.held)
+            if not is_dir:
+                self.call(m.write_at, fd, rng.randrange(3000), data)
+        elif kind == "drop" and self.held:
+            self.call(m.close, self.held.pop(rng.randrange(len(self.held)))[0])
+        elif kind == "sync":
+            self.call("vfs_sync")
+        elif kind == "remount":
+            self.remount()
+            return
+        self.shared |= self.taken
+
+    def close_all(self):
+        while self.held:
+            self.call(self.m.close, self.held.pop()[0])
+
+    def remount(self):
+        self.close_all()
+        self.m.unmount()
+        self.trace.append("mounted again")
+        check(self.m.mount() is None)
+        for path, data in self.new.items():
+            found = attempt(lambda: self.m.read(path))
+            check(found == data, path, "is", found if isinstance(found, str) else "different")
+        for path in self.planted.others:
+            e = self.planted.entries[path]
+            found = attempt(lambda: self.m.list(path) and None if e.is_dir else self.m.read(path))
+            check(found == (None if e.is_dir else e.data), path, "is", found)
+
+
 def refused_disks():
     """What must not be mounted, and what is read-only."""
     m = Machine()
@@ -1750,6 +2126,8 @@ TESTS = [
     ("numbers that no cluster has", lowest_layer),
     ("a directory with two entries", directory_twice),
     ("directories that meet", directories_meet),
+    ("clusters that are taken again", taken_again),
+    *[(f"damaged entries{f' {i}' if i > 1 else ''}", damaged_entries, i, 300) for i in (1, 2, 3)],
     ("disks that are refused", refused_disks),
     ("disks of others", foreign_images),
     ("attributes and times", attributes),

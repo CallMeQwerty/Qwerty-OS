@@ -148,6 +148,13 @@ none of its clusters is freed, because it may lead into the chain of another fil
 An entry in use is known by its place on the disk, so on a damaged disk the same file can be found
 through two directories. If the two are different ones whose chains meet, the volume becomes
 read-only: the place of an entry within its directory is only right for the one it was found in.
+The same happens when two entries in use start at the same cluster, because removing one would free
+the clusters of the other, and when an entry starts at a free cluster. A directory that does not
+start with its own entry `.` is refused: its cluster may belong to a file by now.
+
+One case is left, because finding it would take a walk through the whole volume. A damaged entry
+can lead to clusters that are free, or that are freed with another file. If a new file gets them
+before anybody opens that entry, the two share clusters, and changing one changes the other.
 
 The other codes that only a disk returns are `VFS_ERR_IO` (the disk failed), `VFS_ERR_NO_SPACE`
 and `VFS_ERR_READ_ONLY`, also for changing or removing a file with the read-only attribute.

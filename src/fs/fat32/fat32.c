@@ -60,21 +60,35 @@ static int check_first(struct fat_volume *v, const struct fat_node *dir, const u
 {
     uint32_t first = fat_entry_first(raw), next;
     int is_dir = raw[ENTRY_ATTRIBUTES] & ATTR_DIRECTORY;
+    uint8_t *p;
     if (!first && !is_dir)
         return 0;
     if (!fat_is_cluster(v, first))
         return fat_damaged(v, is_dir ? "a directory starts at an impossible cluster"
                                      : "a file starts at an impossible cluster");
-    /* If it is free, the next new file could get it. Then nothing must be written any more, but
-     * what is there can still be read. */
-    int r = fat_next(v, first, &next);
-    if (r != 0 && r != VFS_ERR_DAMAGED)
-        return r;
     /* A directory in itself would make a path that goes on for ever. */
     for (const struct vnode *up = is_dir ? &dir->v : NULL; up; up = up->parent)
         if (((const struct fat_node *)up)->first == first)
             return fat_damaged(v, "a directory contains itself");
-    return 0;
+    /* If the cluster is free, the next new file could get it. If another entry in use leads to
+     * it, the one that is removed first frees the clusters of the other. Then nothing must be
+     * written any more, but what is there can still be read. */
+    int r = fat_next(v, first, &next);
+    if (r != 0 && r != VFS_ERR_DAMAGED)
+        return r;
+    if (first == v->root.first)
+        fat_damaged(v, "an entry leads to the root directory");
+    for (const struct fat_node *n = v->nodes; n; n = n->next)
+        if (n->first == first)
+            fat_damaged(v, "two entries lead to the same cluster");
+    if (!is_dir)
+        return 0;
+    /* The first entry of a directory leads to itself. If not, this is something else by now, and
+     * a new entry would be written into it. */
+    r = fat_sector(v, fat_cluster_sector(v, first), &p);
+    if (r == 0 && (!fat_is_dot_entry(p) || fat_entry_first(p) != first))
+        r = fat_damaged(v, "a directory does not start with itself");
+    return r;
 }
 
 /* ---------- names ---------- */
