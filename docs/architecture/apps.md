@@ -223,9 +223,10 @@ while Qwerty OS runs, too, but is only read at the start.
 - **Reading.** `settings_file_load` runs before the desktop starts, so the first picture has the
   right colors and the right resolution. Each line counts by itself: a setting whose line is
   missing, unknown or damaged has its default, and the others are not affected. Capital letters,
-  spaces around the name and the value, and Windows line ends make no difference. Of two lines
-  for the same setting, the last one counts. A resolution that the display does not offer starts
-  the desktop in 1024x768.
+  spaces around the name and the value, and the line ends of other systems make no difference. A
+  `#` starts a comment, behind a value only with a space or a tab in front of it: `mouse=5 # slow`
+  means 5. Of two lines for the same setting, the last one counts. A resolution that the display
+  does not offer, or that there is not enough memory for, starts the desktop in 1024x768.
 - **When it is saved.** The event loop calls `settings_file_update`, which compares the settings
   with what they were. Half a second (`SETTINGS_FILE_SETTLE`) after the last change it saves, so
   dragging the slider writes once, and closing the QEMU window a second after a change loses

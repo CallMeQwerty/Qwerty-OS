@@ -200,7 +200,13 @@ struct part {
 
 static int is_space(char c)
 {
-    return c == ' ' || c == '\t' || c == '\r';  /* the last one is from a Windows line end */
+    return c == ' ' || c == '\t';
+}
+
+/* Line ends are LF, CR LF, which is a line end and an empty line here, or CR alone. */
+static int is_line_end(char c)
+{
+    return c == '\n' || c == '\r';
 }
 
 /* The end first, so that of nothing but spaces the empty part at their start is left. */
@@ -228,7 +234,8 @@ static int copy(struct part p, char *buf, uint32_t size)
     return 1;
 }
 
-/* Finds what is behind the = in the last line with that name. Returns 0 if there is none. */
+/* Finds what is behind the = in the last line with that name, up to a comment: a # with a space or
+ * a tab in front of it. Returns 0 if there is no such line. */
 static int find(const char *name, struct part *value)
 {
     char word[VALUE_MAX];
@@ -236,13 +243,16 @@ static int find(const char *name, struct part *value)
     /* Some editors on Windows put a mark in front of the first line. */
     uint32_t start = length >= 3 && memcmp(text, "\xEF\xBB\xBF", 3) == 0 ? 3 : 0, end;
     for (; start < length; start = end + 1) {
-        uint32_t equals = length;               /* the first one in the line */
-        for (end = start; end < length && text[end] != '\n'; end++)
+        uint32_t equals = length, comment = length;     /* the first ones in the line */
+        for (end = start; end < length && !is_line_end(text[end]); end++) {
             if (text[end] == '=' && equals == length)
                 equals = end;
+            if (text[end] == '#' && end > start && is_space(text[end - 1]) && comment == length)
+                comment = end;
+        }
         if (equals != length && copy(trim(start, equals), word, sizeof(word)) &&
             strcasecmp(word, name) == 0) {
-            *value = trim(equals + 1, end);
+            *value = trim(equals + 1, comment < end ? comment : end);
             found = 1;
         }
     }
@@ -278,8 +288,8 @@ static int append(const char *with)
 static const char *line_end(void)
 {
     for (uint32_t i = 0; i < length; i++)
-        if (text[i] == '\n')
-            return i > 0 && text[i - 1] == '\r' ? "\r\n" : "\n";
+        if (is_line_end(text[i]))
+            return text[i] == '\n' ? "\n" : i + 1 < length && text[i + 1] == '\n' ? "\r\n" : "\r";
     return "\n";
 }
 
@@ -293,7 +303,7 @@ static int put(const struct setting *s, int value)
         return replace(p, word);
 
     const char *end = line_end();
-    int r = length > 0 && text[length - 1] != '\n' ? append(end) : 0;
+    int r = length > 0 && !is_line_end(text[length - 1]) ? append(end) : 0;
     const char *const pieces[] = { s->name, "=", word, end };
     for (int i = 0; i < 4 && r == 0; i++)
         r = append(pieces[i]);

@@ -320,9 +320,10 @@ heap, or switch the mode. `vm` shows what is mapped.
 
 ### The desktop is too large for the monitor
 
-The resolution was chosen in Settings and is saved on the disk. With the window of the Terminal
-in front, as after a start, type `rm /disk/settings.txt` and then `reboot`, also if you cannot see
-what you type. Another way is in [Saved settings](architecture/apps.md#saved-settings).
+The resolution was chosen in Settings and is saved on the disk. Close QEMU and start it again
+first: the keys then go to the Terminal, not to Settings any more. Type `rm /disk/settings.txt` and
+then `reboot`, also if you cannot see what you type. Another way is in
+[Saved settings](architecture/apps.md#saved-settings).
 
 ### The clock shows the wrong time
 

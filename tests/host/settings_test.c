@@ -1,9 +1,11 @@
 /* Runs the settings file, src/gui/settings_file.c, on the host, with the VFS and a RAM file system
  * in the place of the disk. Each call to that disk can fail, run full or stop halfway, and the
  * file can hold anything: the settings must come back after a restart, no other line may change,
- * and a save that fails must leave the old file.
+ * and a save that fails must leave the old file. The Settings window, src/apps/settings.c, must say
+ * so while it is open.
  *
  * Each test runs in a process of its own, because the modules have no way to start over. */
+#include "apps/settings.h"
 #include "drivers/mouse.h"
 #include "drivers/timer.h"
 #include "fs/filesystem.h"
@@ -12,9 +14,12 @@
 #include "gui/clock.h"
 #include "gui/display.h"
 #include "gui/gfx.h"
+#include "gui/icons.h"
 #include "gui/settings_file.h"
 #include "gui/theme.h"
 #include "gui/wallpaper.h"
+#include "gui/widget.h"
+#include "gui/wm.h"
 #include "kernel/heap.h"
 #include "kernel/panic.h"
 
@@ -367,6 +372,78 @@ static void settle(void)
     run(TIMER_HZ);
 }
 
+/* ---------- the Settings window ---------- */
+
+/* What src/apps/settings.c needs of the window manager, the widgets, the display and the mouse.
+ * Nothing is drawn; the test looks at what the window sets. */
+static struct window window;
+static const struct window_class *window_class;
+static struct widget *last_set;                 /* the last widget with a new text or value */
+
+struct window *wm_create(const struct window_class *cls, const char *title, int x, int y,
+                         int content_w, int content_h, void *data)
+{
+    (void)title, (void)x, (void)y, (void)content_w, (void)content_h, (void)data;
+    window_class = cls;
+    return &window;
+}
+
+void widget_set_text(struct widget *wd, const char *text)
+{
+    wd->text = text;
+    last_set = wd;
+}
+
+void widget_set_value(struct widget *wd, int value)
+{
+    wd->value = value;
+    last_set = wd;
+}
+
+void widget_set_style(struct widget *wd, enum widget_style style)
+{
+    wd->style = style;
+}
+
+int display_mode_count(void)
+{
+    return num_offered;
+}
+
+struct display_mode display_mode_at(int i)
+{
+    return offered[i];
+}
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+const uint8_t icon_settings[1];
+void wm_invalidate_content(struct window *w, struct rect r) {}
+void widget_panel_init(struct widget_panel *p, struct window *win) {}
+void widget_panel_draw(struct widget_panel *p, struct rect damage) {}
+void widget_window_mouse(struct window *w, const struct wm_mouse_event *e) {}
+void widget_window_key(struct window *w, int c) {}
+void widget_label(struct widget_panel *p, struct widget *wd, int x, int y, int w,
+                  const char *text) {}
+void widget_segmented(struct widget_panel *p, struct widget *wd, int x, int y,
+                      const char *const *options, int count, int selected) {}
+void widget_slider(struct widget_panel *p, struct widget *wd, int x, int y, int w, int min, int max,
+                   int value) {}
+void widget_list(struct widget_panel *p, struct widget *wd, int x, int y, int w, int rows,
+                 const char *const *items, int count, int selected) {}
+void widget_accent_swatches(struct widget_panel *p, struct widget *wd, int x, int y,
+                            int selected) {}
+void widget_on_change(struct widget *wd, widget_fn fn, void *user) {}
+void widget_set_visible(struct widget *wd, int visible) {}
+int display_current(void) { return 0; }
+const char *display_error(void) { return NULL; }
+void display_clear_error(void) {}
+int display_add_listener(void (*fn)(void)) { return 0; }
+void display_remove_listener(void (*fn)(void)) {}
+int mouse_add_listener(void (*fn)(void)) { return 0; }
+void mouse_remove_listener(void (*fn)(void)) {}
+#pragma GCC diagnostic pop
+
 /* ---------- the tests ---------- */
 
 static void test_no_disk(void)
@@ -451,6 +528,18 @@ static void test_reading(void)
         { "theme=dark=light\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
         { "theme=dark light\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
         { "#theme=dark\n# theme=dark\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        /* a comment behind the value needs a space in front of it */
+        { "mouse=8 # slow\nclock=12\t#=24 # or so\n", { 0, 0, 0, 1024, 768, 1, 8 } },
+        { "mouse=8  #\r\nclock=12 # 24\r\n", { 0, 0, 0, 1024, 768, 1, 8 } },
+        { "mouse=8# slow\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "mouse=#8\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "mouse= # 8\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "clock=12\nmouse=8 #", { 0, 0, 0, 1024, 768, 1, 8 } },
+        { "clock=12\n # mouse=8\nmouse # =8\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        /* a CR ends a line, with or without a LF */
+        { "theme=dark\r# mouse=2\rmouse=8\r", { 1, 0, 0, 1024, 768, 0, 8 } },
+        { "theme=dark\rmouse=8 # slow\rclock=12", { 1, 0, 0, 1024, 768, 1, 8 } },
+        { "theme=dark\rmouse=8\nclock=12\r\r\n", { 1, 0, 0, 1024, 768, 1, 8 } },
         { "theme dark\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
         { "themes=dark\nthem=dark\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
         { "accent=0\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
@@ -505,8 +594,18 @@ static void test_other_lines(void)
         { "mouse=5\r\n", "mouse=7\r\ntheme=dark\r\n" },
         { "clock=24\r\nmouse=5", "clock=24\r\nmouse=7\r\ntheme=dark\r\n" },
         { "clock=24\nmouse=5\r\n", "clock=24\nmouse=7\r\ntheme=dark\n" },
-        { " Theme =  Light \t\r\n\n\tmouse = 5 # not a comment\n",
-          " Theme =  dark \t\r\n\n\tmouse = 7\n" },
+        { " Theme =  Light \t\r\n\n\tmouse = 5\n", " Theme =  dark \t\r\n\n\tmouse = 7\n" },
+        /* comments behind the value, and what is none */
+        { "theme=light\t # mine\nmouse=5 # slow\n", "theme=dark\t # mine\nmouse=7 # slow\n" },
+        { "theme=light # mine\r\nmouse=5 #\r\n", "theme=dark # mine\r\nmouse=7 #\r\n" },
+        { "theme= # mine\nmouse=fast # 10 # 9\n", "theme=dark # mine\nmouse=7 # 10 # 9\n" },
+        { "theme=light# mine # too\nmouse=#5\n", "theme=dark # too\nmouse=7\n" },
+        /* CR alone, also in a file with other line ends */
+        { "theme=light\r# mine\rmouse=5 # slow\r", "theme=dark\r# mine\rmouse=7 # slow\r" },
+        { "# mine\rmouse=5\r", "# mine\rmouse=7\rtheme=dark\r" },
+        { "# mine\rmouse=5", "# mine\rmouse=7\rtheme=dark\r" },
+        { "# mine\nmouse=5\r", "# mine\nmouse=7\rtheme=dark\n" },
+        { "\r", "\rtheme=dark\rmouse=7\r" },
         { "# mine\n\n  # theme=light\nfont=big\nfont=small\nmouse=5\n;end",
           "# mine\n\n  # theme=light\nfont=big\nfont=small\nmouse=7\n;end\ntheme=dark\n" },
         /* of two lines, the one that counts */
@@ -850,6 +949,47 @@ static void test_new_file_there(void)
           settings_file_error());
     check_file("theme=dark\n");
     CHECK(vfs_stat(NEW_PATH, &st) == 0 && st.type == VFS_DIR, "the directory is gone");
+
+    /* What fails next may be the settings file: the message names that one then. */
+    CHECK(vfs_rmdir(NEW_PATH) == 0, "the directory is in use");
+    space = 0;
+    mouse_set_speed(7);
+    settle();
+    CHECK(settings_file_error() &&
+              strcmp(settings_file_error(), SETTINGS_PATH ": the disk is full") == 0,
+          "it says: %s", settings_file_error());
+}
+
+static void check_note(const char *text, enum widget_style style)
+{
+    CHECK(last_set && last_set->text, "no text was set last");
+    CHECK(strcmp(last_set->text, text) == 0 && last_set->style == style,
+          "the last text is \"%s\", in style %d", last_set->text, (int)last_set->style);
+}
+
+/* The open window says at once why a save failed, as dark as any text, and when it works again. A
+ * closed one is not touched any more. */
+static void test_window(void)
+{
+    static const char fine[] = "Changes apply at once and are saved in " SETTINGS_PATH ".";
+    plug_in();
+    start();
+    CHECK(settings_app.open() == &window, "no window");
+    check_note(fine, WIDGET_MUTED);
+    CHECK(vfs_mkdir(NEW_PATH) == 0, "no directory");
+    theme_set_mode(THEME_DARK);
+    settle();
+    check_note("Not saved. " NEW_PATH ": is a directory.", WIDGET_NORMAL);
+    CHECK(vfs_rmdir(NEW_PATH) == 0, "the directory is in use");
+    theme_set_mode(THEME_LIGHT);
+    settle();
+    check_note(fine, WIDGET_MUTED);
+
+    window_class->destroy(&window);
+    last_set = NULL;
+    theme_set_mode(THEME_DARK);
+    settle();
+    CHECK(!settings_file_error() && !last_set, "the closed window still follows");
 }
 
 /* ---------- random files ---------- */
@@ -863,9 +1003,10 @@ static uint32_t random_below(uint32_t n)
 }
 
 /* A line for the file, and which setting it is for, or -1. value is what it says, or -1 if that
- * makes no sense. */
+ * makes no sense. A save leaves the comment behind it alone. */
 struct line {
-    char text[40];
+    char text[48];
+    const char *comment;
     int setting, value;
 };
 
@@ -908,7 +1049,8 @@ static struct line random_line(void)
                                           "theme dark" };
     static const char *const spaces[] = { "", "", "", " ", "\t", "  " };
     static const char *const wrong[] = { "", "x", "-1", "darkk", "0", "99999999999", "1 2", "=" };
-    struct line l = { "", -1, -1 };
+    static const char *const comments[] = { "", "", "", " # 5", "\t#", " #=dark # 1" };
+    struct line l = { "", "", -1, -1 };
     char word[24];
     if (random_below(3) == 0) {
         snprintf(l.text, sizeof(l.text), "%s", others[random_below(10)]);
@@ -920,8 +1062,14 @@ static struct line random_line(void)
         l.value = -1;
         snprintf(word, sizeof(word), "%s", wrong[random_below(8)]);
     }
-    snprintf(l.text, sizeof(l.text), "%s%s%s=%s%s%s", spaces[random_below(6)], names[l.setting],
-             spaces[random_below(6)], spaces[random_below(6)], word, spaces[random_below(6)]);
+    l.comment = comments[random_below(6)];
+    if (random_below(20) == 0) {                /* no space in front of it: not a comment */
+        l.value = -1;
+        strcat(word, "#");
+    }
+    snprintf(l.text, sizeof(l.text), "%s%s%s=%s%s%s%s", spaces[random_below(6)], names[l.setting],
+             spaces[random_below(6)], spaces[random_below(6)], word, spaces[random_below(6)],
+             l.comment);
     return l;
 }
 
@@ -934,7 +1082,8 @@ static void test_random_lines(void)
         struct line lines[12];
         char file[1024] = "";
         int count = (int)random_below(12), last[6] = { -1, -1, -1, -1, -1, -1 };
-        const char *end = random_below(2) ? "\r\n" : "\n";
+        static const char *const ends[] = { "\n", "\r\n", "\r" };
+        const char *end = ends[random_below(3)];
         struct state want = normal;
         uint32_t again = seed;
         for (int i = 0; i < count; i++) {
@@ -969,6 +1118,9 @@ static void test_random_lines(void)
             size_t len = (size_t)(stop - at);
             CHECK(i == last[s] || (len == strlen(lines[i].text) && !memcmp(at, lines[i].text, len)),
                   "seed %u: line %d changed in:\n%s", again, i, contents);
+            size_t tail = strlen(lines[i].comment);
+            CHECK(len >= tail && memcmp(stop - tail, lines[i].comment, tail) == 0,
+                  "seed %u: the comment in line %d changed in:\n%s", again, i, contents);
             at = stop + strlen(end);
         }
         CHECK(count == 0 || *at == '\0' || (differs && last[s] < 0),
@@ -983,7 +1135,7 @@ static int count_lines(const char *data, int size)
 {
     int n = 0;
     for (int i = 0; i < size; i++)
-        n += data[i] == '\n';
+        n += data[i] == '\n' || (data[i] == '\r' && (i + 1 == size || data[i + 1] != '\n'));
     return n;
 }
 
@@ -992,14 +1144,15 @@ static int count_lines(const char *data, int size)
 static void test_random_bytes(void)
 {
     static const char *const pieces[] = { "theme=", "dark", "\n", "=", "display=", "1920x1080",
-                                          "mouse", "accent=red", "\r\n", " ", "clock=12\n", "\0" };
+                                          "mouse", "accent=red", "\r\n", " ", "clock=12\n", "\0",
+                                          "\r", " #" };
     static char file[FILE_MAX];
     plug_in();
     for (uint32_t round = 0; round < 20000; round++) {
         seed = round * 7919 + 1;
         uint32_t size = random_below(round % 50 ? 200 : FILE_MAX - 100), n = 0;
         while (n < size) {
-            const char *p = pieces[random_below(12)];
+            const char *p = pieces[random_below(14)];
             size_t len = *p ? strlen(p) : 1;
             if (random_below(3) && n + len <= size) {
                 memcpy(file + n, p, len);
@@ -1045,6 +1198,7 @@ static const struct {
     { "a full disk", test_full },
     { "a file that cannot be read is never replaced", test_cannot_read },
     { "the name for the new file is taken", test_new_file_there },
+    { "the Settings window says why it was not saved", test_window },
     { "random lines", test_random_lines },
     { "random bytes", test_random_bytes },
 };
