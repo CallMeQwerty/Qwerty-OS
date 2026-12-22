@@ -472,6 +472,10 @@ static void test_reading(void)
         { "display=66336x600\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
         { "display=799x66136\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
         { "display=4294967295x4294967295\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        /* as long as a value can be, and longer */
+        { "display=00000000800x600\n", { 0, 0, 0, 800, 600, 0, 5 } },
+        { "display=00000000800x600999\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
+        { "display=000000000000800\nclock=12\n", { 0, 0, 0, 1024, 768, 1, 5 } },
     };
     plug_in();
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -511,6 +515,8 @@ static void test_other_lines(void)
         /* values of a newer version stay, unless the user chooses another one */
         { "theme=sepia\naccent=gold\ndisplay=3840x2160\nmouse=5\n",
           "theme=dark\naccent=gold\ndisplay=3840x2160\nmouse=7\n" },
+        /* the value begins behind the first = */
+        { "theme=a=b\nmouse==\n", "theme=dark\nmouse=7\n" },
         /* no value, with spaces and a Windows line end */
         { "theme=\nmouse=  \r\n", "theme=dark\nmouse=7  \r\n" },
         /* the file says it already, in its own spelling */
@@ -544,7 +550,18 @@ static void test_edited_meanwhile(void)
     mouse_set_speed(7);
     settle();
     check_file("theme=dark\ndisplay=1920x1080\nmouse=7\nnew=1\n");
+    /* It says already what is chosen now, in another spelling. */
+    put_file("Theme = DARK\nmouse=7\n");
+    int before = changes;
+    theme_set_mode(THEME_DARK);
+    settle();
+    CHECK(changes == before, "it was written for no change");
+    theme_set_mode(THEME_LIGHT);
+    settle();
+    check_file("Theme = light\nmouse=7\n");
     /* Removing it is enough to get rid of the large mode, also if something else changes. */
+    put_file("display=1920x1080\n");
+    start();
     CHECK(vfs_unlink(SETTINGS_PATH) == 0, "cannot remove it");
     mouse_set_speed(8);
     settle();

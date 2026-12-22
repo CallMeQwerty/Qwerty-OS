@@ -311,12 +311,10 @@ static int read_file(void)
     if (fd < 0)
         return fd;
     int r = vfs_fstat(fd, &st);
-    if (r == 0 && st.type != VFS_FILE)
-        r = VFS_ERR_IS_DIR;
     if (r == 0 && st.size > TEXT_MAX)
         r = VFS_ERR_TOO_BIG;
     if (r == 0)
-        r = vfs_read(fd, text, st.size);
+        r = vfs_read(fd, text, st.size);        /* fails if it is a directory */
     vfs_close(fd);
     if (r < 0)
         return r;
