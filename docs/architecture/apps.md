@@ -205,13 +205,15 @@ lives in the module that uses it:
 | Wallpaper | `gui/wallpaper` | `wallpaper_get`, `wallpaper_set` | Horizon |
 | Clock format | `gui/clock` | `clock_get_format`, `clock_set_format` | 24-hour |
 | Mouse speed | `drivers/mouse` | `mouse_get_speed`, `mouse_set_speed` | 5 |
+| Screen resolution | `gui/display` | `display_current`, `display_choose` | 1024x768 |
 
 - **Listeners.** Each module calls its listeners after every change, whoever made it:
-  `theme_add_listener`, `wallpaper_add_listener`, `clock_add_listener` and
-  `mouse_add_listener` add one, and the `_remove_` functions take it out again. A
+  `theme_add_listener`, `wallpaper_add_listener`, `clock_add_listener`,
+  `mouse_add_listener` and `display_add_listener` add one, and the `_remove_` functions take it
+  out again. The display's run after a switch that failed too. A
   `struct listeners` (`lib/listeners.h`) is a short array of functions, up to
   `LISTENERS_MAX` (4), and a function is added once. `listeners_add` returns -1 when the
-  list is full, or while it is being called, and is marked `warn_unused_result`, as the four
+  list is full, or while it is being called, and is marked `warn_unused_result`, as the five
   `_add_listener` functions that return its result are, so a caller cannot ignore it.
   `lib/` cannot panic, so every caller does: a listener that went missing would leave a
   window out of date without a word. A listener may invalidate and change widgets and remove
@@ -220,16 +222,17 @@ lives in the module that uses it:
   the call ends. `gui_run` adds the desktop's: a theme or wallpaper change repaints the
   whole screen (`apply_theme`), and a clock format change the whole taskbar
   (`apply_clock_format`), because the clock's width changes and the window buttons share
-  what is left. The System window adds one to the clock format while it is open, and the
-  Settings window one to all four.
-- **Settings window.** A list of pages (Appearance, Wallpaper, Mouse, Clock) on the left,
+  what is left. After a change of the resolution it puts the windows onto the new screen
+  (`apply_display`). The System window adds one to the clock format and the resolution while it
+  is open, and the Settings window one to all five.
+- **Settings window.** A list of pages (Appearance, Wallpaper, Display, Mouse, Clock) on the left,
   and the page shown beside it; every page's widgets are in the one panel, and a page
   switch shows that page's widgets and hides the others with `widget_set_visible`, so Tab
   skips the hidden ones. The window's `draw` calls `widget_panel_draw` and then draws the
   wallpaper preview with `wallpaper_draw`. Each widget's `on_change` calls the setter: the
   theme's segmented control `theme_set_mode`, the swatches `theme_set_accent`, the
-  wallpaper list `wallpaper_set`, the slider `mouse_set_speed` and the clock's segmented
-  control `clock_set_format`. Its listener, `follow_settings`, sets every widget from the
+  wallpaper list `wallpaper_set`, the list of resolutions `display_choose`, the slider
+  `mouse_set_speed` and the clock's segmented control `clock_set_format`. Its listener, `follow_settings`, sets every widget from the
   settings as they are with `widget_set_value` and `widget_set_text`, which do not call
   `on_change`, so a change from the window comes back to it without a loop, and a change
   from the shell's `theme`, `accent`, `wallpaper`, `clock` or `mouse` command shows in the
@@ -249,6 +252,7 @@ lives in the module that uses it:
   and a slow speed loses no movement. A new speed clears the remainders. The scaling is in
   the reader, not in the IRQ handler, so the handler and the queue stay as they were.
 - **Not saved.** The settings are kept in memory only and are back to their defaults at the
-  next boot. Saving them needs the file system (v0.4.0).
-- **Screen resolution** is not a setting yet: changing the mode at run time needs a new
-  `gfx_init`, a back buffer of the new size and the windows moved onto the new screen.
+  next boot. Saving them to a file comes later in v0.4.0.
+- **Screen resolution.** The one setting that can fail, and that applies between two events
+  instead of at once; see [Resolution](graphics.md#resolution). After a failure the list goes
+  back to the resolution in use, and the line below it says why. No shell command changes it.

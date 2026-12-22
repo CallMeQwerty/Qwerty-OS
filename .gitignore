@@ -1,8 +1,10 @@
 build/
+__pycache__/
 
 # Disk images hold the files stored in Qwerty OS
 *.img
 *.img.*new
+*.img.lock
 
 # Claude Code: local part reports, agent worktrees and personal settings
 .claude/reports/

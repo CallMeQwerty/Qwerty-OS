@@ -66,7 +66,8 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
   queue is full, new input is dropped.
 - **RTC.** Waits for the update-in-progress flag to clear and reads seconds, minutes and
   hours until two reads in a row agree. Converts from BCD and from 12-hour format when
-  status register B says so. QEMU keeps the RTC in UTC unless it runs with
+  status register B says so. `rtc_now` also reads the date, for the times of files on a disk, and
+  always returns one that exists. QEMU keeps the RTC in UTC unless it runs with
   `-rtc base=localtime`, which the Makefile passes.
 - **Serial.** COM1 at 38400 baud, 8N1, FIFOs on, no interrupts. Output turns `\n` into
   CR LF and `\b` into backspace, space, backspace. Input turns CR into `\n` and DEL into `\b`.
@@ -74,7 +75,10 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
   buses and 32 slots, and functions 1-7 only for multi-function devices.
 - **Bochs display adapter.** `bga_detect` accepts IDs `0xB0C2`-`0xB0CF` (versions with
   32-bit color). `bga_set_mode` disables the adapter, writes width, height and depth,
-  enables it with the linear framebuffer, and reads the mode back to check it. The
+  enables it with the linear framebuffer, and reads the mode back to check it, the enabled
+  bit too. `bga_get_limits` asks for the largest width and height (IDs from `0xB0C3`) and
+  for the video memory (from `0xB0C5`; VirtualBox answers as `0xB0C4` and uses that register
+  for something else). What an adapter does not tell is 0. Asking puts it into text mode. The
   framebuffer address is BAR 0 of PCI device `1234:1111` (QEMU and Bochs) or `80EE:BEEF`
   (VirtualBox), with the flag bits masked off; without either it falls back to `0xE0000000`.
 - **VGA.** Moves the text-mode cursor, and copies the 8x16 font out of plane 2 by switching

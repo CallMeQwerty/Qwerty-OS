@@ -97,8 +97,20 @@ of the screen.
 - **Minimize.** `wm_hide` hides a window but keeps it in both lists, so its taskbar button
   stays and shows it again. `wm_hide_closed` hides it the same way but as closed, so the
   button goes.
-- **Maximize.** `wm_maximize` saves the window's place in `normal` and makes its frame fill
-  `desktop_rect()`, the 1024x736 above the taskbar; `wm_restore` puts it back. The maximize
+- **Home.** A window's place is its `home`: the frame's corner and the content size that it was
+  opened with, or that `wm_move`, `wm_resize` or the mouse gave it last, and the sizes of the
+  desktops where it got its place and its size. `place` puts it there.
+- **Another resolution.** `wm_screen_changed` closes an open menu, ends a drag where the window
+  is, and places every window again, hidden ones too. On a desktop smaller than its home's, a
+  window that would leave it is moved in (`fit_home`): what hung over the right or the bottom
+  edge still hangs over by as much, and a resizable window that is larger than the desktop gets
+  smaller, down to its minimum. A maximized one fills the new desktop. `home` stays as it is, so
+  that on the old desktop every window is back where it was, unless the user moved it in between.
+  Even then it has its old size again, unless the user changed that too: `set_home` keeps a width
+  or a height that stays as it is on the screen.
+  Apps open their windows at places for 1024x768, which `wm_create` fits in the same way.
+- **Maximize.** `wm_maximize` makes the window's frame fill `desktop_rect()`, the screen above
+  the taskbar, 1024x736 by default; `wm_restore` puts it back to its `home`. The maximize
   button, and a double click on the title bar, toggle between the two. A double click is a
   second press on the same title bar within half a second (`TIMER_HZ / 2` ticks) and 4
   pixels. The same goes for a window's content area: `clicks` in the `WM_MOUSE_DOWN` event is

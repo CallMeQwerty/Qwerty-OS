@@ -31,8 +31,9 @@ sudo apt install build-essential nasm qemu-system-x86
 | `nasm` | The assembler for `src/arch/x86/*.asm` | Every build |
 | `qemu-system-x86` | `qemu-system-i386` | `make run`, `make run-term`, `make test`, `make guitest` |
 | `tar` (installed with Ubuntu) | GNU tar 1.28 or newer, for the initial files | Every build |
-| `python3` (installed with Ubuntu) | Python 3 | `make guitest` |
+| `python3` (installed with Ubuntu) | Python 3 | `make test`, `make hosttest`, `make guitest` |
 | `grub-pc-bin`, `grub-common`, `xorriso`, `mtools` | `grub-mkrescue`, the BIOS GRUB modules, and `mformat` for hosts that also have EFI GRUB modules | `make iso`, `make iso-test` |
+| `dosfstools`, `mtools` | `fsck.fat` and `mcopy`, other programs that know FAT32 | Nothing. With them, `make test` and `make hosttest` also check the disks of Qwerty OS with these programs; without them they print `skip` or `SKIPPED` |
 
 CI builds on Ubuntu 24.04 (GCC 13, NASM 2.16, QEMU 8.2) with the same packages.
 
@@ -59,7 +60,7 @@ This uses `i686-elf-gcc` and `i686-elf-ld`; NASM stays the same. The
 | `make run` | Boots the kernel in a QEMU window: the desktop |
 | `make run-term` | Boots without a window, with the shell on the serial port in your terminal. Quit with Ctrl+A, then X |
 | `make test` | Boots without a display, types shell commands over the serial port and checks the output |
-| `make hosttest` | Runs the IDE driver on your machine, without QEMU, with simulated drives that are slow or stop, the keyboard driver with the scan codes of real keyboards, and the Text Editor's text with random edits and files that cannot be saved ([Host tests](architecture/tests.md#host-tests)) |
+| `make hosttest` | Runs the IDE, FAT32 and keyboard drivers on your machine, without QEMU, with simulated disks that are slow, fail or are switched off and the scan codes of real keyboards, the change of the screen resolution with a simulated display adapter, and the Text Editor's text with random edits and files that cannot be saved. Also tests the script that makes `disk.img` ([Host tests](architecture/tests.md#host-tests)). Needs Python 3. With PowerShell (`pwsh`) it tests `run-windows.ps1` too |
 | `make guitest` | Boots without a display, clicks and types through the QEMU monitor and compares screenshots with `tests/gui/reference/` ([GUI tests](architecture/tests.md#gui-tests)) |
 | `make guitest-update` | Like `make guitest`, but writes the screenshots that changed as the new references |
 | `make disk` | Makes the [disk image](#the-hard-disk), `disk.img`, if there is none. `run`, `run-term` and `run-iso` do the same |
@@ -83,7 +84,7 @@ Set variables on the command line, for example `make run QEMUFLAGS="-m 512M"`.
 | `CROSS` | empty | Prefix for `gcc` and `ld`, such as `i686-elf-` |
 | `CC` | `$(CROSS)gcc` | C compiler |
 | `LD` | `$(CROSS)ld` | Linker |
-| `HOSTCC` | `gcc` | C compiler for `hosttest`, whose program runs on your machine |
+| `HOSTCC` | `gcc` | C compiler for `hosttest`, whose programs run on your machine |
 | `QEMU` | `qemu-system-i386` | QEMU binary for `run`, `run-term`, `run-iso`, `test` and `guitest` |
 | `QEMUFLAGS` | `-m 3G -rtc base=localtime` | QEMU options for `run`, `run-term`, `run-iso` and `test`: 3 GiB of RAM and the clock in local time |
 | `DISK` | `disk.img` | The disk image of `run`, `run-term` and `run-iso`; `DISK=` runs without a disk |
@@ -199,26 +200,37 @@ what the Terminal can show.
 ## The hard disk
 
 `make run`, `make run-term`, `make run-iso` and `run-windows.ps1` attach the same hard disk, the
-file `disk.img` in the repository folder. The first of them to run makes it: 512 MiB, blank.
-After that it keeps its contents. No make target changes its size, replaces it or deletes it,
-`make clean` included, and git ignores it. The shell's `disks` command shows it.
+file `disk.img` in the repository folder. The first of them to run makes it, with 512 MiB, and
+Qwerty OS formats it as FAT32 when it starts. In Qwerty OS it is the directory `/disk`. After that
+it keeps its contents. No make target changes its size, replaces it or deletes it, `make clean`
+included, and git ignores it. The shell's `disks` command shows it.
 
-The disk is still blank, because Qwerty OS has no file system for it yet; that comes later in
-v0.4.0.
+Qwerty OS formats only such a new image. The scripts mark it with a line of text in its first
+sector, `QWERTY OS NEW DISK: FORMAT ME AS FAT32`, and the kernel never formats a disk without it
+([Formatting](architecture/fat32.md#formatting)). If `disks` says that there is no FAT32 volume on
+your `disk.img`, rename the file and start again: you get a new one. Do not delete the old one
+unless you know that it is blank, because a disk with files whose first sector is damaged gives the
+same message.
 
-- **Keep a copy.** From v0.4.0 on your files are in this one file. Close QEMU and copy it to
+- **Closing the window is safe.** What was saved is in the image as soon as the command is done.
+- **Keep a copy.** Your files are in this one file. Close QEMU and copy it to
   back it up. `git clean -x` deletes ignored files, this one too, and so does deleting the
   repository folder. Each clone and each git worktree has a disk of its own.
 - **Another disk.** `make run DISK=other.img` uses another file and makes it if there is none;
-  add `DISK_SIZE=2G` for another size. `make run DISK=` runs without a disk. To start over with a
-  blank disk, delete or rename `disk.img` yourself.
+  add `DISK_SIZE=2G` for another size, at least 33M. `make run DISK=` runs without a disk. To start
+  over with an empty disk, rename `disk.img` yourself, or delete it if you need nothing on it.
 - **One QEMU at a time.** Two virtual machines that write to one disk destroy its contents. On
   Linux, QEMU locks the image, and the second one stops with `Failed to get "write" lock`. QEMU
   for Windows has no such lock, so `run-windows.ps1` checks that nothing else has the image open
-  before it starts. Nothing checks between Windows and WSL: do not use `make run` in WSL while
-  `run-windows.ps1` is running, or the other way round.
-- **Format.** The image is raw: byte for byte what is on the disk, so other tools can read it.
-  It takes up to 512 MiB on your drive.
+  before it starts, in Windows or in WSL. For the other way round it keeps the file
+  `disk.img.lock` open while QEMU runs, and `make run` in WSL stops when it cannot open that file.
+  Windows removes it at the end. One that is left over after a power cut does no harm. If you start
+  QEMU by hand, nothing checks.
+- **Other systems.** The image is raw: byte for byte what is on the disk, a FAT32 volume without
+  a partition table. On Linux, `sudo mount -o loop disk.img /mnt` opens it, and with
+  [mtools](https://www.gnu.org/software/mtools/) `mdir -i disk.img ::` works without root. On
+  Windows, 7-Zip opens it to copy files out. Close QEMU first. It takes up to 512 MiB on your
+  drive.
 
 `make test` and `make guitest` never use it. The smoke test makes disks of its own in a temporary
 folder.

@@ -95,19 +95,11 @@ $(INITRD): $(INITRD_SRC) Makefile
 	    --mode=a=r,u+w,a+X -cf $@.new -C initrd .
 	mv $@.new $@
 
-# A blank disk image, made only if there is none. The image is not a target of its own: make
-# deletes a target when it is interrupted, and make -t would make an empty one. An image that
-# could not be made in full does not get the name, and of two runs at once only one makes it.
+# The disk image, made only if there is none. It is not a target of its own: make deletes a
+# target when it is interrupted, and make -t would make an empty one.
 disk:
 ifneq ($(DISK),)
-	@disk=$(call quote,$(DISK)); new=$$disk.$$$$.new; \
-	trap 'rm -f "$$new"' EXIT; trap 'exit 1' HUP INT TERM; \
-	test -e "$$disk" || { \
-	    truncate -s $(DISK_SIZE) "$$new" || exit 1; \
-	    mv -n "$$new" "$$disk" 2>/dev/null; \
-	    if ! test -e "$$new"; then echo "Made $$disk"; \
-	    else test -e "$$disk" || { echo "Cannot make $$disk" >&2; exit 1; }; fi; \
-	}
+	@sh tools/make-disk.sh $(call quote,$(DISK)) $(DISK_SIZE)
 endif
 
 # QEMU window: the graphical desktop
@@ -138,13 +130,21 @@ test: $(KERNEL) $(INITRD)
 iso-test: iso
 	QEMU=$(QEMU) QEMUFLAGS="$(QEMUFLAGS)" sh tests/smoke-test.sh --iso build/qwerty-os.iso
 
-# Runs parts of the kernel on this machine, not in QEMU: the IDE driver with simulated drives that
-# are slow or stop, the keyboard driver with the scan codes of real keyboards, and the Text
-# Editor's text with random edits and with files that cannot be saved.
-hosttest: build/hosttest/ata_test build/hosttest/keyboard_test build/hosttest/text_test
+# Runs on this machine, not in QEMU: the IDE driver with simulated drives that are slow or stop,
+# the keyboard driver with the scan codes of real keyboards, the screen resolution with display
+# adapters that refuse a mode and a heap that runs out, the Text Editor's text with random edits
+# and files that cannot be saved, the FAT32 driver with disks that fail or are switched off, and
+# the script that makes the image.
+hosttest: build/hosttest/ata_test build/hosttest/keyboard_test build/hosttest/display_test \
+    build/hosttest/text_test build/hosttest/fat32.so
 	build/hosttest/ata_test
 	build/hosttest/keyboard_test
+	build/hosttest/display_test
 	build/hosttest/text_test
+	LD_PRELOAD="$$($(HOSTCC) -print-file-name=libasan.so)" \
+	    ASAN_OPTIONS=detect_leaks=0:detect_odr_violation=0:quarantine_size_mb=16 \
+	    python3 -B tests/host/fat32_test.py build/hosttest/fat32.so
+	sh tests/host/make_disk_test.sh
 
 build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/block.c \
     $(wildcard src/drivers/*.h tests/host/include/*/*/*.h)
@@ -161,6 +161,19 @@ build/hosttest/text_test: tests/host/text_test.c src/apps/text.c src/apps/text_f
     $(wildcard src/fs/*.h src/kernel/*.h src/lib/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
+
+build/hosttest/display_test: tests/host/display_test.c src/gui/display.c src/gui/gfx.c \
+    src/drivers/bga.c src/lib/listeners.c src/lib/printf.c \
+    $(wildcard src/*/*.h tests/host/include/*/*/*.h)
+	@mkdir -p $(@D)
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
+
+# The FAT32 driver as a library, which the test in Python loads.
+build/hosttest/fat32.so: tests/host/fat32_lib.c $(wildcard src/fs/fat32/*.c) src/fs/vfs.c \
+    src/drivers/block.c src/lib/kstring.c \
+    $(wildcard src/*/*.h src/fs/fat32/*.h tests/host/include/*/*/*.h)
+	@mkdir -p $(@D)
+	$(HOSTCC) $(HOSTCFLAGS) -shared -fPIC -Wl,-Bsymbolic -o $@ $(filter %.c,$^)
 
 # Boots headless, drives the desktop with the mouse and keyboard and compares screenshots
 # with tests/gui/reference/. guitest-update writes the screenshots as the new references.

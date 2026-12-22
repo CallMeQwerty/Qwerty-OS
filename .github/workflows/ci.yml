@@ -46,7 +46,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential nasm qemu-system-x86 \
-            grub-pc-bin grub-common xorriso mtools
+            grub-pc-bin grub-common xorriso mtools dosfstools
 
       - name: Build the kernel with warnings as errors
         # The Makefile assigns CFLAGS with :=, so `make CFLAGS+=-Werror` on the
@@ -56,7 +56,8 @@ jobs:
         run: make CC="gcc -Werror"
 
       - name: Run the host tests
-        # The IDE driver with simulated drives, compiled for the runner itself.
+        # The IDE driver with simulated drives and the FAT32 driver with a disk in memory,
+        # compiled for the runner itself. fsck.fat and mtools check the volumes here.
         run: make hosttest HOSTCC="gcc -Werror"
 
       - name: Run the smoke test

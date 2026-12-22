@@ -30,9 +30,10 @@ flowchart TD
     sti --> ata["ata_init: find the IDE disks"]
     ata --> messages["Print the boot messages"]
     messages --> initrd["initrd_unpack: the initial files into /"]
-    initrd --> gui["gui_run"]
+    initrd --> storage["storage_init: the first FAT32 disk at /disk"]
+    storage --> gui["gui_run"]
     gui --> bga{"Bochs display adapter?"}
-    bga -->|yes| desktop["1024x768 desktop and event loop, never returns"]
+    bga -->|yes| desktop["Desktop and event loop, never returns"]
     bga -->|no| text["Text mode: shell_init, then read keys forever"]
 ```
 
@@ -72,13 +73,15 @@ flowchart TD
    | `ata_init()` | Finds the IDE disks; see [Disks](drivers.md#disks). Its time limits need the timer, so it runs after `sti`. It prints nothing, and no disk is not an error |
    | `kprintf` | Prints the version, `GDT, IDT, PIC, paging, timer, keyboard and mouse ready.`, the usable memory below 4 GiB (and on a line of its own any above it, which the kernel cannot use), `Page frames: <free> of <total> free, self-test passed.` and `Kernel heap at <address>, self-test passed.` |
    | `initrd_unpack(mbi, ...)` | Unpacks the archive that the boot loader loaded as a module, if there is one, into `/` and frees its memory; see [Initial files](filesystem.md#initial-files). It prints only what goes wrong, and never stops the boot |
+   | `storage_init()` | Mounts the first FAT32 disk at `/disk`, and before that formats a disk that a script has just made; see [FAT32 disks](fat32.md). It runs after `initrd_unpack`, so that no initial file lands on a disk. It prints nothing; `disks` does |
    | `gui_run(mbi)` | Starts the desktop; returns only if the desktop cannot run |
    | fallback | Prints that it stays in text mode, and why: no display adapter, or an adapter whose framebuffer, back buffer or mode switch failed. Then starts the shell and feeds it `console_getchar()` forever |
 
 5. **`gui_run`** (`gui/gui.c`) checks for the Bochs display adapter. If there is one, it moves
    the console into a RAM buffer (keeping the boot messages), copies the 8x16 font out of VGA
-   memory while the card is still in text mode, maps the framebuffer (`vmm_map_device`),
-   allocates the back buffer from the heap and switches to 1024x768x32. If any of that
+   memory while the card is still in text mode, and calls `display_start`, which maps the
+   framebuffer (`vmm_map_device`), allocates the back buffer from the heap and switches to
+   1024x768x32, or to a [resolution](graphics.md#resolution) chosen before. If that
    fails, it moves the console back to the VGA text screen and returns. Otherwise it applies
    the theme (cursor colors), registers the apps and opens the Terminal and Welcome
    windows, installs the repaint hooks for theme switches and for panics, prints the

@@ -514,7 +514,7 @@ These sizes belong to the window manager, not to the theme:
 | Resize band | 4 px | From a resizable window's outer edge: the border and 2 px inside it |
 | Resize corner | 12 px | Along either edge from a corner, the band resizes both edges |
 | Smallest content | 160 x 64 px | Unless the window sets a larger minimum; room for the buttons and an 11-character title |
-| Maximized frame | 1024 x 736 px | The desktop above the taskbar |
+| Maximized frame | 1024 x 736 px | The desktop above the taskbar; the screen's width and its height less 32 px in another resolution |
 | Double click | 0.5 s, 4 px | Two presses on the same title bar, or in the same window's content, at most this far apart |
 
 ### Taskbar and desktop
@@ -915,10 +915,10 @@ Shared rules:
 
 ![The Settings window on its Appearance page in the light theme: the list of pages on the left, the theme's segmented control, the accent swatches with the chosen accent's name, and the note at the bottom](../../tests/gui/reference/settings.png)
 
-- **Use.** The Settings app, in the start menu with a gear icon, changes the theme, the
-  accent color, the wallpaper, the mouse speed and the clock format. A change applies at
+- **Use.** The Settings app, in the start menu with a gear icon, changes the theme, the accent
+  color, the wallpaper, the resolution, the mouse speed and the clock format. A change applies at
   once, so there is no Apply or Cancel button. Nothing is saved yet: every setting is back
-  to its default at the next boot, until the file system (v0.4.0) can keep them. A muted
+  to its default at the next boot, until a file keeps them (later in v0.4.0). A muted
   note at the bottom of the window says so: "Changes apply at once. Saving comes with the
   file system."
 - **Size.** 488 x 220 content, opened at (264, 244). It cannot be resized: the layout is
@@ -934,9 +934,18 @@ Shared rules:
   |---|---|
   | Appearance | Theme: a segmented control, Light and Dark. Accent color: the six accent swatches, and 16 px after them the chosen accent's name, so the choice does not rest on color alone |
   | Wallpaper | A list of the six wallpapers, 136 px wide and 6 rows high, and 16 px to its right a 160 x 122 preview, as high as the list: the wallpaper drawn as the desktop draws it, in the current theme, inside a 1 px `control-border` border |
+  | Display | A list of the resolutions that the display offers, smallest first, 136 px wide and 5 rows high, and 12 px below it the muted hint "The default is 1024x768." |
   | Mouse | Mouse speed: a slider from 1 to 10, 200 px wide, with its value 12 px after it, and below it the muted hint "The default is 5." |
   | Clock | Format: a segmented control, 24-hour and 12-hour (see [Taskbar and desktop](#taskbar-and-desktop)) |
 
+- **Resolution.** Choosing one in the list applies it at once, with the arrow keys too, so it can
+  be changed back without the mouse, and without seeing the whole screen. Right after the change
+  the list has the focus, so the arrows are enough. If Settings is closed: Ctrl+Esc, End, Enter,
+  Tab, Down twice, Tab, and the arrows. Windows that would be outside a smaller desktop move in,
+  and move back with the larger one. If a resolution cannot be used, the screen stays as it is,
+  the list selects the one in use again, and the hint gives the reason in `surface-text`: "Not
+  enough memory for 1920x1080." or "The display does not support 1920x1080." It goes with the
+  next change that works, and when the page is opened again.
 - **Mouse speed.** The pointer moves speed / 5 pixels for each count the mouse reports. 5,
   the default, moves it one to one, as before there was a setting; 1 moves it a fifth as
   far and 10 twice as far. A slow speed carries what is left of a pixel over to the next
@@ -952,7 +961,7 @@ The window uses pairs from the tables above only. Its own elements:
 
 | Element | Pair | Light | Dark |
 |---|---|---|---|
-| Labels, the accent's name, the speed's value | `surface-text` on `surface` | 14.33:1 | 12.53:1 |
+| Labels, the accent's name, the speed's value, why a resolution failed | `surface-text` on `surface` | 14.33:1 | 12.53:1 |
 | Page headings | `surface-accent` on `surface` | 5.48:1 | 6.96:1 |
 | Note and hint | `surface-text-muted` on `surface` | 5.87:1 | 6.02:1 |
 | Preview border | `control-border` against `surface` | 3.88:1 | 4.68:1 |

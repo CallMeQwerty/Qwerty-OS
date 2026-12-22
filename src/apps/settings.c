@@ -2,6 +2,7 @@
 #include "drivers/mouse.h"
 #include "gui/app.h"
 #include "gui/clock.h"
+#include "gui/display.h"
 #include "gui/gfx.h"
 #include "gui/icons.h"
 #include "gui/theme.h"
@@ -38,13 +39,18 @@
 #define PREVIEW_W      160
 #define PREVIEW_H      (WALLPAPER_ROWS * 20 + 2)
 
+/* The display page: the list of resolutions, and a line 12 px below it. */
+#define MODE_ROWS   5
+#define MODE_HINT_Y (LABEL_Y + MODE_ROWS * 20 + 2 + 12)
+
 #define NAME_MAX 16                             /* the longest name shown, with the NUL */
 
-enum page { PAGE_APPEARANCE, PAGE_WALLPAPER, PAGE_MOUSE, PAGE_CLOCK, NUM_PAGES };
+enum page { PAGE_APPEARANCE, PAGE_WALLPAPER, PAGE_DISPLAY, PAGE_MOUSE, PAGE_CLOCK, NUM_PAGES };
 
-static const char *const page_names[NUM_PAGES] = { "Appearance", "Wallpaper", "Mouse", "Clock" };
+static const char *const page_names[NUM_PAGES] = { "Appearance", "Wallpaper", "Display", "Mouse",
+                                                   "Clock" };
 /* In the order of enum theme_mode and enum clock_format. */
-static const char *const modes[] = { "Light", "Dark" };
+static const char *const themes[] = { "Light", "Dark" };
 static const char *const formats[] = { "24-hour", "12-hour" };
 
 static struct window *settings_window;
@@ -55,6 +61,7 @@ static struct widget pages_list;
 static struct widget appearance_heading, theme_label, theme_choice, accent_label, accent,
     accent_name;
 static struct widget wallpaper_heading, wallpaper_list;
+static struct widget display_heading, mode_list, mode_hint;
 static struct widget mouse_heading, speed_label, speed, speed_value, speed_hint;
 static struct widget clock_heading, format_label, format;
 static struct widget note;
@@ -64,18 +71,23 @@ static struct widget *const appearance_page[] = {
     &appearance_heading, &theme_label, &theme_choice, &accent_label, &accent, &accent_name, NULL,
 };
 static struct widget *const wallpaper_page[] = { &wallpaper_heading, &wallpaper_list, NULL };
+static struct widget *const display_page[] = { &display_heading, &mode_list, &mode_hint, NULL };
 static struct widget *const mouse_page[] = {
     &mouse_heading, &speed_label, &speed, &speed_value, &speed_hint, NULL,
 };
 static struct widget *const clock_page[] = { &clock_heading, &format_label, &format, NULL };
-static struct widget *const *const page_widgets[NUM_PAGES] = { appearance_page, wallpaper_page,
-                                                               mouse_page, clock_page };
+static struct widget *const *const page_widgets[NUM_PAGES] = {
+    appearance_page, wallpaper_page, display_page, mouse_page, clock_page,
+};
 
 /* The accents' and wallpapers' names as the window shows them, from the lower-case names
- * that the shell takes, and the speed as text. */
+ * that the shell takes, the resolutions, the line below them and the speed as text. */
 static char accent_names[THEME_NUM_ACCENTS][NAME_MAX];
 static char wallpaper_names[WALLPAPER_COUNT][NAME_MAX];
 static const char *wallpaper_items[WALLPAPER_COUNT];
+static char mode_names[DISPLAY_MODES_MAX][NAME_MAX];
+static const char *mode_items[DISPLAY_MODES_MAX];
+static char mode_text[DISPLAY_ERROR_LEN + 1];
 static char speed_text[4];
 
 /* Copies a lower-case name with its first letter in upper case: "dusk" becomes "Dusk". */
@@ -91,6 +103,20 @@ static struct rect preview_rect(void)
     return rect_make(PREVIEW_X, LABEL_Y, PREVIEW_W, PREVIEW_H);
 }
 
+/* Sets the line below the resolutions: why the last switch failed, as dark as any text, or the
+ * default, muted like the other hints. */
+static void show_mode_hint(void)
+{
+    const char *error = display_error();
+    if (error)
+        ksnprintf(mode_text, sizeof(mode_text), "%s", error);
+    else
+        ksnprintf(mode_text, sizeof(mode_text), "The default is %dx%d.", DISPLAY_DEFAULT_W,
+                  DISPLAY_DEFAULT_H);
+    widget_set_style(&mode_hint, error ? WIDGET_NORMAL : WIDGET_MUTED);
+    widget_set_text(&mode_hint, mode_text);
+}
+
 /* ---------- following the settings ---------- */
 
 /* Sets every widget from the settings as they are. The listeners call it after every change,
@@ -103,6 +129,8 @@ static void follow_settings(void)
     widget_set_value(&accent, a);
     widget_set_text(&accent_name, accent_names[a]);
     widget_set_value(&wallpaper_list, (int)(wallpaper_get() - wallpapers));
+    widget_set_value(&mode_list, display_current());    /* not the one that failed */
+    show_mode_hint();
     widget_set_value(&speed, mouse_get_speed());
     ksnprintf(speed_text, sizeof(speed_text), "%d", mouse_get_speed());
     widget_set_text(&speed_value, speed_text);
@@ -116,6 +144,10 @@ static void follow_settings(void)
 static void show_page(enum page p)
 {
     page = p;
+    if (p == PAGE_DISPLAY) {
+        display_clear_error();                  /* one from before the page was opened */
+        show_mode_hint();
+    }
     for (int i = 0; i < NUM_PAGES; i++)
         for (struct widget *const *wd = page_widgets[i]; *wd; wd++)
             widget_set_visible(*wd, i == (int)p);
@@ -144,6 +176,13 @@ static void wallpaper_changed(struct widget *wd, void *user)
 {
     (void)user;
     wallpaper_set(&wallpapers[wd->value]);
+}
+
+/* The switch comes after this event, and then follow_settings. */
+static void mode_changed(struct widget *wd, void *user)
+{
+    (void)user;
+    display_choose(display_mode_at(wd->value));
 }
 
 static void speed_changed(struct widget *wd, void *user)
@@ -188,6 +227,7 @@ static void settings_destroy(struct window *w)
     (void)w;
     theme_remove_listener(follow_settings);
     wallpaper_remove_listener(follow_settings);
+    display_remove_listener(follow_settings);
     mouse_remove_listener(follow_settings);
     clock_remove_listener(follow_settings);
     settings_window = NULL;
@@ -220,7 +260,7 @@ static void add_widgets(void)
 
     heading(&appearance_heading, "Appearance");
     widget_label(p, &theme_label, PAGE_X, LABEL_Y, 0, "Theme");
-    widget_segmented(p, &theme_choice, PAGE_X, CONTROL_Y, modes, 2, theme_get_mode());
+    widget_segmented(p, &theme_choice, PAGE_X, CONTROL_Y, themes, 2, theme_get_mode());
     widget_on_change(&theme_choice, theme_changed, NULL);
     widget_label(p, &accent_label, PAGE_X, LABEL2_Y, 0, "Accent color");
     widget_accent_swatches(p, &accent, PAGE_X, CONTROL2_Y, a);
@@ -233,6 +273,13 @@ static void add_widgets(void)
     widget_list(p, &wallpaper_list, PAGE_X, LABEL_Y, PAGES_W, WALLPAPER_ROWS, wallpaper_items,
                 WALLPAPER_COUNT, (int)(wallpaper_get() - wallpapers));
     widget_on_change(&wallpaper_list, wallpaper_changed, NULL);
+
+    heading(&display_heading, "Display");
+    widget_list(p, &mode_list, PAGE_X, LABEL_Y, PAGES_W, MODE_ROWS, mode_items,
+                display_mode_count(), display_current());
+    widget_on_change(&mode_list, mode_changed, NULL);
+    widget_label(p, &mode_hint, PAGE_X, MODE_HINT_Y, DISPLAY_ERROR_LEN * GFX_GLYPH_W, mode_text);
+    show_mode_hint();
 
     heading(&mouse_heading, "Mouse");
     widget_label(p, &speed_label, PAGE_X, LABEL_Y, 0, "Mouse speed");
@@ -269,12 +316,18 @@ struct window *settings_open(void)
         title_case(wallpaper_names[i], NAME_MAX, wallpapers[i].name);
         wallpaper_items[i] = wallpaper_names[i];
     }
+    for (int i = 0; i < display_mode_count(); i++) {
+        struct display_mode m = display_mode_at(i);
+        ksnprintf(mode_names[i], NAME_MAX, "%dx%d", m.w, m.h);
+        mode_items[i] = mode_names[i];
+    }
     widget_panel_init(&panel, settings_window);
     add_widgets();
     show_page(PAGE_APPEARANCE);
 
     if (theme_add_listener(follow_settings) || wallpaper_add_listener(follow_settings) ||
-        mouse_add_listener(follow_settings) || clock_add_listener(follow_settings))
+        display_add_listener(follow_settings) || mouse_add_listener(follow_settings) ||
+        clock_add_listener(follow_settings))
         panic("Settings: a list of setting listeners is full");
     return settings_window;
 }

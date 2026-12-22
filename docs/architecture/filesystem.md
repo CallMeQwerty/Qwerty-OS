@@ -4,9 +4,10 @@ Part of the [architecture guide](../architecture.md). File paths are relative to
 unless they say otherwise.
 
 Everything that uses files goes through the virtual file system (VFS), whichever file system
-they are in. Today there is one kind, the RAM file system, and one of it is mounted at `/` at
-boot. The kernel unpacks the [initial files](#initial-files) into it, and what is changed or
-added later is gone after a reboot.
+they are in. There are two kinds. A RAM file system is mounted at `/` at boot: the kernel unpacks
+the [initial files](#initial-files) into it, and what is changed or added later is gone after a
+reboot. The first FAT32 disk is mounted at `/disk`, and what is there stays:
+[FAT32 disks](fat32.md) describes that driver.
 
 | File | What is in it |
 | --- | --- |
@@ -14,6 +15,7 @@ added later is gone after a reboot.
 | `fs/vfs.c` | Paths, the mount table, open files and descriptors |
 | `fs/filesystem.h` | What a file system implements: `struct vnode`, `struct fs_ops`, `struct filesystem` |
 | `fs/ramfs.c` | The RAM file system |
+| `fs/fat32/`, `fs/storage.c` | [FAT32](fat32.md), and mounting a disk at `/disk` |
 | `fs/path.c` | The text of a path, to put together and take apart: `struct path` |
 | `fs/tree.c` | Removing a directory with everything in it, and counting what that is |
 | `fs/initrd.c`, `fs/ustar.c` | The initial files: finding the archive at boot, and unpacking it |
@@ -47,6 +49,7 @@ vfs_close(fd);
 | `vfs_same`, `vfs_is_inside`, `vfs_has_mount` | How paths relate: the same file, a directory in another one, a mount point at or below a directory |
 | `vfs_changes` | A number that changes with the tree: is a listing still right? |
 | `vfs_mount`, `vfs_unmount` | File systems |
+| `vfs_sync` | Has the disks write out their own caches, before the machine is switched off |
 | `vfs_error_text` | Words for an error code |
 
 - **Errors.** A call returns 0 or a count, or a negative `VFS_ERR_` code. `vfs_error_text`
@@ -57,8 +60,8 @@ vfs_close(fd);
 - **Nothing waits.** When a call succeeds, the file system has handed the whole change to its
   device: contents, size and directory entry. Closing the QEMU window ends a session without
   warning, so nothing may still be in kernel memory. That is why the example does not check
-  `vfs_close`: with a valid descriptor it cannot fail or lose data. Flushing the drive's own
-  cache comes with the disk drivers.
+  `vfs_close`: with a valid descriptor it cannot fail or lose data. A drive also has a cache of
+  its own, which only a power cut can empty. `vfs_sync` flushes it; `halt` and `reboot` call that.
 - **Short reads.** Fewer bytes than asked for means the end of the file and nothing else. If a
   part cannot be read, `vfs_read` returns an error.
 - **Short writes.** `vfs_write` can stop halfway, when memory or space runs out or the device
@@ -68,8 +71,9 @@ vfs_close(fd);
 - **Saving safely.** To save over a file, write everything to a second name in the same
   directory, check that every `vfs_write` returned its full length, close it, and only then
   `vfs_rename` it over the old file, which that replaces in one step. If anything fails
-  before the rename, the old file is untouched. `text_save` of the
-  [Text Editor](apps.md#text-editor) does this.
+  before the rename, the old file is untouched. On `/disk` this also holds in a power cut: the
+  name has the whole old file or the whole new one. `text_save` of the
+  [Text Editor](apps.md#text-editor) saves like this.
 - **Following changes.** Nobody is told when a file changes. `vfs_changes` returns a number that
   is another one after every call that may have changed a name, a type, a size or the contents of
   a file in the tree, or what is mounted; it can also change without a difference to see. A
@@ -158,7 +162,8 @@ directory continues at the mounted file system's root, and `..` goes the other w
 directory can have one file system on it. `vfs_unmount` frees the file system.
 
 `kernel_main` mounts an empty RAM file system at `/`, right after the self-test. If there is no
-memory for it, the kernel panics.
+memory for it, the kernel panics. After the initial files were unpacked, `storage_init` makes the
+directory `/disk` and mounts the first FAT32 disk there ([Which disks](fat32.md#which-disks)).
 
 ## Adding a file system
 
@@ -181,7 +186,8 @@ moves into itself. What is left to the file system:
 - failing without a trace, or, when the device fails halfway, with a usable tree and every
   other file intact.
 
-Codes for what only a disk can run into, such as a read error, come with the disk drivers.
+Codes for what only a disk can run into: `VFS_ERR_IO`, `VFS_ERR_NO_SPACE`, `VFS_ERR_READ_ONLY`
+and `VFS_ERR_DAMAGED`. A file system on a device with a cache also has `sync`.
 
 ## RAM file system
 
@@ -285,6 +291,10 @@ it starts with any archive too, apart from the last 16 KiB of RAM above its limi
   on removed files, and for names and mount points. Every 64 calls, every listing and every
   byte is compared. The run is the same every time, and takes about a second under QEMU
   without KVM. At the end the heap must be as it was.
+- **`fstest /disk [n]`** runs those parts that suit a disk in the directory `/disk/fstest`: 250
+  files in one directory, the nested directories, 1,000 appends and `n` random calls, 5,000 by
+  default, where the model ignores letter case as FAT32 does
+  ([FAT32 disks](fat32.md#tests)).
 - **`fstest oom`** appends to two files in turn until memory runs out. Together they must hold
   at least nine tenths of what the heap could still map, which files that move to grow could
   not. That is the free memory or, with much RAM, the free addresses above the heap. With the

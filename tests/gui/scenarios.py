@@ -5,7 +5,8 @@ puts them, the mouse pointer in the middle of the screen) and runs its steps in 
 Scenarios run at the same time, so none may depend on another. check("name", region, ...)
 compares regions of the screen with tests/gui/reference/name.png; the other steps are input.
 places.py names the regions; other coordinates are screen pixels, 1024x768, from the top left
-corner. Check names are lower case: a-z, 0-9 and -.
+corner. Check names are lower case: a-z, 0-9 and -. After a change of the resolution,
+switched_to(mode) says what it is now, and so does each check, with on=mode.
 
 A check compares the smallest regions that prove what it is for, so that a change elsewhere
 leaves its reference alone. The whole screen, screen(...), is for what a region cannot show:
@@ -19,10 +20,9 @@ To add a scenario, add an entry to SCENARIOS, run
 import time
 
 from places import (
-    ABOVE_WINDOWS, BELOW_WINDOWS, CLOCK_12H, CLOSED_START_MENU, EDITOR, FILES, MAXIMIZED,
-    OPEN_AT_BOOT,
-    SETTINGS, START_BUTTON, START_MENU, SYSTEM, TASKBAR, TERMINAL, TERMINAL_FREE_FRAMES, WELCOME,
-    WIDGETS, WINDOWS_END, Region, menu_row, screen, taskbar_button)
+    ABOVE_WINDOWS, BELOW_WINDOWS, CLOCK_12H, CLOSED_START_MENU, DEFAULT, EDITOR, FILES, LARGE,
+    MAXIMIZED, OPEN_AT_BOOT, SETTINGS, SMALL, START_BUTTON, START_MENU, SYSTEM, TASKBAR, TERMINAL,
+    TERMINAL_FREE_FRAMES, WELCOME, WIDGETS, WINDOWS_END, Region, menu_row, screen, taskbar_button)
 
 # ---- steps ----
 
@@ -30,18 +30,22 @@ class Check:
     """The step that check() makes. Unlike the other steps it is not a plain function, so that
     the runner can read which checks a scenario has without running it."""
 
-    def __init__(self, name, regions):
+    def __init__(self, name, regions, on, again):
         self.name = name
         self.regions = regions
+        self.on = on
+        self.again = again
 
     def __call__(self, desktop):
-        desktop.check(self.name, self.regions)
+        desktop.check(self.name, self.regions, self.on, self.again)
 
 
-def check(name, *regions):
+def check(name, *regions, on=DEFAULT, again=False):
     """Waits until the regions have matched reference/<name>.png, outside their masks, for a
-    little longer than a second (guitest.HOLD)."""
-    return Check(name, regions)
+    little longer than a second (guitest.HOLD). on is the resolution. With again=True the
+    scenario has had this check before, and everything must look as it did then: guitest-update
+    does not write the reference a second time, but compares."""
+    return Check(name, regions, on, again)
 
 
 def point(where):
@@ -140,6 +144,22 @@ def holds(path, data):
     return lambda desktop: desktop.serial("fstest files", until=line)
 
 
+def switched_to(mode):
+    """Waits until the resolution has changed to mode, after the step that changed it."""
+    return lambda desktop: desktop.switched_to(mode)
+
+
+def remember_heap():
+    """Notes how much of the kernel heap is in use, for same_heap(). It types `free` into the
+    shell, so plain_terminal() comes after it."""
+    return lambda desktop: desktop.remember_heap()
+
+
+def same_heap():
+    """Fails if the heap holds more or less than at remember_heap()."""
+    return lambda desktop: desktop.same_heap()
+
+
 def nudge(dx, dy):
     """Moves the mouse by dx, dy PS/2 counts, at another mouse speed than the default: see
     Desktop.nudge."""
@@ -174,13 +194,15 @@ OPEN_SYSTEM = (click(START_BUTTON), click(menu_row(SYSTEM)))
 # In the Settings window, with its content at (266, 268): the list of pages on the left, rows
 # 20 high from y 281, and the page from x 430.
 PAGE_APPEARANCE, PAGE_WALLPAPER = (330, 291), (330, 311)
-PAGE_MOUSE, PAGE_CLOCK = (330, 331), (330, 351)
+PAGE_DISPLAY, PAGE_MOUSE, PAGE_CLOCK = (330, 331), (330, 351), (330, 371)
 # Appearance: the theme's two segments, 80 wide, and the six swatches, 24 wide and 8 apart:
 # blue, teal, green, purple, orange, pink.
 THEME_LIGHT, THEME_DARK = (470, 344), (550, 344)
 SWATCH_PURPLE = (538, 404)
 # Wallpaper: the list's rows, 20 high from y 313: horizon, dusk, lagoon, blueprint, ...
 WALLPAPER_LAGOON = (490, 363)
+# Display: the first of the list's rows, 20 high from y 313.
+MODE_800 = (480, 323)
 # Mouse: the slider, 200 wide, where its thumb's middle is at speed 8.
 SPEED_8 = (583, 340)
 # Clock: the format's two segments.
@@ -1073,6 +1095,139 @@ SCENARIOS = {
         serial("theme dark"),
         check("editor-min-size-dark", screen(TERMINAL)),
     ],
+    # The resolution with the keyboard alone, from the start menu to the arrow keys, for when it is
+    # too large for the monitor. It goes to 1920x1080 and, through all the ones in between, back.
+    "resolution-keys": [
+        plain_terminal(),
+        key("meta_l", "end", "ret"),            # Settings, the last row
+        key("tab", "down", "down"),             # the list of pages: Display
+        check("resolution-page", SETTINGS),
+        key("tab", "end"),                      # the resolutions: the largest
+        switched_to(LARGE),
+        check("resolution-1920", screen(on=LARGE), on=LARGE),
+        click(SETTINGS.close),                  # to start again without the mouse
+        key("meta_l"),
+        check("resolution-1920-menu", LARGE.low(START_MENU), LARGE.low(START_BUTTON), on=LARGE),
+        key("end", "ret"),
+        key("tab", "down", "down", "tab"),
+        key(*["up"] * 9),
+        switched_to(DEFAULT),
+        check("resolution-back", screen()),
+    ],
+    # There and back: two windows hang over the edges of the desktop, and Files is larger than the
+    # small one. There, each can be reached, and Files fits. Back, after ten switches, the screen
+    # is as it was, and so is the heap. The pointer comes along from the far corner of 1920x1080:
+    # it is in the wrong place at the end if the kernel lost it there.
+    "resolution-edges": [
+        click(START_BUTTON),
+        click(menu_row(FILES)),
+        drag(400, 144, 168, 32),                # Files to (20, 20) by its title bar, and ...
+        drag(FILES.x + FILES.w - 234, FILES.y + FILES.h - 114, 980, 690),   # ... larger
+        click(taskbar_button(TERMINAL)),
+        drag(*TERMINAL.title_bar.center, 350, 750),     # as low as it goes
+        click(taskbar_button(WELCOME)),
+        drag(720, 52, 940, 52),                 # Welcome, 220 to the right
+        click(START_BUTTON),
+        click(menu_row(SETTINGS)),
+        remember_heap(),
+        plain_terminal(),
+        click(*PAGE_DISPLAY),
+        key("tab"),
+        check("resolution-edges", screen()),
+        key("home"),
+        switched_to(SMALL),
+        check("resolution-edges-800", screen(on=SMALL), on=SMALL),
+        *[key("down"), switched_to(DEFAULT), key("home"), switched_to(SMALL)] * 3,
+        key("end"),
+        switched_to(LARGE),
+        move(1900, 1070),
+        key("home"),
+        switched_to(SMALL),
+        key("down"),
+        switched_to(DEFAULT),
+        move(*PAGE_DISPLAY),
+        check("resolution-edges", screen(), again=True),
+        same_heap(),
+    ],
+    # A maximized window fills each desktop, and restored on another one it is where it was. The
+    # mouse chooses the first resolution: the switch comes while the button is held. Then Welcome
+    # is made larger than the small desktop and only moved there: on the large one it is where it
+    # was moved to, and has its size back.
+    "resolution-maximized": [
+        plain_terminal(),
+        click(WELCOME.maximize),
+        click(START_BUTTON),
+        click(menu_row(SETTINGS)),
+        click(*PAGE_DISPLAY),
+        click(*MODE_800),
+        switched_to(SMALL),
+        check("resolution-800-maximized", screen(on=SMALL), on=SMALL),
+        key("end"),
+        switched_to(LARGE),
+        check("resolution-1920-maximized", LARGE.maximized, on=LARGE),
+        click(LARGE.maximized.maximize),
+        check("resolution-1920-restored", screen(on=LARGE), on=LARGE),
+        drag(WELCOME.x + WELCOME.w - 2, WELCOME.y + WELCOME.h - 2, 1700, 900),
+        click(SETTINGS.title_bar),
+        key("home"),
+        switched_to(SMALL),
+        click(SMALL.low(taskbar_button(WELCOME))),
+        drag(300, 10, 340, 40),                 # Welcome, 40 to the right and 30 down
+        click(SMALL.low(taskbar_button(SETTINGS))),
+        key("end"),
+        switched_to(LARGE),
+        check("resolution-1920-moved", screen(on=LARGE), on=LARGE),
+    ],
+    # On a small desktop: a drag ends with the switch, a window that was minimized comes back
+    # where it can be reached, and one that opens there is moved in. What the user moves there
+    # stays, and the rest goes back.
+    "resolution-800": [
+        plain_terminal(),
+        click(WELCOME.minimize),
+        click(START_BUTTON),
+        click(menu_row(SETTINGS)),
+        click(*PAGE_DISPLAY),
+        key("tab"),
+        press(SETTINGS.title_bar),
+        move(518, 276),                         # 8 to the right and 20 down
+        key("home"),
+        switched_to(SMALL),
+        move(400, 300),                         # nothing follows
+        release(),
+        check("resolution-800-drag", screen(on=SMALL), on=SMALL),
+        click(SMALL.low(taskbar_button(WELCOME))),
+        click(SMALL.low(START_BUTTON)),
+        click(SMALL.low(menu_row(SYSTEM))),
+        serial("about", until="CMOS clock, 800x600 desktop"),
+        plain_terminal(),
+        check("resolution-800-windows", screen(SYSTEM.moved(-184, 0), on=SMALL), on=SMALL),
+        drag(600, 224, 700, 424),               # System, over the edges, where it stays
+        check("resolution-800-moved", SYSTEM.moved(-184, 0),
+              SYSTEM.moved(-84, 200).on_screen(SMALL), on=SMALL),
+        click(480, 276),                        # Settings' title bar
+        key("down"),
+        switched_to(DEFAULT),
+        check("resolution-800-back", screen(SYSTEM.moved(-84, 200))),
+    ],
+    # A machine without the memory for 1920x1080: the resolution stays, and Settings says why and
+    # shows the one in use, until the page is opened again. Then another one works, and the panic
+    # screen can be read there.
+    "resolution-memory": [
+        plain_terminal(),
+        click(START_BUTTON),
+        click(menu_row(SETTINGS)),
+        click(*PAGE_DISPLAY),
+        key("tab", "end"),
+        check("resolution-no-memory", SETTINGS),
+        key("shift-tab", "down", "up"),         # Mouse, and back to Display
+        check("resolution-no-memory-gone", SETTINGS),
+        key("tab"),
+        key("up"),                              # from 1024x768, the one in use
+        switched_to(SMALL),
+        check("resolution-after-no-memory", SETTINGS, on=SMALL),
+        serial("crash null"),
+        check("resolution-panic", screen(TERMINAL.masked(PANIC_REGISTERS), on=SMALL), on=SMALL),
+    ],
     # The page-fault panic screen, which closes the start menu and raises the Terminal, minimized
     # here, so that it shows.
     "panic": [
@@ -1089,4 +1244,9 @@ SCENARIOS = {
         serial("crash null"),
         check("panic-taskbar-hover-cleared", taskbar_button(WELCOME)),
     ],
+}
+
+# QEMU options of single scenarios, after those that all have.
+MACHINES = {
+    "resolution-memory": ["-m", "10M"],
 }

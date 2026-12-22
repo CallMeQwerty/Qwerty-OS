@@ -59,7 +59,9 @@ system can be tested without a display:
    archive. Then run `crash` and check for the divide-by-zero panic screen.
 6. Boot a third time with `-action reboot=reset`, which overrides `-no-reboot`, and run
    `reboot`. The kernel must start again and reach the shell prompt; a power-off or a crash
-   would end QEMU instead.
+   would end QEMU instead. This machine has two new disks. The kernel must format the first and
+   leave the second as it is, byte for byte, in both starts. A directory made on the first must be
+   there after `reboot`, and the number of free clusters must be back in FSInfo.
 7. Boot a fourth time on a PC without ACPI (`-machine pc,acpi=off`), with the clock 30
    seconds after midnight (`-rtc base=2026-01-01T00:00:30`), and run `clock 12` and `halt`.
    `clock` must show the time as `12:0x:xx AM`. `halt` must print that it is safe to turn
@@ -121,8 +123,23 @@ system can be tested without a display:
     write to it.
 20. Boot a seventeenth time, a new virtual machine with the same two disks, and read back what the
     sixteenth boot wrote.
-21. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
-    a flush return an error, and a `null-co` disk takes 12 seconds for each read, longer than the
+21. Boot an eighteenth time with a [new disk](fat32.md#formatting) and one of zeros, and the
+    initial files. The new one must be formatted and mounted at `/disk`, and the other one must
+    not change. Run `fstest /disk` and a session with files on the disk, where upper and lower
+    case are the same, and `halt`. `tests/host/fat32_image.py`, a reader that shares no code with
+    the kernel, must find nothing wrong with the volume and the right contents in every file. So
+    must `fsck.fat` and `mcopy`; if they are not installed, the script says that it skips them.
+22. Boot a nineteenth time with the same disk, start `fstest /disk` and kill QEMU in the middle of
+    it. The volume must be sound.
+23. Boot a twentieth time. The files of the eighteenth boot must be there. `fstest /disk` must
+    refuse to start because of what is left of the last one, and pass after
+    `rm -r /disk/fstest`.
+24. Boot a twenty-first time with a disk that `fat32_image.py` made, with a partition and with
+    files in pieces, and with an archive that has a directory `disk`. The files on the disk must
+    be in `/disk`, those of the archive must not, and the image must not change at all.
+25. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
+    a flush return an error (the first of these disks has a file system, away from the bad
+    sector), and a `null-co` disk takes 12 seconds for each read, longer than the
     driver waits. Each must end in the right error, and the other disk on the slow one's channel
     must still work after the reset. What was written to the disk whose flush fails must be in
     the image after QEMU was stopped. Because of the wait this boot runs in the background,
@@ -198,7 +215,7 @@ input and compares parts of the screen pixel by pixel with the PNGs in
   | `CLOCK_12H` | The same with the 12-hour clock, 24 pixels to the left |
   | `SYSTEM` | The System window's `Used` and `Free` figures, and the minutes and seconds of its `Uptime` and `Clock` |
   | `TERMINAL`, only in `desktop` | `TERMINAL_FREE_FRAMES`: the free frames on the boot log's `Page frames:` line |
-  | `TERMINAL`, only in `panic-page-fault` | `PANIC_REGISTERS`: the three register lines of the panic screen |
+  | `TERMINAL`, only in `panic-page-fault` and `resolution-panic` | `PANIC_REGISTERS`: the three register lines of the panic screen |
 
 - **Failures.** For each failed check the runner prints how many pixels differ and their
   bounding box on the screen, and writes four images to `build/guitest/images/`:
@@ -229,6 +246,16 @@ scenario sets the speed back with `mouse 5` before it moves the mouse otherwise.
 check that shows the Terminal's text, so that a new boot message changes only `desktop`.
 System is not open at boot, so the scenarios that need it open it with `*OPEN_SYSTEM`.
 
+Screens are 1024x768 unless a scenario changes the resolution. After the step that does,
+`switched_to(SMALL)` waits until the screenshots have the new size, here 800x600, and every check
+from then on says which resolution it is for: `check("name", screen(on=SMALL), on=SMALL)`.
+`SMALL.low(START_BUTTON)` is where something at the bottom left of the screen is there, and
+`LARGE.maximized` a maximized window's frame. A second check with the name of an earlier one and
+`again=True` says that everything looks as it did then; `make guitest-update` compares it too,
+instead of writing the reference again. `remember_heap()` and `same_heap()` compare the bytes and
+blocks in use that the shell's `free` prints. `MACHINES` gives a scenario other QEMU options, such
+as less memory.
+
 | Scenario | Checks |
 | --- | --- |
 | `windows` | `desktop` after boot, `system-opened` after the start menu opens System, `terminal-focused` after a click on the Terminal's title bar, `welcome-closed` after Welcome's close button destroys it, its taskbar button too, `welcome-reopened` after the start menu opens it again, `terminal-dragged` after dragging the Terminal 100 pixels right and down, over Welcome and System |
@@ -254,6 +281,11 @@ System is not open at boot, so the scenarios that need it open it with `*OPEN_SY
 | `settings-mouse` | `settings`, the Settings window as the start menu opens it, over the Terminal and System; `settings-dark` after a click on Dark; `settings-purple` after a click on the purple swatch, with its name beside the swatches; `settings-wallpaper` after a click on the Wallpaper page and on lagoon, with the desktop and the preview; `settings-clock-12h` after the Clock page and 12-hour, with the taskbar's clock and the System window's in the 12-hour format; `settings-speed` after the Mouse page and a click on the slider, which sets the speed to 8 |
 | `settings-keys` | `settings-keys-pages` after End and Enter in the start menu, which open Settings, Tab and Down on the list of pages; `settings-keys-wallpaper` after Tab and Down three times on the wallpapers; `settings-keys-appearance-dark` after Shift+Tab and Up back to Appearance, Tab and Right on the theme, Tab, End and Left on the swatches; `settings-keys-clock` after the Clock page and Right on the format; `settings-keys-speed` after the Mouse page and End on the slider: speed 10; `settings-pointer-fast` after two nudges of 100 counts right and up, which move the pointer 400 pixels each way, off the start button; `settings-pointer-slow` after `mouse 1` over the serial port, which the slider follows, and a nudge of 25 counts, which moves it 5 pixels |
 | `settings-shell` | `settings-shell-appearance` after `theme dark` and `accent green` over the serial port while Settings is open; `settings-shell-wallpaper` after the Wallpaper page and `wallpaper pegboard`; `settings-shell-speed` after the Mouse page and `mouse 8`; `settings-shell-clock-12h` after the Clock page and `clock 12`; `settings-shell-clock-24h` after `clock 24`; `settings-closed` after the window is closed on its Wallpaper page and `wallpaper dusk`, which would repaint the preview through the freed window if the window's listeners stayed |
+| `resolution-keys` | Without the mouse, from the start menu to the arrow keys: `resolution-page`, the Display page of Settings; `resolution-1920` after End on its list; `resolution-1920-menu`, the start menu in 1920x1080, after Settings was closed; `resolution-back` after Settings was opened again and Up nine times, through all the resolutions in between, to 1024x768 |
+| `resolution-edges` | `resolution-edges`, Welcome over the right edge, the Terminal as low as it goes, and Files larger than 800x600; `resolution-edges-800`, all of them moved in, and Files smaller; then `resolution-edges` again, after ten switches there and back, also to 1920x1080 with the pointer in its far corner, and with the same memory in use as before |
+| `resolution-maximized` | `resolution-800-maximized`, Welcome maximized and 800x600 chosen with the mouse; `resolution-1920-maximized`, the same window in 1920x1080; `resolution-1920-restored` after its restore button; `resolution-1920-moved` after it was made larger than 800x600 and moved there: it has its size back |
+| `resolution-800` | `resolution-800-drag` after a switch to 800x600 during a drag, which ends it, with Welcome minimized; `resolution-800-windows` after Welcome was raised, which is on the screen, and System opened, which is moved in and shows the new size; `resolution-800-moved` after System was dragged over the edges, where it stays; `resolution-800-back` in 1024x768, with Welcome back in its place, and System where it was dragged to |
+| `resolution-memory` | With 10 MiB of RAM: `resolution-no-memory` after choosing 1920x1080, which fails: the list has 1024x768 selected again, and the line below says why; `resolution-no-memory-gone` after the page was opened again; `resolution-after-no-memory` after 800x600, which works; `resolution-panic`, the panic screen there after `crash null` |
 | `files-mouse` | `files`, the Files window as the start menu opens it, with folders and files that the shell made before: folders first, and names in order whatever their letter case; `files-clicked` after a click on a folder, which only selects it, with the pointer on another row; `files-no-app` after a double click on an image, which no app opens yet; `files-folder` after a double click on a folder with a name in it that is too long for its row; `files-up` after a click on a file and on Up, with the folder selected again; `files-list-changed` after a double click on a row that got another folder between the two presses, which selects that folder and does not open it |
 | `files-keys` | Without the mouse, up to the last check: `files-keys-empty` after Enter on an empty folder; `files-keys-up` after Backspace, with that folder selected; `files-keys-path` after a path with `..` and `//` typed into the path field; `files-keys-bad-path` after one that does not exist; `files-keys-escape-dark` after a click below the list while Backspace is held down in the path field, which does not go up, and Escape, which brings the old path back, in the dark theme |
 | `files-names` | `files-new-folder`, the question for a name, with Create disabled while there is none; `files-new-folder-typed` after Escape, the same question again with Space held down on New folder, which puts no spaces into the name, and a name; `files-new-folder-created` after Enter held down, with the new folder selected in its place and not opened; `files-rename-exists` after renaming a file to a name that another one has, which is refused; `files-renamed` after another name, with both files there; `files-rename-dark`, the question in the dark theme; `files-rename-escaped-dark` after Escape, which leaves the file its name |
@@ -340,6 +372,8 @@ that shows when it is dragged past an edge of the desktop.
   | `start-menu` | The menu open over the desktop |
   | `settings-dark`, `widgets-disabled-dark`, `files-min-size-dark`, `editor-min-size-dark` | An app's window after a full repaint |
   | `widgets-enter` | Many keys and changed widgets, without a full repaint |
+  | `resolution-1920`, `resolution-1920-restored`, `resolution-1920-moved`, `resolution-800-maximized`, `resolution-800-drag`, `resolution-800-windows`, `resolution-edges-800`, `resolution-panic` | A resolution other than the default, where any part of the screen may be wrong |
+  | `resolution-back`, `resolution-edges`, `resolution-800-back` | What another resolution left behind |
 
   A new app gets one such check, after `theme dark`: what a window draws outside its frame is
   clipped when it opens, and shows once the whole screen is repainted.
@@ -347,9 +381,12 @@ that shows when it is dragged past an edge of the desktop.
 ## Host tests
 
 `make hosttest` compiles kernel code for the machine it is built on and runs it there, for what
-QEMU cannot show. It takes a few seconds and needs only `gcc`. The code is compiled with the
-address and undefined behavior sanitizers. `tests/host/include/` has the headers that take the
-place of the kernel's own: port access goes to the test instead of to the hardware.
+QEMU cannot show. It takes about half a minute and needs only `gcc` and Python. The code is
+compiled with the address and undefined behavior sanitizers. `tests/host/include/` has the
+headers that take the place of the kernel's own: port access goes to the test instead of to the
+hardware.
+
+### IDE disks
 
 `tests/host/ata_test.c` runs `drivers/ata.c` and `drivers/block.c`
 with a simulated IDE channel and two drives that have a clock of their own, so a drive can take
@@ -360,6 +397,8 @@ of a transfer with and without the offer to go on. In every case a call that ret
 done its work on the right drive, a disk must be registered with its own name and size, and every
 call and the search at boot must end in time. Each test runs 40 times with other random numbers,
 always the same 40. A failed check prints the seed and the line.
+
+### Keyboard
 
 `tests/host/keyboard_test.c` plays scan codes to `drivers/keyboard.c` and compares the keys that
 come out. It has the ones that QEMU does not send: the Shift presses that keyboards add around the
@@ -377,3 +416,78 @@ zero and every kind of line end, and saves while memory runs out at each point i
 disk that gets full after each number of bytes, and on one that cannot rename: the old
 file must be whole after a save that failed, with nothing new left next to it, and a file that
 had the second name before must stay.
+
+`tests/host/display_test.c` runs `gui/display.c`, `gui/gfx.c` and `drivers/bga.c` with a simulated
+display adapter, whose framebuffer it looks at. It has what QEMU's adapter does not do: little
+video memory, a small largest mode, not telling its limits, refusing a mode, or setting another
+one than it was asked for. The memory for the back buffer or for the mapping can run out at any
+switch. Every time the old mode and its picture must be there again, with a reason, and no memory
+lost. From 1920x1080, every resolution that is not larger must work without memory for a second
+back buffer. Then it switches 100 times and compares the memory in use, the picture and the
+pointer.
+
+### FAT32
+
+`tests/host/fat32_test.py` loads the [FAT32 driver](fat32.md) and the VFS as a library
+(`fat32_lib.c`) and gives them a disk in memory. `fat32_image.py` has a reader and a writer of
+FAT32 images that share nothing with the driver but the format. The reader is strict: each cluster
+must belong to one file, each name must be there once, and nothing may be left over after a call
+that returned.
+
+- **Stopping after each write.** The disk records every sector that the driver writes. After each
+  of them the test looks at the image as if the machine had been switched off there. The volume
+  must be sound, and the file that was changed must be as before or as after; every other file
+  must be as it was. For a part of these images a second copy of the driver mounts the disk, adds
+  a file and must find everything else in place. This runs for random calls, compared with a model,
+  for a file whose clusters are all over the disk, and for entries at each place in a sector.
+- **Power cuts.** The disk also records the flushes. After a power cut any of the sectors since the
+  last one can be missing, and the tests try all combinations, or a part of them if there are too
+  many: for formatting, for the first change of a session, for renames, and for new files and
+  directories whose names lie in up to three sectors. The first sector of a new volume may only be
+  there if all others are, and the number of free clusters must be "unknown" if anything has
+  changed. A name must be there in full or not at all, and a rename must be finished by the next
+  session or not have begun. A file that is saved safely, through a second one that is renamed over
+  it, must have all of its old contents or all of the new ones, also if one of the flushes fails.
+- **Renames.** After each sector a file that moves must have its old name, its new one or both, and
+  a file that is replaced must have its complete old contents or the complete new ones. The next
+  session must finish the rename, also when the number of free clusters was changed in between.
+  Before that session, another system removes the file under each of its names, or shortens it and
+  writes to it. No name may then lead to clusters that are free, and an empty file that got the
+  place of a removed name must stay. A record with an impossible number or a wrong sum must change
+  nothing.
+- **A disk that fails.** Each read, write and flush fails in turn, once or for good, and so does
+  each allocation. The files must be intact, and what the driver shows must be what is on the disk.
+  After an error in a FAT the volume must be read-only.
+- **Damaged disks.** 1,200 images with random damage where it hurts, and chains and directories
+  that lead into themselves. Every call must return, and none may go past the end of the disk. A
+  file whose entry and chain are not damaged must have its contents before and after the calls. A
+  file whose chain is broken or too short must not be removed or replaced, and none of its
+  clusters freed. Entries with a first cluster that the volume does not have: whatever is done
+  with such a file, no other one may change. The functions for the FAT get such numbers directly,
+  too. Directories with two entries, and directories whose chains meet: what is in them is held
+  through one of them and changed through the other.
+- **Damaged entries.** 900 small volumes with one to three wrong entries: a first cluster that is
+  outside the volume, free or somebody else's, a second entry for a file or directory, a wrong size
+  or type, a chain that leads elsewhere. Random calls then open, write, move and remove what is
+  damaged, and make new files beside it. A call may fail, but after each of them everything that has
+  no cluster in common with the damage must be the same, byte for byte: its entry, its chain in both
+  FATs and its contents. New files must keep their contents, too, unless they got a cluster that
+  something damaged leads to. The test counts those and fails if they are more than a fifth.
+- **Never formatted.** 48 disks that are almost new, among them zeros, a mark with one byte
+  changed, and a mark with something behind it. The driver must not write a single sector to any of
+  them. Formatting must write the first sector last, and when it is stopped before that, the next
+  try must give the same volume as one that was never stopped.
+- **Tools of others.** `fsck.fat` checks volumes that the driver made and changed, mtools read
+  the files in them, apart from names with an emoji, and the driver reads and changes a volume of
+  `mkfs.fat`. Without dosfstools and mtools this test says that it was skipped. CI has both.
+
+At most three tests run at the same time (`JOBS`). Words after the library's name choose tests:
+`python3 tests/host/fat32_test.py build/hosttest/fat32.so names`.
+
+### The disk image
+
+`tests/host/make_disk_test.sh` checks `tools/make-disk.sh` and `run-windows.ps1`. A new image gets
+the mark that lets the kernel format it. An image that exists must stay as it is, byte for byte,
+one of zeros too, and the scripts must not read it: one has 1 TiB, in a sparse file. The mark must
+be the same in the kernel and in both scripts. `run-windows.ps1` runs in PowerShell, without its
+QEMU; if there is no `pwsh`, the test says that it skips it. CI has it.
