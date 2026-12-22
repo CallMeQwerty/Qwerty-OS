@@ -14,7 +14,9 @@ QEMUFLAGS ?= -m 3G -rtc base=localtime
 BUILD  := build
 
 # -Isrc: headers are included by their path from src/, e.g. "drivers/keyboard.h"
-CFLAGS := -m32 -std=gnu11 -O2 -g -Wall -Wextra \
+# -march sets the oldest supported CPU, a Pentium Pro. -mtune=generic keeps the code tuned
+# for current CPUs: -march=i686 alone would also tune for the Pentium Pro.
+CFLAGS := -m32 -march=i686 -mtune=generic -std=gnu11 -O2 -g -Wall -Wextra \
           -ffreestanding -fno-builtin -fno-pie -fno-pic \
           -fno-stack-protector -fcf-protection=none \
           -fno-asynchronous-unwind-tables -fno-omit-frame-pointer \
