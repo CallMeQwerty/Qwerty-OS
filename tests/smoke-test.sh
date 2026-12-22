@@ -713,8 +713,9 @@ new_disk() {
     sh "$ROOT/tools/make-disk.sh" "$1" "$2" > /dev/null || error "no image $1"
 }
 
-# check_disk_files IMAGE DIR: the files on the disk must be those in DIR, when the reader above
-# copies them and, where it is installed, mtools does.
+# check_disk_files IMAGE DIR [START]: the files on the disk must be those in DIR, when the reader
+# above copies them and, where it is installed, mtools does. mtools does not look for a partition,
+# so START is the byte at which it starts. The geometry that mtools would check has no meaning here.
 check_disk_files() {
     rm -rf "$WORK/copied"
     if python3 "$ROOT/tests/host/fat32_image.py" "$1" get "$WORK/copied" 2> /dev/null &&
@@ -729,7 +730,8 @@ check_disk_files() {
     fi
     rm -rf "$WORK/copied"
     mkdir "$WORK/copied"
-    if mcopy -s -Q -i "$1" '::*' "$WORK/copied" && diff -r "$2" "$WORK/copied"; then
+    if MTOOLS_SKIP_CHECK=1 mcopy -s -Q -i "$1${3:+@@$3}" '::*' "$WORK/copied" &&
+        diff -r "$2" "$WORK/copied"; then
         echo "ok    mtools reads the same files"
     else
         error "mtools does not read the files in $(basename "$2") (< expected, > found)"
@@ -1549,7 +1551,7 @@ stop_qemu
 check "^Graphics: 800x600, 32-bit"
 check "^Theme: dark, accent pink"
 check "^The settings were not saved\. /disk/settings\.new: read-only\."
-check_disk_files "$WORK/settings.img" "$WORK/settings/disk"
+check_disk_files "$WORK/settings.img" "$WORK/settings/disk" $((63 * 512))
 [ "$boot_failed" -eq 0 ] || dump_log "twenty-second boot"
 
 # Twenty-third boot: the same with a directory in the place of the new file. Once that is gone,
@@ -1574,7 +1576,7 @@ fi
 printf '# mine\r\nTheme = light\r\nfont=big\r\nmouse=fast\r\ndisplay=800x600\r\naccent=pink\r\n' \
     > "$WORK/settings2/disk/SETTINGS.TXT"
 check_volume "$WORK/settings2.img"
-check_disk_files "$WORK/settings2.img" "$WORK/settings2/disk"
+check_disk_files "$WORK/settings2.img" "$WORK/settings2/disk" $((63 * 512))
 [ "$boot_failed" -eq 0 ] || dump_log "twenty-third boot"
 
 # The boot with the bad disks, which ran beside the others.
