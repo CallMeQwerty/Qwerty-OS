@@ -62,6 +62,9 @@ QEMU_OPTIONS = ["-m", "3G", "-rtc", "base=2026-01-01T12:00:00,clock=vm",
 # and sets the speed back with `mouse 5` before it moves it otherwise again.
 MOUSE_STEP = 100
 INPUT_PAUSE = 0.02
+SENDKEY_TIME = 0.2      # sendkey puts a key in a queue, and hold_key waits this long for each.
+                        # QEMU takes 10 ms after each press and each release, so 60 ms for three
+                        # keys at once; the rest is for a slow computer
 
 POLL = 0.05             # seconds between screenshots while waiting
 HOLD = 1.2              # a check passes once the screen has matched this long: across a
@@ -151,6 +154,7 @@ class Desktop:
         self.shots = []                                 # one at the last check, or at boot, and
                                                         # one after each step since
         self.changing = list(ALWAYS_CHANGING)           # and the masks of the checks so far
+        self.keys_sent = 0                              # when the keys in the queue are through
         self.proc = None
         self.qmp_sock = None
         self.dir = tempfile.mkdtemp(dir=tester.tmp)
@@ -315,22 +319,33 @@ class Desktop:
         self.monitor("mouse_button 0")
 
     def keys(self, text):
-        for ch in text:
-            self.monitor(f"sendkey {key_name(ch)}")
+        self.sendkeys(key_name(ch) for ch in text)
 
     def sendkeys(self, names):
         """Presses keys by their sendkey names, such as tab, shift-tab or left."""
         for name in names:
             self.monitor(f"sendkey {name}")
+            self.keys_sent = max(self.keys_sent, time.monotonic()) + SENDKEY_TIME
 
-    def hold_key(self, name, repeats):
+    def hold_key(self, name, repeats, meanwhile=None):
         """Holds a key down, by its QEMU key code such as ret, until it has repeated that often,
-        and lets it go. A keyboard repeats a key by sending its press again. The key is up when
-        this returns, while sendkey lets it go 0.1 s later."""
-        for down in [True] * (1 + repeats) + [False]:
+        and lets it go. With meanwhile, runs that step then and lets the key repeat as often again
+        first. A keyboard repeats a key by sending its press again. These events do not go through
+        sendkey's queue, so this waits until the queue is empty. The key is up when this
+        returns."""
+        def send(down):
             self.qmp("input-send-event", events=[{"type": "key", "data": {
                 "down": down, "key": {"type": "qcode", "data": name}}}])
             time.sleep(INPUT_PAUSE)
+
+        time.sleep(max(0, self.keys_sent - time.monotonic()))
+        for _ in range(1 + repeats):
+            send(True)
+        if meanwhile:
+            meanwhile(self)
+            for _ in range(repeats):
+                send(True)
+        send(False)
 
     def serial(self, line, until=None):
         """Types line and Enter into the serial port. With until, waits until the serial

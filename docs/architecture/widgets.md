@@ -167,10 +167,15 @@ void appearance_open(void)
   the focused button, else the primary button (a disabled one takes Enter and does nothing),
   else acts like Space; the arrows, Home and End step
   through the values of the focused radio group, segmented control, slider, list,
-  scrollbar or swatch group, and stop at the ends. Enter and Space act once for each press:
-  outside a text field, their repeats while they are held down (`keyboard_repeated`) do
-  nothing, because the first one can have put something else under the focus. The design guidelines'
+  scrollbar or swatch group, and stop at the ends. The design guidelines'
   [shared rules](../design/README.md#components) list them by widget.
+- **Keys that are held down.** What a press does can put the focus on something else, so
+  its repeats (`keyboard_repeated`) could act there. Enter and Space therefore act once for each
+  press outside a text field, and a text field takes only the repeats of a key that was pressed
+  in it (`key_focus`): Space held on New folder in Files puts no spaces into the name. A repeat
+  that no widget would use is left to the window only if the press was, too (`key_used`):
+  Backspace held in the path of Files does not go up a folder once a click has taken the focus
+  from the path.
 - **Focus ring.** Each panel has one focused widget. Its ring shows once a key has been
   used and while the window has the focus: `draw` checks `wm_focused()`, and a focus change
   repaints the whole window. A click moves the focus but hides the ring until the next key;

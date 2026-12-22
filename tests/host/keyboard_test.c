@@ -4,6 +4,7 @@
 #include "arch/x86/idt.h"
 #include "arch/x86/io.h"
 #include "drivers/keyboard.h"
+#include "drivers/timer.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -12,6 +13,7 @@
 
 static irq_handler_t handler;
 static uint8_t status, data;
+static uint32_t now = 0u - TIMER_HZ;            /* the ticks start again from 0 on the way */
 
 void irq_install(int irq, irq_handler_t h)
 {
@@ -25,6 +27,11 @@ uint8_t inb(uint16_t port)
         return status;
     status = 0;
     return data;
+}
+
+uint32_t timer_ticks(void)
+{
+    return now;
 }
 
 static void play(uint8_t byte, int from_mouse)
@@ -88,12 +95,20 @@ static const struct {
       { KEY_DELETE, KEY_DELETE, KEY_BACKTAB, '\t', '\b', -1 } },
     { "keypad / and Enter, which do nothing", { 0xE0, 0x35, 0xE0, 0xB5, 0xE0, 0x1C, 0xE0, 0x9C },
       { -1 } },
+    { "the number pad's digits, which do nothing",
+      { 0x47, 0xC7, 0x48, 0xC8, 0x49, 0xC9, 0x4B, 0xCB, 0x4C, 0xCC, 0x4D, 0xCD, 0x4F, 0xCF, 0x50,
+        0xD0, 0x51, 0xD1, 0x52, 0xD2, 0x53, 0xD3 },
+      { -1 } },
     { "a Windows key", { 0xE0, 0x5B, 0xE0, 0xDB, 0xE0, 0x5C, 0xE0, 0xDC },
       { KEY_START, KEY_START, -1 } },
     { "a Windows key with another", { 0xE0, 0x5B, 0xE0, 0x49, 0xE0, 0xC9, 0xE0, 0xDB },
       { KEY_PAGE_UP, -1 } },
     { "a Windows key with right Ctrl", { 0xE0, 0x5B, 0xE0, 0x1D, 0xE0, 0x9D, 0xE0, 0xDB },
       { -1 } },
+    /* The left arrow is let go meanwhile, and the keyboard presses the held Shift again. */
+    { "a Windows key with a Shift that nobody pressed",
+      { 0x2A, 0xE0, 0xAA, 0xE0, 0x4B, 0xE0, 0x5B, 0xE0, 0xCB, 0xE0, 0x2A, 0xE0, 0xDB, 0xAA },
+      { KEY_SHIFT | KEY_LEFT, KEY_START, -1 } },
     { "Ctrl+Esc", { 0x1D, 0x01, 0x01, 0x9D, 0x01, 0x81, 0x01, 0x81 }, { KEY_START, 0x1B, -1 } },
     { "right Ctrl+Esc", { 0xE0, 0x1D, 0x01, 0x81, 0xE0, 0x9D }, { KEY_START, -1 } },
     { "Ctrl+Shift+Esc", { 0x1D, 0x2A, 0x01, 0x81, 0xAA, 0x9D }, { 0x1B, -1 } },
@@ -154,6 +169,11 @@ static int test_repeats(void)
         { 0x1C, 0 }, { 0x1C, 1 }, { 0x1C, 1 }, { 0x9C, -1 },    /* Enter, held down */
         { 0x1C, 0 }, { 0x39, 0 }, { 0x39, 1 },  /* pressed again, and Space while it is held */
         { 0xB9, -1 }, { 0x9C, -1 }, { 0x39, 0 }, { 0xB9, -1 },
+        { 0x1C, 0 }, { 0x2A, -1 }, { 0xAA, -1 }, { 0x1C, 1 },   /* Shift, and then Space, */
+        { 0x39, 0 }, { 0xB9, -1 }, { 0x1C, 1 }, { 0x9C, -1 },   /* while Enter is held */
+        /* Up with Num Lock on, from a keyboard that repeats the Shift that nobody pressed too */
+        { 0, -1 }, { 0x2A, -1 }, { 0, -1 }, { 0x48, 0 }, { 0, -1 }, { 0x2A, -1 }, { 0, -1 },
+        { 0x48, 1 }, { 0, -1 }, { 0xC8, -1 }, { 0, -1 }, { 0xAA, -1 },
         { 0, -1 }, { 0x49, 0 }, { 0, -1 }, { 0x49, 1 }, { 0, -1 }, { 0xC9, -1 },    /* Page Up */
         { 0, -1 }, { 0x5B, -1 }, { 0, -1 }, { 0x5B, -1 }, { 0, -1 }, { 0xDB, 0 },   /* Windows */
     };
@@ -165,6 +185,38 @@ static int test_repeats(void)
             (keyboard_poll() < 0 || keyboard_repeated() != steps[i].repeated))
             ok = 0;
     return ok && keyboard_poll() == -1;
+}
+
+/* A key whose release got lost is not held for ever: a press that comes later than any keyboard
+ * would repeat the key is a new one. */
+static int test_lost_releases(void)
+{
+    static const struct {
+        uint32_t ticks;                         /* since the byte before */
+        uint8_t byte;
+        int repeated;                           /* -1: no key comes from it */
+    } steps[] = {
+        { 0, 0x1C, 0 }, { TIMER_HZ, 0x1C, 1 },  /* Enter repeats, after the longest delay */
+        { TIMER_HZ / 2, 0x1C, 1 }, { 3, 0x1C, 1 }, { 3, 0x1C, 1 },
+        { TIMER_HZ * 3 / 2, 0x1C, 0 },          /* and is pressed again: its release was lost */
+        { TIMER_HZ / 2, 0x1C, 1 },              /* this one is held as well, and lost again */
+        { TIMER_HZ, 0x1E, 0 }, { 5, 0x9E, -1 }, /* another key meanwhile makes no difference */
+        { TIMER_HZ / 2, 0x1C, 0 }, { 5, 0x9C, -1 }, { 5, 0x1C, 0 }, { 5, 0x9C, -1 },
+        { 5, 0x1D, -1 }, { 5, 0x01, 0 },        /* Ctrl+Esc, without the release of Esc, */
+        { 5, 0x9D, -1 }, { 2 * TIMER_HZ, 0x01, 0 }, { 5, 0x81, -1 },    /* and then Esc */
+    };
+    int ok = 1, c = -1;
+    for (int i = 0; i < (int)(sizeof(steps) / sizeof(steps[0])); i++) {
+        now += steps[i].ticks;
+        play(steps[i].byte, 0);
+        int got = keyboard_poll();
+        if ((got >= 0 ? keyboard_repeated() : -1) != steps[i].repeated) {
+            printf("      step %d is wrong\n", i);
+            ok = 0;
+        }
+        c = got >= 0 ? got : c;
+    }
+    return ok && c == 0x1B;                     /* not KEY_START, as before */
 }
 
 static int report(const char *name, int ok)
@@ -182,6 +234,7 @@ int main(void)
     for (int i = 0; i < (int)(sizeof(sequences) / sizeof(sequences[0])); i++)
         failed += report(sequences[i].name, test_sequence(i));
     failed += report("presses and repeats", test_repeats());
+    failed += report("lost releases", test_lost_releases());
     failed += report("a full queue", test_full());
     failed += report("bytes of the mouse", test_mouse());
     if (failed)

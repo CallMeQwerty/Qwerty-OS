@@ -1,6 +1,7 @@
 #include "drivers/keyboard.h"
 #include "arch/x86/idt.h"
 #include "arch/x86/io.h"
+#include "drivers/timer.h"
 
 #include <stdint.h>
 
@@ -18,6 +19,10 @@
 #define SC_LWIN   (EXTENDED | 0x5B)
 #define SC_RWIN   (EXTENDED | 0x5C)
 #define SC_RCTRL  (EXTENDED | SC_CTRL)
+/* Nobody presses these: keyboards send them around the arrows and the keys near them, depending
+ * on Num Lock and the real Shift. */
+#define SC_FAKE_LSHIFT (EXTENDED | SC_LSHIFT)
+#define SC_FAKE_RSHIFT (EXTENDED | SC_RSHIFT)
 
 /* Indexed by scan code 0x00-0x39. Split literals keep \x1b and \0 from eating the next char. */
 static const char keymap[] =
@@ -42,10 +47,16 @@ static volatile uint16_t buf[BUF_SIZE];
 static volatile char repeats[BUF_SIZE];         /* 1: that key repeats, it was held down */
 static volatile unsigned head, tail;            /* head: write (IRQ), tail: read */
 
+/* A keyboard waits at most 1 second before it repeats a key, and less from then on. A press that
+ * comes later than this after the key's last code is a new one: the release was lost. */
+#define REPEAT_TICKS (TIMER_HZ * 5 / 4)
+
 #define LEFT  1
 #define RIGHT 2
 static int shift, ctrl;                         /* which of the two are held: LEFT, RIGHT, both */
 static int caps, extended;
+static char down[2 * EXTENDED];                 /* 1 for each key that is held */
+static uint32_t code_tick[2 * EXTENDED];        /* and when its last code came */
 static int last_pressed;                        /* the key pressed last, or 0 once it is let go */
 static int esc_starts;                          /* Esc went down as Ctrl+Esc */
 static int repeating;                           /* what is handled now is a repeat */
@@ -68,9 +79,7 @@ static void hold(int *held, int side, int released)
 }
 
 /* The keys after an 0xE0 prefix byte that arrive as KEY_ codes, by scan code. The others are
- * ignored: keypad / and Enter, and the fake Shift presses and releases that keyboards send
- * around these keys, depending on Num Lock and the real Shift. The Windows keys act on the
- * release instead. */
+ * ignored, such as keypad / and Enter. The Windows keys act on the release instead. */
 static const uint8_t extended_keys[][2] = {
     { 0x48, KEY_UP },      { 0x50, KEY_DOWN },      { 0x4B, KEY_LEFT },
     { 0x4D, KEY_RIGHT },   { 0x47, KEY_HOME },      { 0x4F, KEY_END },
@@ -106,12 +115,17 @@ static void keyboard_irq(struct regs *r)
     sc &= 0x7F;
     int key = extended | sc;
     extended = 0;
+    if (key == SC_FAKE_LSHIFT || key == SC_FAKE_RSHIFT)
+        return;
 
-    int last = last_pressed;                    /* before this one; key itself if it repeats */
-    repeating = !released && key == last;
-    if (!released)
+    int last = last_pressed;                    /* before this one */
+    uint32_t now = timer_ticks();
+    repeating = !released && down[key] && now - code_tick[key] <= REPEAT_TICKS;
+    down[key] = !released;
+    code_tick[key] = now;
+    if (!released && !repeating)
         last_pressed = key;
-    else if (key == last)
+    else if (released && key == last)
         last_pressed = 0;
 
     if (key & EXTENDED) {
@@ -142,7 +156,7 @@ static void keyboard_irq(struct regs *r)
         return;
 
     if (sc == SC_ESC) {
-        if (last != key) {                      /* pressed, not repeating */
+        if (!repeating) {
             esc_starts = ctrl && !shift;
             if (esc_starts)
                 push(KEY_START);

@@ -848,6 +848,8 @@ void widget_panel_init(struct widget_panel *p, struct window *win)
     p->win = win;
     p->first = p->last = NULL;
     p->focus = p->hot = p->pressed = p->clicked = NULL;
+    p->key_focus = NULL;
+    p->key_used = 0;
     p->focus_shown = 0;
     p->safe = NULL;
     p->hot_part = p->pressed_part = PART_NONE;
@@ -1115,17 +1117,22 @@ static int move_value(struct widget *f, int c)
     return 1;
 }
 
-int widget_panel_key(struct widget_panel *p, int c)
+/* Returns 1 if a widget used the key; if it returns 0, no handler was called. */
+static int use_key(struct widget_panel *p, int c, int repeated)
 {
     struct widget *f = p->focus, *target;
 
     c = KEY_PLAIN(c);                           /* no widget selects with Shift, for example */
+    if (!repeated)
+        p->key_focus = f;
     if (f)
         set_focus(p, f, 1);                     /* also for a key that the window uses itself */
-    if (f && f->kind == WIDGET_TEXTFIELD && edit_text(f, c))
-        return 1;
-    if ((c == ' ' || c == '\n') && keyboard_repeated())
-        return 1;                               /* what it did can have put something else here */
+    if (f && f->kind == WIDGET_TEXTFIELD && c != '\t' && c != KEY_BACKTAB) {
+        if (p->key_focus != f)
+            return 1;                           /* pressed before the field got the focus */
+        if (edit_text(f, c))
+            return 1;
+    }
 
     switch (c) {
     case '\t':
@@ -1139,12 +1146,14 @@ int widget_panel_key(struct widget_panel *p, int c)
     case ' ':
         if (!f)
             return 0;
-        activate(f, f->value);
+        if (!repeated)
+            activate(f, f->value);
         return 1;
 
     case '\n':
         if (f && f->kind == WIDGET_LIST && f->on_submit) {
-            submit_item(f);
+            if (!repeated)
+                submit_item(f);
             return 1;
         }
         /* The focused button, else the window's default action, else the focused widget.
@@ -1154,7 +1163,7 @@ int widget_panel_key(struct widget_panel *p, int c)
             target = f;
         if (!target)
             return 0;
-        if (interactive(target))
+        if (!repeated && interactive(target))
             activate(target, target->value);
         return 1;
 
@@ -1167,6 +1176,18 @@ int widget_panel_key(struct widget_panel *p, int c)
         return f ? move_value(f, c) : 0;
     }
     return 0;
+}
+
+int widget_panel_key(struct widget_panel *p, int c)
+{
+    int repeated = keyboard_repeated();
+    if (!repeated)
+        p->key_used = 1;                        /* now: a handler may destroy the window */
+    if (use_key(p, c, repeated))
+        return 1;
+    if (!repeated)
+        p->key_used = 0;
+    return p->key_used;
 }
 
 void widget_window_draw(struct window *w, struct rect damage)
