@@ -8,6 +8,8 @@ import zlib
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PART_GAP = 4                            # pixels between the regions of a reference
 BLANK = b"\x80\x80\x80"                 # grey, where a reference shows no part of the screen
+TILE = 16                               # changes in the same or the next square of so many
+                                        # pixels are one place in Difference.places()
 
 
 class Image:
@@ -180,6 +182,14 @@ def parts_size(regions):
     return _part_rows(regions)[1:]
 
 
+def only_parts(parts, regions):
+    """Whether parts, of the size that the regions make, is grey beside and between them. It is
+    not if a region was wider when cropped() made it: the rest of it is still there."""
+    rows, w, h = _part_rows(regions)
+    places = [Rect(0, top, r.w, r.h) for r, top in zip(regions, rows)]
+    return masked(parts, places) == masked(Image(w, h, BLANK * (w * h)), places)
+
+
 def cropped(image, regions):
     """Only the regions of image, one below the other, so that where they are on the screen
     does not matter."""
@@ -215,6 +225,12 @@ def with_masks(image, masks):
     return Image(image.width, image.height, rgb)
 
 
+def _bounds(pixels):
+    xs = [x for x, _ in pixels]
+    ys = [y for _, y in pixels]
+    return Rect(min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
+
+
 class Difference:
     """Where two screenshots of the same size differ outside the masks: the pixel count, the
     bounding box, and a diff image."""
@@ -238,9 +254,25 @@ class Difference:
         return bool(self.pixels)
 
     def bounding_box(self):
-        xs = [x for x, _ in self.pixels]
-        ys = [y for _, y in self.pixels]
-        return Rect(min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
+        return _bounds(self.pixels)
+
+    def places(self):
+        """The bounding boxes of the changes, those with the most changed pixels first."""
+        tiles = {}
+        for x, y in self.pixels:
+            tiles.setdefault((x // TILE, y // TILE), []).append((x, y))
+        places = []
+        while tiles:
+            tile, pixels = tiles.popitem()
+            near = [tile]
+            while near:
+                tx, ty = near.pop()
+                for tile in [(tx + dx, ty + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]:
+                    if tile in tiles:
+                        pixels += tiles.pop(tile)
+                        near.append(tile)
+            places.append((len(pixels), _bounds(pixels)))
+        return [box for _, box in sorted(places, key=lambda place: place[0], reverse=True)]
 
     def image(self, regions=()):
         """The expected screenshot at a third of its brightness, masks hatched in blue,

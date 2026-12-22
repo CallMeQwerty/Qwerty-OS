@@ -252,8 +252,8 @@ SCENARIOS = {
         drag(601, 140, 200, 140),               # Welcome's left edge, 400 to the left
         drag(400, 52, 1000, 52),                # its title bar, 600 to the right: to x 800
         drag(801, 140, 1023, 140),              # its left edge, to the screen's right edge
-        # From x 800 on: 60 px of title bar stay on screen, and nothing where it was, from x 200.
-        check("welcome-left-edge-at-screen-edge", WELCOME.resized(left=480, right=20).on_screen()),
+        # From x 800 on: 60 px of title bar stay on screen, and nothing where it was, from x 199.
+        check("welcome-left-edge-at-screen-edge", WELCOME.resized(left=481, right=20).on_screen()),
     ],
     # A window held at the screen's left edge keeps 60 px of title bar beside its
     # buttons, whether its title bar is dragged there or its right edge.
