@@ -325,7 +325,8 @@ int fat_extend(struct fat_volume *v, uint32_t last, uint32_t want, uint32_t *fir
     if (r != 0)
         return r;
 
-    /* From the end of the run to its start, so that whatever is linked already is whole. */
+    /* From the end of the run to its start. If this stops halfway, the clusters are lost, but
+     * what is there does not lead to free ones, which a file could get. */
     uint32_t end = *first + *count - 1, top = end / ENTRIES, bottom = *first / ENTRIES;
     uint32_t free = v->free;
     int along = last && top == bottom && last / ENTRIES == top;
