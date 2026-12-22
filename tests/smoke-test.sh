@@ -875,6 +875,8 @@ wait_for_shell &&
     run 'widgets' &&
     run 'disks' &&
     run 'nosuchcommand' &&
+    run 'halt nowx' &&
+    run 'reboot later' &&
     type_line 'halt' &&
     wait_until "QEMU to power off after 'halt'" qemu_stopped
 stop_qemu
@@ -961,6 +963,8 @@ check "^Opened the Widgets window\."
 check "^No disks\."
 check "ticks)"
 check "nosuchcommand: command not found"
+check "^usage: halt \[now\]"
+check "^usage: reboot \[now\]"
 check "Powering off."
 if seen "KERNEL PANIC"; then
     error "kernel panicked"
@@ -1035,18 +1039,18 @@ else
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "third boot"
 
-# Fourth boot: on a PC without ACPI, 'halt' cannot power off. It must say so and
+# Fourth boot: on a PC without ACPI, 'halt now' cannot power off. It must say so and
 # stop the CPU, which leaves QEMU running. The clock starts 30 s after midnight here, a
 # later -rtc than the one in QEMUFLAGS, so that 'clock 12' shows that 0:00 is 12 AM.
 boot halt-no-acpi -machine pc,acpi=off -rtc base=2026-01-01T00:00:30
 if wait_for_shell &&
     run 'clock 12' &&
-    type_line 'halt' &&
-    wait_until "the message after 'halt'" seen "It is now safe to turn off your computer."; then
+    type_line 'halt now' &&
+    wait_until "the message after 'halt now'" seen "It is now safe to turn off your computer."; then
     if qemu_running; then
-        echo "ok    halt without ACPI -> message, QEMU still running"
+        echo "ok    halt now without ACPI -> message, QEMU still running"
     else
-        error "QEMU exited after 'halt' without ACPI"
+        error "QEMU exited after 'halt now' without ACPI"
     fi
 fi
 stop_qemu
@@ -1132,7 +1136,7 @@ fi
 # shorter than the 64 KiB that kfree unmaps (#81) and must still find the heap as it was.
 # Without a desktop, 'wallpaper', 'clock' and 'mouse' must say that they apply to the desktop
 # only, 'widgets' that there is no desktop to open its window on, and 'about' must not name a
-# resolution.
+# resolution. 'halt' has no windows to ask about unsaved text, and powers off.
 boot small -m 4M
 wait_for_shell &&
     run 'vm' &&
@@ -1142,7 +1146,9 @@ wait_for_shell &&
     run 'clock 12' &&
     run 'mouse 8' &&
     run 'widgets' &&
-    run 'about'
+    run 'about' &&
+    type_line 'halt' &&
+    wait_until "QEMU to power off after 'halt'" qemu_stopped
 stop_qemu
 
 check "^Kernel heap at 0x00400000, self-test passed\."

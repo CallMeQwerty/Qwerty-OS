@@ -36,6 +36,7 @@ size, `min_w` x `min_h` (`WM_MIN_W` x `WM_MIN_H`, 160x64, by default).
 | `every_second(w)` | Once a second, for every window, hidden ones too |
 | `destroy(w)` | In `wm_destroy`, just before the window is freed |
 | `close(w)` | When the close button is clicked (`wm_close`). Without it, the window is destroyed |
+| `unsaved(w)` | When somebody asks what would be lost if the machine went off now (`wm_unsaved`). It returns the name that the user knows, such as a file's, or `NULL`, and changes nothing. Without it, the window never holds anything unsaved |
 | `resize(w)` | After the content area changed size: by a resize, a maximize or a restore |
 
 The mouse callback gets these actions:

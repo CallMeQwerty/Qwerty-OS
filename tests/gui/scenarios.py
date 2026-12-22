@@ -156,6 +156,12 @@ def restart(on=DEFAULT, damage=()):
     return lambda desktop: desktop.restart(on, damage)
 
 
+def leave(command):
+    """Runs a shell command that must end QEMU, such as halt. It is the last step, or restart()
+    comes next."""
+    return lambda desktop: desktop.leave(command)
+
+
 def remember_heap():
     """Notes how much of the kernel heap is in use, for same_heap(). It types `free` into the
     shell, so plain_terminal() comes after it."""
@@ -266,6 +272,9 @@ LONG_TEXT_TABS = LONG_TEXT.replace("Line 10, ", "Line 10\t\t\t")
 # them a CR without an LF. It ends without a line end.
 ODD_BYTES = b"caf\xc3\xa9\r\n\ttab \x01\x7f \rCR\nLF only\r\nno end"
 
+# What halt and reboot say about unsaved text, and the prompt after it.
+UNSAVED = '{} is not saved in the Text Editor. Save it, or use "{} now".\n> '
+
 # The files that are in / when a scenario starts, contents by path, for those that need more than
 # the empty ones that the shell can make. In the others / is empty.
 FILES_AT_BOOT = {
@@ -277,6 +286,7 @@ FILES_AT_BOOT = {
     "editor-changed": {"/one.txt": b"The first file\n", "/three.txt": b"The third file\n",
                        "/two.txt": b"The second file\n"},
     "editor-resize": {"/long.txt": LONG_TEXT.encode()},
+    "editor-halt": {"/one.txt": b"The first file\n"},
     "resolution-maximized": {"/long.txt": LONG_TEXT.encode()},
 }
 
@@ -1209,6 +1219,46 @@ SCENARIOS = {
         serial("theme dark"),
         check("editor-min-size-dark", screen(TERMINAL)),
     ],
+    # halt and reboot do not throw away text: they name it, and the session goes on. Once it is
+    # saved, halt powers off. A new text counts too, in a minimized window and while the editor asks
+    # for its name, but not when it is empty again. halt now and reboot now end the session in any
+    # case. The settings cannot be saved here, and trying to would print a line: a refused halt has
+    # none before its own. The pauses are for the keys, which the serial port could overtake.
+    "editor-halt": [
+        shell("mkdir /disk/settings.new", "clock 12"),
+        plain_terminal(),
+        key("meta_l", "down", "ret"),           # Files
+        key("down", "ret"),                     # one.txt, below the folder disk
+        keys("New, "),
+        pause(),
+        serial("halt", until="halt\n" + UNSAVED.format("one.txt", "halt")),
+        serial("reboot", until="reboot\n" + UNSAVED.format("one.txt", "reboot")),
+        check("editor-halt", EDITOR),           # still there
+        key("ctrl-s"),
+        check("editor-halt-saved", EDITOR),
+        leave("halt"),
+        restart(),
+        plain_terminal(),
+        key("meta_l", "down", "down", "ret"),   # the Text Editor, with an empty text
+        keys("x"),
+        click(EDITOR.minimize),
+        serial("halt", until=UNSAVED.format("New file", "halt")),
+        check("editor-halt-minimized", TERMINAL),
+        leave("halt now"),
+        restart(),
+        key("meta_l", "down", "down", "ret"),
+        keys("x"),
+        key("ctrl-s"),                          # asks for a name
+        pause(),
+        serial("reboot", until=UNSAVED.format("New file", "reboot")),
+        leave("reboot now"),
+        restart(),
+        key("meta_l", "down", "down", "ret"),
+        keys("x"),
+        key("backspace"),
+        pause(),
+        leave("halt"),
+    ],
     # The resolution with the keyboard alone, from the start menu to the arrow keys, for when it is
     # too large for the monitor. It goes to 1920x1080 and, through all the ones in between, back.
     "resolution-keys": [
@@ -1380,4 +1430,4 @@ MACHINES = {
 }
 
 # The scenarios with a disk. The others have none.
-DISKS = {"settings-saved"}
+DISKS = {"settings-saved", "editor-halt"}

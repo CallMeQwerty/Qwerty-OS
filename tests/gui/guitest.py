@@ -222,6 +222,14 @@ class Desktop:
                 f.write(data)
         self._start(mode)
 
+    def leave(self, command):
+        """Runs a shell command that must end QEMU. After it, only restart() works."""
+        self.serial(command)
+        try:
+            self.proc.wait(TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise TestError(f"QEMU still runs {TIMEOUT:.0f} s after {command!r}") from None
+
     def _archive(self, files):
         """Packs files, contents by path, as the kernel's initial files."""
         path = os.path.join(self.dir, "initrd.tar")
@@ -705,7 +713,8 @@ class Tester:
                         desktop.record()
                     for step in self.steps:
                         step(desktop)
-                        if self.listing and not isinstance(step, scenarios.Check):
+                        if (self.listing and not isinstance(step, scenarios.Check) and
+                                desktop.proc.poll() is None):   # not after leave()
                             desktop.record()
                 except TestError:
                     self.log("--- serial output ---")

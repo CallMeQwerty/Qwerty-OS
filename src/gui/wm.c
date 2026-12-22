@@ -301,6 +301,16 @@ struct window *wm_next(const struct window *w)
     return w->next;
 }
 
+struct window *wm_unsaved(const char **what)
+{
+    for (struct window *w = oldest; w; w = w->next) {
+        *what = w->cls->unsaved ? w->cls->unsaved(w) : NULL;
+        if (*what)
+            return w;
+    }
+    return NULL;
+}
+
 struct window *wm_focused(void)
 {
     for (struct window *w = top; w; w = w->below)

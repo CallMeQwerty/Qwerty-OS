@@ -14,6 +14,8 @@
 #include "gui/settings_file.h"
 #include "gui/theme.h"
 #include "gui/wallpaper.h"
+#include "gui/widget.h"
+#include "gui/wm.h"
 #include "kernel/console.h"
 #include "kernel/heap.h"
 #include "kernel/memory.h"
@@ -400,6 +402,28 @@ static void cmd_crash(const char *args)
                       : : : "eax", "ecx", "edx");
 }
 
+#define UNSAVED_NAME_MAX 60                     /* so the message takes two lines at most */
+
+/* May halt or reboot, which command says, end the session? Not while a window holds something
+ * unsaved, unless the argument is "now". Says why not. */
+static int may_end(const char *command, const char *args)
+{
+    if (strcmp(args, "now") == 0)
+        return 1;
+    if (*args) {
+        kprintf("usage: %s [now]\n", command);
+        return 0;
+    }
+    const char *what;
+    const struct window *w = wm_unsaved(&what);
+    if (!w)
+        return 1;
+    char name[UNSAVED_NAME_MAX + 1];
+    widget_shorten(name, what, UNSAVED_NAME_MAX);
+    kprintf("%s is not saved in the %s. Save it, or use \"%s now\".\n", name, w->title, command);
+    return 0;
+}
+
 /* The last choice may be too fresh to be on the disk. */
 static void save_settings(void)
 {
@@ -418,7 +442,8 @@ static void flush_disks(void)
 
 static void cmd_reboot(const char *args)
 {
-    (void)args;
+    if (!may_end("reboot", args))
+        return;
     save_settings();
     flush_disks();
     kprintf("Rebooting...\n");
@@ -427,7 +452,8 @@ static void cmd_reboot(const char *args)
 
 static void cmd_halt(const char *args)
 {
-    (void)args;
+    if (!may_end("halt", args))
+        return;
     save_settings();
     flush_disks();
     kprintf("Powering off.\n");
@@ -466,8 +492,8 @@ static const struct command commands[] = {
     { "disks",     "list the disks and their free space",                           cmd_disks     },
     { "disktest",  "disktest <disk> [write|check <n>] - test a disk",               disktest      },
     { "crash",     "crash [null|heap] - divide by 0, read address 0 or free twice", cmd_crash     },
-    { "reboot",    "restart the machine",                                           cmd_reboot    },
-    { "halt",      "power off (QEMU/Bochs) or stop",                                cmd_halt      },
+    { "reboot",    "reboot [now] - restart the machine, now: lose unsaved text",    cmd_reboot    },
+    { "halt",      "halt [now] - power off or stop, now: lose unsaved text",        cmd_halt      },
 };
 /* clang-format on */
 

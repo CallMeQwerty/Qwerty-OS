@@ -22,8 +22,8 @@ system can be tested without a display:
    `fstest shell`, a [session with files](#sessions), `help files`, `uptime`, a bad `color`,
    switches of the theme and the accent, a bad `theme` and `accent`, a switch of the
    wallpaper, a bad `wallpaper`, `clock 12`, `clock 24` and a bad `clock`, `mouse 8`, a bad
-   `mouse` and `mouse 5`, `widgets`, `disks`, an unknown command and `halt`, and wait for
-   QEMU to power off.
+   `mouse` and `mouse 5`, `widgets`, `disks`, an unknown command, a bad `halt` and `reboot`, and
+   `halt`, and wait for QEMU to power off.
 4. Check the serial log for the version, the init and graphics messages, each command's
    output, about 3 GiB of usable RAM below 4 GiB and none above (the test expects
    `-m 3G`) and the memory map entry at 1 MiB, and that there was no kernel panic. The
@@ -64,9 +64,9 @@ system can be tested without a display:
    there after `reboot`, and so must the mouse speed that was set right before it, in
    `/disk/settings.txt`. The number of free clusters must be back in FSInfo.
 7. Boot a fourth time on a PC without ACPI (`-machine pc,acpi=off`), with the clock 30
-   seconds after midnight (`-rtc base=2026-01-01T00:00:30`), and run `clock 12` and `halt`.
-   `clock` must show the time as `12:0x:xx AM`. `halt` must print that it is safe to turn
-   off the computer, and QEMU must still be running afterwards.
+   seconds after midnight (`-rtc base=2026-01-01T00:00:30`), and run `clock 12` and
+   `halt now`. `clock` must show the time as `12:0x:xx AM`. `halt now` must print that it is safe
+   to turn off the computer, and QEMU must still be running afterwards.
 8. Boot a fifth time with `-m 4G`, which puts 1 GiB above 4 GiB, and run `mem` and `free`.
    The boot line and `mem` must show that 1 GiB on a line of its own, about 3 GiB below
    4 GiB, and the memory map entry above 4 GiB. The `Page frames:` line and `free` must pass
@@ -93,6 +93,7 @@ system can be tested without a display:
     that the root file system leaves of its first 64 KiB, so this checks that the test trims
     the heap before it compares the heap (#81). Last, `wallpaper`, `clock` and `mouse` must
     say that they apply to the desktop only, and `widgets` that the desktop is not running.
+    `halt` must power off without it, too.
 12. Boot a ninth time with `build/initrd.tar`, and run `fstest`, `fstest files` and `free`. The
     files in `/` must be those of the folder `initrd/`, with the same `cksum`, and nothing about
     them may be printed at boot. As much memory must be reserved as without the archive. The
@@ -268,7 +269,8 @@ as less memory.
 
 A scenario in `DISKS` has a hard disk, a new image in a temporary folder. `restart()` kills QEMU,
 as closing its window does, and boots again with the same disk; `restart(on=SMALL)` expects the
-desktop in that resolution. With `damage=` it changes bytes in the image in between.
+desktop in that resolution. With `damage=` it changes bytes in the image in between. `leave("halt")`
+runs a shell command that must end QEMU, and only `restart()` can come after it.
 
 | Scenario | Checks |
 | --- | --- |
@@ -317,6 +319,7 @@ desktop in that resolution. With `damage=` it changes bytes in the image in betw
 | `editor-bytes` | `editor-bytes`, a file with CR LF and LF, no line end at its end, and bytes that the font has no characters for, with some of them selected; `editor-bytes-saved` after Ctrl+S, which writes the same bytes; `editor-bytes-edited` after two Enters, a Backspace and a letter, with the line end of the file; `editor-not-text` after a double click on a file with a zero byte, which is refused; `editor-too-large` after one on a file of 1 MiB and one byte |
 | `editor-unsaved` | `editor-held-enter` after Enter held down on a file, which opens it and types nothing into it; `editor-unsaved`, the question after typing and the close button; `editor-unsaved-cancelled` after Enter, which cancels, and Ctrl+S, which saves and does not close the window; `editor-not-saved` after more typing, a double click on another file and Don't save, which opens it and leaves the first one as it was saved; `editor-closed` after typing, the close button and Save, which saves and closes |
 | `editor-changed` | With changes by the shell: `editor-changed`, the question after Save, because the file is another one now; `editor-changed-again` after another change and Overwrite, which asks again; `editor-replace` after Save as with the name of a file that exists; `editor-replace-cancelled` after Escape, back at the name; `editor-replaced-file` after Replace; `editor-overwritten-dark` after another change, Ctrl+S, and Shift+Tab twice and Enter, which overwrite it, in the dark theme. No file changes before the answer |
+| `editor-halt` | With a disk on which the settings cannot be saved: `editor-halt`, the Text Editor with a changed file after `halt` and `reboot`, which must name the file and do nothing, not even try to save the settings; `editor-halt-saved` after Ctrl+S, when `halt` must power off; `editor-halt-minimized`, the Terminal after `halt` with a new text in a minimized Text Editor. Then `halt now` must power off. In the next start `reboot` must name a new text while the Text Editor asks where to save it, and `reboot now` must restart. In the last one, `halt` must power off with a new text that is empty again |
 | `editor-resize` | `editor-maximized`; `editor-min-size` after restoring it and dragging its corner past the smallest size, with the caret still in view; `editor-min-size-question`, the question about unsaved changes in the smallest window; `editor-min-size-dark`, the same in the dark theme |
 | `panic` | `panic-page-fault`, the panic screen after `crash null` with the Terminal minimized and the start menu open: the panic closes the menu and shows the Terminal |
 | `panic-taskbar` | `panic-taskbar-hover-cleared`, the panic screen after `crash null` with the pointer on Welcome's taskbar button, which the panic draws without the hover |

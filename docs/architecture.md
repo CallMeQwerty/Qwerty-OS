@@ -46,9 +46,9 @@ A new subsystem gets a new file there and a line in this list.
 | `lib/` | Freestanding helpers: `mem*`, `str*`, the `printf` engine, lists of change listeners (`listeners`) | nothing |
 | `kernel/` | `kernel_main`, the console, `bootinfo` (what the boot loader reported), the boot memory map, the page frame allocator (`pmm`), paging (`vmm`), the kernel heap (`heap`, with its stress test in `heap_stress.c`), `panic` | `arch/x86/`, `drivers/`, `lib/`; `kernel.c` starts every subsystem |
 | `fs/` | The virtual file system (`vfs`), what a file system implements (`filesystem.h`), the RAM file system (`ramfs`), the text of paths (`path`), whole directory trees (`tree`), the initial files (`initrd`, `ustar`), FAT32 (`fat32/`) and which disk is mounted (`storage`), and the tests (`fs_selftest`, `fs_stress`, `fs_files`) | `drivers/`, `kernel/`, `lib/` |
-| `gui/` | `gfx` (drawing), `theme` (colors and sizes), `icons`, `wm` (window manager), `widget` (widget toolkit), `desktop` (background) and `wallpaper` (its wallpapers), `taskbar` and `clock` (its clock format), `app` (the app registry), `startmenu`, and `gui` (start-up and event loop) | `drivers/`, `kernel/`, `lib/`, `shell/`; `gui.c` also `apps/` |
+| `gui/` | `gfx` (drawing), `theme` (colors and sizes), `icons`, `wm` (window manager), `widget` (widget toolkit), `desktop` (background) and `wallpaper` (its wallpapers), `taskbar` and `clock` (its clock format), `app` (the app registry), `startmenu`, and `gui` (start-up and event loop) | `drivers/`, `fs/`, `kernel/`, `lib/`, `shell/`; `gui.c` also `apps/` |
 | `apps/` | The apps, one `.c`/`.h` pair each with the app's window and its `struct app`, and the parts of the Text Editor without a window (`text`, `text_file`) | `drivers/`, `fs/`, `gui/`, `kernel/`, `lib/`, `shell/` |
-| `shell/` | Line editor and built-in commands (`shell`), the commands for files (`files`, and `transfer` for `cp` and `mv`) with their test (`files_test`), the current directory (`path`), and the disk test (`disktest`) | `arch/x86/`, `drivers/`, `fs/`, `gui/theme`, `gui/wallpaper`, `gui/clock`, `kernel/`, `lib/`; `apps/widgets` |
+| `shell/` | Line editor and built-in commands (`shell`), the commands for files (`files`, and `transfer` for `cp` and `mv`) with their test (`files_test`), the current directory (`path`), and the disk test (`disktest`) | `arch/x86/`, `drivers/`, `fs/`, `gui/clock`, `gui/gfx`, `gui/settings_file`, `gui/theme`, `gui/wallpaper`, `gui/widget`, `gui/wm`, `kernel/`, `lib/`; `apps/widgets` |
 
 Dependencies point one way: `lib/` at the bottom, then `arch/x86/` and `drivers/`, then the
 console and the heap, then `fs/`, then `gui/` and `shell/`, then `apps/` on top, with
@@ -60,6 +60,7 @@ included, knows the apps only through the registry. The shell's `widgets` comman
 Widgets window through `apps/widgets`. The shell's `theme` and `accent` commands use
 `gui/theme`, which depends only on `lib/`, its `wallpaper` command uses `gui/wallpaper`,
 which draws through `gfx` but in text mode only records the choice, its `clock` command
-`gui/clock` and its `mouse` command the mouse driver. Everything that uses files includes
-`fs/vfs.h`; `fs/filesystem.h` is for file systems only. Headers are included by their path
-from `src/`, for example `#include "drivers/pci.h"`.
+`gui/clock` and its `mouse` command the mouse driver. `halt` and `reboot` ask `gui/wm` whether a
+window holds unsaved text. Everything that uses files includes `fs/vfs.h`; `fs/filesystem.h` is for
+file systems only. Headers are included by their path from `src/`, for example
+`#include "drivers/pci.h"`.

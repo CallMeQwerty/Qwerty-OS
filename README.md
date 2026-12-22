@@ -129,8 +129,8 @@ try it outside QEMU.
 | `disks` | List the disks with their model and size, and the space on the one at `/disk` |
 | `disktest <disk>` | Check that a disk can be read, and how fast; `write <n>` and `check <n>` after it work only on [test disks](docs/architecture/shell.md#disk-commands) |
 | `crash [null\|heap]` | Divide by zero, with `null` read address 0, or with `heap` free a block twice, to show the panic screen |
-| `reboot` | Restart the machine |
-| `halt` | Power off (QEMU and Bochs) or stop the CPU |
+| `reboot [now]` | Restart the machine. While a window holds unsaved text, only say which; with `now`, restart in any case |
+| `halt [now]` | Power off (QEMU and Bochs) or stop the CPU, with the same rule |
 
 Paths are relative to the current directory unless they start with `/`. Put quotes around one
 with spaces: `cat "to do.txt"`. There are no wildcards yet.

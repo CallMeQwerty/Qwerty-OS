@@ -10,7 +10,8 @@ Where these files come from
 What stays, and what does not
 
   /disk is the hard disk. What you save there is still there after the next
-  start, also when you just close the window of the emulator. "disks" shows
+  start, also when you just close the window of the emulator. That does not
+  ask about text that you have not saved, so save it first. "disks" shows
   how much space is left. If there is no /disk, "disks" says why.
 
   Everything outside /disk is in memory only, and gone after a restart. To

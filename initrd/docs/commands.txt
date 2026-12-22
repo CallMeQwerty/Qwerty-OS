@@ -67,3 +67,5 @@ These stop the system on purpose. Restart the machine afterwards.
 
   reboot            restart the machine
   halt              power off
+  halt now          the same when a window holds unsaved text, which is
+                    lost then; without "now", halt and reboot only say so
