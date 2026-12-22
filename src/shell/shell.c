@@ -16,11 +16,10 @@
 #include "kernel/pmm.h"
 #include "kernel/vmm.h"
 #include "lib/kstring.h"
+#include "shell/files.h"
 
 #include <stddef.h>
 #include <stdint.h>
-
-#define LINE_MAX 128
 
 static const struct multiboot_info *boot_info;
 
@@ -328,8 +327,12 @@ static void cmd_fstest(const char *args)
         fs_list_files();
         return;
     }
+    if (strcmp(args, "shell") == 0) {
+        files_test();
+        return;
+    }
     if (*args && (parse_uint(args, &operations) || operations == 0 || operations > FSTEST_MAX)) {
-        kprintf("usage: fstest [operations, 1 to %u], fstest oom or fstest files\n", FSTEST_MAX);
+        kprintf("usage: fstest [operations, 1 to %u], fstest oom, files or shell\n", FSTEST_MAX);
         return;
     }
     fs_stress_test(operations);
@@ -395,7 +398,7 @@ static const struct command commands[] = {
     { "free",      "used and free memory, and the kernel heap",                     cmd_free      },
     { "vm",        "paging state and the page map",                                 cmd_vm        },
     { "heaptest",  "heaptest [n|oom] - stress-test the kernel heap",                cmd_heaptest  },
-    { "fstest",    "fstest [n|oom|files] - test the file systems, or list files",   cmd_fstest    },
+    { "fstest",    "fstest [n|oom|files|shell] - test file systems or list files", cmd_fstest    },
     { "color",     "color <fg> [bg] - set text colors",                             cmd_color     },
     { "theme",     "theme light|dark - set the desktop theme",                      cmd_theme     },
     { "accent",    "accent <name> - set the accent color",                          cmd_accent    },
@@ -414,10 +417,14 @@ static const struct command commands[] = {
 
 static void cmd_help(const char *args)
 {
-    (void)args;
+    if (strcmp(args, "files") == 0) {
+        files_help();
+        return;
+    }
     for (unsigned i = 0; i < NUM_COMMANDS; i++)
         kprintf("  %s%s- %s\n", commands[i].name, "          " + strlen(commands[i].name),
                 commands[i].help);
+    kprintf("For files: ls, cd, pwd, cat, touch, mkdir, rm, cp, mv. 'help files' tells more.\n");
 }
 
 /* ---------- line editing ---------- */
@@ -447,10 +454,12 @@ static void execute(char *line)
             return;
         }
     }
+    if (files_run(line, args) != 0)
+        return;
     kprintf("%s: command not found (try 'help')\n", line);
 }
 
-static char line[LINE_MAX];
+static char line[SHELL_LINE_MAX];
 static int line_len;
 
 void shell_init(const struct multiboot_info *mbi)
@@ -490,7 +499,7 @@ void shell_input(char c)
     }
     if ((unsigned char)c < 32 || (unsigned char)c > 126)
         return;                                 /* other control chars, Esc, tab */
-    if (line_len < LINE_MAX - 1) {
+    if (line_len < SHELL_LINE_MAX - 1) {
         line[line_len++] = c;
         console_putchar(c);
     }

@@ -524,13 +524,16 @@ int vfs_rmdir(const char *path)
     return r;
 }
 
-/* Is dir the directory node, or somewhere below it in the same file system? */
-static int is_inside(const struct vnode *dir, const struct vnode *node)
+/* Is dir the directory node, or somewhere below it, across mount points? */
+static int is_inside(struct vnode *dir, const struct vnode *node)
 {
-    for (; dir; dir = dir->parent)
-        if (dir == node)
-            return 1;
-    return 0;
+    while (dir != node) {
+        struct vnode *up = above(dir);
+        if (!up || up == dir)                   /* removed, or "/" */
+            return 0;
+        dir = up;
+    }
+    return 1;
 }
 
 /* vfs_rename of the entry node at from, once both places are known. */
@@ -579,6 +582,57 @@ int vfs_rename(const char *from, const char *to)
         vfs_put(node);
     }
     vfs_put(old.dir);
+    return r;
+}
+
+/* Finds the nodes of both paths and holds them. */
+static int find_both(const char *a, const char *b, struct vnode **node_a, struct vnode **node_b)
+{
+    int r = find(a, node_a);
+    if (r != 0)
+        return r;
+    r = find(b, node_b);
+    if (r != 0)
+        vfs_put(*node_a);
+    return r;
+}
+
+int vfs_same(const char *a, const char *b)
+{
+    struct vnode *node_a, *node_b;
+    int r = find_both(a, b, &node_a, &node_b);
+    if (r != 0)
+        return r;
+    r = node_a == node_b;                       /* one vnode per file, while it is held */
+    vfs_put(node_a);
+    vfs_put(node_b);
+    return r;
+}
+
+int vfs_is_inside(const char *path, const char *dir)
+{
+    struct vnode *inner, *outer;
+    int r = find_both(path, dir, &inner, &outer);
+    if (r != 0)
+        return r;
+    if (inner->type != VFS_DIR || outer->type != VFS_DIR)
+        r = VFS_ERR_NOT_DIR;
+    else
+        r = is_inside(inner, outer);
+    vfs_put(inner);
+    vfs_put(outer);
+    return r;
+}
+
+int vfs_has_mount(const char *path)
+{
+    struct vnode *node;
+    int r = find(path, &node);
+    if (r != 0)
+        return r;
+    for (int i = 1; i < VFS_MOUNT_MAX && r == 0; i++)
+        r = mounts[i].fs && is_inside(mounts[i].covered, node);
+    vfs_put(node);
     return r;
 }
 

@@ -44,17 +44,104 @@ boot messages appear in the Terminal window. `console_use_vga` switches back.
   and echoed. Backspace deletes, Ctrl+C drops the line, Ctrl+L clears the screen and reprints
   the line, Enter runs it. Other control characters are ignored.
 - **Commands.** A line is split into the command name and the rest, with spaces trimmed.
-  The name is looked up in the static `commands` table of `{ name, help, fn }`; an unknown
-  name prints `command not found`. `help` prints the table.
+  The name is looked up in the static `commands` table of `{ name, help, fn }`, then among
+  the [file commands](#files-and-directories); an unknown name prints `command not found`.
+  `help` prints the table.
 - **Adding a command.** Write `static void cmd_name(const char *args)` and add a row to
-  `commands`. Output goes through `kprintf`.
+  `commands`. Output goes through `kprintf`. `help` has to fit in the Terminal's 25 rows,
+  because it cannot scroll back. That is why the file commands take one line of it and have
+  `help files` for the rest.
 - **Blocking.** A command runs inside the event loop, so the desktop stops until it
-  returns. That is why `sleep` is capped at 60 seconds until the scheduler arrives in
-  v0.5.0.
+  returns: nothing is repainted, the pointer stands still, and the command's output appears
+  at the end. Keys typed meanwhile wait in the keyboard's queue of 128 and are handled after
+  it. That is why `sleep` is capped at 60 seconds until the scheduler arrives in v0.5.0.
 
 Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `heaptest`,
 `fstest`, `color`, `theme`, `accent`, `wallpaper`, `clock`, `mouse`, `widgets`, `sleep`,
-`crash`, `reboot`, `halt`. The [README](../../README.md#shell) describes each one.
+`crash`, `reboot`, `halt`, and for files `ls`, `cd`, `pwd`, `cat`, `touch`, `mkdir`, `rm`, `cp`
+and `mv`. The [README](../../README.md#shell) describes each one.
+
+### Files and directories
+
+`shell/files.c` has the commands for files, on top of `fs/vfs.h`
+([File systems](filesystem.md)). They have a table of their own, with how many arguments each
+takes and whether it knows `-r`; `files_run` checks both before it calls the command.
+
+```text
+> mkdir docs "my files"
+> cd docs
+> touch a b
+> cp a b "../my files"
+> cp a ./a
+cp: ./a: is the source itself
+> mv ../docs ../papers
+> pwd
+/papers
+> ls . "../my files"
+.:
+         0  a
+         0  b
+
+../my files:
+         0  a
+         0  b
+> rm -r ../papers
+rm: ../papers: is the current directory or contains it
+```
+
+- **Arguments.** Spaces separate them, and `'...'` or `"..."` keeps spaces in one. There is
+  no backslash escape. `-r` can stand anywhere, and `--` ends the options, for names that
+  start with `-`.
+- **Errors** are `<command>: <path>: <reason>`, with the path as it was typed. Most reasons
+  come from `vfs_error_text`. A command goes on with its other arguments after an error.
+- **Current directory.** The shell keeps an absolute path and puts it in front of relative
+  ones. `cd` checks that the path leads to a directory and takes `.` and `..` out of it; `cd`
+  alone goes to `/`.
+  - `mv` of the current directory, or of one above it, takes it along, so `pwd` prints the
+    new path.
+  - `rm` refuses to remove it, one above it, or `/`. So does `mv` to another file system.
+  - It is a path and not a hold on the directory. If something other than the shell removes
+    or renames the directory, `pwd` and every relative path say `no such file or directory`
+    until the next `cd` with an absolute path. No command falls back to another directory.
+- **`ls`** prints one entry on each line, with the size in bytes, in the file system's order.
+  A directory has `-` for its size and a slash after its name. All names are listed, also those
+  that start with a dot.
+- **`cat`** prints text. A byte that is neither printable ASCII nor a tab or line end becomes
+  `?`, because the console mirrors everything to the serial port, where an escape sequence
+  would reach the terminal at the other end. `\r\n` is a line end. If the file does not end with
+  one, `cat` adds it, so the prompt starts on a new line.
+- **`touch`** makes an empty file and leaves one that exists alone: the VFS keeps no times.
+- **`cp` and `mv` replace an existing file without asking,** as on Unix. A command has no way
+  to ask, and refusing would only teach people to run `rm` first, which is less safe. Instead,
+  accidents are caught:
+  - A source that is the target itself is refused, whatever the paths look like. `vfs_same`
+    tells, so it holds on FAT32 for `Foo` and `foo` too, where `mv Foo foo` changes the
+    spelling.
+  - Two sources of one command never land on each other: `mv a/x b/x dir` moves the first
+    and refuses the second.
+  - Only a file replaces a file. Directories are never replaced or merged.
+- **Copies are complete or not there.** The copy is made next to the target under a free name,
+  `copy0.tmp` or a higher number, and `vfs_rename` gives it the target's name once every byte is
+  written. If anything fails, the target is what it was, and the unfinished copy is removed; if
+  that fails too, `cp` says where it is. When QEMU is closed in the middle, only `copy0.tmp`
+  is left. The price is that replacing a file needs room for the old and the new one together.
+- **`mv` to another file system** copies in the same way, and removes the source only after
+  the copy has its name. If the source cannot be removed then, it says so, and both are there.
+- **Whole trees.** `rm -r`, `cp -r` and `mv` keep the path of where they are and nothing else.
+  They go down by adding a name and up by cutting it off. Then `rm -r` starts the directory's
+  listing again, and a copy goes on after the entry it came from. So stack and descriptors do
+  not grow with the depth, only the path does, on the heap. Each step looks its path up from the
+  root, so a very deep tree is slow: 300 levels take a fraction of a second, 1,000 some seconds.
+  `cp -r` of a directory into itself is refused, also through a mount point.
+- **Mounted file systems.** `rm -r`, and `mv` to another file system, refuse a directory with
+  another file system mounted in it before they touch anything. `cp -r` copies what is in it.
+- **Memory.** `rm` of a file with a path of up to 255 bytes needs no memory, so files that
+  filled it can always be removed.
+- **Long copies.** `cp`, `mv` and `rm -r` stop the desktop like every command. In the RAM file
+  system a copy only moves memory, but with a disk it can take seconds. They cannot be
+  interrupted, and neither can `cat`: only the line editor reads Ctrl+C, after the command.
+
+There are no wildcards, redirection or tab completion.
 
 ### Memory statistics
 

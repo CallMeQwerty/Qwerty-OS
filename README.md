@@ -43,7 +43,8 @@ a time. See [Limits](#limits) before you try it outside QEMU.
   and shrinking with use; it panics on a double free or a damaged block, and a self-test
   runs at boot
 - Virtual file system with mount points, and a RAM file system at `/`, checked by a self-test at
-  boot; the commands and apps that work with files come later in v0.4.0
+  boot; the [shell](#shell) has the usual commands for files, and the apps for them come later
+  in v0.4.0
 - Initial files: the kernel unpacks a tar archive that the boot loader brings along into `/`; a
   damaged one never stops the boot
 - Text console with `kprintf`, mirrored to the serial port
@@ -88,7 +89,7 @@ a time. See [Limits](#limits) before you try it outside QEMU.
 
 | Command | What it does |
 | --- | --- |
-| `help` | List the commands |
+| `help [files]` | List the commands, or with `files` those for files and directories |
 | `about` | Version, hardware summary, boot loader and kernel command line |
 | `clear` | Clear the screen (also Ctrl+L) |
 | `echo <text>` | Print the text |
@@ -97,7 +98,16 @@ a time. See [Limits](#limits) before you try it outside QEMU.
 | `free` | Total, used and free memory from the page frame allocator, with the used memory split into reserved at boot and allocated since; then the kernel heap's mapped size, bytes in use and bytes free |
 | `vm` | Whether paging is on, and which addresses are mapped where |
 | `heaptest [n\|oom]` | Stress-test the kernel heap with n random calls, 20,000 by default, or with `oom` run it out of memory |
-| `fstest [n\|oom\|files]` | Stress-test the file systems with n random calls, 20,000 by default, and more, or with `oom` fill memory with files; use that with a small `-m`, because the desktop stands still while it runs. With `files`, list every file with its checksum and size |
+| `ls [path]...` | List directories, by default the current one, with the size of each file in bytes |
+| `cd [directory]` | Change the current directory, or without an argument go to `/` |
+| `pwd` | Print the current directory |
+| `cat <file>...` | Print files as text, with `?` for bytes that are not |
+| `touch <file>...` | Make empty files |
+| `mkdir <directory>...` | Make directories |
+| `rm [-r] <path>...` | Remove files, or with `-r` also directories and everything in them, for good |
+| `cp [-r] <from>... <to>` | Copy a file to another name, or files into a directory; with `-r` also directories. An existing file is replaced |
+| `mv <from>... <to>` | Rename a file or directory, or move some into a directory, also to another file system. An existing file is replaced |
+| `fstest [n\|oom\|files\|shell]` | Stress-test the file systems with n random calls, 20,000 by default, and more, or with `oom` fill memory with files; use that with a small `-m`, because the desktop stands still while it runs. With `files`, list every file with its checksum and size, and with `shell`, test the file commands |
 | `color <fg> [bg]` | Set the text colors, 0-15 |
 | `theme light\|dark` | Switch the desktop to the light or dark theme |
 | `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |
@@ -109,6 +119,9 @@ a time. See [Limits](#limits) before you try it outside QEMU.
 | `crash [null\|heap]` | Divide by zero, with `null` read address 0, or with `heap` free a block twice, to show the panic screen |
 | `reboot` | Restart the machine |
 | `halt` | Power off (QEMU and Bochs) or stop the CPU |
+
+Paths are relative to the current directory unless they start with `/`. Put quotes around one
+with spaces: `cat "to do.txt"`. There are no wildcards yet.
 
 The theme, accent, wallpaper, clock and mouse commands change what the Settings app
 changes, and an open Settings window follows them. The line editor supports Backspace,

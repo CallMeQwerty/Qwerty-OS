@@ -17,11 +17,12 @@ system can be tested without a display:
 2. Type commands into the serial port through a FIFO, and wait for the `> ` prompt before
    each one. The kernel clears the UART FIFO when it sets up COM1, so nothing is typed before
    the first prompt.
-3. Run `help`, `echo`, `mem`, `vm`, `free`, `heaptest`, `free` again, `fstest`, `uptime`, a
-   bad `color`, switches of the theme and the accent, a bad `theme` and `accent`, a switch of
-   the wallpaper, a bad `wallpaper`, `clock 12`, `clock 24` and a bad `clock`, `mouse 8`,
-   a bad `mouse` and `mouse 5`, `widgets`, an unknown command and `halt`, and wait for QEMU
-   to power off.
+3. Run `help`, `echo`, `mem`, `vm`, `free`, `heaptest`, `free` again, `fstest`,
+   `fstest shell`, a [session with files](#sessions), `help files`, `uptime`, a bad `color`,
+   switches of the theme and the accent, a bad `theme` and `accent`, a switch of the
+   wallpaper, a bad `wallpaper`, `clock 12`, `clock 24` and a bad `clock`, `mouse 8`, a bad
+   `mouse` and `mouse 5`, `widgets`, an unknown command and `halt`, and wait for QEMU to
+   power off.
 4. Check the serial log for the version, the init and graphics messages, each command's
    output, about 3 GiB of usable RAM below 4 GiB and none above (the test expects
    `-m 3G`) and the memory map entry at 1 MiB, and that there was no kernel panic. The
@@ -44,7 +45,8 @@ system can be tested without a display:
    boundary), and free must drop by just as much, after the trimmed pages came back.
    `wallpaper`, `clock` and `mouse` must not say that the desktop is missing. `clock` must
    print the time from the RTC in the new format: an hour from 1 to 12 with AM or PM, then
-   an hour from 00 to 23 without. `fstest` must print `fstest: passed`.
+   an hour from 00 to 23 without. `fstest` and `fstest shell` must print `fstest: passed`,
+   and the `cat` of a binary file in `fstest shell` must print `?` for its control characters.
    The kernel boots without an archive, so `fstest files` must find `/` empty, and there must be
    no message about it.
 5. Boot a second time with a 64 KiB Multiboot module of zeros (`-initrd`). The allocator's
@@ -109,6 +111,17 @@ system can be tested without a display:
 
 `make iso-test` boots the CD image instead, with the same script (`--iso`). GRUB must start the
 kernel and load the archive: `fstest files` must show the files of `initrd/` there too.
+
+### Sessions
+
+The commands for files are tested with a transcript, `file_session` in the script: lines that
+start with `> ` are typed, and the lines between them are what the shell must answer, exactly.
+Lines that start with `#` are comments. `session` types all commands at once, so that a long
+transcript takes little time; QEMU hands them to the kernel's UART as fast as it reads. On a
+difference the test prints the `diff`. To test a new command this way, add lines to the
+transcript.
+
+### Timeouts and CI
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
 failure the script prints the serial log and exits with status 1. CI runs both on
