@@ -79,7 +79,7 @@ static int write_record(struct fat_volume *v, const struct fat_node *n, const ui
     }
     memcpy(record + RECORD_ENTRY, was, FAT_SLOT);
     fat_put32(record + RECORD_SUM, checksum());
-    int r = fat_flush(v);                       /* what the new entry points at comes first */
+    int r = fat_flush(v);                       /* no old name may be at the new place after it */
     if (r == 0)
         r = fat_write_meta(v, v->record, record);
     return r ? r : fat_flush(v);

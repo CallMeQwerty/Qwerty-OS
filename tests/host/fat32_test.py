@@ -770,6 +770,8 @@ def device_errors(kind, every):
                 compare(m.tree(), Volume(left).tree())
             except AssertionError as e:
                 raise AssertionError(f"{kind} {at}: the disk has something else: {e}") from None
+            if kind == "write" and errors and m.disk.failed_write < Volume(image).data:
+                check(m.read_only(), f"{kind} {at}: still writable after an error in a FAT")
             m.unmount()
         check(m.lib.heap_allocations() == 0, "memory was not given back")
         try:
@@ -838,8 +840,7 @@ def memory_errors():
 
 def damaged(seed, count):
     """Images with a few wrong bytes where it hurts. The driver may refuse them, but it must
-    come back, and files that the damage does not touch stay as they are on a disk that is not
-    written."""
+    come back. Files that the damage does not touch can be read before and after the calls."""
     rng = random.Random(seed)
     m = Machine()
     b = Builder(300, reserved=8)
@@ -850,7 +851,18 @@ def damaged(seed, count):
         for i in range(12)), "Sub directory")
     good = b.finish()
     fat, root = b.reserved * 512, b.data * 512
-    refused = failed = 0
+    refused = failed = intact = 0
+    # What a file needs: the boot sector, the root directory up to its entry, its chain, and its
+    # contents.
+    needs = {}
+    for path, entry in Volume(good).files():
+        if path in ("/SMALL.TXT", "/A big file.bin"):
+            end = good.index(entry.raw, root) + 32
+            needs[path] = [range(512), range(root, end)] + \
+                [range(fat + c * 4, fat + c * 4 + 4) for c in (2, *entry.clusters)] + \
+                [range(root + (c - 2) * 512, root + (c - 1) * 512) for c in entry.clusters]
+    check(len(needs) == 2)
+    contents = {path: Volume(good).tree()[path] for path in needs}
     for i in range(count):
         image = bytearray(good)
         for _ in range(rng.choice([1, 1, 2, 5, 40])):
@@ -867,6 +879,11 @@ def damaged(seed, count):
             refused += 1
             check(bytes(m.image()) == bytes(image), "a refused disk was written")
             continue
+        whole = [path for path, parts in needs.items()
+                 if all(image[p.start:p.stop] == good[p.start:p.stop] for p in parts)]
+        intact += len(whole)
+        for path in whole:
+            check(m.read(path) == contents[path], i, path, "is not damaged, but is different")
         errors = []
         for name, call in [("list", lambda: walk_some(m)), *script(m)]:
             try:
@@ -878,8 +895,11 @@ def damaged(seed, count):
                               "NOT_DIR", "NOT_EMPTY", "NAME_TOO_LONG", "IO"}, i, errors)
         check("IO" not in errors, i, "went past the end of the disk")
         check(m.disk.reads < 200000, i, "read", m.disk.reads, "times")
+        for path in whole:
+            check(m.read(path) == contents[path], i, path, "was changed")
         m.unmount()
-    return f"{count} disks, {refused} refused, {failed} found damaged"
+    check(intact > count // 4, "only", intact, "files that were not damaged")
+    return f"{count} disks, {refused} refused, {failed} found damaged, {intact} files intact"
 
 
 def walk_some(m, limit=200):
@@ -1902,6 +1922,23 @@ def open_files():
     m.close(a)
     m.close(b)
 
+    # A file that is emptied and written again gets other clusters. What the driver knew of the old
+    # ones must not lead there.
+    for size in (100, 600, len(data)):
+        fd = m.open("/again", "READ", "WRITE", "CREATE")
+        m.write_at(fd, 0, data[:size])
+        check(m.read_fd(fd, size) == data[:size])
+        m.call("vfs_truncate", fd, 0)
+        m.write("/between", 0, data)
+        m.write_at(fd, 0, data[::-1])
+        check(m.read_fd(fd, len(data)) == data[::-1], "emptied, and then wrong")
+        found = Volume(m.image()).tree()
+        check(found["/again"] == data[::-1] and found["/between"] == data, "wrong on the disk")
+        m.call("vfs_truncate", fd, 0)
+        m.close(fd)
+    m.call("vfs_unlink", "/again")
+    m.call("vfs_unlink", "/between")
+
     # Remove everything while it is listed.
     for i in range(60):
         m.write(f"/d/file with a long name {i}", 0, b"%d" % i)
@@ -2114,9 +2151,12 @@ def renames(m):
     b = Builder(100)
     b.add_directory(b"DIR        ")
     b.add_directory(b"MOVED      ", short_slot(b"INSIDE  TXT"))
-    b.add(b"FILE    TXT", b"contents" * 100)
+    first = b.chain(b"contents" * 100)
+    b.slots[None] += short_slot(b"FILE    TXT", first, 800)
     b.add(b"EMPTY   TXT")
     b.add(b"OTHER   TXT", b"other" * 300)
+    # Behind its end this directory has old entries of the file: they must not be taken for a name.
+    b.add_directory(b"STALE      ", bytes(32) + short_slot(b"OLD     TXT", first, 800) * 13)
     image = b.finish()
     m.load(image)
     check(m.mount() is None)
@@ -2127,6 +2167,7 @@ def renames(m):
     for old, new in (("/FILE.TXT", "/DIR/a long new name.txt"), ("/FILE.TXT", "/DIR/other.txt"),
                      ("/EMPTY.TXT", "/DIR/new.txt"), ("/EMPTY.TXT", "/DIR/none.txt"),
                      ("/EMPTY.TXT", "/DIR/other.txt"), ("/FILE.TXT", "/DIR/none.txt"),
+                     ("/FILE.TXT", "/STALE/a long new name.txt"),
                      ("/MOVED", "/DIR/moved")):
         m.load(image)
         check(m.mount() is None)

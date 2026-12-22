@@ -325,8 +325,10 @@ that returned.
   must do no harm.
 - **A disk that fails.** Each read, write and flush fails in turn, once or for good, and so does
   each allocation. The files must be intact, and what the driver shows must be what is on the disk.
+  After an error in a FAT the volume must be read-only.
 - **Damaged disks.** 1,200 images with random damage where it hurts, and chains and directories
-  that lead into themselves. Every call must return, and none may go past the end of the disk.
+  that lead into themselves. Every call must return, and none may go past the end of the disk. A
+  file whose entry and chain are not damaged must have its contents before and after the calls.
   Entries with a first cluster that the volume does not have: whatever is done with such a file, no
   other one may change. The functions for the FAT get such numbers directly, too. Directories with
   two entries, and directories whose chains meet: what is in them is held through one of them and
