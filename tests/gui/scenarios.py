@@ -67,6 +67,11 @@ def double_click(x, y):
     return steps
 
 
+def held_click(x, y):
+    """A click at (x, y) that takes longer than the time of a double click."""
+    return press(x, y), pause(0.6), release()
+
+
 def drag(x0, y0, x1, y1):
     """Presses the left button at (x0, y0), moves to (x1, y1) and lets go."""
     return lambda desktop: desktop.drag(x0, y0, x1, y1)
@@ -357,12 +362,47 @@ SCENARIOS = {
         check("second-press-maximized", MAXIMIZED),     # b.txt is selected, as before
         click(taskbar_button(WELCOME)),
         click(WELCOME.maximize),                        # over Files
-        click(MAXIMIZED.close),
+        click(MAXIMIZED.close.moved(2, 0)),
         pause(0.3),
-        click(MAXIMIZED.close),
+        click(MAXIMIZED.close),                 # neither the move nor the press counts, or ...
         pause(0.3),
-        click(MAXIMIZED.close),
+        click(MAXIMIZED.close),                 # ... starts the half second again
         check("second-press-stack", MAXIMIZED.title_bar, TASKBAR),  # both are closed
+    ],
+    # The half second counts from the release, where a button acts: after a click that was held
+    # longer than that, on a title button and on one in a window, and after one that ended 6 pixels
+    # further, still on the button, both there and back where it started. A press where a drag ended
+    # counts at once, but not as a double click with the one that started it.
+    "second-press-held": [
+        shell("touch a.txt b.txt"),
+        click(START_BUTTON),
+        click(menu_row(FILES)),
+        key("delete"),
+        *SETTINGS_OVER_DELETE,
+        *held_click(*DELETE_YES),
+        click(*DELETE_YES),
+        check("second-press-held", FILES, TASKBAR),     # it still asks about a.txt
+        *SETTINGS_OVER_DELETE,
+        drag(*DELETE_YES, DELETE_YES[0] + 6, DELETE_YES[1]),
+        click(DELETE_YES[0] + 6, DELETE_YES[1]),
+        move(*DELETE_YES),
+        check("second-press-held", FILES, TASKBAR, again=True),
+        *SETTINGS_OVER_DELETE,
+        drag(*DELETE_YES, DELETE_YES[0] + 6, DELETE_YES[1]),
+        click(*DELETE_YES),
+        check("second-press-held", FILES, TASKBAR, again=True),
+        click(START_BUTTON),
+        click(menu_row(EDITOR)),
+        keys("x"),
+        click(EDITOR.close),
+        drag(400, 96, 400 + DELETE_YES[0] - EDITOR_OTHER[0], 96 + DELETE_YES[1] - EDITOR_OTHER[1]),
+        pause(),
+        *held_click(*DELETE_YES),               # Don't save, which closes the editor
+        click(*DELETE_YES),
+        check("second-press-held", FILES, TASKBAR, again=True),
+        drag(400, 144, 440, 174),               # Files, by its title bar, twice
+        drag(440, 174, 480, 204),
+        check("second-press-dragged", FILES.moved(80, 60)),
     ],
     # The same with the start menu: it stays open after a double click on the start button, and
     # the Terminal, launched with one, whose minimize button comes up under the pointer.
@@ -374,6 +414,20 @@ SCENARIOS = {
         double_click(*ON_ITS_ROW.minimize.center),      # the Terminal row
         check("second-press-menu", ON_ITS_ROW.title_bar.on_screen(), WELCOME.title_bar,
               taskbar_button(TERMINAL), taskbar_button(WELCOME)),
+        click(ON_ITS_ROW.minimize),
+        click(START_BUTTON),
+        *held_click(*ON_ITS_ROW.minimize.center),
+        click(ON_ITS_ROW.minimize),
+        check("second-press-menu", ON_ITS_ROW.title_bar.on_screen(), WELCOME.title_bar,
+              taskbar_button(TERMINAL), taskbar_button(WELCOME), again=True),
+        click(START_BUTTON),
+        press(*ON_ITS_ROW.minimize.center),
+        key("esc"),                             # closes the menu while the button is held
+        pause(0.6),
+        release(),
+        click(ON_ITS_ROW.minimize),
+        check("second-press-menu", ON_ITS_ROW.title_bar.on_screen(), WELCOME.title_bar,
+              taskbar_button(TERMINAL), taskbar_button(WELCOME), again=True),
     ],
     # The same with a new resolution, which puts the taskbar under the pointer, or moves Settings
     # away from over a question of the Files window.
@@ -394,6 +448,20 @@ SCENARIOS = {
         double_click(306, 437),                 # 1024x768: Settings goes back to y 506
         switched_to(DEFAULT),
         check("second-press-1024", screen()),   # it still asks about a.txt
+        key("home"),                            # 800x600
+        switched_to(SMALL),
+        *held_click(306, 437),                  # it switches while the button is held
+        click(306, 437),
+        switched_to(DEFAULT),
+        check("second-press-1024", screen(), again=True),
+        key("home"),                            # 800x600
+        switched_to(SMALL),
+        press(300, 437),
+        switched_to(DEFAULT),
+        move(306, 437),                         # after the switch, with the button still down
+        release(),
+        click(306, 437),
+        check("second-press-1024", screen(), again=True),
     ],
     # Resizing from a corner and from an edge, and the minimum size.
     "resize": [
@@ -619,7 +687,8 @@ SCENARIOS = {
         click(622, 368),                        # segmented control: Month
         click(194, 324),                        # Show seconds: off, on its box
         click(260, 348),                        # Snap to edges: on, on its text
-        drag(502, 424, 590, 424),               # the slider's thumb from 4 to 9
+        drag(502, 424, 546, 424),               # the slider's thumb from 4 to 9, with ...
+        drag(546, 424, 590, 424),               # ... another press on the way
         click(622, 368),                        # the chosen segment again: no change
         move(590, 424),                         # back to where the drag left the pointer
         check("widgets-mouse", WIDGETS),        # the status line still shows the slider

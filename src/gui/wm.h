@@ -200,9 +200,9 @@ void wm_set_pointer(int x, int y);
  * maximizes or restores the window if it is the second click of a double click there;
  * or goes to the window's mouse callback. The taskbar gets the mouse the way a window's
  * content area does (taskbar_mouse). While a popup is open, it takes the mouse (see
- * struct wm_popup). A press that comes like the second one of a double click does nothing at
- * all if something else is there by then: another window, the desktop, the taskbar or a popup,
- * or another part of a window that has moved. */
+ * struct wm_popup). A press as soon after a click as the second one of a double click does
+ * nothing at all if the click put something else there: another window, the desktop, the taskbar
+ * or a popup, or another part of a window that has moved. */
 void wm_mouse(int x, int y, int buttons);
 /* The key that keyboard_poll returned last: goes to the open popup, or else to the focused
  * window's key callback. While it is held down, its repeats go only to what got the press. */
