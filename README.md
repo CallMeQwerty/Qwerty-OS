@@ -24,7 +24,7 @@ It is small and emulator-first. Everything runs in kernel mode, files live in me
 there are no processes yet. The [roadmap](ROADMAP.md) adds disks and processes one milestone at
 a time. See [Limits](#limits) before you try it outside QEMU.
 
-![The Qwerty OS desktop in QEMU right after boot: the Terminal window with the boot messages, the System window with memory, screen, uptime and clock, the Welcome window, and the taskbar with the Qwerty OS start button, a button per window and a clock](docs/assets/desktop.png)
+![The Qwerty OS desktop in QEMU right after boot: the Terminal window with the boot messages, the Welcome window beside it, and the taskbar with the Qwerty OS start button, a button per window and a clock](docs/assets/desktop.png)
 
 ## Features
 
@@ -69,8 +69,8 @@ a time. See [Limits](#limits) before you try it outside QEMU.
 - Six wallpapers, gradients and patterns, and a mouse cursor
 - Light and dark themes with six accent colors
 - Five apps: Terminal (the shell), System (usable, used and free memory, updated live;
-  screen, uptime, clock, boot loader), Welcome, Widgets and Settings. The first three open
-  at boot
+  screen, uptime, clock, boot loader), Welcome, Widgets and Settings. Terminal and Welcome
+  open at boot, the others from the start menu
 - Settings: the theme, the accent color, the wallpaper (with a preview), the mouse speed and
   a 12- or 24-hour clock, applied as they change. They are not saved yet: that comes with the
   file system in v0.4.0

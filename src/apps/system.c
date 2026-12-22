@@ -109,7 +109,8 @@ struct window *system_open(void)
 {
     if (sys_window)
         return sys_window;
-    sys_window = wm_create(&system_class, "System", 700, 40, 300, 148, &panel);
+    /* The free space of the first screen: beside the Terminal, right below Welcome. */
+    sys_window = wm_create(&system_class, "System", 680, 212, 300, 148, &panel);
     if (!sys_window)
         return NULL;
     /* The labels have a fixed layout: the window can grow, but not shrink below it. */

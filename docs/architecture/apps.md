@@ -39,8 +39,8 @@ in the start menu. So a closed app has no button, and the start menu opens it ag
 Each app opens its window with the `open` of its `struct app`, a function called
 `<name>_open` (see [App registry and start menu](#app-registry-and-start-menu)). An app keeps at most one window
 and returns it if it is open already; `widgets_open` also raises it. `gui_run` opens
-Terminal, System and Welcome at boot, and the start menu opens any app. The shell's
-`widgets` command opens the Widgets window too:
+Terminal and Welcome at boot, and the start menu opens any app. The shell's `widgets`
+command opens the Widgets window too:
 
 | Window | Content size | Resizable | Close button | Content |
 | --- | --- | --- | --- | --- |

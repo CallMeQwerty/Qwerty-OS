@@ -115,11 +115,11 @@ class Window(Region):
 
 TERMINAL = Window("Terminal", 30, 40, 640, 400, resizable=False)
 TERMINAL_FREE_FRAMES = TERMINAL.inside(106, 72, 48, 16)     # free page frames in the boot messages
-SYSTEM = Window("System", 700, 40, 300, 148)
+SYSTEM = Window("System", 680, 212, 300, 148)
 SYSTEM = SYSTEM.masked(SYSTEM.inside(84, 52, 80, 34),       # the Used and Free figures
                        SYSTEM.inside(100, 106, 40, 16),     # Uptime's minutes and seconds
                        SYSTEM.inside(108, 124, 40, 16))     # Clock's, in either format
-WELCOME = Window("Welcome", 680, 230, 324, 130)
+WELCOME = Window("Welcome", 680, 40, 324, 130)
 WIDGETS = Window("Widgets", 172, 200, 776, 276)
 SETTINGS = Window("Settings", 264, 244, 488, 220)
 
@@ -128,7 +128,7 @@ MAXIMIZED = Window("maximized", 0, 0, SCREEN_W - 2 * BORDER,
                    SCREEN_H - TASKBAR_H - TITLE_H - BORDER)
 
 # What the desktop starts with, in the order the windows are created (start_apps in gui.c).
-OPEN_AT_BOOT = [TERMINAL, SYSTEM, WELCOME]
+OPEN_AT_BOOT = [TERMINAL, WELCOME]
 
 # ---- the desktop ----
 # The strips above and below the windows that are open at boot.
@@ -148,9 +148,11 @@ TASKBAR = Region(0, TASKBAR_Y, SCREEN_W, TASKBAR_H, CLOCK.masks)
 START_BUTTON = Region(4, TASKBAR_Y + TASKBAR_INSET, 112, TASKBAR_H - 2 * TASKBAR_INSET)
 
 
-def taskbar_button(window):
-    """The window's button: those of the boot windows come first, then the next one opened."""
-    titles = [w.title for w in OPEN_AT_BOOT]
+def taskbar_button(window, opened=OPEN_AT_BOOT):
+    """The window's button. The buttons are in the order in which the windows were opened: give
+    the others, in that order, if they are not just those that are open at boot. A window that
+    is not among them was opened last."""
+    titles = [w.title for w in opened]
     i = titles.index(window.title) if window.title in titles else len(titles)
     return Region(TASKBAR_BUTTON_X + i * (TASKBAR_BUTTON_W + TASKBAR_BUTTON_GAP),
                   START_BUTTON.y, TASKBAR_BUTTON_W, START_BUTTON.h)
