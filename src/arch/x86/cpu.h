@@ -23,6 +23,15 @@ static inline void irq_enable(void)
     __asm__ volatile ("sti" : : : "memory");
 }
 
+#define EFLAGS_IF (1u << 9)                     /* interrupts on */
+
+static inline int irq_enabled(void)
+{
+    uint32_t eflags;
+    __asm__ volatile ("pushfl; popl %0" : "=r"(eflags) : : "memory");
+    return (eflags & EFLAGS_IF) != 0;
+}
+
 /* Enables interrupts and sleeps until the next one. sti takes effect only after the
  * next instruction, so no IRQ can arrive before hlt: called with interrupts off after
  * finding nothing to do, it cannot miss the wakeup. Keep both in one asm statement, so

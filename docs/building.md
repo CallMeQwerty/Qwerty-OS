@@ -13,6 +13,7 @@ Windows, the bootable ISO, and common problems.
 - [Running in WSL](#running-in-wsl)
 - [Running on Windows](#running-on-windows)
 - [Initial files](#initial-files)
+- [The hard disk](#the-hard-disk)
 - [Bootable ISO](#bootable-iso)
 - [Troubleshooting](#troubleshooting)
 
@@ -58,12 +59,15 @@ This uses `i686-elf-gcc` and `i686-elf-ld`; NASM stays the same. The
 | `make run` | Boots the kernel in a QEMU window: the desktop |
 | `make run-term` | Boots without a window, with the shell on the serial port in your terminal. Quit with Ctrl+A, then X |
 | `make test` | Boots without a display, types shell commands over the serial port and checks the output |
+| `make hosttest` | Runs the IDE driver on your machine, without QEMU, with simulated drives that are slow or stop ([Host tests](architecture/tests.md#host-tests)) |
 | `make guitest` | Boots without a display, clicks and types through the QEMU monitor and compares screenshots with `tests/gui/reference/` ([GUI tests](architecture/tests.md#gui-tests)) |
 | `make guitest-update` | Like `make guitest`, but writes the screenshots that changed as the new references |
+| `make disk` | Makes the [disk image](#the-hard-disk), `disk.img`, if there is none. `run`, `run-term` and `run-iso` do the same |
 | `make iso` | Builds a bootable GRUB CD image, `build/qwerty-os.iso` |
+| `make run-iso` | Builds the ISO and boots it in a QEMU window |
 | `make iso-test` | Builds the CD image, boots it without a display and checks that its files are there |
 | `make release-test` | Runs the tests of the release tool, `tools/release.py` ([Releasing](releasing.md#trying-it-out)) |
-| `make clean` | Removes `build/` |
+| `make clean` | Removes `build/`. The disk image stays |
 
 The build tree mirrors `src/`: `src/drivers/pci.c` becomes `build/drivers/pci.o`, with its
 header dependencies in `build/drivers/pci.d`. Editing a header rebuilds only the objects
@@ -79,8 +83,11 @@ Set variables on the command line, for example `make run QEMUFLAGS="-m 512M"`.
 | `CROSS` | empty | Prefix for `gcc` and `ld`, such as `i686-elf-` |
 | `CC` | `$(CROSS)gcc` | C compiler |
 | `LD` | `$(CROSS)ld` | Linker |
-| `QEMU` | `qemu-system-i386` | QEMU binary for `run`, `run-term`, `test` and `guitest` |
-| `QEMUFLAGS` | `-m 3G -rtc base=localtime` | QEMU options for `run`, `run-term` and `test`: 3 GiB of RAM and the clock in local time |
+| `HOSTCC` | `gcc` | C compiler for `hosttest`, whose program runs on your machine |
+| `QEMU` | `qemu-system-i386` | QEMU binary for `run`, `run-term`, `run-iso`, `test` and `guitest` |
+| `QEMUFLAGS` | `-m 3G -rtc base=localtime` | QEMU options for `run`, `run-term`, `run-iso` and `test`: 3 GiB of RAM and the clock in local time |
+| `DISK` | `disk.img` | The disk image of `run`, `run-term` and `run-iso`; `DISK=` runs without a disk |
+| `DISK_SIZE` | `512M` | The size of a new disk image. It does not change an existing one |
 | `SCENARIOS` | empty | The GUI test scenarios that `guitest` and `guitest-update` run, such as `"windows dark"`; all when empty |
 | `JOBS` | empty | How many GUI test scenarios run at the same time. When empty, two per CPU, at most 8. `JOBS=2 make guitest` works too |
 
@@ -159,7 +166,8 @@ The build itself needs WSL. QEMU for Windows then boots the kernel that WSL buil
 
 The script runs
 `qemu-system-i386.exe -kernel build\kernel.elf -initrd build\initrd.tar -m 3G -rtc base=localtime`
-with the window title "Qwerty OS". If QEMU is installed somewhere else, change `$qemu` at the
+with the window title "Qwerty OS" and the [disk image](#the-hard-disk), which it makes if
+there is none. If QEMU is installed somewhere else, change `$qemu` at the
 top of the script.
 
 Click into the window before you use the keys that open the start menu, the Windows key and
@@ -188,6 +196,33 @@ in [File systems](architecture/filesystem.md#initial-files).
 The smoke test checks that the files are plain ASCII with lines under 80 characters, which is
 what the Terminal can show.
 
+## The hard disk
+
+`make run`, `make run-term`, `make run-iso` and `run-windows.ps1` attach the same hard disk, the
+file `disk.img` in the repository folder. The first of them to run makes it: 512 MiB, blank.
+After that it keeps its contents. No make target changes its size, replaces it or deletes it,
+`make clean` included, and git ignores it. The shell's `disks` command shows it.
+
+The disk is still blank, because Qwerty OS has no file system for it yet; that comes later in
+v0.4.0.
+
+- **Keep a copy.** From v0.4.0 on your files are in this one file. Close QEMU and copy it to
+  back it up. `git clean -x` deletes ignored files, this one too, and so does deleting the
+  repository folder. Each clone and each git worktree has a disk of its own.
+- **Another disk.** `make run DISK=other.img` uses another file and makes it if there is none;
+  add `DISK_SIZE=2G` for another size. `make run DISK=` runs without a disk. To start over with a
+  blank disk, delete or rename `disk.img` yourself.
+- **One QEMU at a time.** Two virtual machines that write to one disk destroy its contents. On
+  Linux, QEMU locks the image, and the second one stops with `Failed to get "write" lock`. QEMU
+  for Windows has no such lock, so `run-windows.ps1` checks that nothing else has the image open
+  before it starts. Nothing checks between Windows and WSL: do not use `make run` in WSL while
+  `run-windows.ps1` is running, or the other way round.
+- **Format.** The image is raw: byte for byte what is on the disk, so other tools can read it.
+  It takes up to 512 MiB on your drive.
+
+`make test` and `make guitest` never use it. The smoke test makes disks of its own in a temporary
+folder.
+
 ## Bootable ISO
 
 ```sh
@@ -199,11 +234,14 @@ make iso
 files to `build/iso/boot/initrd.tar`, writes a `grub.cfg` that boots them immediately with GRUB's
 `multiboot` and `module` commands, and packs everything with `grub-mkrescue` into
 `build/qwerty-os.iso`. GRUB loads the kernel through Multiboot, like QEMU's `-kernel`
-option; the System window then shows GRUB as the boot loader. To try the image in QEMU:
+option; the System window then shows GRUB as the boot loader. To try the image in QEMU, with
+the [hard disk](#the-hard-disk) attached:
 
 ```sh
-qemu-system-i386 -cdrom build/qwerty-os.iso -m 3G -rtc base=localtime
+make run-iso
 ```
+
+It passes `-boot d`, so QEMU starts from the CD. Without that the BIOS tries the hard disk first.
 
 Every release also has the ISO attached; see [Releasing](releasing.md).
 

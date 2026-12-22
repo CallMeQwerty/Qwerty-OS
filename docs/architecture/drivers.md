@@ -16,6 +16,7 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
 | PCI | `pci.c` | `0xCF8` address, `0xCFC` data | none |
 | Bochs display adapter | `bga.c` | `0x1CE` index, `0x1CF` data; framebuffer at PCI BAR 0 | none |
 | VGA | `vga.c` | `0x3D4`/`0x3D5` CRT controller, `0x3C4` sequencer, `0x3CE` graphics controller; memory at `0xA0000` and `0xB8000` | none |
+| IDE disks | `ata.c`, behind `block.c` | `0x1F0`-`0x1F7` and `0x3F6` primary channel, `0x170`-`0x177` and `0x376` secondary | polled |
 | 8259 PIC | `arch/x86/pic.c` | `0x20`/`0x21` master, `0xA0`/`0xA1` slave | |
 | Reboot and power-off | `arch/x86/power.c` | `0x64` 8042 status and command; `0x604` and `0xB004` ACPI PM1a control | |
 
@@ -65,6 +66,96 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
   (VirtualBox), with the flag bits masked off; without either it falls back to `0xE0000000`.
 - **VGA.** Moves the text-mode cursor, and copies the 8x16 font out of plane 2 by switching
   the sequencer and graphics controller to flat access for the copy and back afterwards.
+
+## Disks
+
+File systems and the shell reach a disk through the block device interface,
+`drivers/block.h`, and never through its driver, so another kind of disk can be added without
+changing them. The IDE driver, `drivers/ata.c`, is the only one so far.
+
+### Block devices
+
+A block device is a run of 512-byte sectors with a model name. The driver fills in a
+`struct block_device` with its `read`, `write` and `flush` functions and calls
+`block_register`. Users call these:
+
+| Function | What it does |
+| --- | --- |
+| `block_count()`, `block_get(i)` | The disks, in the order they were found |
+| `block_read(dev, sector, count, buf)` | Reads 1 to `BLOCK_MAX_SECTORS` (128) sectors |
+| `block_write(dev, sector, count, buf)` | Writes them; returns 0 once the disk has accepted them all |
+| `block_flush(dev)` | Has the disk write out its own cache |
+| `block_error_text(error)` | An error code in words |
+
+```c
+struct block_device *disk = block_get(0);       /* NULL without a disk */
+uint8_t sector[BLOCK_SECTOR_SIZE];
+if (disk && disk->sectors > 100) {
+    int error = block_read(disk, 100, 1, sector);
+    if (error)
+        kprintf("sector 100: %s\n", block_error_text(error));
+}
+```
+
+Every function returns 0 or a negative code:
+
+| Code | Meaning |
+| --- | --- |
+| `BLOCK_ERR_INVALID` | No sectors, more than 128, or interrupts are off. Nothing happened |
+| `BLOCK_ERR_RANGE` | Past the end of the disk. Nothing happened |
+| `BLOCK_ERR_IO` | The disk reported an error, such as a sector it cannot read |
+| `BLOCK_ERR_TIMEOUT` | The disk did not answer in time |
+| `BLOCK_ERR_GONE` | It did not answer after a reset either, and is not asked again |
+
+- **Finished writes.** The kernel keeps no copy of what it writes. When `block_write` returns
+  0, the drive has the data, and closing QEMU's window does not lose it. The drive may still
+  hold it in a cache of its own, which only a power cut can lose; `block_flush` returns once
+  that cache is written out. In QEMU a flush makes the host write the image to its disk, which
+  took 1 to 15 ms, against 1 ms or less for a write of 4 KiB. So `block_write` does not flush by
+  itself, and a file system flushes at the points that matter to it.
+- **Long transfers.** There is no scheduler yet, so the desktop stands still during a call. A
+  call moves at most 128 sectors, 64 KiB, which is the largest cluster of FAT32 and takes about
+  5 ms in QEMU without KVM (13 to 17 MB/s). Code that moves more calls again for each piece, and
+  can later let other work run in between.
+- **Interrupts stay on** during a transfer, so the clock runs, and keys and mouse movements
+  wait in their queues. The drive waits for the CPU between any two words, so an interrupt
+  cannot make it lose data. With interrupts off a call is refused: the time limits would
+  stand still, and an interrupt handler could be in the middle of another transfer.
+
+### IDE driver
+
+`ata_init` asks the four drives that the two legacy channels can have, master and slave of the
+primary and the secondary channel, to describe themselves with IDENTIFY. It skips channels and
+drives that are not there, CD-ROM drives (ATAPI), which refuse the command, and disks with
+sectors of another size than 512 bytes. It prints nothing; the shell's `disks` command lists
+what it found. Without a disk everything else works as before.
+
+- **Transfers** use PIO with 28-bit sector numbers, which reach the first 128 GiB of a disk. The
+  CPU copies every word through the data port. READ and WRITE MULTIPLE move up to 16 sectors in
+  QEMU for each wait, six times as fast as one by one; a drive without them gets READ and
+  WRITE SECTORS.
+- **Waiting.** The drives' own interrupts are off, and the driver polls the status register.
+  Each wait has a limit: 1 second for the answer to IDENTIFY, 10 seconds for a command or a block
+  of data, because a disk may have to start spinning, and 30 seconds for a flush. Then the driver
+  resets the channel, which ends the command, and the call returns `BLOCK_ERR_TIMEOUT`. The reset
+  waits up to 10 seconds for each of the two drives, and one that does not come back is given up.
+  So a dead disk holds up the desktop once, for up to 50 seconds, and not on every call.
+- **Two drives share a cable** and its registers, and a drive that is busy may miss which of
+  them is selected. A command could then reach the wrong drive. So the driver selects the drive
+  again when nothing is busy, and gives a command only to a drive that reports ready. Whenever
+  a wait runs into its limit, also at boot, it resets the channel, so that a late answer to one
+  command is never taken for that to the next.
+- **Slow disks at boot.** A disk that answers IDENTIFY has up to 10 seconds to become ready. One
+  that does not is left out. If that was the master, the driver waits up to 10 seconds for it to
+  come back from the reset before it asks the slave, which cannot be reached until then. So a dead
+  drive holds up the boot for up to 12 seconds, or 21 if it stops right after IDENTIFY.
+- **Errors.** When the drive reports an error, the command is over and the next one can start.
+  The driver does not try again by itself: drives do that on their own.
+
+The drives in QEMU answer at once, so [`make hosttest`](tests.md#host-tests) tests the driver
+with simulated ones that are slow or stop.
+
+## Reboot and power-off
 
 `arch/x86/power.c` restarts and switches off the machine. The shell's `reboot` and `halt`
 call it, and so can a power menu later:

@@ -6,12 +6,29 @@ CC     := $(CROSS)gcc
 LD     := $(CROSS)ld
 AS     := nasm
 QEMU   ?= qemu-system-i386
+# For tests that run on this machine and not in Qwerty OS
+HOSTCC     ?= gcc
+HOSTCFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
+              -fno-sanitize-recover=all -Itests/host/include -Isrc
 VERSION := $(shell cat version.txt)
 # 3 GiB of RAM; clock in local time for the taskbar
 QEMUFLAGS ?= -m 3G -rtc base=localtime
 # Where objects and the kernel go. The GUI tests build their own kernel with
 # BUILD=build/guitest on the command line; := keeps an environment variable out.
 BUILD  := build
+
+# The hard disk of run, run-term and run-iso. It keeps the files stored in Qwerty OS, so it is
+# not in build/, and no rule here changes or deletes it. DISK= runs without a disk.
+DISK      := disk.img
+DISK_SIZE := 512M
+# Makes one word of its argument for the shell, so that DISK can have spaces in it.
+quote      = '$(subst ','\'',$(1))'
+comma     := ,
+ifneq ($(DISK),)
+# QEMU wants every comma in the name doubled.
+DRIVE     := file=$(subst $(comma),$(comma)$(comma),$(DISK)),format=raw,if=ide,index=0,media=disk
+DISKFLAGS := -drive $(call quote,$(DRIVE))
+endif
 
 # -Isrc: headers are included by their path from src/, e.g. "drivers/keyboard.h"
 # -march sets the oldest supported CPU, a Pentium Pro. -mtune=generic keeps the code tuned
@@ -52,7 +69,8 @@ SCENARIOS :=
 # How many scenarios run at the same time, e.g. JOBS=2 make guitest; from the CPUs when empty.
 JOBS ?=
 
-.PHONY: all run run-term iso iso-test test guitest guitest-update guitest-kernel release-test clean
+.PHONY: all disk run run-term iso run-iso iso-test test hosttest guitest guitest-update \
+        guitest-kernel release-test clean
 
 all: $(KERNEL) $(INITRD)
 
@@ -77,13 +95,28 @@ $(INITRD): $(INITRD_SRC) Makefile
 	    --mode=a=r,u+w,a+X -cf $@.new -C initrd .
 	mv $@.new $@
 
+# A blank disk image, made only if there is none. The image is not a target of its own: make
+# deletes a target when it is interrupted, and make -t would make an empty one. An image that
+# could not be made in full does not get the name, and of two runs at once only one makes it.
+disk:
+ifneq ($(DISK),)
+	@disk=$(call quote,$(DISK)); new=$$disk.$$$$.new; \
+	trap 'rm -f "$$new"' EXIT; trap 'exit 1' HUP INT TERM; \
+	test -e "$$disk" || { \
+	    truncate -s $(DISK_SIZE) "$$new" || exit 1; \
+	    mv -n "$$new" "$$disk" 2>/dev/null; \
+	    if ! test -e "$$new"; then echo "Made $$disk"; \
+	    else test -e "$$disk" || { echo "Cannot make $$disk" >&2; exit 1; }; fi; \
+	}
+endif
+
 # QEMU window: the graphical desktop
-run: $(KERNEL) $(INITRD)
-	$(QEMU) -kernel $(KERNEL) -initrd $(INITRD) $(QEMUFLAGS)
+run: $(KERNEL) $(INITRD) disk
+	$(QEMU) -kernel $(KERNEL) -initrd $(INITRD) $(QEMUFLAGS) $(DISKFLAGS)
 
 # Shell only, in this terminal over the serial port. Quit QEMU with Ctrl+A then X.
-run-term: $(KERNEL) $(INITRD)
-	$(QEMU) -kernel $(KERNEL) -initrd $(INITRD) $(QEMUFLAGS) -nographic
+run-term: $(KERNEL) $(INITRD) disk
+	$(QEMU) -kernel $(KERNEL) -initrd $(INITRD) $(QEMUFLAGS) $(DISKFLAGS) -nographic
 
 # Bootable CD image for real hardware or VirtualBox (needs grub-pc-bin, grub-common, xorriso)
 iso: $(KERNEL) $(INITRD)
@@ -93,6 +126,10 @@ iso: $(KERNEL) $(INITRD)
 	printf 'set timeout=0\nmenuentry "Qwerty OS" {\n  multiboot /boot/kernel.elf\n  module /boot/initrd.tar\n  boot\n}\n' > build/iso/boot/grub/grub.cfg
 	grub-mkrescue -o build/qwerty-os.iso build/iso
 
+# The ISO in a QEMU window. -boot d starts from the CD, not from the disk.
+run-iso: iso disk
+	$(QEMU) -cdrom build/qwerty-os.iso -boot d $(QEMUFLAGS) $(DISKFLAGS)
+
 # Boots headless, types commands over serial and checks the answers.
 test: $(KERNEL) $(INITRD)
 	QEMU=$(QEMU) QEMUFLAGS="$(QEMUFLAGS)" sh tests/smoke-test.sh $(KERNEL) $(INITRD)
@@ -100,6 +137,15 @@ test: $(KERNEL) $(INITRD)
 # Boots the ISO the same way and checks that it brings its files.
 iso-test: iso
 	QEMU=$(QEMU) QEMUFLAGS="$(QEMUFLAGS)" sh tests/smoke-test.sh --iso build/qwerty-os.iso
+
+# Runs the IDE driver on this machine, not in QEMU, with simulated drives that are slow or stop.
+hosttest: build/hosttest/ata_test
+	build/hosttest/ata_test
+
+build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/block.c \
+    $(wildcard src/drivers/*.h tests/host/include/*/*/*.h)
+	@mkdir -p $(@D)
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
 # Boots headless, drives the desktop with the mouse and keyboard and compares screenshots
 # with tests/gui/reference/. guitest-update writes the screenshots as the new references.
@@ -118,6 +164,7 @@ guitest-kernel:
 release-test:
 	python3 -B -m unittest discover -s tools
 
+# Leaves the disk image alone.
 clean:
 	rm -rf build
 

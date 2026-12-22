@@ -1,5 +1,9 @@
 build/
 
+# Disk images hold the files stored in Qwerty OS
+*.img
+*.img.*new
+
 # Claude Code: local part reports, agent worktrees and personal settings
 .claude/reports/
 .claude/worktrees/

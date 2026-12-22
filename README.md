@@ -61,6 +61,7 @@ a time. See [Limits](#limits) before you try it outside QEMU.
 | PCI | Configuration space access and device lookup |
 | Bochs display adapter (BGA) | 1024x768 at 32 bits per pixel, linear framebuffer |
 | VGA text mode | Boot console, hardware cursor and the 8x16 font |
+| IDE disks | Reading and writing sectors (PIO, up to 128 GiB of each disk), behind a block device interface for file systems |
 
 ### Desktop
 
@@ -116,6 +117,8 @@ a time. See [Limits](#limits) before you try it outside QEMU.
 | `mouse <1-10>` | Set the mouse speed: 5, the default, moves the pointer one pixel per count of the mouse, 1 a fifth of that and 10 twice as far |
 | `widgets` | Open the Widgets window, which shows every kind of widget |
 | `sleep <ms>` | Wait, at most 60 seconds |
+| `disks` | List the disks with their model and size |
+| `disktest <disk>` | Check that a disk can be read, and how fast; `write <n>` and `check <n>` after it work only on [test disks](docs/architecture/shell.md#disk-commands) |
 | `crash [null\|heap]` | Divide by zero, with `null` read address 0, or with `heap` free a block twice, to show the panic screen |
 | `reboot` | Restart the machine |
 | `halt` | Power off (QEMU and Bochs) or stop the CPU |
@@ -142,7 +145,8 @@ make guitest  # drives the desktop and compares screenshots with the references
 ```
 
 `make run-term` runs the shell in your terminal instead of a window. Quit with Ctrl+A,
-then X.
+then X. The first run makes a blank hard disk, `disk.img`, which keeps its contents from then on
+([The hard disk](docs/building.md#the-hard-disk)).
 
 ### Windows
 
@@ -182,15 +186,15 @@ troubleshooting.
 | Path | Contents |
 | --- | --- |
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O, reboot and power-off |
-| `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA |
+| `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA, IDE disks; and the block device interface to the disks |
 | `src/kernel/` | `kernel_main`, the console, what the boot loader reported, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
 | `src/fs/` | The virtual file system, the RAM file system, the unpacking of the initial files, and their tests |
 | `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`) and its clock format (`clock`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
 | `src/apps/` | The apps, each with its window: Terminal, System, Welcome, Widgets and Settings |
-| `src/shell/` | Line editor and the built-in commands |
+| `src/shell/` | Line editor, the built-in commands and the disk test |
 | `src/lib/` | Freestanding helpers: string functions, the `printf` engine and lists of change listeners |
 | `initrd/` | The files that are in `/` when Qwerty OS starts |
-| `tests/` | The smoke test behind `make test`, and the GUI tests and their reference screenshots behind `make guitest` |
+| `tests/` | The smoke test behind `make test`, the GUI tests and their reference screenshots behind `make guitest`, and the host tests behind `make hosttest` |
 | `tools/` | The release tool, which opens the release pull requests and tags the releases, and its tests |
 | `docs/` | Documentation and images |
 | `.github/` | CI and release workflows, issue and pull request templates |

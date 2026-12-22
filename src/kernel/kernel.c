@@ -2,6 +2,7 @@
 #include "arch/x86/gdt.h"
 #include "arch/x86/idt.h"
 #include "arch/x86/pic.h"
+#include "drivers/ata.h"
 #include "drivers/keyboard.h"
 #include "drivers/mouse.h"
 #include "drivers/timer.h"
@@ -60,6 +61,7 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
     keyboard_init();
     mouse_init();                               /* polls the PS/2 controller: before sti */
     irq_enable();
+    ata_init();                                 /* its time limits need the timer: after sti */
 
     console_set_color(VGA_LIGHT_CYAN, VGA_BLACK);
     kprintf("Qwerty OS %s\n", QWERTY_VERSION);

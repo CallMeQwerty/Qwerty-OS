@@ -24,6 +24,7 @@ VERSION=$(cat "$ROOT/version.txt")
 
 WORK=$(mktemp -d)
 QEMU_PID=
+BAD_DISKS_PID=
 LOG=
 failed=0      # any check failed
 boot_failed=0 # a check of the current boot failed: print its serial log
@@ -40,7 +41,14 @@ stop_qemu() {
         QEMU_PID=
     fi
 }
-trap 'stop_qemu; rm -rf "$WORK"' EXIT
+stop_bad_disks() {
+    if [ -n "$BAD_DISKS_PID" ]; then
+        kill "$BAD_DISKS_PID" 2>/dev/null       # it stops its QEMU
+        wait "$BAD_DISKS_PID" 2>/dev/null
+        BAD_DISKS_PID=
+    fi
+}
+trap 'stop_qemu; stop_bad_disks; rm -rf "$WORK"' EXIT
 trap 'exit 1' HUP INT TERM
 
 error() {
@@ -607,6 +615,112 @@ ls: t: no such file or directory
 EOF
 }
 
+# make_test_disk FILE SIZE: a blank disk image with the mark that lets 'disktest' write to it.
+make_test_disk() {
+    truncate -s "$2" "$1" && mark_test_disk "$1"
+}
+
+mark_test_disk() {
+    printf 'QWERTY OS TEST DISK\n' | dd of="$1" conv=notrunc 2>/dev/null
+}
+
+# pattern FIRST LAST N: prints sectors FIRST to LAST as 'disktest <disk> write N' fills them:
+# 32 lines of 16 bytes each, with N, the sector and the line.
+pattern() {
+    awk -v first="$1" -v last="$2" -v n="$3" 'BEGIN {
+        for (s = first; s <= last; s++)
+            for (l = 0; l < 32; l++)
+                printf "%04d %07x %02x\n", n, s, l
+    }'
+}
+
+# written N: prints "<first> <last>" for each run of sectors that the kernel says it wrote
+# with pattern N.
+written() {
+    tr -d '\r' < "$LOG" |
+        sed -n "s/^disktest: wrote sectors \([0-9]*\) to \([0-9]*\), pattern $1\$/\1 \2/p"
+}
+
+# check_written IMAGE N AREAS: the image must hold pattern N in the AREAS runs of sectors that
+# the kernel says it wrote.
+check_written() {
+    written "$2" > "$WORK/areas"
+    if [ "$(wc -l < "$WORK/areas")" -ne "$3" ]; then
+        error "the kernel reported $(wc -l < "$WORK/areas") areas with pattern $2, expected $3"
+        return
+    fi
+    while read -r first last; do
+        pattern "$first" "$last" "$2" > "$WORK/expected"
+        if dd if="$1" bs=512 skip="$first" count=$((last - first + 1)) 2>/dev/null |
+            cmp -s - "$WORK/expected"; then
+            echo "ok    sectors $first to $last of the image hold pattern $2"
+        else
+            error "sectors $first to $last of the image do not hold pattern $2"
+        fi
+    done < "$WORK/areas"
+}
+
+# The boot with disks that fail. QEMU's blkdebug makes a read, a write and a flush fail, and the
+# last disk takes 12 s for every read, longer than the driver waits (10 s). Every failure must
+# come back as an error, and the disk before it on the same cable must still work after the
+# driver has reset the slow one. Because of that wait it runs in the background, beside the
+# other boots, with a folder and a QEMU of its own. Its output is printed at the end.
+bad_disk() { # INDEX FILE KIND [SECTOR]: a disk with errors in reads, writes or flushes
+    inject=file.inject-error.0
+    printf '%s' "-drive if=ide,index=$1,media=disk,format=raw,file.driver=blkdebug,"
+    printf '%s' "file.image.driver=file,file.image.filename=$2,"
+    echo "$inject.event=none,$inject.once=off,$inject.iotype=$3${4:+,$inject.sector=$4}"
+}
+bad_disks() {
+    trap stop_qemu EXIT
+    trap 'exit 1' HUP INT TERM
+    WORK=$WORK/bad-disks
+    mkdir "$WORK" || exit 1
+    for name in bad-read bad-write bad-flush; do
+        make_test_disk "$WORK/$name.img" 16M
+    done
+    slow=12000000000 # ns
+    # shellcheck disable=SC2046
+    boot bad-disks $(bad_disk 0 "$WORK/bad-read.img" read 3000) \
+        $(bad_disk 1 "$WORK/bad-write.img" write 10007) $(bad_disk 2 "$WORK/bad-flush.img" flush) \
+        -blockdev "driver=null-co,node-name=slow,size=16777216,read-zeroes=on,latency-ns=$slow" \
+        -device ide-hd,drive=slow,bus=ide.1,unit=1
+    wait_for_shell &&
+        run 'disktest 0' &&
+        run 'disktest 1 write 1' &&
+        run 'disktest 1' &&
+        run 'disktest 2 write 3' &&
+        run 'disktest 3' &&
+        run 'disktest 2 check 3' &&
+        run 'uptime'
+    stop_qemu
+
+    check "^disktest: sector 3000: the disk reported an error"
+    check "^disktest: FAILED: 1 of the first 16384 sectors cannot be read"
+    check "^disktest: FAILED: writing sectors 10007 to 10007: the disk reported an error"
+    check "^disktest: read 8192 KiB in [0-9]* ms"
+    check "^disktest: FAILED: flushing the disk's cache: the disk reported an error"
+    check "^disktest: FAILED: reading sectors 0 to 127: the disk did not answer in time"
+    check "^disktest: sectors 32638 to 32767 hold pattern 0003"
+    check "ticks)"
+    if seen "KERNEL PANIC"; then
+        error "kernel panicked"
+    fi
+    # The flush failed and QEMU was stopped, but the disk had accepted the writes, so they must be
+    # in the image: closing QEMU's window loses nothing.
+    pattern 1 8192 0003 > "$WORK/expected"
+    if dd if="$WORK/bad-flush.img" bs=512 skip=1 count=8192 2>/dev/null |
+        cmp - "$WORK/expected"; then
+        echo "ok    accepted writes are in the image without a flush"
+    else
+        error "accepted writes are missing from the image without a flush"
+    fi
+    [ "$boot_failed" -eq 0 ] || dump_log "bad disks"
+    return "$failed"
+}
+bad_disks > "$WORK/bad-disks.out" 2>&1 &
+BAD_DISKS_PID=$!
+
 # First boot: run a few commands, then power off with 'halt'. There is no archive with initial
 # files, so / must be empty, and that is not worth a message.
 boot shell
@@ -639,6 +753,7 @@ wait_for_shell &&
     run 'mouse 11' &&
     run 'mouse 5' &&
     run 'widgets' &&
+    run 'disks' &&
     run 'nosuchcommand' &&
     type_line 'halt' &&
     wait_until "QEMU to power off after 'halt'" qemu_stopped
@@ -721,6 +836,8 @@ if seen "applies to the desktop only"; then
     error "a settings command said there is no desktop while the desktop ran"
 fi
 check "^Opened the Widgets window\."
+# QEMU adds an empty CD-ROM drive to every boot here, which is not a disk.
+check "^No disks\."
 check "ticks)"
 check "nosuchcommand: command not found"
 check "Powering off."
@@ -1080,6 +1197,83 @@ else
         "expected 64 more"
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "fifteenth boot"
+
+# Sixteenth boot: three disks and a CD, which is not one. The last sector numbers of the large disk
+# need more than 24 bits (it takes no space: the file is sparse). 'disktest' writes to the two
+# test disks and must refuse to write to the third, which has data but no mark. Then 'halt'.
+make_test_disk "$WORK/large.img" 9G
+head -c 1M /dev/urandom > "$WORK/data.img"
+cp "$WORK/data.img" "$WORK/data.orig"
+head -c 16M /dev/urandom > "$WORK/small.img"
+mark_test_disk "$WORK/small.img"
+cp "$WORK/small.img" "$WORK/small.expected"
+disk() { # INDEX FILE: the QEMU option for a disk; 0 to 3 is primary master to secondary slave
+    echo "-drive if=ide,index=$1,media=disk,format=raw,file=$2"
+}
+# shellcheck disable=SC2046 # split into two words on purpose, here and below
+boot disks $(disk 0 "$WORK/large.img") $(disk 1 "$WORK/data.img") -cdrom "$WORK/module.bin" \
+    $(disk 3 "$WORK/small.img")
+wait_for_shell &&
+    run 'disks' &&
+    run 'disktest 0 write 1234' &&
+    run 'disktest 1' &&
+    run 'disktest 1 write 1234' &&
+    run 'disktest 2 write 4321' &&
+    run 'disktest 2 check 1234' &&
+    run 'disktest 3' &&
+    type_line 'halt' &&
+    wait_until "QEMU to power off after 'halt'" qemu_stopped
+stop_qemu
+
+check "^Disk 0: QEMU HARDDISK, 9216\.0 MiB (18874368 sectors), primary master"
+check "^Disk 1: QEMU HARDDISK, 1\.0 MiB (2048 sectors), primary slave"
+check "^Disk 2: QEMU HARDDISK, 16\.0 MiB (32768 sectors), secondary slave"
+check "^disktest: requests past the end refused"
+check "^disktest: read 1024 KiB in [0-9]* ms"
+check "^disktest: passed"
+check "^disktest: this is not a test disk, so nothing was written or checked"
+check "^disktest: FAILED: sector 1 does not hold pattern 1234"
+check "^disktest: there is no disk 3"
+# What the kernel says it wrote must be in the images, and nothing else may have changed.
+check_written "$WORK/large.img" 1234 5
+check_written "$WORK/small.img" 4321 3
+written 4321 | while read -r first last; do
+    pattern "$first" "$last" 4321 |
+        dd of="$WORK/small.expected" bs=512 seek="$first" conv=notrunc 2>/dev/null
+done
+if cmp "$WORK/small.img" "$WORK/small.expected"; then
+    echo "ok    nothing else on the small disk changed"
+else
+    error "the small disk changed outside the sectors that were written"
+fi
+if cmp "$WORK/data.img" "$WORK/data.orig"; then
+    echo "ok    the disk that is not a test disk did not change"
+else
+    error "the disk that is not a test disk changed"
+fi
+[ "$boot_failed" -eq 0 ] || dump_log "sixteenth boot"
+
+# Seventeenth boot: a new virtual machine must read back what the sixteenth boot wrote.
+# shellcheck disable=SC2046
+boot disks-again $(disk 0 "$WORK/large.img") $(disk 3 "$WORK/small.img")
+wait_for_shell &&
+    run 'disktest 0 check 1234' &&
+    run 'disktest 1 check 4321'
+stop_qemu
+
+check "^disktest: sectors 16777166 to 16777265 hold pattern 1234"
+check "^disktest: sectors 32638 to 32767 hold pattern 4321"
+if [ "$(grep -c '^disktest: passed' "$LOG")" -eq 2 ]; then
+    echo "ok    both disks kept what the boot before wrote"
+else
+    error "a disk lost what the boot before wrote"
+fi
+[ "$boot_failed" -eq 0 ] || dump_log "seventeenth boot"
+
+# The boot with the bad disks, which ran beside the others.
+wait "$BAD_DISKS_PID" || failed=1
+BAD_DISKS_PID=
+cat "$WORK/bad-disks.out"
 
 [ "$failed" -eq 0 ] || exit 1
 echo "All checks passed."

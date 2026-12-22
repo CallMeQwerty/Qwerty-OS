@@ -27,6 +27,17 @@ static inline uint16_t inw(uint16_t port)
     return ret;
 }
 
+/* Read or write count words in a row, at any address. The direction flag is clear in C code. */
+static inline void insw(uint16_t port, void *dst, uint32_t count)
+{
+    __asm__ volatile ("rep insw" : "+D"(dst), "+c"(count) : "d"(port) : "memory");
+}
+
+static inline void outsw(uint16_t port, const void *src, uint32_t count)
+{
+    __asm__ volatile ("rep outsw" : "+S"(src), "+c"(count) : "d"(port) : "memory");
+}
+
 static inline void outl(uint16_t port, uint32_t val)
 {
     __asm__ volatile ("outl %0, %1" : : "a"(val), "Nd"(port));
