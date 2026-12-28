@@ -263,8 +263,8 @@ static struct rect thumb_rect(const struct bar *b)
         top = (int)mul_div((uint32_t)b->pos, (uint32_t)(len - thumb), (uint32_t)max / 2,
                            (uint32_t)max);
     }
-    return rect_make(b->track.x + BAR_INSET, b->track.y + BAR_INSET + top, BAR_W - 2 * BAR_INSET,
-                     thumb);
+    return rect_make(b->track.x + BAR_INSET, b->track.y + BAR_INSET + top,
+                     b->track.w - 2 * BAR_INSET, thumb);
 }
 
 /* The first line in view when the thumb's top is dragged to y: the nearest one. A thumb that
@@ -1487,6 +1487,15 @@ void widget_set_items(struct widget *wd, const char *const *items, int count, in
 
 void widget_set_lines(struct widget *wd, int count)
 {
+    if (wd->kind == WIDGET_SCROLLBAR) {
+        if (count == wd->total)
+            return;
+        wd->total = count;
+        wd->value = clamped(wd, wd->value);
+        moved_under_pointer(wd);
+        repaint(wd);
+        return;
+    }
     if (count == wd->count)
         return;
     wd->count = count;

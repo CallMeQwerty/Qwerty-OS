@@ -3,6 +3,10 @@ A TOUR OF THE COMMANDS
 Type a command in the Terminal and press Enter. Backspace removes the last
 character, Ctrl+C drops the line, and Ctrl+L clears the screen.
 
+Page Up scrolls back to what has gone past the top, up to 1,000 lines, and
+Page Down goes on again. You can also drag the bar that shows at the right.
+The next key that you type goes back to the end.
+
 1. Getting around
 
   help              list every command

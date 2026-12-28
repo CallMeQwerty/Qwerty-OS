@@ -5,6 +5,7 @@
 
 #define CONSOLE_COLS 80
 #define CONSOLE_ROWS 25
+#define CONSOLE_KEPT 1000                       /* lines kept above the grid, at most */
 
 enum vga_color {
     VGA_BLACK, VGA_BLUE, VGA_GREEN, VGA_CYAN, VGA_RED, VGA_MAGENTA, VGA_BROWN,
@@ -13,9 +14,11 @@ enum vga_color {
 };
 
 /* An 80x25 grid of VGA-style cells (char | attribute << 8). At boot the grid is
- * the VGA text screen; the GUI swaps in a memory buffer it draws in a window.
+ * the VGA text screen; the GUI moves it to memory and draws it in a window. The
+ * lines that scroll out at its top are kept, the last CONSOLE_KEPT of them.
  * All output is mirrored to the COM1 serial port. */
 void console_init(void);
+/* Empties the grid, and forgets the kept lines. */
 void console_clear(void);
 void console_set_color(uint8_t fg, uint8_t bg);
 void console_putchar(char c);
@@ -28,11 +31,21 @@ char console_getchar(void);
 void kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 /* ---- used by the GUI ---- */
-void console_use_buffer(uint16_t *buf);     /* copies the text screen into buf */
+void console_use_memory(void);              /* moves the text screen into memory */
 void console_use_vga(void);                 /* back to the VGA text screen */
-const volatile uint16_t *console_cells(void);
+
+/* The view: CONSOLE_ROWS lines in a row, of the kept ones and the grid. It starts at the end,
+ * where it shows the grid. Scrolled back, it stays on its lines while new ones come in below;
+ * once they fall out of the kept ones, it stays on the oldest that are left. console_clear
+ * returns it to the end. Only the GUI scrolls it: the VGA text screen always shows the grid. */
+int  console_kept(void);                    /* how many lines are kept now */
+int  console_view(void);                    /* how many lines back the view is, 0 at the end */
+void console_set_view(int back);            /* as far back as there are lines, or to the end */
+/* The cells of one row of the view, and the cursor's place in it. The cursor's row is
+ * CONSOLE_ROWS or more while the cursor is below the view. */
+const volatile uint16_t *console_view_row(int row);
 void console_cursor(int *row, int *col);
-/* Rows changed since the last call. Returns 0 if nothing changed. */
+/* The rows of the view that changed since the last call. Returns 0 if none did. */
 int  console_take_dirty(int *first_row, int *last_row);
 /* Called by console_flush(), e.g. to repaint the screen before a panic halts. */
 void console_set_flush_hook(void (*hook)(void));

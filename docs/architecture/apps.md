@@ -82,7 +82,7 @@ command opens the Widgets window too:
 
 | Window | Content size | Resizable | Close button | Content |
 | --- | --- | --- | --- | --- |
-| Terminal | 640x400 (80x25 cells of 8x16) | No: the console is a fixed grid | Hides it as closed (`wm_hide_closed`) | The console grid, in the theme's terminal colors (the VGA palette, six text colors tuned for contrast) |
+| Terminal | 640x400 (80x25 cells of 8x16) | No: the console is a fixed grid | Hides it as closed (`wm_hide_closed`) | The console's view, in the theme's terminal colors (the VGA palette, six text colors tuned for contrast), and a scrollbar while it is scrolled back |
 | Files | 520x356 | Yes, down to 440x176: three rows of the list | Destroys it | The path of a folder, buttons, the list of what is in the folder, and a status line |
 | Text Editor | 692x440 | Yes, down to 440x168: three lines of the text | Destroys it, after a question if the text is not saved | The file's path, buttons, the text, and a status line |
 | System | 300x148 | Yes, down to 300x148: its labels have a fixed layout | Destroys it | Labels: usable memory, used and free memory, screen mode, uptime, clock, boot loader name |
@@ -95,6 +95,22 @@ window is open or not, so destroying it would free little, and the panic screen 
 window to show in without allocating one. It hides it with `wm_hide_closed`, which sets the
 window's `closed` flag: the taskbar leaves the window out, as if it were destroyed, until
 `wm_raise` shows it again and clears the flag. The start menu raises it like any open app.
+
+The Terminal can scroll back to the lines that the [console](shell.md#console) keeps:
+
+- **Keys.** Page Up and Page Down, also with Shift or Ctrl, scroll by 24 lines, so that one line
+  stays in view. Every other key goes to the shell and returns the view to the end, also a key
+  that the shell ignores, such as Escape. Input from the serial port does not.
+- **Scrollbar.** While the view is scrolled back, a [scrollbar](widgets.md) of the toolkit, alone
+  in a panel, lies over the last column, because the window has no room beside the grid. It is
+  8 pixels wide instead of 12, so that lines of 79 characters can still be read. At the end of
+  the output it is hidden. If the thumb is dragged there, it stays until the button is let go, so
+  that the same drag can go back up.
+- **Repainting.** The console keeps the view, so a scroll only sets it. `terminal_sync`, which
+  the event loop calls after the input, repaints the rows that changed and moves the thumb. At
+  the end of the output nothing is repainted for the scrollbar.
+- **Panic.** Before the panic screen is painted, `terminal_show_end` returns the view to the end
+  and hides the scrollbar. `halt` on a machine that cannot power off does the same.
 
 ## Files
 

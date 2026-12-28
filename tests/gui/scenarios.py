@@ -281,13 +281,28 @@ FILES_BUTTON = taskbar_button(FILES)
 FILES_BEHIND = (Region(FILES.x, FILES.y, EDITOR.x - FILES.x, FILES.h), FILES_BUTTON,
                 taskbar_button(EDITOR, [*OPEN_AT_BOOT, FILES]))
 
-# The panic screen's three lines of registers.
+# In the Terminal, with its content at (32, 64): the text, and the scrollbar over its last column
+# while it is scrolled back.
+TERMINAL_TEXT = Region(32, 64, 632, 400)
+TERMINAL_BAR = Region(664, 64, 8, 400)
+TERMINAL_BAR_X = TERMINAL_BAR.center[0]
+BELOW_BAR = (TERMINAL_BAR_X, 520)
+
+# The panic screen's three lines of registers, after plain_terminal, and at the end of the grid.
 PANIC_REGISTERS = TERMINAL.inside(2, 120, 432, 48)
+PANIC_REGISTERS_LAST = TERMINAL.inside(2, 24 + 16 * 21, 432, 48)
 
 # Text for the Text Editor: more lines than the window shows, every seventh wider than it.
 LONG_TEXT = "".join(f"Line {i}{', and so on' * (9 if i % 7 == 0 else 1)}\n" for i in range(1, 61))
 # The same with Tabs in a line, up to column 24.
 LONG_TEXT_TABS = LONG_TEXT.replace("Line 10, ", "Line 10\t\t\t")
+# Text for the Terminal, which wraps at 80 characters: every seventh line has 79 of them, and
+# every tenth 80, whose last one is under the scrollbar.
+def terminal_lines(count, word="Line"):
+    return "".join(f"{f'{word} {i} ':-<{79 if i % 7 == 0 else 80 if i % 10 == 0 else 0}}\n"
+                   for i in range(1, count + 1)).encode()
+
+
 # Line ends of both kinds, the first a CR LF, and bytes that the font has no characters for, among
 # them a CR without an LF. It ends without a line end.
 ODD_BYTES = b"caf\xc3\xa9\r\n\ttab \x01\x7f \rCR\nLF only\r\nno end"
@@ -309,6 +324,9 @@ FILES_AT_BOOT = {
     "editor-halt": {"/one.txt": b"The first file\n"},
     "editor-undo": {"/one.txt": b"The first file\n"},
     "resolution-maximized": {"/long.txt": LONG_TEXT.encode()},
+    "scrollback": {"/100.txt": terminal_lines(100), "/more.txt": terminal_lines(100, "More"),
+                   "/1100.txt": terminal_lines(1100)},
+    "scrollback-panic": {"/100.txt": terminal_lines(100)},
 }
 
 SCENARIOS = {
@@ -561,6 +579,54 @@ SCENARIOS = {
         click(START_BUTTON),
         click(menu_row(TERMINAL)),
         check("terminal-reopened", TERMINAL, WELCOME.title_bar, TASKBAR),
+    ],
+    # The lines that went past the top of the Terminal: with the keyboard, with the scrollbar, and
+    # with output that comes meanwhile. The pointer waits below the window.
+    "scrollback": [
+        plain_terminal(),
+        move(*BELOW_BAR),
+        serial("cat /100.txt", until="Line 100 "),
+        check("scrollback-end", TERMINAL),      # no scrollbar
+        # Two pages back: 1, 2, 3, 2, 3, 2. A key that the shell gets instead goes to the end.
+        key("pgup", "shift-pgup", "ctrl-pgup", "ctrl-pgdn", "pgup", "shift-pgdn"),
+        check("scrollback-page-up", TERMINAL),
+        key("esc"),                             # the shell prints nothing, but the end shows
+        check("scrollback-end", TERMINAL, again=True),
+        key("pgup", "pgup"),
+        check("scrollback-text", TERMINAL_TEXT),
+        # Output does not move what is in view, only the thumb. Neither does a click into the text.
+        serial("cat /more.txt", until="More 100 "),
+        click(300, 300),
+        move(*BELOW_BAR),
+        check("scrollback-text", TERMINAL_TEXT, again=True),
+        check("scrollback-output", TERMINAL_BAR),
+        key("pgdn"),
+        check("scrollback-page-down", TERMINAL),
+        press(TERMINAL_BAR_X, 200),             # the thumb
+        move(*BELOW_BAR),
+        check("scrollback-held-at-end", TERMINAL),  # the scrollbar stays while it is held
+        move(TERMINAL_BAR_X, 350),
+        release(),
+        check("scrollback-dragged", TERMINAL),
+        click(TERMINAL_BAR_X, 100),             # the track above the thumb
+        check("scrollback-track", TERMINAL),
+        drag(TERMINAL_BAR_X, 310, *BELOW_BAR),
+        check("scrollback-let-go", TERMINAL),   # at the end, so no scrollbar
+        key("pgup"),
+        keys("x"),                              # goes to the shell, so the end shows
+        check("scrollback-typed", TERMINAL),
+        key("backspace"),
+        key(*["pgup"] * 10),                    # as far as it goes
+        check("scrollback-first-line", TERMINAL),
+        # More lines than are kept: the first ones are gone, and the oldest that is left shows.
+        serial("cat /1100.txt", until="Line 1100 "),
+        serial("theme dark"),
+        move(TERMINAL_BAR_X, 80),               # the thumb, under the pointer
+        check("scrollback-oldest-dark", TERMINAL),
+        serial("clear"),
+        check("scrollback-cleared-dark", TERMINAL),
+        key("pgup"),                            # nothing to go back to
+        check("scrollback-cleared-dark", TERMINAL, again=True),
     ],
     # The start button and its menu, with the mouse: the button hovered and held down, the
     # menu open with a row under the mouse, a press outside the menu, which only closes it,
@@ -1568,6 +1634,17 @@ SCENARIOS = {
         click(START_BUTTON),
         serial("crash null"),
         check("panic-page-fault", screen(TERMINAL.masked(PANIC_REGISTERS))),
+    ],
+    # The panic screen while the Terminal is scrolled back, with the thumb held: it shows the end of
+    # the output, without the scrollbar.
+    "scrollback-panic": [
+        plain_terminal(),
+        serial("cat /100.txt", until="Line 100 "),
+        key("pgup"),
+        press(TERMINAL_BAR_X, 340),
+        check("scrollback-panic-held", TERMINAL_BAR),
+        serial("crash null"),
+        check("scrollback-panic", TERMINAL.masked(PANIC_REGISTERS_LAST)),
     ],
     # The panic screen with the pointer on a taskbar button: the panic forgets the hover,
     # so the button is drawn plain.

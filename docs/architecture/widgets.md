@@ -46,10 +46,12 @@ looks; this file describes how they work.
   With more items than rows it draws a scrollbar inside its right border, from the same
   code as a standalone scrollbar, which `bar_of` describes for both: the track, the first
   line in view, the lines in view and in all. A standalone scrollbar only reports where
-  the user scrolled to; the app scrolls its view from `on_change`. With nothing to scroll it
-  takes no input. A list without items has nothing to choose, but it takes the focus, so that
-  the keys work once it gets some. A thumb that fills its track, as in a list
-  of one row, cannot be dragged, so a list that may overflow needs at least 2 rows.
+  the user scrolled to; the app scrolls its view from `on_change`, and calls `widget_set_lines`
+  when the number of lines changes. `widget_set_rect` can make it narrower, as over the
+  Terminal's text. With nothing to scroll it takes no input. A list without items has nothing
+  to choose, but it takes the focus, so that the keys work once it gets some. A thumb that
+  fills its track, as in a list of one row, cannot be dragged, so a list that may overflow
+  needs at least 2 rows.
 - **Rows.** A list shows an array of texts, or asks the app: `widget_on_row(wd, fn, user)` sets
   a function that fills in a `struct widget_row` for one item, with a 16x16 icon, the text and
   a `detail` of up to 15 characters at the right end, such as a size. The icon and the detail

@@ -109,7 +109,7 @@ system can be tested without a display:
     right after the command.
 15. Boot a twelfth time with `-m 7M` and an archive with more files than fit. Those that the
     kernel says it unpacked must be there and whole, no others, and the desktop must start.
-16. Boot a thirteenth time with `-m 5500K` and an archive of 1 MiB, so that the desktop fits only
+16. Boot a thirteenth time with `-m 5760K` and an archive of 1 MiB, so that the desktop fits only
     once the archive is gone from memory. It must start. The archive has two names twice: the
     second `twice` must replace the first, and the second `note`, which does not fit, must
     leave the first as it was.
@@ -226,6 +226,7 @@ input and compares parts of the screen pixel by pixel with the PNGs in
   | `SYSTEM` | The System window's `Used` and `Free` figures, and the minutes and seconds of its `Uptime` and `Clock` |
   | `TERMINAL`, only in `desktop` | `TERMINAL_FREE_FRAMES`: the free frames on the boot log's `Page frames:` line |
   | `TERMINAL`, only in `panic-page-fault` and `resolution-panic` | `PANIC_REGISTERS`: the three register lines of the panic screen |
+  | `TERMINAL`, only in `scrollback-panic` | `PANIC_REGISTERS_LAST`: the same lines at the end of a full grid |
 
 - **Failures.** For each failed check the runner prints how many pixels differ and their
   bounding box on the screen, and writes four images to `build/guitest/images/`:
@@ -285,6 +286,8 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `left-edge` | `welcome-dragged-left-edge` after widening Welcome and dragging its title bar past the screen's left edge, where 60 pixels of title bar stay beside its buttons; `welcome-resized-left-edge` after widening it again and dragging its bottom right corner past that edge, where its right edge stops at the same place |
 | `title-buttons` | `close-hover` with the pointer on the close button of a window without the focus, `minimize-hover` on the focused Terminal's minimize button, `maximize-pressed` while System's maximize button is held down, `maximize-released-elsewhere` after letting go away from it, which does nothing |
 | `terminal-close` | `terminal-closed` after the Terminal's close button hides it and its taskbar button goes, `terminal-reopened` after the start menu shows it again |
+| `scrollback` | `scrollback-end`, the Terminal after a file of 100 lines, with no scrollbar; `scrollback-page-up` two pages back, after Page Up and Page Down, also with Shift and Ctrl; `scrollback-end` again after Escape, for which the shell prints nothing; `scrollback-text`, the text two pages back, and again after the shell printed 100 other lines and after a click into the text; `scrollback-output`, the scrollbar then, with its thumb shorter and higher; `scrollback-page-down` after Page Down; `scrollback-held-at-end` with the thumb dragged to the end and still held, where the scrollbar stays; `scrollback-dragged` after the same drag went back up; `scrollback-track` after a click on the track above the thumb; `scrollback-let-go` after the thumb was dragged to the end and let go, with no scrollbar; `scrollback-typed` after Page Up and a letter, which goes to the shell and shows the end; `scrollback-first-line` after Page Up ten times: the first line since `clear`; `scrollback-oldest-dark` after 1,100 more lines, which pushed that out: the oldest line that is left, in the dark theme, with the pointer on the thumb; `scrollback-cleared-dark` after `clear`, and again after Page Up, which finds nothing |
+| `scrollback-panic` | `scrollback-panic-held`, the scrollbar with its thumb held; `scrollback-panic`, the panic screen after `crash null` then: the end of the output, without the scrollbar |
 | `start-menu` | `start-hover` and `start-pressed`, the start button under the pointer and held down; `start-menu`, the menu open after the release; `start-menu-hover` with a row under the pointer; `start-menu-closed` after a click on Welcome's close button, which only closes the menu; `start-menu-launched` after Widgets is clicked in the menu, `start-menu-app-closed` after its close button, `start-menu-relaunched` after the menu opens it again, and the pointer goes over its OK button and out of the window |
 | `start-menu-keys` | `start-menu-keys` after Down twice in the open menu; `start-menu-escape` after Escape; `start-menu-enter` after End, Up, Up and Enter, which raise Welcome; `start-menu-dark`, the menu in the dark theme after Shift+Home |
 | `start-menu-shortcut` | Without the mouse: `start-menu-shortcut`, the menu opened with the Windows key, with the first row selected, after the Windows key with Down, which does not open it; `start-menu-shortcut-closed` after the other Windows key, which closes it; `start-menu-shortcut-launched` after Ctrl+Esc, Down five times and Enter, which open Widgets, "hi" typed into its text field, and the menu opened over it with the right Ctrl and Esc and closed with Ctrl+Esc, with an "x" in between that must not reach the field, and with Escape; `start-menu-shortcut-terminal` after the Windows key and Enter held down, which raise the Terminal but put no empty lines there, and `theme dark` typed there |
@@ -421,6 +424,17 @@ of a transfer with and without the offer to go on. In every case a call that ret
 done its work on the right drive, a disk must be registered with its own name and size, and every
 call and the search at boot must end in time. Each test runs 40 times with other random numbers,
 always the same 40. A failed check prints the seed and the line.
+
+### Console
+
+`tests/host/console_test.c` runs `kernel/console.c` with a text screen in memory. 40 times it does
+3,000 random things: output of every kind, up to thousands of lines at once, scrolling, changes of
+the color, `clear`, and going back to text mode. A simple model keeps every line and counts from
+the start. The number of kept lines, the place of the view, and every cell and the cursor in it
+must be those of the model. The test keeps a picture of the window that it repaints only where
+`console_take_dirty` says so, so a row that is missing there shows, and output below the view must
+not repaint anything. At the end it checks that it got often enough to what is easy to get wrong,
+such as a view whose lines fall out of the ones that are kept.
 
 ### Keyboard
 
