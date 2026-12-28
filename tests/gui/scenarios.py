@@ -77,6 +77,18 @@ def quickly(*steps):
     return together
 
 
+def quick_clicks(*places):
+    """A click at each of these places, about 0.2 s after the one before. With four or more, the
+    last ones come later than the kernel's half second after the first. They are one step, as with
+    quickly()."""
+    def steps(desktop):
+        for x, y in places:
+            start = time.monotonic()
+            desktop.click(x, y)
+            time.sleep(max(0, start + 0.2 - time.monotonic()))
+    return steps
+
+
 def held_click(x, y):
     """A click at (x, y) that takes longer than the time of a double click."""
     return press(x, y), pause(0.6), release()
@@ -255,11 +267,14 @@ WIDGETS_CANCEL = Region(274, 256, 80, 24)
 FILES_UP = (306, 180)
 FILES_NEW_FOLDER, FILES_RENAME, FILES_DELETE = (318, 212), (418, 212), (506, 212)
 DELETE_YES, DELETE_NO = (306, 212), (394, 212)
+DELETE_LOW = (306, 220)                 # also on it, but not the same place for a double click
 # Opens Settings and drags it so that its close button is over DELETE_YES.
 SETTINGS_OVER_DELETE = (
     click(START_BUTTON), click(menu_row(SETTINGS)),
     drag(500, 256, 500 + DELETE_YES[0] - SETTINGS.close.center[0],
          256 + DELETE_YES[1] - SETTINGS.close.center[1]))
+# Beside Files: on the desktop, and on the empty part of the taskbar.
+ON_DESKTOP, ON_TASKBAR = (100, 600), (800, 752)
 
 
 def files_row(i):
@@ -287,13 +302,28 @@ FILES_BUTTON = taskbar_button(FILES)
 FILES_BEHIND = (Region(FILES.x, FILES.y, EDITOR.x - FILES.x, FILES.h), FILES_BUTTON,
                 taskbar_button(EDITOR, [*OPEN_AT_BOOT, FILES]))
 
-# The panic screen's three lines of registers.
+# In the Terminal, with its content at (32, 64): the text, and the scrollbar over its last column
+# while it is scrolled back.
+TERMINAL_TEXT = Region(32, 64, 632, 400)
+TERMINAL_BAR = Region(664, 64, 8, 400)
+TERMINAL_BAR_X = TERMINAL_BAR.center[0]
+BELOW_BAR = (TERMINAL_BAR_X, 520)
+
+# The panic screen's three lines of registers, after plain_terminal, and at the end of the grid.
 PANIC_REGISTERS = TERMINAL.inside(2, 120, 432, 48)
+PANIC_REGISTERS_LAST = TERMINAL.inside(2, 24 + 16 * 21, 432, 48)
 
 # Text for the Text Editor: more lines than the window shows, every seventh wider than it.
 LONG_TEXT = "".join(f"Line {i}{', and so on' * (9 if i % 7 == 0 else 1)}\n" for i in range(1, 61))
 # The same with Tabs in a line, up to column 24.
 LONG_TEXT_TABS = LONG_TEXT.replace("Line 10, ", "Line 10\t\t\t")
+# Text for the Terminal, which wraps at 80 characters: every seventh line has 79 of them, and
+# every tenth 80, whose last one is under the scrollbar.
+def terminal_lines(count, word="Line"):
+    return "".join(f"{f'{word} {i} ':-<{79 if i % 7 == 0 else 80 if i % 10 == 0 else 0}}\n"
+                   for i in range(1, count + 1)).encode()
+
+
 # Line ends of both kinds, the first a CR LF, and bytes that the font has no characters for, among
 # them a CR without an LF. It ends without a line end.
 ODD_BYTES = b"caf\xc3\xa9\r\n\ttab \x01\x7f \rCR\nLF only\r\nno end"
@@ -313,7 +343,11 @@ FILES_AT_BOOT = {
                        "/two.txt": b"The second file\n"},
     "editor-resize": {"/long.txt": LONG_TEXT.encode()},
     "editor-halt": {"/one.txt": b"The first file\n"},
+    "editor-undo": {"/one.txt": b"The first file\n"},
     "resolution-maximized": {"/long.txt": LONG_TEXT.encode()},
+    "scrollback": {"/100.txt": terminal_lines(100), "/more.txt": terminal_lines(100, "More"),
+                   "/1100.txt": terminal_lines(1100)},
+    "scrollback-panic": {"/100.txt": terminal_lines(100)},
 }
 
 SCENARIOS = {
@@ -366,7 +400,9 @@ SCENARIOS = {
     ],
     # The second press of a double click does nothing if the first one put something else there:
     # when it closes a window over a question of the Files window, or maximizes one. It counts at
-    # another place, and after half a second, also if others in between did not.
+    # another place, and after half a second, also if others in between did not. The question is
+    # stricter: Delete takes no click within half a second after any other, wherever that was, nor
+    # after the question appeared.
     "second-press": [
         shell("touch a.txt b.txt c.txt d.txt"),
         click(START_BUTTON),
@@ -376,9 +412,27 @@ SCENARIOS = {
         double_click(*DELETE_YES),
         check("second-press-closed", FILES, TASKBAR),   # it still asks about a.txt
         *SETTINGS_OVER_DELETE,
-        click(*DELETE_YES),
-        click(DELETE_YES[0], DELETE_YES[1] + 8),
-        check("second-press-elsewhere", FILES),         # a.txt is gone
+        quick_clicks(*[DELETE_YES] * 5),
+        check("second-press-closed", FILES, TASKBAR, again=True),
+        key("esc"),
+        quickly(key("delete"), click(*DELETE_YES)),
+        check("second-press-closed", FILES, TASKBAR, again=True),
+        quick_clicks(ON_DESKTOP, DELETE_YES),
+        pause(0.6),
+        quick_clicks(ON_TASKBAR, DELETE_YES),
+        click(START_BUTTON),
+        pause(0.6),
+        quick_clicks(ON_DESKTOP, DELETE_YES),   # the first one closes the menu
+        check("second-press-closed", FILES, TASKBAR, again=True),
+        *SETTINGS_OVER_DELETE,
+        quick_clicks(DELETE_YES, DELETE_LOW),
+        move(*DELETE_YES),
+        check("second-press-closed", FILES, TASKBAR, again=True),
+        click(*DELETE_LOW),                     # deletes a.txt: New folder is there now
+        *SETTINGS_OVER_DELETE,
+        quick_clicks(DELETE_YES, DELETE_LOW),
+        check("second-press-elsewhere", FILES),         # it asks for the new folder's name
+        key("esc"),
         double_click(*FILES.maximize.center),
         check("second-press-maximized", MAXIMIZED),     # b.txt is selected, as before
         click(taskbar_button(WELCOME)),
@@ -403,6 +457,13 @@ SCENARIOS = {
         *held_click(*DELETE_YES),
         click(*DELETE_YES),
         check("second-press-held", FILES, TASKBAR),     # it still asks about a.txt
+        key("esc"),
+        press(*DELETE_YES),
+        key("delete"),                          # it asks while the button is held
+        pause(0.8),
+        release(),
+        click(*DELETE_YES),
+        check("second-press-held", FILES, TASKBAR, again=True),
         *SETTINGS_OVER_DELETE,
         drag(*DELETE_YES, DELETE_YES[0] + 6, DELETE_YES[1]),
         click(DELETE_YES[0] + 6, DELETE_YES[1]),
@@ -486,6 +547,12 @@ SCENARIOS = {
         release(),
         click(306, 421),
         check("second-press-1024", screen(), again=True),
+        key("home"),                            # 800x600
+        switched_to(SMALL),
+        pause(0.6),
+        quick_clicks(*[(306, 421)] * 5),
+        went_back(DEFAULT),                     # the last ones raise Files, which still asks
+        check("second-press-raised", FILES.moved(0, 209).on_screen(), TASKBAR),
     ],
     # Resizing from a corner and from an edge, and the minimum size.
     "resize": [
@@ -551,6 +618,54 @@ SCENARIOS = {
         click(START_BUTTON),
         click(menu_row(TERMINAL)),
         check("terminal-reopened", TERMINAL, WELCOME.title_bar, TASKBAR),
+    ],
+    # The lines that went past the top of the Terminal: with the keyboard, with the scrollbar, and
+    # with output that comes meanwhile. The pointer waits below the window.
+    "scrollback": [
+        plain_terminal(),
+        move(*BELOW_BAR),
+        serial("cat /100.txt", until="Line 100 "),
+        check("scrollback-end", TERMINAL),      # no scrollbar
+        # Two pages back: 1, 2, 3, 2, 3, 2. A key that the shell gets instead goes to the end.
+        key("pgup", "shift-pgup", "ctrl-pgup", "ctrl-pgdn", "pgup", "shift-pgdn"),
+        check("scrollback-page-up", TERMINAL),
+        key("esc"),                             # the shell prints nothing, but the end shows
+        check("scrollback-end", TERMINAL, again=True),
+        key("pgup", "pgup"),
+        check("scrollback-text", TERMINAL_TEXT),
+        # Output does not move what is in view, only the thumb. Neither does a click into the text.
+        serial("cat /more.txt", until="More 100 "),
+        click(300, 300),
+        move(*BELOW_BAR),
+        check("scrollback-text", TERMINAL_TEXT, again=True),
+        check("scrollback-output", TERMINAL_BAR),
+        key("pgdn"),
+        check("scrollback-page-down", TERMINAL),
+        press(TERMINAL_BAR_X, 200),             # the thumb
+        move(*BELOW_BAR),
+        check("scrollback-held-at-end", TERMINAL),  # the scrollbar stays while it is held
+        move(TERMINAL_BAR_X, 350),
+        release(),
+        check("scrollback-dragged", TERMINAL),
+        click(TERMINAL_BAR_X, 100),             # the track above the thumb
+        check("scrollback-track", TERMINAL),
+        drag(TERMINAL_BAR_X, 310, *BELOW_BAR),
+        check("scrollback-let-go", TERMINAL),   # at the end, so no scrollbar
+        key("pgup"),
+        keys("x"),                              # goes to the shell, so the end shows
+        check("scrollback-typed", TERMINAL),
+        key("backspace"),
+        key(*["pgup"] * 10),                    # as far as it goes
+        check("scrollback-first-line", TERMINAL),
+        # More lines than are kept: the first ones are gone, and the oldest that is left shows.
+        serial("cat /1100.txt", until="Line 1100 "),
+        serial("theme dark"),
+        move(TERMINAL_BAR_X, 80),               # the thumb, under the pointer
+        check("scrollback-oldest-dark", TERMINAL),
+        serial("clear"),
+        check("scrollback-cleared-dark", TERMINAL),
+        key("pgup"),                            # nothing to go back to
+        check("scrollback-cleared-dark", TERMINAL, again=True),
     ],
     # The start button and its menu, with the mouse: the button hovered and held down, the
     # menu open with a row under the mouse, a press outside the menu, which only closes it,
@@ -1293,6 +1408,44 @@ SCENARIOS = {
         check("editor-overwritten-dark", EDITOR),
         holds("/two.txt", b"New, The first file\n"),
     ],
+    # Undo and redo: a paste over a selection is one step, which brings the selection back, and what
+    # was typed is another. The keys do nothing to the text while the editor asks something. Held
+    # down, they go on to the end, and say so. Back at the text of the file, nothing is unsaved any
+    # more: closing the window asks nothing, and halt goes on. The window gives back all its memory,
+    # also when it closes with steps to undo and to redo.
+    "editor-undo": [
+        *OPEN_FIRST_FILE,
+        keys("New, "),
+        key("shift-end", "ctrl-c", "ctrl-home", *["shift-right"] * 3, "ctrl-v"),
+        click(EDITOR.close),
+        key("ctrl-z", "esc"),
+        click(*EDITOR_SAVE_AS),
+        key("ctrl-z", "ctrl-y", "esc"),
+        move(menu_row(EDITOR)),                 # off the button
+        check("editor-undo-pasted", EDITOR),    # still there
+        key("ctrl-z"),
+        check("editor-undone", EDITOR),         # "New" is selected, as before the paste
+        hold_key("y", ctrl=True),
+        check("editor-redone", EDITOR),         # nothing to redo
+        hold_key("z", ctrl=True),
+        check("editor-undone-all", EDITOR),     # nothing to undo, and not "(not saved)"
+        click(EDITOR.close),
+        pause(),
+        remember_heap(),                        # with what was copied, which stays
+        key("ret"),                             # one.txt again, from Files
+        keys("New, "),
+        key("backspace", "ctrl-z"),
+        click(EDITOR.close),
+        pause(),
+        click(*EDITOR_OTHER),                   # Don't save
+        pause(),
+        same_heap(),
+        key("ret"),
+        keys("x"),
+        key("ctrl-z"),
+        pause(),
+        leave("halt"),
+    ],
     # The Text Editor in other sizes: maximized, and the smallest, with a question that has three
     # answers, and in the dark theme, where the whole screen is repainted.
     "editor-resize": [
@@ -1314,10 +1467,11 @@ SCENARIOS = {
         check("editor-min-size-dark", screen(TERMINAL)),
     ],
     # halt and reboot do not throw away text: they name it, and the session goes on. Once it is
-    # saved, halt powers off. A new text counts too, in a minimized window and while the editor asks
-    # for its name, but not when it is empty again. halt now and reboot now end the session in any
-    # case. The settings cannot be saved here, and trying to would print a line: a refused halt has
-    # none before its own. The pauses are for the keys, which the serial port could overtake.
+    # saved, halt powers off, but not after a save that failed. A new text counts too, in a
+    # minimized window and while the editor asks for its name, but not when it is empty again. halt
+    # now and reboot now end the session in any case. The settings cannot be saved here, and trying
+    # to would print a line: a refused halt has none before its own. The pauses are for the keys,
+    # which the serial port could overtake.
     "editor-halt": [
         shell("mkdir /disk/settings.new", "clock 12"),
         plain_terminal(),
@@ -1347,7 +1501,19 @@ SCENARIOS = {
         serial("reboot", until=UNSAVED.format("New file", "reboot")),
         leave("reboot now"),
         restart(),
-        key("meta_l", "down", "down", "ret"),
+        shell("mkdir docs", "cp one.txt docs/a.txt"),
+        key("meta_l", "down", "ret"),           # Files
+        key("down", "ret", "ret"),              # docs, below the folder disk, and a.txt in it
+        keys("New, "),
+        pause(),
+        shell("rm -r docs"),
+        key("ctrl-s"),                          # fails: its folder is gone
+        pause(),
+        serial("halt", until=UNSAVED.format("a.txt", "halt")),
+        click(EDITOR.close),
+        pause(),
+        click(*EDITOR_OTHER),                   # Don't save
+        key("meta_l", "down", "down", "ret"),   # an empty text
         keys("x"),
         key("backspace"),
         pause(),
@@ -1588,6 +1754,17 @@ SCENARIOS = {
         click(START_BUTTON),
         serial("crash null"),
         check("panic-page-fault", screen(TERMINAL.masked(PANIC_REGISTERS))),
+    ],
+    # The panic screen while the Terminal is scrolled back, with the thumb held: it shows the end of
+    # the output, without the scrollbar.
+    "scrollback-panic": [
+        plain_terminal(),
+        serial("cat /100.txt", until="Line 100 "),
+        key("pgup"),
+        press(TERMINAL_BAR_X, 340),
+        check("scrollback-panic-held", TERMINAL_BAR),
+        serial("crash null"),
+        check("scrollback-panic", TERMINAL.masked(PANIC_REGISTERS_LAST)),
     ],
     # The panic screen with the pointer on a taskbar button: the panic forgets the hover,
     # so the button is drawn plain.

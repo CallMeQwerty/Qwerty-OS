@@ -29,7 +29,6 @@
 
 #include <stdint.h>
 
-static uint16_t term_cells[CONSOLE_COLS * CONSOLE_ROWS];
 static uint8_t font[256 * 16];
 
 static int mouse_x, mouse_y;                    /* the pointer; starts in the middle */
@@ -133,15 +132,18 @@ static void second_passed(void)
 }
 
 /* Before a kernel panic halts the CPU: bring the terminal up and paint everything. The
- * panic may have come from an app, so no app code runs here apart from draw. */
+ * panic may have come from an app, so no app code runs here apart from draw and
+ * terminal_show_end, which only sets variables and marks what to repaint. */
 static void panic_repaint(void)
 {
     wm_cancel_mouse();
     taskbar_cancel_mouse();                     /* no taskbar button hovered or held */
     wm_cancel_popup();                          /* the start menu could cover the Terminal */
     struct window *terminal = terminal_window();
-    if (terminal)
+    if (terminal) {
+        terminal_show_end();                    /* where the panic message is */
         wm_raise(terminal);
+    }
     wm_invalidate(screen_rect());
     wm_compose();
 }
@@ -158,7 +160,7 @@ int gui_run(const struct multiboot_info *mbi)
     if (!gfx_detect())
         return 0;
 
-    console_use_buffer(term_cells);             /* keep the boot messages */
+    console_use_memory();                       /* keep the boot messages */
     vga_font_load(font);                        /* must happen while still in text mode */
     if (!display_start()) {
         console_use_vga();

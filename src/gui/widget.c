@@ -263,8 +263,8 @@ static struct rect thumb_rect(const struct bar *b)
         top = (int)mul_div((uint32_t)b->pos, (uint32_t)(len - thumb), (uint32_t)max / 2,
                            (uint32_t)max);
     }
-    return rect_make(b->track.x + BAR_INSET, b->track.y + BAR_INSET + top, BAR_W - 2 * BAR_INSET,
-                     thumb);
+    return rect_make(b->track.x + BAR_INSET, b->track.y + BAR_INSET + top,
+                     b->track.w - 2 * BAR_INSET, thumb);
 }
 
 /* The first line in view when the thumb's top is dragged to y: the nearest one. A thumb that
@@ -934,22 +934,19 @@ void widget_panel_ask(struct widget_panel *p, struct widget *safe)
         repaint(p->pressed);
     p->pressed = NULL;
     p->safe = safe;
-    p->ignored_tick = timer_ticks();
+    p->asked_tick = timer_ticks();
     if (safe)
         widget_focus(safe);
 }
 
 /* Is a press on wd now too soon to answer the question of widget_panel_ask, after that or after
- * another press that was too soon? */
-static int too_soon(struct widget_panel *p, const struct widget *wd)
+ * another press? */
+static int too_soon(const struct widget_panel *p, const struct widget *wd)
 {
     uint32_t now = timer_ticks();
-    if (p->safe && now - p->ignored_tick > WM_DOUBLE_CLICK_TICKS)
-        p->safe = NULL;                         /* from now on every press counts */
-    if (!p->safe || wd == p->safe)
-        return 0;
-    p->ignored_tick = now;
-    return 1;
+    return p->safe && wd != p->safe &&
+           (now - p->asked_tick <= WM_DOUBLE_CLICK_TICKS ||
+            now - wm_press_end() <= WM_DOUBLE_CLICK_TICKS);
 }
 
 void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
@@ -1494,6 +1491,15 @@ void widget_set_items(struct widget *wd, const char *const *items, int count, in
 
 void widget_set_lines(struct widget *wd, int count)
 {
+    if (wd->kind == WIDGET_SCROLLBAR) {
+        if (count == wd->total)
+            return;
+        wd->total = count;
+        wd->value = clamped(wd, wd->value);
+        moved_under_pointer(wd);
+        repaint(wd);
+        return;
+    }
     if (count == wd->count)
         return;
     wd->count = count;

@@ -12,15 +12,29 @@ each) in the high byte. The grid lives in one of two places:
 | Mode | Grid | Cursor |
 | --- | --- | --- |
 | Text (from boot) | VGA text memory at `0xB8000`, shown by the card | Hardware cursor, set through the CRT controller |
-| GUI | `term_cells`, a RAM buffer in `gui/gui.c` | Drawn by the Terminal window as a 2-pixel underline |
+| GUI | The last 25 lines of `ring`, in memory | Drawn by the Terminal window as a 2-pixel underline |
 
-`console_use_buffer` copies the text screen into the RAM buffer and switches to it, so the
-boot messages appear in the Terminal window. `console_use_vga` switches back.
+`console_use_memory` copies the text screen into the ring and switches to it, so the boot
+messages appear in the Terminal window. `console_use_vga` switches back.
 
 - **Serial mirror.** `console_putchar` writes every character to the grid and to COM1. A
   serial terminal cannot be cleared, so `console_clear` sends it a newline instead.
-- **Dirty rows.** Every change widens a range of changed rows. The GUI collects the range
-  with `console_take_dirty` and repaints only those rows of the Terminal window.
+- **Kept lines.** The last 1,000 lines that scrolled out at the top (`CONSOLE_KEPT`) are kept,
+  with their colors. `ring` has room for them and for the grid: 1,025 lines, 160 KiB in `.bss`,
+  because the console works before the heap does. The kept lines are those before `grid_top`,
+  the grid's first line, so scrolling moves `grid_top` on by one and copies nothing. Once 1,000
+  lines are kept, the oldest one becomes the grid's new last line. In text mode the grid is on
+  the text screen, where scrolling has to move the cells, and the line that leaves goes into the
+  ring, so the desktop can scroll back to the boot messages too. `console_clear` forgets the
+  kept lines.
+- **View.** The Terminal shows 25 lines in a row, the view: `console_view` says how many lines
+  back from the end it is, and `console_view_row` has the cells of its rows. New output does not
+  move what a view that is scrolled back shows: each new line puts it one line further back. If
+  its lines fall out of the kept ones, it stays on the oldest that are left. `console_set_view`
+  scrolls it, and `console_clear` returns it to the end.
+- **Dirty rows.** Every change widens a range of changed rows of the view; a change below the
+  view does not count. The GUI collects the range with `console_take_dirty` and repaints only
+  those rows of the Terminal window.
 - **Formatted output.** `kprintf` passes its arguments to `vformat` in `lib/printf.c`, which
   hands each character to an emit function. `ksnprintf` uses the same engine to write into a
   string. Both support `%c %s %d %i %u %x %p %%` with the `0` flag and a width.
@@ -48,9 +62,9 @@ boot messages appear in the Terminal window. `console_use_vga` switches back.
   the [file commands](#files-and-directories); an unknown name prints `command not found`.
   `help` prints the table.
 - **Adding a command.** Write `static void cmd_name(const char *args)` and add a row to
-  `commands`. Output goes through `kprintf`. `help` has to fit in the Terminal's 25 rows,
-  because it cannot scroll back. That is why the file commands take one line of it and have
-  `help files` for the rest.
+  `commands`. Output goes through `kprintf`. `help` may be longer than the Terminal's 25 rows,
+  because it can scroll back. The file commands still take one line of it and have `help files`
+  for the rest, so that the list stays easy to read, also in text mode, which cannot scroll back.
 - **Blocking.** A command runs inside the event loop, so the desktop stops until it
   returns: nothing is repainted, the pointer stands still, and the command's output appears
   at the end. Keys typed meanwhile wait in the keyboard's queue of 128 and are handled after

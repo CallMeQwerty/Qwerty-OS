@@ -24,6 +24,11 @@ Files
   because there is no trash to get it back from. Text files open in the
   Text Editor.
 
+Terminal
+
+  Page Up and Page Down scroll through what the commands have printed, and so
+  does the bar at the right. /docs/commands.txt says what you can type.
+
 Text Editor
 
   Type, and save with Ctrl+S or the Save button. A new text needs a name:
@@ -35,9 +40,10 @@ Text Editor
   Shift with these    selects, and so does dragging with the mouse
   Ctrl+A              selects everything
   Ctrl+C and Ctrl+X   copy and cut what is selected, Ctrl+V pastes it
+  Ctrl+Z              takes back the last change, Ctrl+Y does it again
 
-  There is no undo. Small boxes stand for characters that this system cannot
-  show; they are saved as they were.
+  Small boxes stand for characters that this system cannot show; they are
+  saved as they were.
 
 Settings
 

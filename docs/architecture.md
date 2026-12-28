@@ -55,9 +55,9 @@ console and the heap, then `fs/`, then `gui/` and `shell/`, then `apps/` on top,
 `kernel_main` starting everything. There are three back edges. The exception handler in
 `arch/x86/idt.c` stops the kernel through `panic_regs` in `kernel/panic.c`. `gui/gui.c`
 registers the apps and opens their first windows at boot, and calls `terminal_sync` from the
-event loop and `terminal_window` from the panic hook; the rest of `gui/`, the start menu
-included, knows the apps only through the registry. The shell's `widgets` command opens the
-Widgets window through `apps/widgets`. The shell's `theme` and `accent` commands use
+event loop, and `terminal_window` and `terminal_show_end` from the panic hook; the rest of
+`gui/`, the start menu included, knows the apps only through the registry. The shell's `widgets`
+command opens the Widgets window through `apps/widgets`. The shell's `theme` and `accent` commands use
 `gui/theme`, which depends only on `lib/`, its `wallpaper` command uses `gui/wallpaper`,
 which draws through `gfx` but in text mode only records the choice, its `clock` command
 `gui/clock` and its `mouse` command the mouse driver. `halt` and `reboot` ask `gui/wm` whether a

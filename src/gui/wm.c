@@ -99,6 +99,7 @@ struct spot {
 static struct spot last_press, last_release;
 static int press_held;
 static enum click_part press_part;
+static uint32_t press_end;                      /* of any press, ignored ones too */
 
 /* The popup or window that got the last key press, and so the only one that gets its repeats. */
 static const void *key_target;
@@ -899,6 +900,11 @@ static int press_counts(int x, int y)
     return 1;
 }
 
+uint32_t wm_press_end(void)
+{
+    return press_end;
+}
+
 /* If the button has gone up at (x, y), notes what the click was meant for: what is there before the
  * release does anything, or what was there before the press, if that has changed it already. */
 static void note_release(int x, int y)
@@ -1061,6 +1067,8 @@ void wm_mouse(int x, int y, int buttons)
     mouse_x = x;
     mouse_y = y;
     mouse_buttons = buttons;
+    if (was & 1)
+        press_end = timer_ticks();
 
     if (popup) {
         note_release(x, y);

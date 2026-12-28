@@ -830,6 +830,9 @@ Shared rules:
   the focus like other controls, with the focus ring around the whole scrollbar: Up and
   Down scroll one line, Home and End to the start and the end. With nothing to scroll it
   takes no focus and no clicks. A list's scrollbar does not take the focus; the list does.
+- **Over the Terminal.** While the Terminal is scrolled back, a scrollbar covers its last column.
+  It is as wide as the column, 8 px, with a 4 px thumb, so that a line of 79 characters can still
+  be read. At the end of the output there is none.
 - **Short tracks.** A track shorter than 28 px leaves no room for the 24 px thumb to move:
   it fills the track and cannot be dragged. A list that may overflow needs at least 2
   rows.
@@ -1034,9 +1037,9 @@ or more against the wallpaper inside.
   it are Delete, Cancel and "This cannot be undone." Neither button is primary, and Cancel has
   the focus, so Enter cancels, and so does Escape. If any file or folder changes before the
   answer, Delete asks again, with the new number and "files have changed since, look again" in
-  the status line. A click on Delete counts only once half a second has passed without one
-  since the question was asked, so a double click cannot answer a question that nobody has
-  read. Cancel always works at once.
+  the status line. A click on Delete counts only if there was no other click, anywhere on the
+  screen, in the half second before it, and the question is that old, too. So quick clicks, however
+  many, cannot answer a question that nobody has read. Cancel always works at once.
 - **Changes from elsewhere.** The list follows changes that the shell makes within a second, but
   not while a question is open. If the folder itself is removed, the window shows the nearest
   folder above that is left, and says so in the status line.
@@ -1055,17 +1058,21 @@ It uses the widgets above and no colors of its own.
 - **Layout.** 12 px from the edges, top to bottom: the path of the file at y = 16; the buttons
   "Save" and "Save as" at y = 44, 8 px apart; the text, a [view](#view), at y = 76; and 8 px below
   it the status line.
-- **Path.** "New file" for a text without a file. While there are changes, " (not saved)" follows.
-  A path that is too long is shortened in its middle, never what follows it.
+- **Path.** "New file" for a text without a file. While there are changes, " (not saved)" follows,
+  until they are saved or undone. A path that is too long is shortened in its middle, never what
+  follows it.
 - **Status line.** The caret's line and column, from 1, in `surface-text-muted`. A message takes
   its place in `surface-text` until the next key or press in the text: the file's name, a colon,
-  and what happened, as in "notes.txt: saved" or "notes.txt: not a text file".
+  and what happened, as in "notes.txt: saved", "notes.txt: not a text file" or "notes.txt: nothing
+  to undo".
 - **Keyboard.** The text has the focus when the window opens. The arrows, Home, End, Page Up and
   Page Down move the caret; Ctrl+Home and Ctrl+End go to the start and the end of the text. With
   Shift they select. Left and Right without Shift go to that end of a selection. Up and Down keep
   the column, also past shorter lines. What is typed replaces the selection, and Backspace and
   Delete delete it. Ctrl+A selects everything, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes and
-  Ctrl+S saves. There is no undo yet.
+  Ctrl+S saves. Ctrl+Z takes back the last step and Ctrl+Y does it again, and held down they go on.
+  The caret and the selection come back too. What was typed without moving the caret is one step,
+  up to the end of the line. There are no buttons for the two.
 - **Save as.** The question takes the place of the buttons: "Save as:", a text field with the
   file's path and the focus, the primary button Save, and Cancel. A name without a slash in front
   goes into the folder of the file. A new text starts with "/". Save is disabled while the name is
@@ -1080,7 +1087,7 @@ It uses the widgets above and no colors of its own.
     before the answer, the editor asks again, and says so in the status line.
   - Saving under the name of another file: `"notes.txt" exists already. Replace it?`, with Replace
     and Cancel, which goes back to the name.
-  - As in Files, only Cancel counts within half a second of the last press.
+  - As in Files, only Cancel counts within half a second of the last click, or of the question.
 
 It uses the widgets above and no colors of its own.
 

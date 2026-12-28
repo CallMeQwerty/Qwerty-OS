@@ -46,10 +46,12 @@ looks; this file describes how they work.
   With more items than rows it draws a scrollbar inside its right border, from the same
   code as a standalone scrollbar, which `bar_of` describes for both: the track, the first
   line in view, the lines in view and in all. A standalone scrollbar only reports where
-  the user scrolled to; the app scrolls its view from `on_change`. With nothing to scroll it
-  takes no input. A list without items has nothing to choose, but it takes the focus, so that
-  the keys work once it gets some. A thumb that fills its track, as in a list
-  of one row, cannot be dragged, so a list that may overflow needs at least 2 rows.
+  the user scrolled to; the app scrolls its view from `on_change`, and calls `widget_set_lines`
+  when the number of lines changes. `widget_set_rect` can make it narrower, as over the
+  Terminal's text. With nothing to scroll it takes no input. A list without items has nothing
+  to choose, but it takes the focus, so that the keys work once it gets some. A thumb that
+  fills its track, as in a list of one row, cannot be dragged, so a list that may overflow
+  needs at least 2 rows.
 - **Rows.** A list shows an array of texts, or asks the app: `widget_on_row(wd, fn, user)` sets
   a function that fills in a `struct widget_row` for one item, with a 16x16 icon, the text and
   a `detail` of up to 15 characters at the right end, such as a size. The icon and the detail
@@ -162,11 +164,14 @@ void appearance_open(void)
   counts.
 - **Questions.** A window whose question appears, or changes while it is open, calls
   `widget_panel_ask` with its safe answer, such as Cancel, so that the question gets an answer
-  of its own. The safe answer gets the focus. A button that is held loses its press, and until
-  the time of a double click (`WM_DOUBLE_CLICK_TICKS`, half a second) has passed without a
-  press, only presses on the safe answer count. Counting clicks would not do, because a third
-  quick press counts as a first one. When the question is over, the window calls it with `NULL`,
-  and every press counts again.
+  of its own. The safe answer gets the focus, and takes a press at once. A button that is
+  held loses its press, and a press on anything else counts only if the time of a double click
+  (`WM_DOUBLE_CLICK_TICKS`, half a second) has passed since the question was asked, and since the
+  end of the last press, wherever on the screen that was (`too_soon`). Counting clicks would not do,
+  because a third quick press counts as a first one. The panel does not see every press: one can be
+  on another window, or ignored because the click before it closed the window that was there. So the
+  toolkit asks the [window manager](window-manager.md), with `wm_press_end`. When the question is
+  over, the window calls `widget_panel_ask` with `NULL`, and every press counts again.
 - **Hover.** A move without a button, or a release, makes the widget under the pointer
   hovered. `WM_MOUSE_LEAVE`, which the window manager sends when the pointer leaves the
   content area or the window is hidden under it, ends the hover; `WM_MOUSE_CANCEL` ends

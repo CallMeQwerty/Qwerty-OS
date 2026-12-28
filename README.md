@@ -74,12 +74,15 @@ try it outside QEMU.
 - Seven apps: Terminal (the shell), Files, Text Editor, System (usable, used and free memory,
   updated live; screen, uptime, clock, boot loader), Welcome, Widgets and Settings. Terminal and
   Welcome open at boot, the others from the start menu
+- Terminal: keeps the last 1,000 lines that went past the top, to scroll back to with Page Up,
+  Page Down or the scrollbar
 - Files: browse the folders, make new ones, rename, and delete after a question, with the mouse
   or the keyboard (arrows, Enter, Backspace, Delete). A double click or Enter opens a text file
   in the Text Editor
 - Text Editor: text files up to 1 MiB, with a selection (Shift or the mouse), cut, copy and paste
-  (Ctrl+X, Ctrl+C, Ctrl+V). It asks before changes would be lost, or before it writes over a file
-  that something else has changed, and keeps every byte that it cannot show. There is no undo yet
+  (Ctrl+X, Ctrl+C, Ctrl+V), undo and redo (Ctrl+Z, Ctrl+Y). It asks before changes would be lost, or
+  before it writes over a file that something else has changed, and keeps every byte that it cannot
+  show
 - Settings: the theme, the accent color, the wallpaper (with a preview), the resolution, the
   mouse speed and a 12- or 24-hour clock, applied as they change and
   [saved](docs/architecture/apps.md#saved-settings) in `/disk/settings.txt`. A new resolution goes
@@ -102,7 +105,7 @@ try it outside QEMU.
 | --- | --- |
 | `help [files]` | List the commands, or with `files` those for files and directories |
 | `about` | Version, hardware summary, boot loader and kernel command line |
-| `clear` | Clear the screen (also Ctrl+L) |
+| `clear` | Clear the screen and the lines kept above it (also Ctrl+L) |
 | `echo <text>` | Print the text |
 | `uptime` | Time since boot |
 | `mem` | Memory reported by the boot loader, with the memory map. RAM above 4 GiB, which the kernel cannot use, is on a line of its own |
@@ -139,6 +142,9 @@ with spaces: `cat "to do.txt"`. There are no wildcards yet.
 The theme, accent, wallpaper, clock and mouse commands change what the Settings app
 changes, and an open Settings window follows them. The line editor supports Backspace,
 Ctrl+C to drop the line and Ctrl+L to clear the screen.
+
+In the Terminal, Page Up and Page Down scroll back to what has gone past the top, and so does
+the scrollbar that shows then. The next key that you type returns to the end.
 
 ## Quick start
 
@@ -200,7 +206,7 @@ troubleshooting.
 | `src/kernel/` | `kernel_main`, the console, what the boot loader reported, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
 | `src/fs/` | The virtual file system, the RAM file system, FAT32, helpers for paths and whole directory trees, the unpacking of the initial files, and their tests |
 | `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`) and its clock format (`clock`), the screen resolution (`display`), the file with the saved settings (`settings_file`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
-| `src/apps/` | The apps, each with its window: Terminal, Files, System, Welcome, Widgets and Settings |
+| `src/apps/` | The apps, each with its window: Terminal, Files, Text Editor, System, Welcome, Widgets and Settings |
 | `src/shell/` | Line editor, the built-in commands and the disk test |
 | `src/lib/` | Freestanding helpers: string functions, the `printf` engine and lists of change listeners |
 | `initrd/` | The files that are in `/` when Qwerty OS starts |
@@ -228,17 +234,17 @@ troubleshooting.
 
 ## Roadmap
 
-Each milestone is a minor release, and each feature is a GitHub issue. v0.1.0 to v0.3.0
+Each milestone is a minor release, and each feature is a GitHub issue. v0.1.0 to v0.4.0
 are released. Next up:
 
 | Milestone | Theme |
 | --- | --- |
-| v0.4.0 | Storage: virtual file system, RAM disk, ATA, FAT32, File Manager, Text Editor, saved settings, screen resolution |
 | v0.5.0 | Processes and user space: scheduler, ring 3, system calls, ELF programs |
 | v0.6.0 | Audio: sound driver, WAV playback, mixer, Audio Player |
+| v0.7.0 | Images and video: BMP and JPEG, Image Viewer, Video Player |
 
-Later milestones add images and video, networking and an HTTPS web browser, on the way to
-v1.0.0. See [ROADMAP.md](ROADMAP.md) and the
+Later milestones add networking and an HTTPS web browser, on the way to v1.0.0. See
+[ROADMAP.md](ROADMAP.md) and the
 [milestones](https://github.com/CallMeQwerty/Qwerty-OS/milestones).
 
 ## Limits

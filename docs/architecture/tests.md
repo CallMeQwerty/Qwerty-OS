@@ -109,7 +109,7 @@ system can be tested without a display:
     right after the command.
 15. Boot a twelfth time with `-m 7M` and an archive with more files than fit. Those that the
     kernel says it unpacked must be there and whole, no others, and the desktop must start.
-16. Boot a thirteenth time with `-m 5500K` and an archive of 1 MiB, so that the desktop fits only
+16. Boot a thirteenth time with `-m 5760K` and an archive of 1 MiB, so that the desktop fits only
     once the archive is gone from memory. It must start. The archive has two names twice: the
     second `twice` must replace the first, and the second `note`, which does not fit, must
     leave the first as it was.
@@ -227,6 +227,7 @@ input and compares parts of the screen pixel by pixel with the PNGs in
   | `SETTINGS_ASKING` | The seconds that are left to keep a new resolution. Without the question, compare `SETTINGS` |
   | `TERMINAL`, only in `desktop` | `TERMINAL_FREE_FRAMES`: the free frames on the boot log's `Page frames:` line |
   | `TERMINAL`, only in `panic-page-fault` and `resolution-panic` | `PANIC_REGISTERS`: the three register lines of the panic screen |
+  | `TERMINAL`, only in `scrollback-panic` | `PANIC_REGISTERS_LAST`: the same lines at the end of a full grid |
 
 - **Failures.** For each failed check the runner prints how many pixels differ and their
   bounding box on the screen, and writes four images to `build/guitest/images/`:
@@ -281,14 +282,16 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `windows` | `desktop` after boot, `system-opened` after the start menu opens System, `terminal-focused` after a click on the Terminal's title bar, `welcome-closed` after Welcome's close button destroys it, its taskbar button too, `welcome-reopened` after the start menu opens it again, `terminal-dragged` after dragging the Terminal 100 pixels right and down, over Welcome and System |
 | `minimize` | `system-minimized` after System's minimize button, which gives the Terminal the focus, `welcome-raised-from-taskbar` after a click on Welcome's taskbar button, `taskbar-button-hover` with the pointer on System's, `system-unminimized` after a click on it, `system-minimized-from-taskbar` after another click on it, which minimizes the focused window |
 | `maximize` | With System open too: `welcome-maximized` and `welcome-unmaximized` after Welcome's maximize and restore buttons; `welcome-maximized-by-double-click` and `welcome-unmaximized-by-double-click` after double clicks on its title bar |
-| `second-press` | Quick second presses that find something else than the first one did: `second-press-closed` after a double click on Settings' close button, over the button that deletes a file in Files, which still asks; `second-press-elsewhere` after the same click and one 8 pixels lower, which counts and deletes the file; `second-press-maximized` after a double click on Files' maximize button, which does not select the file that comes up there; `second-press-stack` after three clicks, 0.3 seconds apart, on the close buttons of two maximized windows on top of each other: the first and the third close them |
-| `second-press-held` | Clicks that end later or elsewhere than they started: `second-press-held` after Settings' close button, over the button that deletes a file in Files, was held for 0.6 seconds and pressed again at once: Files still asks; again after the pointer moved 6 pixels while the button was down, with the second press where it was let go or back where it was pressed, and with the editor's Don't save instead of the close button; `second-press-dragged` after Files was dragged by its title bar and at once dragged again from where it was let go: it moves twice, and is not maximized |
+| `second-press` | Quick second presses that find something else than the first one did: `second-press-closed` after a double click on Settings' close button, over the button that deletes a file in Files, which still asks; again after five clicks there, 0.2 seconds apart, after a click on that button right after a new question, after one 0.2 seconds after a click on the desktop, on the taskbar and beside the open start menu, and after the click on the close button and one 8 pixels lower; `second-press-elsewhere` after a click there that came later, which deletes the file, and the same two quick clicks again, now over New folder: where no question is open, the second one counts, and Files asks for the name; `second-press-maximized` after a double click on Files' maximize button, which does not select the file that comes up there; `second-press-stack` after three clicks, 0.3 seconds apart, on the close buttons of two maximized windows on top of each other: the first and the third close them |
+| `second-press-held` | Clicks that end later or elsewhere than they started: `second-press-held` after Settings' close button, over the button that deletes a file in Files, was held for 0.6 seconds and pressed again at once: Files still asks; again with a question that came while the button was held at that place; again after the pointer moved 6 pixels while the button was down, with the second press where it was let go or back where it was pressed, and with the editor's Don't save instead of the close button; `second-press-dragged` after Files was dragged by its title bar and at once dragged again from where it was let go: it moves twice, and is not maximized |
 | `second-press-menu` | `second-press-start` after a double click on the start button: the menu stays open; `second-press-menu` after a double click on its Terminal row, with the Terminal's minimize button coming up there: the Terminal stays open; again with the first click held for 0.6 seconds, and with Esc closing the menu while the button was held |
-| `second-press-resolution` | `second-press-800` after a double click on 800x600 in Settings, where Welcome's taskbar button is afterwards: it does not raise Welcome; `second-press-1024` after a double click on 1024x768, which goes back and moves Settings away from over the button that deletes a file in Files: Files still asks; again with the first click held for 0.6 seconds, and with the pointer moved 6 pixels between the switch and the release |
+| `second-press-resolution` | `second-press-800` after a double click on 800x600 in Settings, where Welcome's taskbar button is afterwards: it does not raise Welcome; `second-press-1024` after a double click on 1024x768, which goes back and moves Settings away from over the button that deletes a file in Files: Files still asks; again with the first click held for 0.6 seconds, and with the pointer moved 6 pixels between the switch and the release; `second-press-raised` after five clicks there, 0.2 seconds apart, instead of two: the last ones raise Files, which still asks |
 | `resize` | `system-resized-corner` after dragging System's bottom right corner, `welcome-resized-edge` after dragging Welcome's left edge, `welcome-min-size` after dragging Welcome's corner past the minimum size, `system-min-width-left-edge` after dragging System's left edge past the minimum width, `welcome-left-edge-at-screen-edge` after widening Welcome, dragging it right and its left edge to the screen's right edge, where 60 pixels of its title bar stay |
 | `left-edge` | `welcome-dragged-left-edge` after widening Welcome and dragging its title bar past the screen's left edge, where 60 pixels of title bar stay beside its buttons; `welcome-resized-left-edge` after widening it again and dragging its bottom right corner past that edge, where its right edge stops at the same place |
 | `title-buttons` | `close-hover` with the pointer on the close button of a window without the focus, `minimize-hover` on the focused Terminal's minimize button, `maximize-pressed` while System's maximize button is held down, `maximize-released-elsewhere` after letting go away from it, which does nothing |
 | `terminal-close` | `terminal-closed` after the Terminal's close button hides it and its taskbar button goes, `terminal-reopened` after the start menu shows it again |
+| `scrollback` | `scrollback-end`, the Terminal after a file of 100 lines, with no scrollbar; `scrollback-page-up` two pages back, after Page Up and Page Down, also with Shift and Ctrl; `scrollback-end` again after Escape, for which the shell prints nothing; `scrollback-text`, the text two pages back, and again after the shell printed 100 other lines and after a click into the text; `scrollback-output`, the scrollbar then, with its thumb shorter and higher; `scrollback-page-down` after Page Down; `scrollback-held-at-end` with the thumb dragged to the end and still held, where the scrollbar stays; `scrollback-dragged` after the same drag went back up; `scrollback-track` after a click on the track above the thumb; `scrollback-let-go` after the thumb was dragged to the end and let go, with no scrollbar; `scrollback-typed` after Page Up and a letter, which goes to the shell and shows the end; `scrollback-first-line` after Page Up ten times: the first line since `clear`; `scrollback-oldest-dark` after 1,100 more lines, which pushed that out: the oldest line that is left, in the dark theme, with the pointer on the thumb; `scrollback-cleared-dark` after `clear`, and again after Page Up, which finds nothing |
+| `scrollback-panic` | `scrollback-panic-held`, the scrollbar with its thumb held; `scrollback-panic`, the panic screen after `crash null` then: the end of the output, without the scrollbar |
 | `start-menu` | `start-hover` and `start-pressed`, the start button under the pointer and held down; `start-menu`, the menu open after the release; `start-menu-hover` with a row under the pointer; `start-menu-closed` after a click on Welcome's close button, which only closes the menu; `start-menu-launched` after Widgets is clicked in the menu, `start-menu-app-closed` after its close button, `start-menu-relaunched` after the menu opens it again, and the pointer goes over its OK button and out of the window |
 | `start-menu-keys` | `start-menu-keys` after Down twice in the open menu; `start-menu-escape` after Escape; `start-menu-enter` after End, Up, Up and Enter, which raise Welcome; `start-menu-dark`, the menu in the dark theme after Shift+Home |
 | `start-menu-shortcut` | Without the mouse: `start-menu-shortcut`, the menu opened with the Windows key, with the first row selected, after the Windows key with Down, which does not open it; `start-menu-shortcut-closed` after the other Windows key, which closes it; `start-menu-shortcut-launched` after Ctrl+Esc, Down five times and Enter, which open Widgets, "hi" typed into its text field, and the menu opened over it with the right Ctrl and Esc and closed with Ctrl+Esc, with an "x" in between that must not reach the field, and with Escape; `start-menu-shortcut-terminal` after the Windows key and Enter held down, which raise the Terminal but put no empty lines there, and `theme dark` typed there |
@@ -327,7 +330,8 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `editor-bytes` | `editor-bytes`, a file with CR LF and LF, no line end at its end, and bytes that the font has no characters for, with some of them selected; `editor-bytes-saved` after Ctrl+S, which writes the same bytes; `editor-bytes-edited` after two Enters, a Backspace and a letter, with the line end of the file; `editor-not-text` after a double click on a file with a zero byte, which is refused; `editor-too-large` after one on a file of 1 MiB and one byte |
 | `editor-unsaved` | `editor-held-enter` after Enter held down on a file, which opens it and types nothing into it; `editor-unsaved`, the question after typing and the close button; `editor-unsaved-cancelled` after Enter, which cancels, and Ctrl+S, which saves and does not close the window; `editor-not-saved` after more typing, a double click on another file and Don't save, which opens it and leaves the first one as it was saved; `editor-closed` after typing, the close button and Save, which saves and closes |
 | `editor-changed` | With changes by the shell: `editor-changed`, the question after Save, because the file is another one now; `editor-changed-again` after another change and Overwrite, which asks again; `editor-replace` after Save as with the name of a file that exists; `editor-replace-cancelled` after Escape, back at the name; `editor-replaced-file` after Replace; `editor-overwritten-dark` after another change, Ctrl+S, and Shift+Tab twice and Enter, which overwrite it, in the dark theme. No file changes before the answer |
-| `editor-halt` | With a disk on which the settings cannot be saved: `editor-halt`, the Text Editor with a changed file after `halt` and `reboot`, which must name the file and do nothing, not even try to save the settings; `editor-halt-saved` after Ctrl+S, when `halt` must power off; `editor-halt-minimized`, the Terminal after `halt` with a new text in a minimized Text Editor. Then `halt now` must power off. In the next start `reboot` must name a new text while the Text Editor asks where to save it, and `reboot now` must restart. In the last one, `halt` must power off with a new text that is empty again |
+| `editor-halt` | With a disk on which the settings cannot be saved: `editor-halt`, the Text Editor with a changed file after `halt` and `reboot`, which must name the file and do nothing, not even try to save the settings; `editor-halt-saved` after Ctrl+S, when `halt` must power off; `editor-halt-minimized`, the Terminal after `halt` with a new text in a minimized Text Editor. Then `halt now` must power off. In the next start `reboot` must name a new text while the Text Editor asks where to save it, and `reboot now` must restart. In the last one, `halt` must name a file whose save failed, because its folder is gone, and power off with a new text that is empty again |
+| `editor-undo` | `editor-undo-pasted` after typing, a paste over a selection, and Ctrl+Z and Ctrl+Y during the question of the close button and in the field for a name, where they do nothing to the text; `editor-undone` after Ctrl+Z, with the selection back; `editor-redone` after Ctrl+Y held down, which goes on until there is nothing to redo; `editor-undone-all` after Ctrl+Z held down: the text of the file, which is not unsaved any more. Then the close button must ask nothing. Opened again and closed with Don't save, with steps to undo and to redo, the window must give back all its memory. Last, `halt` must power off after a letter was typed and undone |
 | `editor-resize` | `editor-maximized`; `editor-min-size` after restoring it and dragging its corner past the smallest size, with the caret still in view; `editor-min-size-question`, the question about unsaved changes in the smallest window; `editor-min-size-dark`, the same in the dark theme |
 | `panic` | `panic-page-fault`, the panic screen after `crash null` with the Terminal minimized and the start menu open: the panic closes the menu and shows the Terminal |
 | `panic-taskbar` | `panic-taskbar-hover-cleared`, the panic screen after `crash null` with the pointer on Welcome's taskbar button, which the panic draws without the hover |
@@ -429,6 +433,17 @@ done its work on the right drive, a disk must be registered with its own name an
 call and the search at boot must end in time. Each test runs 40 times with other random numbers,
 always the same 40. A failed check prints the seed and the line.
 
+### Console
+
+`tests/host/console_test.c` runs `kernel/console.c` with a text screen in memory. 40 times it does
+3,000 random things: output of every kind, up to thousands of lines at once, scrolling, changes of
+the color, `clear`, and going back to text mode. A simple model keeps every line and counts from
+the start. The number of kept lines, the place of the view, and every cell and the cursor in it
+must be those of the model. The test keeps a picture of the window that it repaints only where
+`console_take_dirty` says so, so a row that is missing there shows, and output below the view must
+not repaint anything. At the end it checks that it got often enough to what is easy to get wrong,
+such as a view whose lines fall out of the ones that are kept.
+
 ### Keyboard
 
 `tests/host/keyboard_test.c` plays scan codes to `drivers/keyboard.c` and compares the keys that
@@ -439,14 +454,22 @@ is held down, also with other keys tapped in between, and that a key whose relea
 again.
 
 `tests/host/text_test.c` runs the parts of the [Text Editor](apps.md#text-editor) that have no
-window, with the VFS and the RAM file system. 60 texts get 1,500 random edits and moves each, and
-after each one the text, the caret, the selection, the lines and the columns must be those of a
-simple model that counts everything from the start; every now and then an allocation fails, which
-must change nothing. It fills a text up to the limit, loads and saves files with every byte but
-zero and every kind of line end, and saves while memory runs out at each point in turn, on a
-disk that gets full after each number of bytes, and on one that cannot rename: the old
-file must be whole after a save that failed, with nothing new left next to it, and a file that
-had the second name before must stay.
+window, with the VFS and the RAM file system. 60 texts get 1,500 random edits, moves, undos, redos
+and saves each, and after each one the text, the caret, the selection, the lines, the columns,
+whether it is saved, and the number of steps must be those of a simple model, which counts
+everything from the start and keeps the whole text before and after each step. Undoing everything
+must give the bytes of the file. In every third text an allocation fails every now and then: the
+edit must then change nothing, or be there without a history. Large edits, with undos and redos in
+between, fill the history: it must take exactly the memory of the steps that fit into it. More is
+typed in a row than fits into it, and memory gets short at each point of a run, also so that the
+text can only grow if the history gives its memory back.
+
+It fills a text up to the limit, loads and saves files with every byte but zero and every kind of
+line end, and saves while memory runs out at each point in turn, on a disk that gets full after each
+number of bytes, and on one that cannot rename: the old file must be whole after a save that
+failed, with nothing new left next to it, and a file that had the second name before must stay.
+Undoing must lead back to the text that counts as saved, after a save, one that failed, and one as
+another file.
 
 `tests/host/display_test.c` runs `gui/display.c`, `gui/gfx.c` and `drivers/bga.c` with a simulated
 display adapter, whose framebuffer it looks at. It has what QEMU's adapter does not do: little
