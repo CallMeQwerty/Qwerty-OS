@@ -71,6 +71,26 @@ new window, widget or interaction also adds a scenario to `tests/gui/scenarios.p
   release that fixes a broken release (see docs/releasing.md).
 - Adding, moving or removing roadmap issues updates ROADMAP.md in the same PR.
 
+## Status updates
+
+When the owner asks for a status update, or how things are looking, show the status page and
+add a few sentences in chat. Like a part report it is for the owner only: never commit, push or
+publish it.
+
+1. Update `.claude/reports/status/now.json`: the headline, the stage and a short note for each
+   feature in work, complications, and what waits for the owner. The top of
+   [tools/status.py](tools/status.py) shows the format. Write it for someone who does not read
+   the code.
+2. Run `python tools/status.py` on Windows, where `gh` is signed in. It takes the rest from
+   GitHub, fills [.claude/templates/status.html](.claude/templates/status.html) and writes
+   `.claude/reports/status/index.html`. Resolve its warnings: they name what GitHub and
+   `now.json` disagree about.
+3. Send the owner the page.
+
+A feature's percentage comes from the stage it has reached, never from a guess. Take the stage
+from the pull request and the agent that works on it, not from memory. When a milestone starts,
+give each of its issues a size in `now.json`, in the planned order.
+
 ## Part reports
 
 After each bigger part of work (usually a milestone), or whenever the owner asks for one,

@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<!--
+  Status page template for Qwerty OS. See "Status updates" in CLAUDE.md.
+
+  Do not copy or fill this by hand: tools/status.py takes the state from GitHub and from
+  .claude/reports/status/now.json, puts it into <script id="status"> and writes
+  .claude/reports/status/index.html (ignored by git). The example data below shows the fields;
+  open this file in a browser to see it.
+
+  Every field is escaped. `code` and **bold** work in headline, note, problems and you.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Status</title>
+<script type="application/json" id="status">
+{
+ "project": "Qwerty OS",
+ "repo": "https://github.com/CallMeQwerty/Qwerty-OS",
+ "time": "1 January 2027, 12:00",
+ "headline": "One sentence: where the work stands.",
+ "milestone": {"name": "v0.0.0", "theme": "Example theme", "percent": 40, "done": 1, "total": 3},
+ "tests": "passed",
+ "stages": [["building", "Being built", 20], ["testing", "Tests", 50], ["review", "Review", 60], ["fixing", "Fixes", 80], ["ready", "Ready", 90], ["merged", "Merged", 100]],
+ "work": [{"number": 2, "kind": "issues", "title": "A feature in work", "size": "large", "stage": "review", "percent": 60, "note": "What happens right now.", "pr": 5}],
+ "problems": ["Something that went wrong, and what is done about it."],
+ "you": ["Something that only the owner can do."],
+ "finished": [{"number": 1, "kind": "issues", "title": "A finished feature", "size": "small", "date": "31 Dec", "pr": 4}],
+ "next": [{"number": 3, "kind": "issues", "title": "A planned feature", "size": "medium"}],
+ "roadmap": [{"name": "v0.0.0", "theme": "Example theme", "percent": 40, "done": 1, "total": 3, "state": "current"}]
+}
+</script>
+<style>
+:root{color-scheme:light dark;
+ --bg:light-dark(#ffffff,#0b1330);--ink:light-dark(#141a2e,#e8edf8);--mute:light-dark(#4b5570,#a9b4cc);
+ --panel:light-dark(#eef1f7,#142347);--line:light-dark(#d5dbe8,#2b3f6d);
+ --deep:#102850;--accent:light-dark(#2d5fa8,#7fb2ff);--fill:light-dark(#3c6eb4,#5b93e0);
+ --ok:light-dark(#1d7a46,#6fdca0);--warn:light-dark(#9a5b00,#f2b84b)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;line-height:1.15;margin:0}
+h1{font-size:clamp(24px,4.5vw,36px)}
+h2{font-size:22px;margin-bottom:12px}
+h3{font-size:17px}
+p{margin:0}
+a{color:var(--accent)}
+code{font:14px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.band{padding:24px max(4vw,16px)}
+.wrap{max-width:1040px;margin:0 auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:24px}
+
+.hero{background:var(--deep);color:#fff}
+.hero .sub{color:#7fb2ff;font-weight:600;font-size:14px;margin-bottom:8px}
+.hero .total{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px;margin:20px 0 8px}
+.hero .total b{font:700 48px/1 "Space Grotesk",sans-serif}
+.hero .total span{color:#c9d6ee}
+.hero .meter{background:#1b3567;height:14px}
+.hero .meter i{background:#7fb2ff}
+.hero .tests{margin-top:12px;font-size:14px;color:#c9d6ee}
+
+.meter{height:10px;background:var(--line);border-radius:4px;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--fill);border-radius:0 4px 4px 0}
+.meter.done i{background:var(--ok)}
+
+.card{background:var(--panel);padding:16px;margin-top:12px}
+.card .top{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.card .pct{font:700 22px/1 "Space Grotesk",sans-serif}
+.small{color:var(--mute);font-size:14px}
+.card .note{margin-top:10px}
+.steps{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;margin-top:12px;padding:0;list-style:none}
+.steps li{font-size:13px;color:var(--mute);text-align:center}
+.steps li::before{content:"";display:block;height:10px;background:var(--line);margin-bottom:5px}
+.steps li.past::before{background:var(--fill)}
+.steps li.now::before{background:var(--fill);outline:2px solid var(--ink)}
+.steps li.now{color:var(--ink);font-weight:700}
+@media(max-width:560px){.steps li:not(.now){font-size:0}}
+
+.rows{margin:0;padding:0;list-style:none}
+.rows li{padding:9px 0;border-top:1px solid var(--line)}
+.rows li:first-child{border-top:0}
+.rows .ok{color:var(--ok);font-weight:700}
+.box{border-left:6px solid var(--warn);background:var(--panel);padding:14px 16px}
+.box.you{border-color:var(--fill)}
+.box.calm{border-color:var(--ok)}
+.box h2{font-size:18px;margin-bottom:4px}
+.box ul{margin:0;padding-left:18px}
+
+.road{display:grid;gap:8px}
+.ms{display:grid;grid-template-columns:4.2em minmax(0,1fr) 3.6em;gap:4px 12px;align-items:center;font-size:15px}
+.ms .theme{grid-column:2}
+.ms .meter{grid-column:2}
+.ms em{font-style:normal;text-align:end;color:var(--mute);grid-column:3;grid-row:1}
+.ms.current b,.ms.current .theme{color:var(--accent);font-weight:700}
+footer{color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
+.err{background:#c43c2e;color:#fff;padding:16px;font-weight:600}
+</style>
+</head>
+<body>
+<div id="page"></div>
+<script>
+{
+const page = document.getElementById('page');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const md = s => esc(s).split(/(`[^`]*`)/).map((part, i) => i % 2 ? `<code>${part.slice(1, -1)}</code>` : part
+ .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')).join('');
+try {
+ const D = JSON.parse(document.getElementById('status').textContent);
+ document.title = `${D.project} status`;
+ const link = (kind, n, text) => `<a href="${esc(D.repo)}/${esc(kind)}/${Number(n)}">${esc(text)}</a>`;
+ const pr = w => w.pr ? link('pull', w.pr, `PR ${Number(w.pr)}`) : '';
+ const facts = (...parts) => `<p class="small">${parts.filter(Boolean).join(' · ')}</p>`;
+ const meter = (percent, done) => `<div class="meter${done ? ' done' : ''}" role="img" aria-label="${Number(percent)}%"><i style="width:${Number(percent)}%"></i></div>`;
+ const bullets = a => `<ul>${a.map(t => `<li>${md(t)}</li>`).join('')}</ul>`;
+ const band = html => `<section class="band"><div class="wrap">${html}</div></section>`;
+ const tests = {passed: '✓ All automatic tests pass on main', failed: '✗ A test fails on main', running: '… Tests are running on main'}[D.tests] || '';
+
+ const steps = w => {
+  const at = D.stages.findIndex(s => s[0] === w.stage);
+  return `<ol class="steps">${D.stages.map(([, name], i) =>
+   `<li class="${i < at ? 'past' : i === at ? 'now' : ''}"${i === at ? ' aria-current="step"' : ''}>${esc(name)}</li>`).join('')}</ol>`;
+ };
+ const M = D.milestone;
+ page.innerHTML =
+  `<header class="band hero"><div class="wrap"><p class="sub">${esc(D.project)} · ${esc(D.time)}</p><h1>${md(D.headline)}</h1>
+   <div class="total"><b>${Number(M.percent)}%</b><span>of ${esc(M.name)}, ${esc(M.theme)} · ${Number(M.done)} of ${Number(M.total)} features finished</span></div>
+   ${meter(M.percent)}<p class="tests">${tests}</p></div></header>` +
+  band(`<h2>Being worked on now</h2>` + (D.work.length ? D.work.map(w =>
+   `<article class="card"><div class="top"><h3>${esc(w.title)}</h3><span class="pct">${Number(w.percent)}%</span></div>
+    ${facts(w.size && `${esc(w.size)} feature`, w.kind === 'issues' && link('issues', w.number, `issue ${Number(w.number)}`), pr(w))}
+    ${steps(w)}${w.note ? `<p class="note">${md(w.note)}</p>` : ''}</article>`).join('') : '<p class="small">Nothing at the moment.</p>')) +
+  band(`<div class="grid"><div class="box${D.problems.length ? '' : ' calm'}"><h2>Complications</h2>${D.problems.length ? bullets(D.problems) : '<p>None.</p>'}</div>
+   <div class="box${D.you.length ? ' you' : ' calm'}"><h2>Waiting for you</h2>${D.you.length ? bullets(D.you) : '<p>Nothing.</p>'}</div></div>`) +
+  band(`<div class="grid"><div><h2>Finished in ${esc(M.name)}</h2>${D.finished.length ? `<ul class="rows">${D.finished.map(w =>
+    `<li><span class="ok">✓</span> ${esc(w.title)}${facts(w.size && `${esc(w.size)} feature`, w.date && `merged ${esc(w.date)}`, pr(w))}</li>`).join('')}</ul>` : '<p class="small">Nothing yet.</p>'}</div>
+   <div><h2>Next up</h2>${D.next.length ? `<ul class="rows">${D.next.map(w =>
+    `<li>${esc(w.title)}${facts(w.size && `${esc(w.size)} feature`, link('issues', w.number, `issue ${Number(w.number)}`))}</li>`).join('')}</ul>` : '<p class="small">Only the release.</p>'}</div></div>`) +
+  band(`<h2>The way to v1.0.0</h2><div class="road">${D.roadmap.map(m =>
+   `<div class="ms ${esc(m.state)}"><b>${esc(m.name)}</b><span class="theme">${esc(m.theme)}</span><em>${Number(m.percent)}%</em>${meter(m.percent, m.state === 'done')}</div>`).join('')}</div>`) +
+  `<footer class="band"><div class="wrap"><p>A feature's percentage is the step it has reached: ${D.stages.map(([, name, p]) => `${esc(name.toLowerCase())} ${Number(p)}%`).join(', ')}. It says nothing about the time that is left. In a milestone, a medium feature counts three times as much as a small one, and a large one five times.</p></div></footer>`;
+} catch (e) {
+ page.innerHTML = `<p class="err">The status data cannot be shown: ${esc(e.message)}</p>`;
+ throw e;
+}
+}
+</script>
+</body>
+</html>
