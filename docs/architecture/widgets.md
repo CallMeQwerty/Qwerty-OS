@@ -165,8 +165,11 @@ void appearance_open(void)
   of its own. The safe answer gets the focus. A button that is held loses its press, and until
   the time of a double click (`WM_DOUBLE_CLICK_TICKS`, half a second) has passed without a
   press, only presses on the safe answer count. Counting clicks would not do, because a third
-  quick press counts as a first one. When the question is over, the window calls it with `NULL`,
-  and every press counts again.
+  quick press counts as a first one. The toolkit does not see every press: one can be on another
+  window, or ignored because the click before it closed or moved the window that was there. So it
+  asks the [window manager](window-manager.md), which does (`wm_presses_go_on`). After such a click,
+  a question that has been open for longer needs half a second without a press again, too. When the
+  question is over, the window calls it with `NULL`, and every press counts again.
 - **Hover.** A move without a button, or a release, makes the widget under the pointer
   hovered. `WM_MOUSE_LEAVE`, which the window manager sends when the pointer leaves the
   content area or the window is hidden under it, ends the hover; `WM_MOUSE_CANCEL` ends

@@ -186,6 +186,12 @@ of the screen.
   close the first. A double click counts from press to press, so a title bar that was dragged and is
   pressed again does not maximize the window.
 
+  A question in a window needs a stricter rule, because a third or a fourth quick click comes later
+  than half a second after the first. For it, the window manager notes how long the presses have
+  gone on without half a second between two of them (`presses`): all of them, on whatever they were
+  and whether they counted or not, and a held one until its release.
+  [`widget_panel_ask`](widgets.md) asks it with `wm_presses_go_on`.
+
   Known limit: when a key closes or opens a popup or a window while the button is held, and the
   pointer then moves more than 4 pixels before the release, a press there counts at once.
 
