@@ -199,7 +199,7 @@ troubleshooting.
 | `src/kernel/` | `kernel_main`, the console, what the boot loader reported, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
 | `src/fs/` | The virtual file system, the RAM file system, FAT32, helpers for paths and whole directory trees, the unpacking of the initial files, and their tests |
 | `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`) and its clock format (`clock`), the screen resolution (`display`), the file with the saved settings (`settings_file`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
-| `src/apps/` | The apps, each with its window: Terminal, Files, System, Welcome, Widgets and Settings |
+| `src/apps/` | The apps, each with its window: Terminal, Files, Text Editor, System, Welcome, Widgets and Settings |
 | `src/shell/` | Line editor, the built-in commands and the disk test |
 | `src/lib/` | Freestanding helpers: string functions, the `printf` engine and lists of change listeners |
 | `initrd/` | The files that are in `/` when Qwerty OS starts |
@@ -227,17 +227,17 @@ troubleshooting.
 
 ## Roadmap
 
-Each milestone is a minor release, and each feature is a GitHub issue. v0.1.0 to v0.3.0
+Each milestone is a minor release, and each feature is a GitHub issue. v0.1.0 to v0.4.0
 are released. Next up:
 
 | Milestone | Theme |
 | --- | --- |
-| v0.4.0 | Storage: virtual file system, RAM disk, ATA, FAT32, File Manager, Text Editor, saved settings, screen resolution |
 | v0.5.0 | Processes and user space: scheduler, ring 3, system calls, ELF programs |
 | v0.6.0 | Audio: sound driver, WAV playback, mixer, Audio Player |
+| v0.7.0 | Images and video: BMP and JPEG, Image Viewer, Video Player |
 
-Later milestones add images and video, networking and an HTTPS web browser, on the way to
-v1.0.0. See [ROADMAP.md](ROADMAP.md) and the
+Later milestones add networking and an HTTPS web browser, on the way to v1.0.0. See
+[ROADMAP.md](ROADMAP.md) and the
 [milestones](https://github.com/CallMeQwerty/Qwerty-OS/milestones).
 
 ## Limits
