@@ -1,5 +1,7 @@
 #include "arch/x86/idt.h"
+#include "arch/x86/boot.h"
 #include "arch/x86/cpu.h"
+#include "arch/x86/gdt.h"
 #include "arch/x86/pic.h"
 #include "kernel/panic.h"
 
@@ -36,19 +38,23 @@ static const char *const exception_names[32] = {
     "Hypervisor injection exception", "VMM communication exception", "Security exception", "Reserved",
 };
 
-static void idt_set(int i, uint32_t handler)
+#define GATE_INTERRUPT 0x8E                     /* present, ring 0, 32-bit interrupt gate */
+#define GATE_TASK      0x85                     /* present, ring 0; the handler is not used */
+
+static void idt_set(int i, uint32_t handler, uint16_t selector, uint8_t flags)
 {
     idt[i].base_low  = handler & 0xFFFF;
     idt[i].base_high = (handler >> 16) & 0xFFFF;
-    idt[i].selector  = 0x08;
+    idt[i].selector  = selector;
     idt[i].zero      = 0;
-    idt[i].flags     = 0x8E;                    /* present, ring 0, 32-bit interrupt gate */
+    idt[i].flags     = flags;
 }
 
 void idt_init(void)
 {
     for (int i = 0; i < 48; i++)
-        idt_set(i, isr_stub_table[i]);
+        idt_set(i, isr_stub_table[i], GDT_KERNEL_CODE, GATE_INTERRUPT);
+    idt_set(VECTOR_DOUBLE_FAULT, 0, GDT_DOUBLE_FAULT_TSS, GATE_TASK);   /* see tss.h */
     ip.limit = sizeof(idt) - 1;
     ip.base  = (uint32_t)(uintptr_t)&idt;
     idt_load(&ip);
@@ -71,10 +77,18 @@ void irq_install(int irq, irq_handler_t handler)
  * is on, so today a fetch from an unmapped page reports a read. */
 #define PF_FETCH      (1u << 4)
 
-#define VECTOR_PAGE_FAULT 14
-
-static void __attribute__((noreturn)) exception_panic(struct regs *r)
+/* Did the page fault that became a double fault hit the guard page below the stack? A page fault
+ * there that stays one is a stray pointer: the CPU could still push its frame on the stack. */
+static int stack_overflowed(void)
 {
+    uint32_t addr = read_cr2();
+    return addr >= (uintptr_t)boot_stack_guard && addr < (uintptr_t)boot_stack;
+}
+
+void exception_panic(const struct regs *r)
+{
+    if (r->int_no == VECTOR_DOUBLE_FAULT && stack_overflowed())
+        panic_regs(r, "Stack overflow\nThe boot stack ran into the guard page below it.");
     if (r->int_no == VECTOR_PAGE_FAULT) {
         uint32_t e = r->err_code;
         const char *access = "read";

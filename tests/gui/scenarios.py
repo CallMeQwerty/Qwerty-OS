@@ -1798,6 +1798,12 @@ SCENARIOS = {
         serial("crash null"),
         check("panic-page-fault", screen(TERMINAL.masked(PANIC_REGISTERS))),
     ],
+    # The panic screen for a stack that overflowed, painted on the stack for double faults.
+    "panic-stack": [
+        plain_terminal(),
+        serial("crash stack"),
+        check("panic-stack-overflow", TERMINAL.masked(PANIC_REGISTERS)),
+    ],
     # The panic screen while the Terminal is scrolled back, with the thumb held: it shows the end of
     # the output, without the scrollbar.
     "scrollback-panic": [

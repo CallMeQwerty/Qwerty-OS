@@ -33,7 +33,10 @@ endif
 # -Isrc: headers are included by their path from src/, e.g. "drivers/keyboard.h"
 # -march sets the oldest supported CPU, a Pentium Pro. -mtune=generic keeps the code tuned
 # for current CPUs: -march=i686 alone would also tune for the Pentium Pro.
+# -Wframe-larger-than and -Wvla: a function that takes more than a page of the stack at once
+# could step over the guard page below it. 2 KiB is a large part of a 16 KiB stack, too.
 CFLAGS := -m32 -march=i686 -mtune=generic -std=gnu11 -O2 -g -Wall -Wextra \
+          -Wframe-larger-than=2048 -Wvla \
           -ffreestanding -fno-builtin -fno-pie -fno-pic \
           -fno-stack-protector -fcf-protection=none \
           -fno-asynchronous-unwind-tables -fno-omit-frame-pointer \

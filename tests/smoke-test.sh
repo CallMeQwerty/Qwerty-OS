@@ -247,6 +247,24 @@ free_row_tenths() {
         { read -r mib tenth && echo $((mib * 10 + tenth)); }
 }
 
+# Prints the first five digits of the address of each single page that 'vm' shows as not mapped
+# in the first 4 MiB, apart from the first page.
+unmapped_pages() {
+    sed -n 's/^  \(00[0-3][0-9a-f][0-9a-f]\)000-\1fff  not mapped.*/\1/p' "$LOG" |
+        grep -v '^00000$' | sort -u
+}
+
+# There must be one, the guard page below the boot stack.
+check_stack_guard() {
+    check "^  00001000-00[0-3][0-9a-f]*fff -> 00001000  4 KiB pages, read/write"
+    check "^  00[0-3][0-9a-f]*000-003fffff -> 00[0-3][0-9a-f]*000  4 KiB pages, read/write"
+    if [ "$(unmapped_pages | wc -l)" -eq 1 ]; then
+        echo "ok    page 0x$(unmapped_pages)000 is not mapped, the boot stack's guard"
+    else
+        error "'vm' does not show one page that is not mapped, the boot stack's guard"
+    fi
+}
+
 # check_free N: the N-th 'free' must agree with the boot line 'Page frames:', and so
 # with the usable RAM below 4 GiB of 'mem' (check_page_frames). Its total is the
 # allocator's total in KiB; reserved and allocated add up to used, used and free to the
@@ -889,10 +907,11 @@ check "^Kernel heap at 0xc0000000, self-test passed\."
 # 'vm' reads CR0 and CR4 when it runs and walks the page tables. With -m 3G, RAM ends
 # just below 0xc0000000. The heap's pages follow, the desktop's back buffer among them,
 # then nothing up to QEMU's framebuffer at 0xfd000000, which is mapped uncached. The
-# last 4 MiB must be free again after the paging self-test, which borrows them.
+# last 4 MiB must be free again after the paging self-test, which borrows them. In the first
+# 4 MiB two pages are left out: the first one, and the guard page below the boot stack.
 check "^Paging: on (CR0.PG = 1, CR4.PSE = 1)"
 check "^  00000000-00000fff  not mapped"
-check "^  00001000-003fffff -> 00001000  4 KiB pages, read/write"
+check_stack_guard
 check "^  00400000-bfffffff -> 00400000  4 MiB pages, read/write"
 check "^  c0000000-c0[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
 check "^  c0[0-9a-f]*-fcffffff  not mapped"
@@ -1154,7 +1173,7 @@ stop_qemu
 check "^Kernel heap at 0x00400000, self-test passed\."
 check "^Display adapter found, but setting up graphics failed"
 check "Staying in text mode\."
-check "^  00001000-003fffff -> 00001000  4 KiB pages, read/write"
+check_stack_guard
 check "^  00400000-004[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
 check "^heaptest: all freed, heap as before"
 check "^heaptest: passed"
@@ -1596,6 +1615,23 @@ printf '# mine\r\nTheme = light\r\nfont=big\r\nmouse=fast\r\ndisplay=800x600\r\n
 check_volume "$WORK/settings2.img"
 check_disk_files "$WORK/settings2.img" "$WORK/settings2/disk" $((63 * 512))
 [ "$boot_failed" -eq 0 ] || dump_log "twenty-third boot"
+
+# Twenty-fourth boot: 'crash stack' uses up the boot stack. The CPU cannot push the page fault's
+# frame on it any more, so the panic must come from the double fault, on a stack of its own, with
+# the address in the guard page. Without that task the PC would reset, which ends QEMU.
+boot stack
+wait_for_shell &&
+    run 'vm' &&
+    type_line 'crash stack' &&
+    wait_until "the panic screen" seen "System halted."
+stop_qemu
+
+check "KERNEL PANIC: Stack overflow \*\*\*"
+check "^The boot stack ran into the guard page below it\."
+check_stack_guard
+check "cr2=$(unmapped_pages)[0-9a-f]\{3\}"
+check "^System halted\."
+[ "$boot_failed" -eq 0 ] || dump_log "twenty-fourth boot"
 
 # The boot with the bad disks, which ran beside the others.
 wait "$BAD_DISKS_PID" || failed=1

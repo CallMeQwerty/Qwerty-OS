@@ -1,5 +1,7 @@
 #include "kernel/vmm.h"
+#include "arch/x86/boot.h"
 #include "arch/x86/cpu.h"
+#include "arch/x86/tss.h"
 #include "kernel/console.h"
 #include "kernel/panic.h"
 #include "kernel/pmm.h"
@@ -72,6 +74,10 @@ void vmm_init(void)
     low_table[0] = 0;
     for (uint32_t i = 1; i < ENTRIES; i++)
         low_table[i] = (i * VMM_PAGE_SIZE) | PG_PRESENT | PG_WRITE;
+    /* The guard page below the boot stack stays unmapped, too: see boot.asm. */
+    if (pde_index((uintptr_t)boot_stack_guard) != 0)
+        panic("The boot stack is not in the first 4 MiB");
+    low_table[pte_index((uintptr_t)boot_stack_guard)] = 0;
     page_directory[0] = kernel_phys(low_table) | PG_PRESENT | PG_WRITE;
 
     /* The rest of RAM in 4 MiB pages: the kernel, the frames pmm hands out (page
@@ -84,6 +90,7 @@ void vmm_init(void)
 
     write_cr4(read_cr4() | CR4_PSE);
     write_cr3(kernel_phys(page_directory));
+    tss_set_page_directory(kernel_phys(page_directory));
     write_cr0(read_cr0() | CR0_PG | CR0_WP);
 }
 

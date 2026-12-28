@@ -47,21 +47,22 @@ flowchart TD
    kernel at 1 MiB and jumps to `_start` in 32-bit protected mode with paging off, `EAX` set
    to `0x2BADB002` and `EBX` pointing to the Multiboot information structure. If it was told
    to, it also loads the archive with the initial files, as a module on a page boundary.
-3. **`_start`.** Points `ESP` at the top of a 16 KiB stack in `.bss`, aligns it to 16 bytes,
-   pushes `EBX` and `EAX` and calls `kernel_main(magic, mbi)`. If `kernel_main` ever returns,
-   `_start` halts with interrupts off.
+3. **`_start`.** Points `ESP` at the top of a 16 KiB stack in `.bss`, which starts and ends on
+   a page boundary and has a [guard page](memory.md#paging) below it, pushes `EBX` and `EAX`
+   and calls `kernel_main(magic, mbi)`. If `kernel_main` ever returns, `_start` halts with
+   interrupts off.
 4. **`kernel_main`** (`kernel/kernel.c`) brings the system up in this order:
 
    | Call | What it does |
    | --- | --- |
    | `console_init()` | Sets up COM1 and clears the VGA text screen, so every later message is visible on both |
    | magic check | Without the Multiboot magic, prints an error in white on red and halts. With it, `bootinfo_save(mbi)` keeps the boot loader's name for the System window |
-   | `gdt_init()` | Loads the flat GDT and reloads every segment register |
+   | `gdt_init()` | Loads the flat GDT with the task state segments and reloads every segment register and the task register |
    | `pic_init()` | Moves IRQ 0-15 to vectors 32-47 and masks them all |
-   | `idt_init()` | Points vectors 0-47 at the assembly stubs and loads the IDT |
+   | `idt_init()` | Points vectors 0-47 at the assembly stubs, except the double fault's, and loads the IDT |
    | `pmm_init(mbi)` | Builds the page frame bitmaps from the memory map and reserves low memory, the kernel and the Multiboot data; see [Physical memory](memory.md#physical-memory) |
    | `pmm_self_test()` | Allocates and frees every free frame. It needs every frame free, so it runs before anything else can allocate. If it fails, `panic` prints why and halts |
-   | `vmm_init()` | Builds the page directory, identity-maps RAM without the first page and turns paging on; see [Paging](memory.md#paging) |
+   | `vmm_init()` | Builds the page directory, identity-maps RAM without the first page and the boot stack's guard page, and turns paging on; see [Paging](memory.md#paging) |
    | `vmm_self_test()` | Maps, checks and unmaps a test page. If it fails, `panic` prints why and halts |
    | `heap_init()` | Places the kernel heap at the start of the free window above RAM; see [Kernel heap](memory.md#kernel-heap). Nothing is mapped until something allocates |
    | `heap_self_test()` | Allocates, resizes and frees a few blocks and checks that damage is detected. If it fails, `panic` prints why and halts |
@@ -93,17 +94,44 @@ flowchart TD
 
 ### GDT
 
-`arch/x86/gdt.c` builds three descriptors and `gdt_flush` in `arch/x86/cpu.asm` loads them:
+`arch/x86/gdt.c` builds five descriptors and `gdt_flush` in `arch/x86/cpu.asm` loads them:
 
 | Selector | Descriptor | Base | Limit | Access |
 | --- | --- | --- | --- | --- |
 | `0x00` | Null | | | |
 | `0x08` | Kernel code | 0 | 4 GiB (`0xFFFFF` pages of 4 KiB) | `0x9A`: present, ring 0, executable, readable |
 | `0x10` | Kernel data | 0 | 4 GiB | `0x92`: present, ring 0, writable |
+| `0x18` | Task state segment | `cpu_tss` | 104 bytes | `0x89`: present, ring 0, a 32-bit TSS that no task uses |
+| `0x20` | Task state segment of the double fault | `double_fault_tss` | 104 bytes | `0x89` |
 
 `gdt_flush` runs `lgdt`, loads `0x10` into `DS`, `ES`, `FS`, `GS` and `SS`, and reloads
-`CS` with a far jump to `0x08`. There are no user segments and no TSS yet; they arrive with
-user mode in v0.5.0.
+`CS` with a far jump to `0x08`. Then `gdt_init` loads the task register with `0x18`. There
+are no user segments yet; they arrive with user mode in v0.5.0.
+
+### Double faults and the task state segments
+
+When the stack has grown into its guard page, the CPU raises a page fault, but cannot push the
+frame for it on that same stack. It raises a double fault (exception 8) instead, and if it
+cannot push that either, it resets the PC without a word. So vector 8 must not use the stack
+that failed. In 32-bit mode only a task gate does that: the CPU stores its registers in the TSS
+that the task register names, `cpu_tss`, and loads all of them from another one,
+`double_fault_tss` (`arch/x86/tss.c`). That one has a stack of its own of 8 KiB, the kernel's
+page directory and the entry point `double_fault`, which makes a `struct regs` of what is in
+`cpu_tss` and calls `exception_panic`. With `CR2` in the guard page, the panic says `Stack
+overflow`:
+
+```text
+*** KERNEL PANIC: Stack overflow ***
+The boot stack ran into the guard page below it.
+err=00000000  eip=0012f536  cs=0008  eflags=00000206
+eax=000000c9  ebx=001bf1a6  ecx=00134f93  edx=001bf1ab
+esi=001bf1a0  edi=00000014  ebp=00142038  cr2=00141fec
+System halted.
+```
+
+`crash stack` shows it. There is no way back from a double fault, and no other task switch in
+hardware. `cpu_tss` is otherwise unused until user mode, which needs its `esp0`: the stack that
+the CPU loads when an interrupt comes in ring 3.
 
 ### IDT
 
@@ -114,8 +142,10 @@ of 48 stub addresses generated in `cpu.asm`:
 - Vectors 32-47: hardware IRQ 0-15.
 - Vectors 48-255: left empty (not present).
 
-Every gate uses selector `0x08` and flags `0x8E`: present, ring 0, 32-bit interrupt gate. An
-interrupt gate clears `IF` on entry, so handlers run with interrupts off and never nest.
+Every gate but one uses selector `0x08` and flags `0x8E`: present, ring 0, 32-bit interrupt
+gate. An interrupt gate clears `IF` on entry, so handlers run with interrupts off and never
+nest. Vector 8, the double fault, is a task gate (`0x85`) with selector `0x20`, so its stub is
+not used.
 
 ### PIC
 
@@ -176,7 +206,8 @@ Step by step:
 4. **`isr_handler`** (`arch/x86/idt.c`) dispatches on `int_no`:
    - Below 32, a CPU exception: `exception_panic` calls `panic_regs` with the exception name
      and number; for a page fault also with the address and the cause (see
-     [Paging](memory.md#paging)). No exception is recovered from yet.
+     [Paging](memory.md#paging)). No exception is recovered from yet. A double fault comes
+     here from its own task, not through a stub.
 
      `panic(fmt, ...)` and `panic_regs(regs, fmt, ...)` in `kernel/panic.c` stop the kernel
      for any reason; the self-tests at boot use `panic` too. They turn interrupts off and

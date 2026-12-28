@@ -132,7 +132,7 @@ try it outside QEMU.
 | `sleep <ms>` | Wait, at most 60 seconds |
 | `disks` | List the disks with their model and size, and the space on the one at `/disk` |
 | `disktest <disk>` | Check that a disk can be read, and how fast; `write <n>` and `check <n>` after it work only on [test disks](docs/architecture/shell.md#disk-commands) |
-| `crash [null\|heap]` | Divide by zero, with `null` read address 0, or with `heap` free a block twice, to show the panic screen |
+| `crash [null\|heap\|stack]` | Divide by zero, with `null` read address 0, with `heap` free a block twice, or with `stack` use up the stack, to show the panic screen |
 | `reboot [now]` | Restart the machine. While a window holds unsaved text, only say which; with `now`, restart in any case |
 | `halt [now]` | Power off (QEMU and Bochs) or stop the CPU, with the same rule |
 

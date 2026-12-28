@@ -9,9 +9,9 @@ Paging is on, but it identity-maps RAM and the devices: a pointer's virtual addr
 physical address, and the GDT segments are flat. The kernel reaches the VGA memory, the
 framebuffer and the boot loader's data through plain pointers. The kernel heap is the one
 exception: its pages sit above RAM, at addresses that are not the frames behind them. The
-addresses that are not mapped fault: the first 4 KiB, the part of the window between RAM and
-the framebuffer that the heap does not use, and everything above the framebuffer.
-[Paging](#paging) has the details.
+addresses that are not mapped fault: the first 4 KiB, the page below the boot stack, the part
+of the window between RAM and the framebuffer that the heap does not use, and everything above
+the framebuffer. [Paging](#paging) has the details.
 
 | Address | What is there |
 | --- | --- |
@@ -21,7 +21,7 @@ the framebuffer that the heap does not use, and everything above the framebuffer
 | `0x00100000` (1 MiB) | Kernel `.text`, with the Multiboot header first |
 | next 4 KiB boundary | `.rodata` |
 | next 4 KiB boundary | `.data` |
-| next 4 KiB boundary | `.bss`: the 16 KiB boot stack, the IDT, the two 128 KiB page frame bitmaps, the page directory and the first page table, the console's 1,025 lines, the font, driver queues |
+| next 4 KiB boundary | `.bss`: the boot stack's guard page, which is not mapped, the 16 KiB boot stack, the 8 KiB stack for double faults, the IDT, the two 128 KiB page frame bitmaps, the page directory and the first page table, the console's 1,025 lines, the font, driver queues |
 | `kernel_end` | End of the image, `.bss` included; `linker.ld` defines it and `kernel_start` (1 MiB) |
 | end of RAM | With `-m 3G`, `0xBFFE0000`; mapped up to the next 4 MiB boundary, `0xC0000000` |
 | `0xC0000000` with `-m 3G` | The kernel heap: the first 4 MiB boundary above RAM, growing up as it needs pages. The desktop's 3 MiB back buffer is its biggest block |
@@ -41,9 +41,12 @@ Things to keep in mind:
   design (the 4 KiB font, the shell's 128-character line, the three built-in windows) stays
   static. So do the console's grid and the 1,000 lines that it keeps (160 KiB), because the
   console works before the heap does.
-- **No stack guard page.** The boot stack sits at the start of `.bss`, so a stack overflow
-  silently overwrites `.data` and `.rodata` below it. Paging protects only the addresses it
-  leaves unmapped; all of RAM, the kernel included, is writable.
+- **Stack guard page.** The page below the boot stack is not mapped, so a stack that grows out
+  of its 16 KiB stops the kernel with a [panic that says so](boot.md#double-faults-and-the-task-state-segments)
+  instead of overwriting what is below it. The page takes 4 KiB of RAM that nothing uses. A
+  function with more than a page of local variables could step over it, so the kernel is built
+  with `-Wframe-larger-than=2048` and `-Wvla`. The deepest path measured, `fstest shell`,
+  takes less than 4 KiB. All other RAM, the kernel's code included, is writable.
 - **Usable RAM** comes from the Multiboot memory map (`memory_usable` in
   `kernel/memory.c`): the sum of all type 1 (usable) entries, or `mem_lower + mem_upper` if
   there is no map, in KiB and split at 4 GiB. Without PAE the kernel can use only the RAM
@@ -124,7 +127,7 @@ where it can. Virtual addresses are `uintptr_t`, physical addresses `uint32_t`.
 | Virtual addresses | Mapped to | How |
 | --- | --- | --- |
 | `0x00000000`-`0x00000FFF` | Not mapped: a null pointer faults | |
-| `0x00001000`-`0x003FFFFF` | The same physical addresses: low memory and the start of the kernel | 4 KiB pages in `low_table`, a page table in `.bss` |
+| `0x00001000`-`0x003FFFFF` | The same physical addresses: low memory and the start of the kernel. The page below the boot stack is not mapped | 4 KiB pages in `low_table`, a page table in `.bss` |
 | `0x00400000` to the end of RAM, rounded up to 4 MiB | The same physical addresses: the rest of the kernel and all RAM | 4 MiB pages, one page directory entry each and no page tables |
 | From there up to the framebuffer: the free window | The kernel heap's pages from the bottom up, each backed by any free frame; the rest is not mapped | 4 KiB pages through `vmm_map`, with page tables from `pmm_alloc_frame` |
 | The framebuffer, rounded out to 4 MiB | The same physical addresses | 4 MiB pages, uncached, mapped by `gfx_set_mode` through `vmm_map_device` |
@@ -147,8 +150,12 @@ for the desktop's 3 MiB back buffer, so the kernel stays in text mode with the s
   BIOS data area must map frame 0 at another address with `vmm_map` while it reads it. The
   first will be an ACPI table search on real hardware: it finds the EBDA through the
   segment stored at `0x40E`.
+- **Stack guard.** The page below the boot stack, `boot_stack_guard` in `boot.asm`, is left out
+  of `low_table` too; see [Memory layout](#memory-layout).
 - **`vmm_init()`** checks CPUID for 4 MiB pages and panics without them, fills `low_table`
-  and the page directory, sets `CR4.PSE`, loads `CR3` and sets `CR0.PG` and `CR0.WP`.
+  and the page directory, sets `CR4.PSE`, loads `CR3`, puts it in the
+  [double fault's TSS](boot.md#double-faults-and-the-task-state-segments) and sets `CR0.PG` and
+  `CR0.WP`.
   `CR0.WP` makes read-only pages read-only for ring 0 too; no page is read-only yet. The
   code keeps running after `CR0.PG` because it is identity-mapped.
 - **Mapping pages.** `vmm_map(virt, phys, flags)` maps one 4 KiB page, read-only unless
@@ -186,7 +193,9 @@ for the desktop's 3 MiB back buffer, so the kernel stays in text mode with the s
   ```text
   Paging: on (CR0.PG = 1, CR4.PSE = 1), page directory at 0x00156000
     00000000-00000fff  not mapped
-    00001000-003fffff -> 00001000  4 KiB pages, read/write
+    00001000-00140fff -> 00001000  4 KiB pages, read/write
+    00141000-00141fff  not mapped
+    00142000-003fffff -> 00142000  4 KiB pages, read/write
     00400000-bfffffff -> 00400000  4 MiB pages, read/write
     c0000000-c0000fff -> 00159000  4 KiB pages, read/write
     c0001000-c0300fff -> 0015b000  4 KiB pages, read/write
@@ -195,7 +204,8 @@ for the desktop's 3 MiB back buffer, so the kernel stays in text mode with the s
     fd400000-ffffffff  not mapped
   ```
 
-  The two runs at `0xC0000000` are the heap, most of it the desktop's back buffer. The
+  The page at `0x00141000` is the boot stack's guard page. The two runs at `0xC0000000` are the
+  heap, most of it the desktop's back buffer. The
   frame between them, `0x0015A000`, is the page table that `vmm_map` took when the heap
   mapped its first page.
 

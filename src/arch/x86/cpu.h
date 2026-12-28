@@ -107,6 +107,12 @@ static inline void invlpg(uintptr_t addr)
     __asm__ volatile ("invlpg (%0)" : : "r"(addr) : "memory");
 }
 
+/* The TSS that the CPU uses, by its selector in the GDT. */
+static inline void load_task_register(uint16_t selector)
+{
+    __asm__ volatile ("ltr %0" : : "r"(selector));
+}
+
 #define CPUID_EDX_PSE (1u << 3)                 /* leaf 1: 4 MiB pages */
 
 static inline void cpuid(uint32_t leaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx)

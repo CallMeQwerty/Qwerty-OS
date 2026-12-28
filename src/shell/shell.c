@@ -376,8 +376,21 @@ static void cmd_disks(const char *args)
         kprintf("No disks.\n");
 }
 
+/* Calls itself until the stack ends. The limit only keeps the compiler from warning about a
+ * function that never returns; the stack ends long before. */
+static __attribute__((noinline)) unsigned overflow_stack(unsigned depth)
+{
+    volatile unsigned here[16];
+    here[0] = depth;
+    return depth == UINT32_MAX ? 0 : overflow_stack(depth + 1) + here[0];
+}
+
 static void cmd_crash(const char *args)
 {
+    if (strcmp(args, "stack") == 0) {
+        overflow_stack(0);
+        return;
+    }
     if (strcmp(args, "heap") == 0) {
         /* Frees a block twice: the heap must notice and panic. */
         void *p = kmalloc(32);
@@ -394,7 +407,7 @@ static void cmd_crash(const char *args)
         return;
     }
     if (*args) {
-        kprintf("usage: crash [null|heap]\n");
+        kprintf("usage: crash [null|heap|stack]\n");
         return;
     }
     /* A real div instruction: in C, gcc rewrites 1/x without dividing. Raises #DE. */
@@ -491,7 +504,7 @@ static const struct command commands[] = {
     { "sleep",     "sleep <ms> - wait",                                             cmd_sleep     },
     { "disks",     "list the disks and their free space",                           cmd_disks     },
     { "disktest",  "disktest <disk> [write|check <n>] - test a disk",               disktest      },
-    { "crash",     "crash [null|heap] - divide by 0, read address 0 or free twice", cmd_crash     },
+    { "crash",     "crash [null|heap|stack] - divide by 0, or fail in another way", cmd_crash     },
     { "reboot",    "reboot [now] - restart the machine, now: lose unsaved text",    cmd_reboot    },
     { "halt",      "halt [now] - power off or stop, now: lose unsaved text",        cmd_halt      },
 };

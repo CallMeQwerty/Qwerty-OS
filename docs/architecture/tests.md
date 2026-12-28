@@ -147,7 +147,11 @@ system can be tested without a display:
 26. Boot a twenty-third time with the same file and a directory `settings.new`. A change must
     leave the file alone until the directory is gone. Then `halt` must save every change, keep the
     other lines and the file's name, and leave a volume without errors.
-27. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
+27. Boot a twenty-fourth time, and run `vm` and `crash stack`. It must end in the panic `Stack
+    overflow`, with `CR2` in the page that `vm` shows as not mapped: the guard page below the boot
+    stack. Without the [task for double faults](boot.md#double-faults-and-the-task-state-segments)
+    the PC would reset.
+28. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
     a flush return an error (the first of these disks has a file system, away from the bad
     sector), and a `null-co` disk takes 12 seconds for each read, longer than the
     driver waits. Each must end in the right error, and the other disk on the slow one's channel
@@ -335,6 +339,7 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `editor-undo` | `editor-undo-pasted` after typing, a paste over a selection, and Ctrl+Z and Ctrl+Y during the question of the close button and in the field for a name, where they do nothing to the text; `editor-undone` after Ctrl+Z, with the selection back; `editor-redone` after Ctrl+Y held down, which goes on until there is nothing to redo; `editor-undone-all` after Ctrl+Z held down: the text of the file, which is not unsaved any more. Then the close button must ask nothing. Opened again and closed with Don't save, with steps to undo and to redo, the window must give back all its memory. Last, `halt` must power off after a letter was typed and undone |
 | `editor-resize` | `editor-maximized`; `editor-min-size` after restoring it and dragging its corner past the smallest size, with the caret still in view; `editor-min-size-question`, the question about unsaved changes in the smallest window; `editor-min-size-dark`, the same in the dark theme |
 | `panic` | `panic-page-fault`, the panic screen after `crash null` with the Terminal minimized and the start menu open: the panic closes the menu and shows the Terminal |
+| `panic-stack` | `panic-stack-overflow`, the Terminal with the panic screen after `crash stack`, which the task for double faults paints |
 | `panic-taskbar` | `panic-taskbar-hover-cleared`, the panic screen after `crash null` with the pointer on Welcome's taskbar button, which the panic draws without the hover |
 
 **Updating the references.** A change that is meant to look different runs
@@ -407,7 +412,7 @@ that shows when it is dragged past an edge of the desktop.
   | `settings-dark`, `widgets-disabled-dark`, `files-min-size-dark`, `editor-min-size-dark` | An app's window after a full repaint |
   | `widgets-enter` | Many keys and changed widgets, without a full repaint |
   | `settings-saved`, `settings-saved-removed` | The desktop after a restart with saved settings, and with the defaults again |
-  | `resolution-1920`, `resolution-1920-restored`, `resolution-1920-moved`, `resolution-1280`, `resolution-800-maximized`, `resolution-800-drag`, `resolution-800-windows`, `resolution-edges-800`, `resolution-question`, `resolution-panic` | A resolution other than the default, where any part of the screen may be wrong |
+  | `resolution-1920`, `resolution-1920-restored`, `resolution-1920-moved`, `resolution-1280`, `resolution-clicks`, `resolution-800-maximized`, `resolution-800-drag`, `resolution-800-windows`, `resolution-edges-800`, `resolution-question`, `resolution-panic` | A resolution other than the default, where any part of the screen may be wrong |
   | `resolution-back`, `resolution-edges`, `resolution-800-back`, `resolution-not-asked`, `resolution-question-closed`, `resolution-question-minimized` | What another resolution left behind |
   | `resolution-not-saved` | The desktop after a restart, without a resolution that nobody kept |
 
