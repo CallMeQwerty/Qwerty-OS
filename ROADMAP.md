@@ -10,8 +10,8 @@ order.
 | [v0.1.0](#v010-foundation) | Foundation | Released |
 | [v0.2.0](#v020-memory-management-and-themes) | Memory management and themes | Released |
 | [v0.3.0](#v030-desktop-toolkit) | Desktop toolkit | Released |
-| [v0.4.0](#v040-storage-and-file-system) | Storage and file system | In progress |
-| [v0.5.0](#v050-processes-and-user-space) | Processes and user space | Planned |
+| [v0.4.0](#v040-storage-and-file-system) | Storage and file system | Released |
+| [v0.5.0](#v050-processes-and-user-space) | Processes and user space | In progress |
 | [v0.6.0](#v060-audio) | Audio | Planned |
 | [v0.7.0](#v070-images-and-video) | Images and video | Planned |
 | [v0.8.0](#v080-networking) | Networking | Planned |
@@ -141,7 +141,7 @@ release of its own. Its first three items make every later change faster to test
 - [#109] Open only the Terminal and Welcome windows at boot
 - [#110] Open the start menu from the keyboard
 
-**Status:** in progress.
+**Status:** released as [v0.4.0][v0.4.0].
 
 ## v0.5.0: Processes and user space
 
@@ -154,7 +154,13 @@ release of its own. Its first three items make every later change faster to test
 - [#24] Window server API for programs
 - [#64] Move the kernel to the higher half
 
-**Status:** planned.
+The milestone starts with a short polish round, without a release of its own:
+
+- [#139] Scroll back in the Terminal
+- [#140] Undo and redo in the Text Editor
+- [#141] Ask whether to keep a new screen resolution
+
+**Status:** in progress.
 
 ## v0.6.0: Audio
 
@@ -234,6 +240,7 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [v0.1.0]: https://github.com/CallMeQwerty/Qwerty-OS/releases/tag/v0.1.0
 [v0.2.0]: https://github.com/CallMeQwerty/Qwerty-OS/releases/tag/v0.2.0
 [v0.3.0]: https://github.com/CallMeQwerty/Qwerty-OS/releases/tag/v0.3.0
+[v0.4.0]: https://github.com/CallMeQwerty/Qwerty-OS/releases/tag/v0.4.0
 [#1]: https://github.com/CallMeQwerty/Qwerty-OS/pull/1
 [#2]: https://github.com/CallMeQwerty/Qwerty-OS/pull/2
 [#43]: https://github.com/CallMeQwerty/Qwerty-OS/pull/43
@@ -306,3 +313,6 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [#110]: https://github.com/CallMeQwerty/Qwerty-OS/issues/110
 [#130]: https://github.com/CallMeQwerty/Qwerty-OS/issues/130
 [#134]: https://github.com/CallMeQwerty/Qwerty-OS/issues/134
+[#139]: https://github.com/CallMeQwerty/Qwerty-OS/issues/139
+[#140]: https://github.com/CallMeQwerty/Qwerty-OS/issues/140
+[#141]: https://github.com/CallMeQwerty/Qwerty-OS/issues/141
