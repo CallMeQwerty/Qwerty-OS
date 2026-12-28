@@ -274,8 +274,9 @@ SETTINGS_OVER_DELETE = (
     click(START_BUTTON), click(menu_row(SETTINGS)),
     drag(500, 256, 500 + DELETE_YES[0] - SETTINGS.close.center[0],
          256 + DELETE_YES[1] - SETTINGS.close.center[1]))
-# Beside Files: on the desktop, and on the empty part of the taskbar.
-ON_DESKTOP, ON_TASKBAR = (100, 600), (800, 752)
+# Where a press does nothing: in Files on the right of the answers, on the desktop, and on the empty
+# part of the taskbar.
+BESIDE_ANSWERS, ON_DESKTOP, ON_TASKBAR = (700, 212), (100, 600), (800, 752)
 
 
 def files_row(i):
@@ -415,6 +416,7 @@ SCENARIOS = {
         *SETTINGS_OVER_DELETE,
         quick_clicks(*[DELETE_YES] * 5),
         check("second-press-closed", FILES, TASKBAR, again=True),
+        quick_clicks(BESIDE_ANSWERS, DELETE_YES),
         key("esc"),
         quickly(key("delete"), click(*DELETE_YES)),
         check("second-press-closed", FILES, TASKBAR, again=True),
