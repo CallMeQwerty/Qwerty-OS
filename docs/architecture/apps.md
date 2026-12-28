@@ -149,7 +149,7 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
 
 | File | What it does |
 | --- | --- |
-| `apps/text` | `struct text`: the text in memory, the caret, the selection, every edit, and what was copied (`struct clip`) |
+| `apps/text` | `struct text`: the text in memory, the caret, the selection, every edit, the history to undo, and what was copied (`struct clip`) |
 | `apps/text_file` | Loading and saving, and finding out whether a file has changed |
 | `apps/editor` | The window: it draws the text in a [view](widgets.md), passes on keys and presses, and asks the questions |
 
@@ -172,8 +172,32 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
 - **Limits.** `TEXT_MAX` is 1 MiB. Larger files are refused before anything is read. A file with a
   zero byte, which no text has, is refused too. The message says which, and the text that was open
   stays. An edit takes the memory it needs before it changes anything, so without memory it does
-  nothing but say so. Deleting needs none, and saving only what the file system takes and the
-  path of the new file.
+  nothing but say so. Deleting always works, and saving needs only what the file system takes and
+  the path of the new file.
+- **Undo and redo.** Ctrl+Z takes back the last step and Ctrl+Y does it again. The history is a
+  part of `struct text`, below every edit, so that no edit can go past it. A step (`struct
+  text_edit`) is a place, the bytes that were removed there, the bytes that took their place, and
+  the caret and the selection before. Characters typed one after another are one step, also if the
+  first one replaced a selection; so are Backspaces in a row, and Deletes. Everything else is a
+  step of its own: Enter, a paste, a cut, a selection that is deleted. Saving ends a step, and so
+  does whatever moves the caret. An edit after an undo drops what could be redone. Undo and redo
+  need no memory: a step holds the bytes of both sides, and the block of the text never gets
+  smaller.
+- **The history has a limit,** `TEXT_HISTORY_MAX`: 1 MiB, and 4 KiB more so that deleting the
+  whole of the largest text can be undone. It counts the bytes of the steps and what describes
+  them, not the heap's own headers. When it is full, the oldest steps go. An edit that is larger
+  than that works, but neither it nor what came before it can be undone. The same goes for an edit
+  without memory for its step. If the text itself has to grow and cannot, the history gives up its
+  memory first. It is always emptied as a whole, because with a gap it would give back a wrong
+  text. A key in a text of 1 MiB takes as long as without a history, also when that is full: about
+  3 ms at the start of the text, in the same QEMU, without the repaint.
+- **What counts as saved.** Every edit gives the text a new number, and undo and redo bring the
+  old ones back. While the number is that of the text that was loaded or saved last, nothing is
+  unsaved (`text_changed`). "Save as" counts like any save: from then on it is the text in the new
+  file. After a save that failed, the text that was saved before still counts. Loading starts an
+  empty history, also when a file is loaded again because it has changed on the disk. If the saved
+  text has dropped out of the history, or an edit after an undo has cut off the way to it, the
+  text stays unsaved until it is saved, even if the same is typed again.
 - **Saving.** `text_save` follows the rule for [saving safely](filesystem.md#using-files). It
   writes a new file `~save00.tmp` in the same folder, or the next number up to 99 if there is one
   already (`VFS_EXCLUSIVE`), checks each write, closes the file and renames it over the old one. If
@@ -194,8 +218,8 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
   [Leaving](shell.md#leaving)).
 - **Opening the same file again** (`vfs_same`) only raises the window, so nothing is lost. If the
   file has changed on the disk, and the text has not, it is loaded again.
-- **Not there yet.** Undo, search, and copying between apps: what was copied stays in the editor,
-  also after its window is closed.
+- **Not there yet.** Search, and copying between apps: what was copied stays in the editor, also
+  after its window is closed.
 
 ## Settings and change listeners
 

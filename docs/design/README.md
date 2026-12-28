@@ -1040,17 +1040,21 @@ It uses the widgets above and no colors of its own.
 - **Layout.** 12 px from the edges, top to bottom: the path of the file at y = 16; the buttons
   "Save" and "Save as" at y = 44, 8 px apart; the text, a [view](#view), at y = 76; and 8 px below
   it the status line.
-- **Path.** "New file" for a text without a file. While there are changes, " (not saved)" follows.
-  A path that is too long is shortened in its middle, never what follows it.
+- **Path.** "New file" for a text without a file. While there are changes, " (not saved)" follows,
+  until they are saved or undone. A path that is too long is shortened in its middle, never what
+  follows it.
 - **Status line.** The caret's line and column, from 1, in `surface-text-muted`. A message takes
   its place in `surface-text` until the next key or press in the text: the file's name, a colon,
-  and what happened, as in "notes.txt: saved" or "notes.txt: not a text file".
+  and what happened, as in "notes.txt: saved", "notes.txt: not a text file" or "notes.txt: nothing
+  to undo".
 - **Keyboard.** The text has the focus when the window opens. The arrows, Home, End, Page Up and
   Page Down move the caret; Ctrl+Home and Ctrl+End go to the start and the end of the text. With
   Shift they select. Left and Right without Shift go to that end of a selection. Up and Down keep
   the column, also past shorter lines. What is typed replaces the selection, and Backspace and
   Delete delete it. Ctrl+A selects everything, Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes and
-  Ctrl+S saves. There is no undo yet.
+  Ctrl+S saves. Ctrl+Z takes back the last step and Ctrl+Y does it again, and held down they go on.
+  The caret and the selection come back too. What was typed without moving the caret is one step,
+  up to the end of the line. There are no buttons for the two.
 - **Save as.** The question takes the place of the buttons: "Save as:", a text field with the
   file's path and the focus, the primary button Save, and Cancel. A name without a slash in front
   goes into the folder of the file. A new text starts with "/". Save is disabled while the name is

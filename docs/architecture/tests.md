@@ -321,6 +321,7 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `editor-unsaved` | `editor-held-enter` after Enter held down on a file, which opens it and types nothing into it; `editor-unsaved`, the question after typing and the close button; `editor-unsaved-cancelled` after Enter, which cancels, and Ctrl+S, which saves and does not close the window; `editor-not-saved` after more typing, a double click on another file and Don't save, which opens it and leaves the first one as it was saved; `editor-closed` after typing, the close button and Save, which saves and closes |
 | `editor-changed` | With changes by the shell: `editor-changed`, the question after Save, because the file is another one now; `editor-changed-again` after another change and Overwrite, which asks again; `editor-replace` after Save as with the name of a file that exists; `editor-replace-cancelled` after Escape, back at the name; `editor-replaced-file` after Replace; `editor-overwritten-dark` after another change, Ctrl+S, and Shift+Tab twice and Enter, which overwrite it, in the dark theme. No file changes before the answer |
 | `editor-halt` | With a disk on which the settings cannot be saved: `editor-halt`, the Text Editor with a changed file after `halt` and `reboot`, which must name the file and do nothing, not even try to save the settings; `editor-halt-saved` after Ctrl+S, when `halt` must power off; `editor-halt-minimized`, the Terminal after `halt` with a new text in a minimized Text Editor. Then `halt now` must power off. In the next start `reboot` must name a new text while the Text Editor asks where to save it, and `reboot now` must restart. In the last one, `halt` must power off with a new text that is empty again |
+| `editor-undo` | `editor-undo-pasted` after typing, a paste over a selection, and Ctrl+Z and Ctrl+Y during the question of the close button and in the field for a name, where they do nothing to the text; `editor-undone` after Ctrl+Z, with the selection back; `editor-redone` after Ctrl+Y held down, which goes on until there is nothing to redo; `editor-undone-all` after Ctrl+Z held down: the text of the file, which is not unsaved any more. Then `halt` must power off |
 | `editor-resize` | `editor-maximized`; `editor-min-size` after restoring it and dragging its corner past the smallest size, with the caret still in view; `editor-min-size-question`, the question about unsaved changes in the smallest window; `editor-min-size-dark`, the same in the dark theme |
 | `panic` | `panic-page-fault`, the panic screen after `crash null` with the Terminal minimized and the start menu open: the panic closes the menu and shows the Terminal |
 | `panic-taskbar` | `panic-taskbar-hover-cleared`, the panic screen after `crash null` with the pointer on Welcome's taskbar button, which the panic draws without the hover |
@@ -431,14 +432,22 @@ is held down, also with other keys tapped in between, and that a key whose relea
 again.
 
 `tests/host/text_test.c` runs the parts of the [Text Editor](apps.md#text-editor) that have no
-window, with the VFS and the RAM file system. 60 texts get 1,500 random edits and moves each, and
-after each one the text, the caret, the selection, the lines and the columns must be those of a
-simple model that counts everything from the start; every now and then an allocation fails, which
-must change nothing. It fills a text up to the limit, loads and saves files with every byte but
-zero and every kind of line end, and saves while memory runs out at each point in turn, on a
-disk that gets full after each number of bytes, and on one that cannot rename: the old
-file must be whole after a save that failed, with nothing new left next to it, and a file that
-had the second name before must stay.
+window, with the VFS and the RAM file system. 60 texts get 1,500 random edits, moves, undos, redos
+and saves each, and after each one the text, the caret, the selection, the lines, the columns,
+whether it is saved, and the number of steps must be those of a simple model, which counts
+everything from the start and keeps the whole text before and after each step. Undoing everything
+must give the bytes of the file. In every third text an allocation fails every now and then: the
+edit must then change nothing, or be there without a history. Large edits fill the history: it may
+not take more memory than its limit, and not drop more than it has to. More is typed in a row than
+fits into it, and memory gets short at each point of a run, also so that the text can only grow if
+the history gives its memory back.
+
+It fills a text up to the limit, loads and saves files with every byte but zero and every kind of
+line end, and saves while memory runs out at each point in turn, on a disk that gets full after each
+number of bytes, and on one that cannot rename: the old file must be whole after a save that
+failed, with nothing new left next to it, and a file that had the second name before must stay.
+Undoing must lead back to the text that counts as saved, after a save, one that failed, and one as
+another file.
 
 `tests/host/display_test.c` runs `gui/display.c`, `gui/gfx.c` and `drivers/bga.c` with a simulated
 display adapter, whose framebuffer it looks at. It has what QEMU's adapter does not do: little

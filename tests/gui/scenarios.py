@@ -292,6 +292,7 @@ FILES_AT_BOOT = {
                        "/two.txt": b"The second file\n"},
     "editor-resize": {"/long.txt": LONG_TEXT.encode()},
     "editor-halt": {"/one.txt": b"The first file\n"},
+    "editor-undo": {"/one.txt": b"The first file\n"},
     "resolution-maximized": {"/long.txt": LONG_TEXT.encode()},
 }
 
@@ -1267,6 +1268,28 @@ SCENARIOS = {
         serial("theme dark"),
         check("editor-overwritten-dark", EDITOR),
         holds("/two.txt", b"New, The first file\n"),
+    ],
+    # Undo and redo: a paste over a selection is one step, which brings the selection back, and what
+    # was typed is another. The keys do nothing to the text while the editor asks something. Held
+    # down, they go on to the end, and say so. Back at the text of the file, nothing is unsaved any
+    # more, and halt goes on.
+    "editor-undo": [
+        *OPEN_FIRST_FILE,
+        keys("New, "),
+        key("shift-end", "ctrl-c", "ctrl-home", *["shift-right"] * 3, "ctrl-v"),
+        click(EDITOR.close),
+        key("ctrl-z", "esc"),
+        click(*EDITOR_SAVE_AS),
+        key("ctrl-z", "ctrl-y", "esc"),
+        move(menu_row(EDITOR)),                 # off the button
+        check("editor-undo-pasted", EDITOR),    # still there
+        key("ctrl-z"),
+        check("editor-undone", EDITOR),         # "New" is selected, as before the paste
+        hold_key("y", ctrl=True),
+        check("editor-redone", EDITOR),         # nothing to redo
+        hold_key("z", ctrl=True),
+        check("editor-undone-all", EDITOR),     # nothing to undo, and not "(not saved)"
+        leave("halt"),
     ],
     # The Text Editor in other sizes: maximized, and the smallest, with a question that has three
     # answers, and in the dark theme, where the whole screen is repainted.
