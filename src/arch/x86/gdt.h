@@ -1,8 +1,13 @@
 #ifndef QWERTY_ARCH_X86_GDT_H
 #define QWERTY_ARCH_X86_GDT_H
 
-/* Loads a flat GDT (ring 0 code 0x08 and data 0x10, both 0-4 GiB) and reloads
- * the segment registers. */
+/* Selectors in the GDT. */
+#define GDT_KERNEL_CODE      0x08               /* ring 0, 0-4 GiB */
+#define GDT_KERNEL_DATA      0x10               /* the same */
+#define GDT_TSS              0x18               /* the task state segments of arch/x86/tss.c */
+#define GDT_DOUBLE_FAULT_TSS 0x20
+
+/* Loads the GDT and reloads the segment registers and the task register. */
 void gdt_init(void);
 
 #endif

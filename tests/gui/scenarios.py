@@ -312,8 +312,9 @@ TERMINAL_BAR_X = TERMINAL_BAR.center[0]
 BELOW_BAR = (TERMINAL_BAR_X, 520)
 
 # The panic screen's three lines of registers, after plain_terminal, and at the end of the grid.
-PANIC_REGISTERS = TERMINAL.inside(2, 120, 432, 48)
-PANIC_REGISTERS_LAST = TERMINAL.inside(2, 24 + 16 * 21, 432, 48)
+PANIC_REGISTERS = TERMINAL.inside(2, 120, 544, 48)
+PANIC_REGISTERS_SHORT = TERMINAL.inside(2, 104, 544, 48)   # below a message of one line
+PANIC_REGISTERS_LAST = TERMINAL.inside(2, 24 + 16 * 21, 544, 48)
 
 # Text for the Text Editor: more lines than the window shows, every seventh wider than it.
 LONG_TEXT = "".join(f"Line {i}{', and so on' * (9 if i % 7 == 0 else 1)}\n" for i in range(1, 61))
@@ -1797,6 +1798,18 @@ SCENARIOS = {
         click(START_BUTTON),
         serial("crash null"),
         check("panic-page-fault", screen(TERMINAL.masked(PANIC_REGISTERS))),
+    ],
+    # The panic screen for a stack that overflowed, painted on the stack for double faults.
+    "panic-stack": [
+        plain_terminal(),
+        serial("crash stack"),
+        check("panic-stack-overflow", TERMINAL.masked(PANIC_REGISTERS)),
+    ],
+    # A panic with 900 bytes of stack left, less than it takes to paint the desktop.
+    "panic-full": [
+        plain_terminal(),
+        serial("crash full"),
+        check("panic-stack-full", TERMINAL.masked(PANIC_REGISTERS_SHORT)),
     ],
     # The panic screen while the Terminal is scrolled back, with the thumb held: it shows the end of
     # the output, without the scrollbar.

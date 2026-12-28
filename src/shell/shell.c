@@ -1,5 +1,6 @@
 #include "shell/shell.h"
 #include "apps/widgets.h"
+#include "arch/x86/boot.h"
 #include "arch/x86/cpu.h"
 #include "arch/x86/power.h"
 #include "drivers/block.h"
@@ -376,8 +377,34 @@ static void cmd_disks(const char *args)
         kprintf("No disks.\n");
 }
 
+/* Calls itself until the stack ends. The limit only keeps the compiler from warning about a
+ * function that never returns; the stack ends long before. */
+static __attribute__((noinline)) unsigned overflow_stack(unsigned depth)
+{
+    volatile unsigned here[16];
+    here[0] = depth;
+    return depth == UINT32_MAX ? 0 : overflow_stack(depth + 1) + here[0];
+}
+
+#define STACK_LEFT 900                          /* bytes: a panic that paints takes more */
+
 static void cmd_crash(const char *args)
 {
+    if (strcmp(args, "stack") == 0) {
+        overflow_stack(0);
+        return;
+    }
+    if (strcmp(args, "full") == 0) {
+        /* An invalid instruction with little stack left. */
+        __asm__ volatile ("mov %0, %%esp; ud2" : : "r"(boot_stack + STACK_LEFT));
+        __builtin_unreachable();
+    }
+    if (strcmp(args, "lost") == 0) {
+        /* The stack pointer leads to the first page. The push faults, and so does the CPU when it
+         * pushes the page fault's frame: a double fault, but not because a stack was used up. */
+        __asm__ volatile ("mov $0x800, %%esp; push $0" : : : "memory");
+        __builtin_unreachable();
+    }
     if (strcmp(args, "heap") == 0) {
         /* Frees a block twice: the heap must notice and panic. */
         void *p = kmalloc(32);
@@ -394,7 +421,7 @@ static void cmd_crash(const char *args)
         return;
     }
     if (*args) {
-        kprintf("usage: crash [null|heap]\n");
+        kprintf("usage: crash [null|heap|stack|full|lost]\n");
         return;
     }
     /* A real div instruction: in C, gcc rewrites 1/x without dividing. Raises #DE. */
@@ -491,7 +518,7 @@ static const struct command commands[] = {
     { "sleep",     "sleep <ms> - wait",                                             cmd_sleep     },
     { "disks",     "list the disks and their free space",                           cmd_disks     },
     { "disktest",  "disktest <disk> [write|check <n>] - test a disk",               disktest      },
-    { "crash",     "crash [null|heap] - divide by 0, read address 0 or free twice", cmd_crash     },
+    { "crash",     "crash [null|heap|stack|full|lost] - show the panic screen",     cmd_crash     },
     { "reboot",    "reboot [now] - restart the machine, now: lose unsaved text",    cmd_reboot    },
     { "halt",      "halt [now] - power off or stop, now: lose unsaved text",        cmd_halt      },
 };

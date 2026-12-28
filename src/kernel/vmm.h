@@ -7,7 +7,8 @@
  *
  * vmm_init() identity-maps all usable RAM below 4 GiB (the virtual address is the
  * physical address), except the first 4 KiB page, which stays unmapped so that a
- * null pointer faults; vmm_map() refuses to map it. Devices get mapped with
+ * null pointer faults, and the guard page below the boot stack; vmm_map() refuses to
+ * map the first one. Devices get mapped with
  * vmm_map_device(). Everything else is not present, and an access there is a page
  * fault.
  *

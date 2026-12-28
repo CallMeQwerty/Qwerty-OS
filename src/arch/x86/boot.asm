@@ -13,9 +13,14 @@ align 4
     dd MB_FLAGS
     dd MB_CHECKSUM
 
-section .bss
-align 16
-stack_bottom:
+; The page below the boot stack is its guard: vmm_init leaves it unmapped, so that a stack
+; that grows too far faults instead of overwriting what is below it.
+section .bss align=4096
+global boot_stack_guard
+global boot_stack
+boot_stack_guard:
+    resb 4096
+boot_stack:
     resb 16384
 stack_top:
 
@@ -24,8 +29,7 @@ global _start
 extern kernel_main
 
 _start:
-    mov esp, stack_top
-    and esp, 0xFFFFFFF0             ; 16-byte align at the call below
+    mov esp, stack_top              ; on a page boundary: 16-byte aligned at the call below
     sub esp, 8
     push ebx                        ; arg 2: multiboot info pointer
     push eax                        ; arg 1: multiboot magic

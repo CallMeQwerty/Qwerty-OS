@@ -3,7 +3,8 @@
 
 #include <stdint.h>
 
-/* Stack layout built by isr_common in cpu.asm, lowest address first. */
+/* Stack layout built by isr_common in cpu.asm, lowest address first. In a panic, esp is what it was
+ * before the exception; otherwise it is only what pusha stores there. */
 struct regs {
     uint32_t gs, fs, es, ds;
     uint32_t edi, esi, ebp, esp, ebx, edx, ecx, eax;   /* pusha */
@@ -105,6 +106,12 @@ static inline void write_cr4(uint32_t v)
 static inline void invlpg(uintptr_t addr)
 {
     __asm__ volatile ("invlpg (%0)" : : "r"(addr) : "memory");
+}
+
+/* The TSS that the CPU uses, by its selector in the GDT. */
+static inline void load_task_register(uint16_t selector)
+{
+    __asm__ volatile ("ltr %0" : : "r"(selector));
 }
 
 #define CPUID_EDX_PSE (1u << 3)                 /* leaf 1: 4 MiB pages */
