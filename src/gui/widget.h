@@ -160,11 +160,10 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e);
  * outside text fields and views. */
 int widget_panel_key(struct widget_panel *p, int c);
 /* For a question that has appeared or changed, so that it gets an answer of its own: a button
- * that is held loses its press, and until the time of a double click has passed without a press
- * anywhere on the screen, only one on safe counts. The same goes for quick presses after a click
- * that put this question under the pointer (wm_presses_go_on). safe is the answer that changes
- * nothing, such as Cancel; it gets the focus. Call it with NULL when the question is over, and
- * every press counts again. */
+ * that is held loses its press, and a press on anything but safe counts only if the time of a
+ * double click has passed since this call, and since the end of the last press, wherever on the
+ * screen that was. safe is the answer that changes nothing, such as Cancel; it gets the focus.
+ * Call it with NULL when the question is over, and every press counts again. */
 void widget_panel_ask(struct widget_panel *p, struct widget *safe);
 
 /* Window callbacks for a window whose data is its panel. */

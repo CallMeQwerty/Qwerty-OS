@@ -67,10 +67,19 @@ def double_click(x, y):
     return steps
 
 
+def quickly(*steps):
+    """Steps that must come right after each other. guitest-update takes no screenshot between
+    them."""
+    def together(desktop):
+        for step in steps:
+            step(desktop)
+    return together
+
+
 def quick_clicks(*places):
     """A click at each of these places, about 0.2 s after the one before. With four or more, the
-    last ones come later than the kernel's half second after the first. They are one step, because
-    --update waits after each step."""
+    last ones come later than the kernel's half second after the first. They are one step, as with
+    quickly()."""
     def steps(desktop):
         for x, y in places:
             start = time.monotonic()
@@ -246,14 +255,14 @@ WIDGETS_CANCEL = Region(274, 256, 80, 24)
 FILES_UP = (306, 180)
 FILES_NEW_FOLDER, FILES_RENAME, FILES_DELETE = (318, 212), (418, 212), (506, 212)
 DELETE_YES, DELETE_NO = (306, 212), (394, 212)
+DELETE_LOW = (306, 220)                 # also on it, but not the same place for a double click
 # Opens Settings and drags it so that its close button is over DELETE_YES.
 SETTINGS_OVER_DELETE = (
     click(START_BUTTON), click(menu_row(SETTINGS)),
     drag(500, 256, 500 + DELETE_YES[0] - SETTINGS.close.center[0],
          256 + DELETE_YES[1] - SETTINGS.close.center[1]))
-# Presses that Files does not get: on the desktop, on the start button, which opens the menu, on the
-# desktop again, which closes it, and on the empty part of the taskbar.
-BESIDE_FILES = (100, 600), START_BUTTON.center, (600, 600), (800, 752)
+# Beside Files: on the desktop, and on the empty part of the taskbar.
+ON_DESKTOP, ON_TASKBAR = (100, 600), (800, 752)
 
 
 def files_row(i):
@@ -379,7 +388,9 @@ SCENARIOS = {
     ],
     # The second press of a double click does nothing if the first one put something else there:
     # when it closes a window over a question of the Files window, or maximizes one. It counts at
-    # another place, and after half a second, also if others in between did not.
+    # another place, and after half a second, also if others in between did not. The question is
+    # stricter: Delete takes no click within half a second after any other, wherever that was, nor
+    # after the question appeared.
     "second-press": [
         shell("touch a.txt b.txt c.txt d.txt"),
         click(START_BUTTON),
@@ -391,13 +402,25 @@ SCENARIOS = {
         *SETTINGS_OVER_DELETE,
         quick_clicks(*[DELETE_YES] * 5),
         check("second-press-closed", FILES, TASKBAR, again=True),
-        key("esc", "delete"),                   # it asks again
-        quick_clicks(*BESIDE_FILES, DELETE_YES),
+        key("esc"),
+        quickly(key("delete"), click(*DELETE_YES)),
+        check("second-press-closed", FILES, TASKBAR, again=True),
+        quick_clicks(ON_DESKTOP, DELETE_YES),
+        pause(0.6),
+        quick_clicks(ON_TASKBAR, DELETE_YES),
+        click(START_BUTTON),
+        pause(0.6),
+        quick_clicks(ON_DESKTOP, DELETE_YES),   # the first one closes the menu
         check("second-press-closed", FILES, TASKBAR, again=True),
         *SETTINGS_OVER_DELETE,
-        click(*DELETE_YES),
-        click(DELETE_YES[0], DELETE_YES[1] + 8),
-        check("second-press-elsewhere", FILES),         # a.txt is gone
+        quick_clicks(DELETE_YES, DELETE_LOW),
+        move(*DELETE_YES),
+        check("second-press-closed", FILES, TASKBAR, again=True),
+        click(*DELETE_LOW),                     # deletes a.txt: New folder is there now
+        *SETTINGS_OVER_DELETE,
+        quick_clicks(DELETE_YES, DELETE_LOW),
+        check("second-press-elsewhere", FILES),         # it asks for the new folder's name
+        key("esc"),
         double_click(*FILES.maximize.center),
         check("second-press-maximized", MAXIMIZED),     # b.txt is selected, as before
         click(taskbar_button(WELCOME)),

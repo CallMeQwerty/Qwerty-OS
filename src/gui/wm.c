@@ -99,14 +99,7 @@ struct spot {
 static struct spot last_press, last_release;
 static int press_held;
 static enum click_part press_part;
-
-/* The presses that go on: each began within the time of a double click after the end of the one
- * before, wherever they were, and whether they counted or not. The tick when the first one began,
- * the tick when the last one ended (wm_mouse), and whether one was ignored. */
-static struct {
-    uint32_t first, last;
-    int ignored;
-} presses;
+static uint32_t press_end;                      /* of any press, ignored ones too */
 
 /* The popup or window that got the last key press, and so the only one that gets its repeats. */
 static const void *key_target;
@@ -895,17 +888,10 @@ static int press_counts(int x, int y)
 {
     struct spot now = spot_at(x, y);
     press_held = 0;
-    if (now.tick - presses.last > WM_DOUBLE_CLICK_TICKS) {
-        presses.first = now.tick;
-        presses.ignored = 0;
-    }
-    if (replaced(&last_press, &now) || replaced(&last_release, &now)) {
-        /* The time does not start again here. If it did, somebody who closes windows on top of each
-         * other with a click every 0.4 s would only ever close the first. It does for a question
-         * (wm_presses_go_on). */
-        presses.ignored = 1;
+    if (replaced(&last_press, &now) || replaced(&last_release, &now))
+        /* The time does not start again. If it did, somebody who closes windows on top of each
+         * other with a click every 0.4 s would only ever close the first. */
         return 0;
-    }
 
     if (!follows(&last_press, &now))
         press_part = PART_NONE;                 /* a first press */
@@ -914,10 +900,9 @@ static int press_counts(int x, int y)
     return 1;
 }
 
-int wm_presses_go_on(uint32_t since)
+uint32_t wm_press_end(void)
 {
-    uint32_t now = timer_ticks();
-    return presses.ignored || now - since <= now - presses.first + WM_DOUBLE_CLICK_TICKS;
+    return press_end;
 }
 
 /* If the button has gone up at (x, y), notes what the click was meant for: what is there before the
@@ -1083,7 +1068,7 @@ void wm_mouse(int x, int y, int buttons)
     mouse_y = y;
     mouse_buttons = buttons;
     if (was & 1)
-        presses.last = timer_ticks();           /* a press lasts until its release */
+        press_end = timer_ticks();
 
     if (popup) {
         note_release(x, y);

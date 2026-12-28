@@ -939,10 +939,14 @@ void widget_panel_ask(struct widget_panel *p, struct widget *safe)
         widget_focus(safe);
 }
 
-/* Is a press on wd now too soon to answer the question of widget_panel_ask? */
+/* Is a press on wd now too soon to answer the question of widget_panel_ask, after that or after
+ * another press? */
 static int too_soon(const struct widget_panel *p, const struct widget *wd)
 {
-    return p->safe && wd != p->safe && wm_presses_go_on(p->asked_tick);
+    uint32_t now = timer_ticks();
+    return p->safe && wd != p->safe &&
+           (now - p->asked_tick <= WM_DOUBLE_CLICK_TICKS ||
+            now - wm_press_end() <= WM_DOUBLE_CLICK_TICKS);
 }
 
 void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)

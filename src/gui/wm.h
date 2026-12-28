@@ -204,12 +204,9 @@ void wm_set_pointer(int x, int y);
  * nothing at all if the click put something else there: another window, the desktop, the taskbar
  * or a popup, or another part of a window that has moved. */
 void wm_mouse(int x, int y, int buttons);
-/* For a question that must not get its answer by accident, from the WM_MOUSE_DOWN of a press: have
- * the presses gone on since that tick, without the time of a double click between two of them?
- * Presses anywhere on the screen count, and one that is held lasts until its release. Also true if
- * wm_mouse ignored one of the presses that this one goes on from: the user has not seen yet what
- * is there now. */
-int wm_presses_go_on(uint32_t since);
+/* The tick when the left button was last down, wherever on the screen that was, and whether the
+ * press did anything or not. During a WM_MOUSE_DOWN it is the end of the press before. */
+uint32_t wm_press_end(void);
 /* The key that keyboard_poll returned last: goes to the open popup, or else to the focused
  * window's key callback. While it is held down, its repeats go only to what got the press. */
 void wm_key(int c);
