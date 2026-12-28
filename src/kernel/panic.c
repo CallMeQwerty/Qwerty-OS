@@ -1,5 +1,6 @@
 #include "kernel/panic.h"
 #include "arch/x86/cpu.h"
+#include "arch/x86/tss.h"
 #include "drivers/serial.h"
 #include "kernel/console.h"
 #include "lib/printf.h"
@@ -42,14 +43,21 @@ static __attribute__((format(printf, 2, 3))) void out_printf(struct out *o, cons
     va_end(ap);
 }
 
-static __attribute__((noreturn)) void vpanic(const struct regs *r, const char *fmt, va_list ap)
+struct message {
+    const struct regs *r;                       /* or NULL */
+    const char *fmt;
+    va_list ap;
+};
+
+static void show(void *arg)
 {
-    irq_disable();                              /* nothing else runs from here on */
+    struct message *m = arg;
+    const struct regs *r = m->r;
     int nested = panicking++;
 
     /* A third level means the nested panic faulted too, while it wrote to the serial
-     * port. Trying again would fault again, one level deeper each time, until the stack
-     * overflows and the CPU resets. Stop here; what was printed stays. */
+     * port. Trying again would fault again, one level deeper each time, without an end.
+     * Stop here; what was printed stays. */
     if (nested > 1)
         halt_forever();
 
@@ -60,18 +68,16 @@ static __attribute__((noreturn)) void vpanic(const struct regs *r, const char *f
     if (!nested)
         console_set_color(VGA_WHITE, VGA_RED);
     out_write(&o, "\n*** KERNEL PANIC: ");
-    vformat(emit, &o, fmt, ap);
-    if (o.in_header)
-        out_write(&o, " ***");
-    o.put('\n');
+    vformat(emit, &o, m->fmt, m->ap);
+    emit('\n', &o);
 
     if (r) {
         out_printf(&o, "err=%08x  eip=%08x  cs=%04x  eflags=%08x\n", r->err_code, r->eip, r->cs,
                    r->eflags);
         out_printf(&o, "eax=%08x  ebx=%08x  ecx=%08x  edx=%08x\n", r->eax, r->ebx, r->ecx,
                    r->edx);
-        out_printf(&o, "esi=%08x  edi=%08x  ebp=%08x  cr2=%08x\n", r->esi, r->edi, r->ebp,
-                   read_cr2());
+        out_printf(&o, "esi=%08x  edi=%08x  ebp=%08x  esp=%08x  cr2=%08x\n", r->esi, r->edi,
+                   r->ebp, r->esp, read_cr2());
     }
     out_write(&o, "System halted.");
 
@@ -79,6 +85,16 @@ static __attribute__((noreturn)) void vpanic(const struct regs *r, const char *f
     if (!nested)
         console_flush();
     halt_forever();
+}
+
+/* Printing and painting takes more than a kilobyte of stack. If the caller has less, that would
+ * run into the guard page, and the panic would end before it is on the screen. */
+static __attribute__((noreturn)) void vpanic(const struct regs *r, const char *fmt, va_list ap)
+{
+    irq_disable();                              /* nothing else runs from here on */
+    struct message m = { .r = r, .fmt = fmt };
+    va_copy(m.ap, ap);
+    run_on_panic_stack(show, &m);
 }
 
 void panic(const char *fmt, ...)

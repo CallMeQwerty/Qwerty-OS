@@ -7,7 +7,7 @@
  * one exception: a double fault. It is what the CPU raises when it cannot push the frame of
  * another exception, and most often that is a page fault because the stack ran into its guard
  * page. Nothing can be pushed on that stack any more, so vector 8 is a task gate: the CPU saves
- * the registers in cpu_tss and loads those in double_fault_tss, with a stack of their own. */
+ * the registers in cpu_tss and loads those in double_fault_tss, which lead to the panic stack. */
 struct tss {
     uint32_t link;
     uint32_t esp0, ss0, esp1, ss1, esp2, ss2;   /* the stacks for ring 0, 1 and 2 */
@@ -27,5 +27,9 @@ void tss_init(void);
 /* The physical address of the page directory that the double fault's task runs with. Call it
  * before paging is turned on. */
 void tss_set_page_directory(uint32_t phys);
+
+/* Calls fn(arg), which must not return, on the panic stack. Whatever has gone wrong, that stack has
+ * room, and the caller's need not have any. If the caller is on it already, fn goes on there. */
+__attribute__((noreturn)) void run_on_panic_stack(void (*fn)(void *arg), void *arg);
 
 #endif

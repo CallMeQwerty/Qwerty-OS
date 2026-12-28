@@ -1633,6 +1633,36 @@ check "cr2=$(unmapped_pages)[0-9a-f]\{3\}"
 check "^System halted\."
 [ "$boot_failed" -eq 0 ] || dump_log "twenty-fourth boot"
 
+# Twenty-fifth boot: 'crash full' runs an invalid instruction with 900 bytes of the boot stack
+# left. A panic takes more, so it must go to a stack of its own. If it did not, a stack overflow
+# would follow as a second panic, which the screen would not show.
+boot full
+wait_for_shell &&
+    type_line 'crash full' &&
+    wait_until "the panic screen" seen "System halted."
+stop_qemu
+
+check "KERNEL PANIC: Invalid opcode (exception 6) \*\*\*"
+check "esp=00[0-3][0-9a-f][0-9a-f]384"
+check "^System halted\."
+if [ "$(grep -c "KERNEL PANIC" "$LOG")" -ne 1 ]; then
+    error "a panic with little stack left ran into another one"
+fi
+[ "$boot_failed" -eq 0 ] || dump_log "twenty-fifth boot"
+
+# Twenty-sixth boot: 'crash lost' pushes with a stack pointer that leads to the first page. That is
+# a double fault too, but no stack was used up, and the panic must not say so.
+boot lost
+wait_for_shell &&
+    type_line 'crash lost' &&
+    wait_until "the panic screen" seen "System halted."
+stop_qemu
+
+check "KERNEL PANIC: Double fault (exception 8) \*\*\*"
+check "esp=00000800  cr2=000007fc"
+check "^System halted\."
+[ "$boot_failed" -eq 0 ] || dump_log "twenty-sixth boot"
+
 # The boot with the bad disks, which ran beside the others.
 wait "$BAD_DISKS_PID" || failed=1
 BAD_DISKS_PID=

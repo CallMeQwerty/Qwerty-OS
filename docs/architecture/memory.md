@@ -21,7 +21,7 @@ the framebuffer. [Paging](#paging) has the details.
 | `0x00100000` (1 MiB) | Kernel `.text`, with the Multiboot header first |
 | next 4 KiB boundary | `.rodata` |
 | next 4 KiB boundary | `.data` |
-| next 4 KiB boundary | `.bss`: the boot stack's guard page, which is not mapped, the 16 KiB boot stack, the 8 KiB stack for double faults, the IDT, the two 128 KiB page frame bitmaps, the page directory and the first page table, the console's 1,025 lines, the font, driver queues |
+| next 4 KiB boundary | `.bss`: the boot stack's guard page, which is not mapped, the 16 KiB boot stack, the 8 KiB [panic stack](boot.md#the-panic-stack), the IDT, the two 128 KiB page frame bitmaps, the page directory and the first page table, the console's 1,025 lines, the font, driver queues |
 | `kernel_end` | End of the image, `.bss` included; `linker.ld` defines it and `kernel_start` (1 MiB) |
 | end of RAM | With `-m 3G`, `0xBFFE0000`; mapped up to the next 4 MiB boundary, `0xC0000000` |
 | `0xC0000000` with `-m 3G` | The kernel heap: the first 4 MiB boundary above RAM, growing up as it needs pages. The desktop's 3 MiB back buffer is its biggest block |
@@ -45,8 +45,8 @@ Things to keep in mind:
   of its 16 KiB stops the kernel with a [panic that says so](boot.md#double-faults-and-the-task-state-segments)
   instead of overwriting what is below it. The page takes 4 KiB of RAM that nothing uses. A
   function with more than a page of local variables could step over it, so the kernel is built
-  with `-Wframe-larger-than=2048` and `-Wvla`. The deepest path measured, `fstest shell`,
-  takes less than 4 KiB. All other RAM, the kernel's code included, is writable.
+  with `-Wframe-larger-than=2048`, `-Wvla` and `-Walloca`. The deepest path measured, `cp -r`
+  to a FAT32 disk, takes 4,776 bytes. All other RAM, the kernel's code included, is writable.
 - **Usable RAM** comes from the Multiboot memory map (`memory_usable` in
   `kernel/memory.c`): the sum of all type 1 (usable) entries, or `mem_lower + mem_upper` if
   there is no map, in KiB and split at 4 GiB. Without PAE the kernel can use only the RAM
@@ -217,7 +217,7 @@ for the desktop's 3 MiB back buffer, so the kernel stays in text mode with the s
   Address 0x00000000: page not present, read, kernel mode
   err=00000000  eip=00106158  cs=0008  eflags=00000246
   eax=00000000  ebx=00453026  ecx=00107720  edx=0045302a
-  esi=00453020  edi=0000000b  ebp=0010deb8  cr2=00000000
+  esi=00453020  edi=0000000b  ebp=0010deb8  esp=0010deb0  cr2=00000000
   System halted.
   ```
 

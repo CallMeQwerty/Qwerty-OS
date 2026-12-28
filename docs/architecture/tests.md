@@ -151,7 +151,11 @@ system can be tested without a display:
     overflow`, with `CR2` in the page that `vm` shows as not mapped: the guard page below the boot
     stack. Without the [task for double faults](boot.md#double-faults-and-the-task-state-segments)
     the PC would reset.
-28. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
+28. Boot a twenty-fifth time, and run `crash full`, an invalid instruction with 900 bytes of stack
+    left. That must be the only panic, not followed by a stack overflow.
+29. Boot a twenty-sixth time, and run `crash lost`, a push with a stack pointer into the first
+    page. It must end in the panic `Double fault`, which must not claim a stack overflow.
+30. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
     a flush return an error (the first of these disks has a file system, away from the bad
     sector), and a `null-co` disk takes 12 seconds for each read, longer than the
     driver waits. Each must end in the right error, and the other disk on the slow one's channel
@@ -231,6 +235,7 @@ input and compares parts of the screen pixel by pixel with the PNGs in
   | `SETTINGS_ASKING` | The seconds that are left to keep a new resolution. Without the question, compare `SETTINGS` |
   | `TERMINAL`, only in `desktop` | `TERMINAL_FREE_FRAMES`: the free frames on the boot log's `Page frames:` line |
   | `TERMINAL`, only in `panic-page-fault` and `resolution-panic` | `PANIC_REGISTERS`: the three register lines of the panic screen |
+  | `TERMINAL`, only in `panic-stack-full` | `PANIC_REGISTERS_SHORT`: the same lines, one row higher because the message has one line |
   | `TERMINAL`, only in `scrollback-panic` | `PANIC_REGISTERS_LAST`: the same lines at the end of a full grid |
 
 - **Failures.** For each failed check the runner prints how many pixels differ and their
@@ -340,6 +345,7 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `editor-resize` | `editor-maximized`; `editor-min-size` after restoring it and dragging its corner past the smallest size, with the caret still in view; `editor-min-size-question`, the question about unsaved changes in the smallest window; `editor-min-size-dark`, the same in the dark theme |
 | `panic` | `panic-page-fault`, the panic screen after `crash null` with the Terminal minimized and the start menu open: the panic closes the menu and shows the Terminal |
 | `panic-stack` | `panic-stack-overflow`, the Terminal with the panic screen after `crash stack`, which the task for double faults paints |
+| `panic-full` | `panic-stack-full`, the Terminal with the panic screen after `crash full`: a panic with 900 bytes of stack left, less than it takes to paint the desktop |
 | `panic-taskbar` | `panic-taskbar-hover-cleared`, the panic screen after `crash null` with the pointer on Welcome's taskbar button, which the panic draws without the hover |
 
 **Updating the references.** A change that is meant to look different runs

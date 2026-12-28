@@ -10,8 +10,21 @@
 struct tss cpu_tss __attribute__((aligned(128)));
 struct tss double_fault_tss __attribute__((aligned(128)));
 
-/* The panic prints and paints the screen on it, with less than 2 KiB. */
-static uint8_t double_fault_stack[8192] __attribute__((aligned(16)));
+/* Every panic prints and paints the screen on it, with less than 2 KiB. A double fault comes here
+ * at once. It can start at the end even if a panic is on the stack already, because nothing goes
+ * back to that one. */
+static uint8_t panic_stack[8192] __attribute__((aligned(16)));
+
+void run_on_panic_stack(void (*fn)(void *arg), void *arg)
+{
+    uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+    uintptr_t start = (uintptr_t)panic_stack, end = start + sizeof(panic_stack);
+    if (here < start || here >= end)
+        __asm__ volatile ("mov %0, %%esp; push %2; call *%1"
+                          : : "r"(end - 12), "r"(fn), "r"(arg) : "memory");
+    fn(arg);
+    __builtin_unreachable();
+}
 
 /* Entered through the task gate, with interrupts off and the error code, always 0, in the place
  * of a return address. It does not return: the stack is of no use any more. */
@@ -37,7 +50,7 @@ void tss_init(void)
 
     struct tss *t = &double_fault_tss;
     t->eip = (uint32_t)(uintptr_t)double_fault;
-    t->esp = (uint32_t)(uintptr_t)(double_fault_stack + sizeof(double_fault_stack));
+    t->esp = (uint32_t)(uintptr_t)(panic_stack + sizeof(panic_stack));
     t->eflags = 1u << 1;                        /* always set; interrupts are off */
     t->cs = GDT_KERNEL_CODE;
     t->ss = t->ds = t->es = t->fs = t->gs = GDT_KERNEL_DATA;

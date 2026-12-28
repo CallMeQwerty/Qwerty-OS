@@ -3,7 +3,8 @@
 
 #include <stdint.h>
 
-/* Stack layout built by isr_common in cpu.asm, lowest address first. */
+/* Stack layout built by isr_common in cpu.asm, lowest address first. In a panic, esp is what it was
+ * before the exception; otherwise it is only what pusha stores there. */
 struct regs {
     uint32_t gs, fs, es, ds;
     uint32_t edi, esi, ebp, esp, ebx, edx, ecx, eax;   /* pusha */

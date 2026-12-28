@@ -106,8 +106,10 @@ void exception_panic(const struct regs *r)
 
 void isr_handler(struct regs *r)
 {
-    if (r->int_no < 32)
+    if (r->int_no < 32) {
+        r->esp = (uintptr_t)(r + 1);            /* the frame is all that was pushed since */
         exception_panic(r);
+    }
 
     if (r->int_no >= PIC_IRQ_BASE + 16)
         return;

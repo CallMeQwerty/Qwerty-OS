@@ -115,23 +115,34 @@ frame for it on that same stack. It raises a double fault (exception 8) instead,
 cannot push that either, it resets the PC without a word. So vector 8 must not use the stack
 that failed. In 32-bit mode only a task gate does that: the CPU stores its registers in the TSS
 that the task register names, `cpu_tss`, and loads all of them from another one,
-`double_fault_tss` (`arch/x86/tss.c`). That one has a stack of its own of 8 KiB, the kernel's
-page directory and the entry point `double_fault`, which makes a `struct regs` of what is in
-`cpu_tss` and calls `exception_panic`. With `CR2` in the guard page, the panic says `Stack
+`double_fault_tss` (`arch/x86/tss.c`). That one has the [panic stack](#the-panic-stack), the
+kernel's page directory and the entry point `double_fault`, which makes a `struct regs` of what is
+in `cpu_tss` and calls `exception_panic`. With `CR2` in the guard page, the panic says `Stack
 overflow`:
 
 ```text
 *** KERNEL PANIC: Stack overflow ***
 The boot stack ran into the guard page below it.
-err=00000000  eip=0012f536  cs=0008  eflags=00000206
-eax=000000c9  ebx=001bf1a6  ecx=00134f93  edx=001bf1ab
-esi=001bf1a0  edi=00000014  ebp=00142038  cr2=00141fec
+err=00000000  eip=0012fb96  cs=0008  eflags=00000206
+eax=000000c9  ebx=001bf1a6  ecx=00134fd2  edx=001bf1ab
+esi=001bf1a0  edi=00000014  ebp=00142038  esp=00141ff0  cr2=00141fec
 System halted.
 ```
 
-`crash stack` shows it. There is no way back from a double fault, and no other task switch in
-hardware. `cpu_tss` is otherwise unused until user mode, which needs its `esp0`: the stack that
-the CPU loads when an interrupt comes in ring 3.
+`crash stack` shows it. A stack pointer that leads to any other address that is not mapped ends in
+`Double fault (exception 8)`, as `crash lost` shows. There is no way back from a double fault, and
+no other task switch in hardware. `cpu_tss` is otherwise unused until user mode, which needs its
+`esp0`: the stack that the CPU loads when an interrupt comes in ring 3.
+
+### The panic stack
+
+Every panic runs on `panic_stack` in `arch/x86/tss.c`, 8 KiB that nothing else uses.
+`run_on_panic_stack` moves there before anything is printed; the double fault's task starts there.
+Printing and painting the desktop takes about 1.3 KiB, and the code that failed may have less left
+on its own stack (`crash full` leaves 900 bytes). The panic would then run into the guard page and
+end in a second one, which could not go to the screen. The way to the panic stack takes less than
+250 bytes. If not even those are left, a stack overflow is the first panic, and it is painted like
+any other.
 
 ### IDT
 
@@ -213,15 +224,15 @@ Step by step:
      for any reason; the self-tests at boot use `panic` too. They turn interrupts off and
      print, in white on red, `*** KERNEL PANIC: <first line of the message> ***` and the
      rest of the message. `panic_regs` adds the error code, `EIP`, `CS`, `EFLAGS`, the
-     general registers and `CR2`. Then they print `System halted.`, call `console_flush()`
-     so the desktop shows it, and halt.
+     general registers, `ESP` as it was before the exception, and `CR2`. Then they print
+     `System halted.`, call `console_flush()` so the desktop shows it, and halt. All of this
+     happens on the [panic stack](#the-panic-stack).
 
      A fault while the panic prints or paints, for example in the console's cells or in a
      bad `%s` argument, panics again. That nested panic prints the same text to the serial
      port only and leaves the console and the screen alone, so it does not fault in the
      same place again. A fault in the nested panic halts at once without printing.
-     Without these limits each level would fault again until the stack overflowed and the
-     CPU reset, with nothing printed.
+     Without these limits each level would fault again, and the panic would never end.
    - 32-47, an IRQ: `pic_spurious` filters spurious IRQ 7 and 15 by reading the PIC's
      in-service register. A spurious IRQ 7 gets no EOI; a spurious IRQ 15 gets an EOI on the
      master only, which did see the cascade. Otherwise the registered handler runs, if any,
