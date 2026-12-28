@@ -1,8 +1,10 @@
 #include "apps/terminal.h"
+#include "drivers/keyboard.h"
 #include "gui/app.h"
 #include "gui/gfx.h"
 #include "gui/icons.h"
 #include "gui/theme.h"
+#include "gui/widget.h"
 #include "gui/wm.h"
 #include "kernel/console.h"
 #include "shell/shell.h"
@@ -18,7 +20,15 @@
 #define TERM_CURSOR_Y 13
 #define TERM_CURSOR_H 2
 
+/* The scrollbar lies over the last column, so that it hides no more of the text. */
+#define BAR_W GFX_GLYPH_W
+
+/* How far Page Up and Page Down go: one line stays in view. */
+#define PAGE (CONSOLE_ROWS - 1)
+
 static struct window *term_window;
+static struct widget_panel panel;               /* the scrollbar's */
+static struct widget bar;                       /* hidden at the end of the output */
 
 static void terminal_draw(struct window *w, struct rect damage)
 {
@@ -35,10 +45,10 @@ static void terminal_draw(struct window *w, struct rect damage)
     if (r1 > CONSOLE_ROWS - 1)
         r1 = CONSOLE_ROWS - 1;
 
-    const volatile uint16_t *cells = console_cells();
     for (int r = r0; r <= r1; r++) {
+        const volatile uint16_t *cells = console_view_row(r);
         for (int c = c0; c <= c1; c++) {
-            uint16_t v = cells[r * CONSOLE_COLS + c];
+            uint16_t v = cells[c];
             uint8_t attr = (uint8_t)(v >> 8);
             gfx_char(c * GFX_GLYPH_W, r * GFX_GLYPH_H, (unsigned char)(v & 0xFF),
                      t->terminal_text[attr & 0x0F], t->terminal_bg[attr >> 4], 1);
@@ -48,22 +58,59 @@ static void terminal_draw(struct window *w, struct rect damage)
     int cr, cc;
     console_cursor(&cr, &cc);
     if (cr >= r0 && cr <= r1 && cc < CONSOLE_COLS) {
-        uint8_t attr = (uint8_t)(cells[cr * CONSOLE_COLS + cc] >> 8);
+        uint8_t attr = (uint8_t)(console_view_row(cr)[cc] >> 8);
         gfx_fill(cc * GFX_GLYPH_W, cr * GFX_GLYPH_H + TERM_CURSOR_Y, GFX_GLYPH_W, TERM_CURSOR_H,
                  t->terminal_text[attr & 0x0F]);
     }
+
+    widget_panel_draw(&panel, damage);
 }
 
+/* The console marks what it scrolls as changed, and terminal_sync, which comes after the input,
+ * repaints that and moves the scrollbar. */
 static void terminal_key(struct window *w, int c)
 {
     (void)w;
-    shell_input((char)c);
+    if (KEY_PLAIN(c) == KEY_PAGE_UP) {
+        console_set_view(console_view() + PAGE);
+    } else if (KEY_PLAIN(c) == KEY_PAGE_DOWN) {
+        console_set_view(console_view() - PAGE);
+    } else {
+        console_set_view(0);                    /* what is typed shows at the end */
+        shell_input((char)c);
+    }
+}
+
+static void terminal_mouse(struct window *w, const struct wm_mouse_event *e)
+{
+    (void)w;
+    widget_panel_mouse(&panel, e);
+}
+
+static void bar_moved(struct widget *wd, void *user)
+{
+    (void)user;
+    console_set_view(console_kept() - wd->value);
+}
+
+/* Shows the scrollbar while the view is scrolled back, with the thumb where the view is. Dragged
+ * to the end, it stays until the button is let go, so that the same drag can go back up. */
+static void update_bar(void)
+{
+    int kept = console_kept(), view = console_view();
+    int shown = view > 0 || (kept > 0 && panel.pressed == &bar);
+    if (shown) {
+        widget_set_lines(&bar, kept + CONSOLE_ROWS);
+        widget_set_value(&bar, kept - view);
+    }
+    widget_set_visible(&bar, shown);
 }
 
 static void terminal_destroy(struct window *w)
 {
     (void)w;
     term_window = NULL;
+    widget_panel_init(&panel, NULL);
 }
 
 /* The close button hides the Terminal instead of destroying it. The shell runs whether
@@ -77,6 +124,7 @@ static void terminal_close(struct window *w)
 
 static const struct window_class terminal_class = {
     .draw = terminal_draw,
+    .mouse = terminal_mouse,
     .key = terminal_key,
     .destroy = terminal_destroy,
     .close = terminal_close,
@@ -86,9 +134,15 @@ struct window *terminal_open(void)
 {
     if (!term_window) {
         term_window = wm_create(&terminal_class, "Terminal", 30, 40, TERM_W, TERM_H, NULL);
+        if (!term_window)
+            return NULL;
         /* The console is a fixed grid of 80x25 cells, so the window keeps its size. */
-        if (term_window)
-            term_window->resizable = 0;
+        term_window->resizable = 0;
+        widget_panel_init(&panel, term_window);
+        widget_scrollbar(&panel, &bar, 0, 0, TERM_H, CONSOLE_ROWS, CONSOLE_ROWS, 0);
+        widget_set_rect(&bar, rect_make(TERM_W - BAR_W, 0, BAR_W, TERM_H));
+        widget_set_visible(&bar, 0);
+        widget_on_change(&bar, bar_moved, NULL);
     }
     return term_window;
 }
@@ -102,10 +156,20 @@ void terminal_sync(void)
 {
     int first, last;
     /* Take the rows even while there is no window, so they do not pile up. */
-    if (!console_take_dirty(&first, &last) || !term_window)
+    int changed = console_take_dirty(&first, &last);
+    if (!term_window)
         return;
-    wm_invalidate_content(
-        term_window, rect_make(0, first * GFX_GLYPH_H, TERM_W, (last - first + 1) * GFX_GLYPH_H));
+    if (changed)
+        wm_invalidate_content(term_window, rect_make(0, first * GFX_GLYPH_H, TERM_W,
+                                                     (last - first + 1) * GFX_GLYPH_H));
+    update_bar();
+}
+
+void terminal_show_end(void)
+{
+    console_set_view(0);
+    if (term_window)
+        widget_set_visible(&bar, 0);
 }
 
 const struct app terminal_app = {

@@ -193,14 +193,15 @@ of the screen.
   pixels of its title bar, beside its buttons, stay on the desktop, above the taskbar (see
   **Resize** above). Releasing the button ends the drag or the resize.
 - **Keyboard.** `wm_key` passes keys from the keyboard to the open popup, if there is one,
-  or else to the focused window's `key` callback; the Terminal's passes them to the shell.
+  or else to the focused window's `key` callback; the Terminal's passes them to the shell,
+  except for Page Up and Page Down, which [scroll it](apps.md#app-windows).
   The repeats of a key that is held down go only to the popup or window that got its press
   (`key_target`), so Enter held down to open a window does not go on in that window.
   The one exception is `KEY_START`, the Windows key or Ctrl+Esc: `handle_keys` in `gui.c`
   opens or closes the [start menu](apps.md#app-registry-and-start-menu) with it before
   `wm_key`. Serial input always goes to the shell; that is how `make test` drives it.
 - **Terminal output.** `terminal_sync` turns the console's dirty rows into damage inside the
-  Terminal window.
+  Terminal window, and moves its scrollbar.
 - **Once a second** `second_passed` repaints what changes with time, and only that: the
   taskbar clock (`taskbar_every_second`) and whatever the windows' `every_second` callbacks
   invalidate (`wm_every_second`), as separate rectangles in one `wm_compose`. The System
@@ -239,8 +240,9 @@ pressed title-bar button, hovered window and window's or taskbar's hold on the m
 code. With `taskbar_cancel_mouse` it forgets the taskbar button under the pointer or held
 down, so that none is drawn hovered or pressed. It closes the start menu with
 `wm_cancel_popup`, which does not call the popup either, so the menu cannot cover the
-Terminal. Then it raises the Terminal and repaints the whole screen, which runs the windows'
-`draw` callbacks and nothing else of theirs.
+Terminal. With `terminal_show_end` it returns the Terminal to the end of the output, where the
+panic message is. Then it raises the Terminal and repaints the whole screen, which runs the
+windows' `draw` callbacks and nothing else of theirs.
 
 ## Popups
 

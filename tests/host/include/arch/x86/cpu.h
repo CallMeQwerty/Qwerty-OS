@@ -10,4 +10,16 @@ static inline int irq_enabled(void)
     return 1;
 }
 
+static inline void irq_disable(void)
+{
+}
+
+static inline void irq_enable(void)
+{
+}
+
+static inline void irq_enable_and_halt(void)
+{
+}
+
 #endif
