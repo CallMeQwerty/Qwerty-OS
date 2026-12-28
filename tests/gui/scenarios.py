@@ -553,8 +553,12 @@ SCENARIOS = {
         move(*BELOW_BAR),
         serial("cat /100.txt", until="Line 100 "),
         check("scrollback-end", TERMINAL),      # no scrollbar
-        key("pgup", "shift-pgup"),
+        # Two pages back: 1, 2, 3, 2, 3, 2. A key that the shell gets instead goes to the end.
+        key("pgup", "shift-pgup", "ctrl-pgup", "ctrl-pgdn", "pgup", "shift-pgdn"),
         check("scrollback-page-up", TERMINAL),
+        key("esc"),                             # the shell prints nothing, but the end shows
+        check("scrollback-end", TERMINAL, again=True),
+        key("pgup", "pgup"),
         check("scrollback-text", TERMINAL_TEXT),
         # Output does not move what is in view, only the thumb. Neither does a click into the text.
         serial("cat /more.txt", until="More 100 "),

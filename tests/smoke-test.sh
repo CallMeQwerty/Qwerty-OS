@@ -1312,7 +1312,7 @@ done
     --transform='s,^11$,note,' note twice-old twice 1 2 3 4 5 6 7 8 9 10 11)
 rm "$WORK/large/twice-old"
 mv "$WORK/large/11" "$WORK/new-note"
-boot tight -m 5656K -initrd "$WORK/large.tar"
+boot tight -m 5760K -initrd "$WORK/large.tar"
 wait_for_shell &&
     run 'fstest files'
 stop_qemu

@@ -29,10 +29,8 @@ the framebuffer that the heap does not use, and everything above the framebuffer
 | wherever the boot loader put it | Multiboot information, memory map, command line and boot loader name, read in place. QEMU puts the first two below 1 MiB and the strings in the frame after `kernel_end` |
 
 `linker.ld` aligns every section to 4 KiB and discards `.comment`, `.note` and `.eh_frame`.
-In a current build `.text` is about 100 KiB, `.rodata` about 20 KiB and `.data` under 1 KiB;
-`.bss` is about 490 KiB, most of it the frame bitmaps and the console's lines, so the image
-ends at about 1.7 MiB
-(`size -A build/kernel.elf` shows the exact numbers).
+`size -A build/kernel.elf` shows how big they are. Most of the image is `.bss`, where the frame
+bitmaps take 256 KiB and the console's lines 160 KiB. The image ends below 2 MiB.
 
 Things to keep in mind:
 
@@ -98,8 +96,8 @@ the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` 
   ones among them that are reserved or allocated, and `pmm_free_frames()` the rest.
   `pmm_reserved_frames()` is the part of the used frames that `pmm_init` reserved; the rest
   of them are allocated. Holes, ROM and device memory are in none of the counts. With
-  `-m 3G` there are 786,303 frames, and about 250 are reserved at boot: 159 of low memory,
-  the kernel image, and the frame with QEMU's command line and boot loader name.
+  `-m 3G` there are 786,303 frames. Reserved at boot are 159 of low memory, those of the
+  kernel image, and the frame with QEMU's command line and boot loader name.
   `pmm_ram_end_frame()` is one past the highest frame of RAM; paging maps RAM up to it.
   The shell's `free` and the System window show these counts (see [Shell](shell.md#shell)).
 - **Self-test.** `pmm_self_test()` needs every frame free, so `kernel_main` runs it right
@@ -135,7 +133,7 @@ where it can. Virtual addresses are `uintptr_t`, physical addresses `uint32_t`.
 With `-m 3G`, RAM is mapped up to `0xC0000000`, the heap from there, and the framebuffer
 from `0xFD000000` to `0xFD3FFFFF`. Everything is mapped read/write, for ring 0 only. RAM
 and the heap are cached as usual; device memory is not. With `-m 4M`, `low_table` maps all
-of RAM and the heap starts at `0x00400000`. About 2.5 MiB of frames are free then, too few
+of RAM and the heap starts at `0x00400000`. Less than 3 MiB of frames is free then, too little
 for the desktop's 3 MiB back buffer, so the kernel stays in text mode with the shell;
 `-m 5M` is enough for the desktop.
 

@@ -29,7 +29,7 @@ static int dirty_first = CONSOLE_ROWS, dirty_last = -1;     /* rows of the view 
 static void (*flush_hook)(void);
 
 /* The line of the ring for row r of the grid, or for a kept one: -1 is the last, -kept the
- * oldest. */
+ * oldest. CONSOLE_ROWS is the line that the grid gets next. */
 static volatile uint16_t *ring_line(int r)
 {
     int i = grid_top + r;
@@ -99,12 +99,14 @@ static void scroll(void)
         copy_line(ring_line(0), vga_mem);
         for (int r = 0; r < CONSOLE_ROWS - 1; r++)
             copy_line(line_cells(r), line_cells(r + 1));
+        blank_line(CONSOLE_ROWS - 1);
+    } else {
+        blank_line(CONSOLE_ROWS);           /* first, so that no panic finds old text in it */
     }
     grid_top = (grid_top + 1) % RING_LINES;
     if (kept < CONSOLE_KEPT)
         kept++;
     row = CONSOLE_ROWS - 1;
-    blank_line(row);
 
     if (view > 0 && view < CONSOLE_KEPT)
         view++;                             /* the same lines, one further back: no change */
