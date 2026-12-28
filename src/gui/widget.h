@@ -163,8 +163,8 @@ int widget_panel_key(struct widget_panel *p, int c);
  * that is held loses its press, and until the time of a double click has passed without a press
  * anywhere on the screen, only one on safe counts. The same goes for quick presses after a click
  * that put this question under the pointer (wm_presses_go_on). safe is the answer that changes
- * nothing, such as Cancel; it gets the focus. Call it with NULL when the question is over, and every
- * press counts again. */
+ * nothing, such as Cancel; it gets the focus. Call it with NULL when the question is over, and
+ * every press counts again. */
 void widget_panel_ask(struct widget_panel *p, struct widget *safe);
 
 /* Window callbacks for a window whose data is its panel. */
