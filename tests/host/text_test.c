@@ -1,6 +1,6 @@
-/* Runs the Text Editor's text, src/apps/text.c and src/apps/text_file.c, on the host. Random edits
- * go to it and to a simple model, which must agree after each one, and files are loaded and saved
- * on the RAM file system while memory runs out. */
+/* Runs the Text Editor's text, src/apps/text.c and src/apps/text_file.c, on the host. Random edits,
+ * undos and redos go to it and to a simple model, which must agree after each one, and files are
+ * loaded and saved on the RAM file system while memory runs out. */
 #include "apps/text.h"
 #include "apps/text_file.h"
 #include "fs/filesystem.h"
@@ -9,6 +9,7 @@
 #include "kernel/heap.h"
 #include "kernel/panic.h"
 
+#include <malloc.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -24,6 +25,7 @@ static uint32_t seed;
     do {                                                                                           \
         if (!(ok)) {                                                                               \
             printf("FAIL  line %d, seed %u: %s\n", __LINE__, seed, #ok);                           \
+            fflush(stdout);                     /* the leak check at the exit does not */          \
             exit(1);                                                                               \
         }                                                                                          \
     } while (0)
@@ -44,14 +46,29 @@ static uint32_t rnd(uint32_t below)
 /* ---------- the kernel's heap ---------- */
 
 static int heap_left = -1;                      /* allocations until it fails; -1: never */
+static size_t heap_max = SIZE_MAX;              /* bytes that it has */
 static int allocations;                         /* in use */
+static size_t heap_bytes;                       /* in use */
+static int given, refused;                      /* what was asked of it since these were 0 */
+
+/* May a block of size bytes take the place of one with old bytes? */
+static int heap_gives(size_t old, size_t size)
+{
+    if (heap_left == 0 || heap_bytes - old + size > heap_max) {
+        refused++;
+        return 0;
+    }
+    if (heap_left > 0)
+        heap_left--;
+    given++;
+    heap_bytes += size - old;
+    return 1;
+}
 
 void *kmalloc(size_t size)
 {
-    if (heap_left == 0)
+    if (!heap_gives(0, size))
         return NULL;
-    if (heap_left > 0)
-        heap_left--;
     allocations++;
     return malloc(size);
 }
@@ -65,6 +82,7 @@ void *kzalloc(size_t size)
 void kfree(void *p)
 {
     allocations -= p != NULL;
+    heap_bytes -= malloc_usable_size(p);        /* what was asked for, with the sanitizer */
     free(p);
 }
 
@@ -72,11 +90,7 @@ void *krealloc(void *p, size_t size)
 {
     if (!p)
         return kmalloc(size);
-    if (heap_left == 0)
-        return NULL;
-    if (heap_left > 0)
-        heap_left--;
-    return realloc(p, size);
+    return heap_gives(malloc_usable_size(p), size) ? realloc(p, size) : NULL;
 }
 
 void panic(const char *fmt, ...)
@@ -91,8 +105,16 @@ void panic(const char *fmt, ...)
 /* ---------- the model ---------- */
 
 /* The same text, with everything found out again each time: all the places that the caret can have,
- * with their lines and columns. */
+ * with their lines and columns. Its history has the whole text before and after each step. */
 #define MODEL_MAX 8192
+
+struct shot {
+    char *bytes;
+    uint32_t len, caret, anchor;
+    uint32_t version;                           /* every edit makes a new one */
+};
+
+enum model_run { NO_RUN, TYPED, DELETED_BACK, DELETED_ON };
 
 static struct {
     char bytes[MODEL_MAX];
@@ -100,7 +122,21 @@ static struct {
     int64_t goal;                               /* -1: the caret's own column */
     uint32_t places, lines;
     uint32_t at[MODEL_MAX + 1], line[MODEL_MAX + 1], column[MODEL_MAX + 1];
+    uint32_t version, last_version, saved;
+    struct {
+        struct shot before, after;
+    } step[STEPS];
+    int steps, done;                            /* those from done on are undone */
+    enum model_run run;                         /* what the next edit can go on with */
 } m;
+
+static struct shot shot_of(const char *bytes, uint32_t len)
+{
+    struct shot s = { malloc(len + 1), len, 0, 0, 0 };
+    if (len > 0)
+        memcpy(s.bytes, bytes, len);
+    return s;
+}
 
 static void model_update(void)
 {
@@ -150,12 +186,11 @@ static uint32_t model_at(uint32_t line, int64_t column)
     return at;
 }
 
-static void model_replace(const char *bytes, uint32_t len)
+static void model_replace(uint32_t from, uint32_t to, const char *bytes, uint32_t len)
 {
-    uint32_t from = m.caret < m.anchor ? m.caret : m.anchor;
-    uint32_t to = m.caret < m.anchor ? m.anchor : m.caret;
     static char rest[MODEL_MAX];
     uint32_t rest_len = m.len - to;
+    CHECK(from + len + rest_len <= MODEL_MAX);
     memcpy(rest, m.bytes + to, rest_len);
     memcpy(m.bytes + from, bytes, len);
     memcpy(m.bytes + from + len, rest, rest_len);
@@ -163,6 +198,63 @@ static void model_replace(const char *bytes, uint32_t len)
     model_update();
     m.caret = m.anchor = m.at[model_place(from + len)];
     m.goal = -1;
+}
+
+static struct shot model_shot(void)
+{
+    struct shot s = shot_of(m.bytes, m.len);
+    s.caret = m.caret;
+    s.anchor = m.anchor;
+    s.version = m.version;
+    return s;
+}
+
+static void model_go_to(const struct shot *s)
+{
+    memcpy(m.bytes, s->bytes, s->len);
+    m.len = s->len;
+    m.caret = s->caret;
+    m.anchor = s->anchor;
+    m.version = s->version;
+    m.goal = -1;
+    m.run = NO_RUN;
+    model_update();
+}
+
+/* Drops the steps from first on. */
+static void model_forget(int first)
+{
+    while (m.steps > first) {
+        m.steps--;
+        free(m.step[m.steps].before.bytes);
+        free(m.step[m.steps].after.bytes);
+    }
+    if (m.done > first)
+        m.done = first;
+}
+
+/* An edit. It goes into the history, unless there is no memory for that. */
+static void model_edit(uint32_t from, uint32_t to, const char *bytes, uint32_t len,
+                       enum model_run run, int no_memory)
+{
+    int joins = run != NO_RUN && run == m.run;
+    if (no_memory) {
+        model_forget(0);
+    } else if (!joins) {
+        model_forget(m.done);
+        m.step[m.steps].before = model_shot();
+        m.step[m.steps].after.bytes = NULL;
+        m.done = ++m.steps;
+    }
+    model_replace(from, to, bytes, len);
+    m.version = ++m.last_version;
+    m.run = NO_RUN;
+    if (no_memory)
+        return;
+    free(m.step[m.done - 1].after.bytes);
+    m.step[m.done - 1].after = model_shot();
+    if (m.caret == from + len)                  /* not if it is before a new CR LF now */
+        m.run = run;
 }
 
 static void model_move(enum text_step step, uint32_t count, int select)
@@ -193,9 +285,13 @@ static void model_move(enum text_step step, uint32_t count, int select)
     if (!select)
         m.anchor = at;
     m.goal = goal;
+    m.run = NO_RUN;
 }
 
 /* ---------- random edits ---------- */
+
+static struct clip clip;
+static char clip_copy[MODEL_MAX];
 
 static void compare(struct text *t)
 {
@@ -204,6 +300,9 @@ static void compare(struct text *t)
     CHECK(m.len == 0 || memcmp(t->bytes, m.bytes, m.len) == 0);
     CHECK(t->caret == m.caret && t->anchor == m.anchor);
     CHECK(t->lines == m.lines);
+    CHECK(text_changed(t) == (m.version != m.saved));
+    /* A block for each step, and none for those that were dropped. */
+    CHECK(allocations == (t->bytes != NULL) + (clip.bytes != NULL) + m.steps);
     text_where(t, t->caret, &line, &column);
     CHECK(line == m.line[i] && column == m.column[i]);
 
@@ -264,107 +363,165 @@ static uint32_t as_pasted(char *out, const char *clip, uint32_t len, int convert
     return n;
 }
 
-static struct clip clip;
-static char clip_copy[MODEL_MAX];
+static void undo(struct text *t)
+{
+    CHECK(text_undo(t) == (m.done > 0 ? 0 : TEXT_ERR_NO_UNDO));
+    if (m.done > 0)
+        model_go_to(&m.step[--m.done].before);
+}
 
-/* One edit or move, sometimes without memory for it: then nothing may change. */
-static void step(struct text *t)
+static void redo(struct text *t)
+{
+    CHECK(text_redo(t) == (m.done < m.steps ? 0 : TEXT_ERR_NO_REDO));
+    if (m.done < m.steps)
+        model_go_to(&m.step[m.done++].after);
+}
+
+/* One edit or move, or an undo or a redo. If failing, sometimes without memory: then either nothing
+ * changes, or the edit is there and the history is empty. */
+static void step(struct text *t, int failing)
 {
     static char bytes[2 * MODEL_MAX];
+    static uint32_t what, again;                /* the same thing a few times in a row */
     uint32_t from = m.caret < m.anchor ? m.caret : m.anchor;
-    uint32_t selected = m.caret < m.anchor ? m.anchor - from : m.caret - from;
-    uint32_t len, what = rnd(20);
+    uint32_t to = m.caret < m.anchor ? m.anchor : m.caret;
+    uint32_t len = 0, selected = to - from;
     int r = 0, select = (int)rnd(2);
-    t->changed = 0;
-    heap_left = rnd(4) == 0 ? (int)rnd(2) : -1;
-    if (what < 3) {
-        len = random_bytes(bytes, what == 0 ? 60 : 1);
-        r = text_insert(t, bytes, len);
-        CHECK(t->changed == (r == 0 && len + selected > 0));
-        if (r == 0 && len + selected > 0)
-            model_replace(bytes, len);
-    } else if (what < 5) {
-        r = text_enter(t);
-        if (r == 0)
-            model_replace(t->crlf ? "\r\n" : "\n", t->crlf ? 2 : 1);
+    int edit = 0;                               /* it replaces what is from from to to */
+    int before = 0;                             /* blocks that it takes before the edit */
+    enum model_run run = NO_RUN;
+    if (again > 0) {
+        again--;
+    } else {
+        what = rnd(28);
+        again = what < 8 ? rnd(8) : 0;
+    }
+    heap_left = failing && rnd(4) == 0 ? (int)rnd(3) : -1;
+    given = refused = 0;
+    if (what < 4) {
+        bytes[0] = rnd(4) ? (char)('a' + rnd(26)) : "\n\r\t"[rnd(3)];
+        len = 1;
+        r = text_type(t, bytes[0]);
+        run = TYPED;
+        edit = 1;
     } else if (what < 8) {
-        int forward = (int)rnd(2);
+        int forward = what < 6;
         uint32_t i = model_place(m.caret);
-        heap_left = 0;                          /* it needs none */
-        text_erase(t, forward);
-        if (selected == 0 && forward && i + 1 < m.places)
-            m.anchor = m.at[i + 1];
-        else if (selected == 0 && !forward && i > 0)
-            m.anchor = m.at[i - 1];
-        CHECK(t->changed == (m.anchor != m.caret));
-        if (m.anchor != m.caret)
-            model_replace("", 0);
-    } else if (what < 10) {
+        text_erase(t, forward);                 /* always works */
+        if (selected == 0) {
+            run = forward ? DELETED_ON : DELETED_BACK;
+            if (forward && i + 1 < m.places)
+                to = m.at[i + 1];
+            if (!forward && i > 0)
+                from = m.at[i - 1];
+        }
+        edit = to > from;
+    } else if (what < 11) {
+        len = random_bytes(bytes, what == 8 ? 60 : 1);
+        r = text_insert(t, bytes, len);
+        edit = len + selected > 0;
+    } else if (what < 13) {
+        r = text_enter(t);
+        len = t->crlf ? 2 : 1;
+        memcpy(bytes, t->crlf ? "\r\n" : "\n", len);
+        edit = 1;
+    } else if (what < 15) {
         int cut = (int)rnd(2);
         r = cut ? text_cut(t, &clip) : text_copy(t, &clip);
+        before = 1;
         if (r == 0 && selected > 0) {
             CHECK(clip.len == selected && clip.crlf == t->crlf);
             memcpy(clip_copy, m.bytes + from, selected);
-            if (cut)
-                model_replace("", 0);
+            edit = cut;
         }
-        CHECK(t->changed == (r == 0 && cut && selected > 0));
         CHECK(clip.len == 0 || memcmp(clip.bytes, clip_copy, clip.len) == 0);
-    } else if (what < 11 && m.len < 1000) {
+    } else if (what < 16 && m.len < 1000) {
+        int convert = clip.crlf != t->crlf;
         r = text_paste(t, &clip);
-        if (r == 0 && clip.len > 0) {
-            len = as_pasted(bytes, clip_copy, clip.len, clip.crlf != t->crlf, t->crlf);
-            model_replace(bytes, len);
+        before = convert;
+        len = as_pasted(bytes, clip_copy, clip.len, convert, t->crlf);
+        edit = len > 0;
+    } else if (what < 21) {
+        heap_left = 0;                          /* they need none */
+        if (what < 19)
+            undo(t);
+        else
+            redo(t);
+    } else if (what < 22) {
+        if (rnd(4) == 0) {
+            text_mark_saved(t);
+            m.saved = m.version;
+            m.run = NO_RUN;
         }
-    } else if (what < 12) {
+    } else if (what < 23) {
         uint32_t at = m.at[rnd(m.places)];
         text_put_caret(t, at, select);
         m.caret = at;
         if (!select)
             m.anchor = at;
         m.goal = -1;
-    } else if (what < 13 && rnd(10) == 0) {
+        m.run = NO_RUN;
+    } else if (what < 24 && rnd(10) == 0) {
         text_select_all(t);
         m.anchor = 0;
         m.caret = m.len;
         m.goal = -1;
+        m.run = NO_RUN;
     } else {
         enum text_step way = (enum text_step)rnd(TEXT_END + 1);
         uint32_t count = rnd(3) ? 1 : 1 + rnd(12);
         text_move(t, way, count, select);
-        CHECK(!t->changed);
         model_move(way, count, select);
     }
-    CHECK(r == 0 || (r == VFS_ERR_NO_MEMORY && !t->changed));
+    CHECK(r == 0 || (r == VFS_ERR_NO_MEMORY && refused > 0));
+    if (r == 0 && edit)
+        model_edit(from, to, bytes, len, run, refused > 0);
+    else if (r != 0 && given >= before)
+        model_forget(0);                        /* the text needed the memory more */
     heap_left = -1;
     compare(t);
 }
 
 static void test_edits(void)
 {
+    static char file[400];
     struct text t;
     text_init(&t);
     for (seed = 1; seed <= RUNS; seed++) {
-        uint32_t len = random_bytes(m.bytes, 400);
+        int failing = seed % 3 == 0;            /* the others have a longer history */
+        uint32_t len = random_bytes(file, sizeof(file));
         char *bytes = kmalloc(len + 1);
-        memcpy(bytes, m.bytes, len);
+        memcpy(bytes, file, len);
         text_take(&t, bytes, len, len + 1);
-        CHECK(t.crlf == first_is_crlf(m.bytes, len) && !t.changed);
+        CHECK(t.crlf == first_is_crlf(file, len) && !text_changed(&t));
+        memcpy(m.bytes, file, len);
         m.len = len;
         m.caret = m.anchor = 0;
         m.goal = -1;
+        m.version = m.last_version = m.saved = 0;
+        m.run = NO_RUN;
         model_update();
         compare(&t);
         for (int i = 0; i < STEPS; i++)
-            step(&t);
+            step(&t, failing);
+        do
+            undo(&t);
+        while (m.done > 0);
+        compare(&t);
+        CHECK(failing || (t.len == len && memcmp(t.bytes, file, len) == 0));
+        while (m.done < m.steps)
+            redo(&t);
+        compare(&t);
+        model_forget(0);
     }
     text_free(&t);
     kfree(clip.bytes);
     clip = (struct clip){ NULL, 0, 0 };
-    CHECK(allocations == 0);
+    CHECK(allocations == 0 && heap_bytes == 0);
 }
 
-/* A text of the largest size takes nothing more, but it can be edited. */
+/* A text of the largest size takes nothing more, but it can be edited. All of it can be deleted and
+ * come back, but not be replaced and come back. */
 static void test_limit(void)
 {
     struct text t;
@@ -372,7 +529,9 @@ static void test_limit(void)
     text_init(&t);
     memset(big, 'x', sizeof(big));
     CHECK(text_insert(&t, big, TEXT_MAX) == 0 && t.len == TEXT_MAX);
-    CHECK(text_insert(&t, "y", 1) == TEXT_ERR_TOO_LARGE && text_enter(&t) == TEXT_ERR_TOO_LARGE);
+    text_mark_saved(&t);
+    CHECK(text_type(&t, 'y') == TEXT_ERR_TOO_LARGE && text_enter(&t) == TEXT_ERR_TOO_LARGE);
+    CHECK(!text_changed(&t));                   /* an edit that is refused changes nothing */
     CHECK(t.len == TEXT_MAX && t.caret == TEXT_MAX && t.bytes[TEXT_MAX - 1] == 'x');
     text_move(&t, TEXT_LEFT, 1, 1);
     CHECK(text_insert(&t, "yz", 2) == TEXT_ERR_TOO_LARGE && t.anchor == TEXT_MAX);
@@ -381,7 +540,163 @@ static void test_limit(void)
     CHECK(text_insert(&t, big, UINT32_MAX) == TEXT_ERR_TOO_LARGE);
     text_erase(&t, 0);
     CHECK(t.len == 0 && t.lines == 1);
+    CHECK(text_undo(&t) == 0 && t.len == TEXT_MAX && t.bytes[TEXT_MAX - 1] == 'y');
+    CHECK(t.anchor == 0 && t.caret == TEXT_MAX);
+    CHECK(text_undo(&t) == 0 && t.bytes[TEXT_MAX - 1] == 'x');
+    CHECK(t.anchor == TEXT_MAX && t.caret == TEXT_MAX - 1);
+    CHECK(text_undo(&t) == TEXT_ERR_NO_UNDO);   /* there was no room for the first step */
+    text_select_all(&t);
+    CHECK(text_insert(&t, big, TEXT_MAX) == 0 && t.caret == TEXT_MAX);
+    CHECK(text_undo(&t) == TEXT_ERR_NO_UNDO && text_redo(&t) == TEXT_ERR_NO_REDO);
+    CHECK(t.len == TEXT_MAX && text_changed(&t));
     text_free(&t);
+}
+
+/* ---------- the limits of the history ---------- */
+
+#define LARGE_EDITS 80
+
+static int is_shot(const struct text *t, const struct shot *s)
+{
+    return t->len == s->len && memcmp(t->bytes, s->bytes, s->len) == 0;
+}
+
+/* Is what t has the start of these bytes? */
+static int is_start(const struct text *t, const char *bytes, uint32_t len)
+{
+    return t->len <= len && (t->len == 0 || memcmp(t->bytes, bytes, t->len) == 0);
+}
+
+/* Edits of many kilobytes, with undos and redos in between. The history must take exactly the
+ * memory of the steps that fit into it: an edit first drops what was undone, and then the oldest
+ * steps, but no more of them than it has to. */
+static void test_full_history(void)
+{
+    static struct shot shots[LARGE_EDITS + 1];  /* the text after so many steps */
+    static uint32_t size[LARGE_EDITS];          /* what the step after it takes */
+    static char some[300000];
+    struct text t;
+    text_init(&t);
+    CHECK(text_type(&t, 'a') == 0);
+    uint32_t head = (uint32_t)(heap_bytes - t.room - 1);    /* of a step, beside its bytes */
+    for (seed = 1; seed <= 20; seed++) {
+        int first = 0, done = 0, last = 0;      /* from first to done they can be undone */
+        uint32_t used = 0;
+        for (uint32_t i = 0; i < sizeof(some); i++)
+            some[i] = rnd(40) ? (char)('a' + rnd(26)) : '\n';
+        char *bytes = kmalloc(sizeof(some));
+        memcpy(bytes, some, sizeof(some));
+        text_take(&t, bytes, sizeof(some), sizeof(some));
+        shots[0] = shot_of(t.bytes, t.len);
+        for (int i = 0; i < LARGE_EDITS; i++) {
+            for (uint32_t n = rnd(4) ? 0 : rnd(6); n > 0; n--) {
+                if (rnd(4) && done > first)
+                    CHECK(text_undo(&t) == 0 && is_shot(&t, &shots[--done]));
+                else if (done < last)
+                    CHECK(text_redo(&t) == 0 && is_shot(&t, &shots[++done]));
+            }
+            uint32_t at = rnd(t.len + 1), len = rnd(4) ? 1 + rnd(100000) : 1;
+            uint32_t rest = t.len - at, to = at + rnd((rest < 60000 ? rest : 60000) + 1);
+            if (t.len + len > TEXT_MAX)
+                len = 1;
+            text_put_caret(&t, at, 0);
+            text_put_caret(&t, to, 1);
+            CHECK(text_insert(&t, some + rnd(sizeof(some) - len), len) == 0);
+            for (; last > done; last--) {
+                used -= size[last - 1];
+                free(shots[last].bytes);
+            }
+            size[done] = head + to - at + len;
+            used += size[done];
+            while (used > TEXT_HISTORY_MAX)
+                used -= size[first++];
+            shots[++done] = shot_of(t.bytes, t.len);
+            last = done;
+            CHECK(heap_bytes == t.room + used);
+        }
+        CHECK(first > 0);
+        while (text_undo(&t) == 0) {
+            CHECK(done > first);
+            CHECK(is_shot(&t, &shots[--done]));
+        }
+        CHECK(done == first);
+        while (text_redo(&t) == 0) {
+            CHECK(done < last);
+            CHECK(is_shot(&t, &shots[++done]));
+        }
+        CHECK(done == last);
+        for (; last >= 0; last--)
+            free(shots[last].bytes);
+    }
+    text_free(&t);
+    CHECK(allocations == 0);
+}
+
+/* So much typed in a row that it is too large for the history. What can be undone is right. */
+static void test_long_run(void)
+{
+    static char typed[TEXT_MAX];
+    struct text t;
+    int undone = 0;
+    text_init(&t);
+    for (uint32_t i = 0; i < TEXT_MAX; i++) {
+        typed[i] = i % 64 == 63 ? '\n' : (char)('a' + i % 23);
+        CHECK(text_type(&t, typed[i]) == 0);
+        CHECK(heap_bytes - t.room <= TEXT_HISTORY_MAX);
+    }
+    for (uint32_t len = t.len; text_undo(&t) == 0; len = t.len, undone++)
+        CHECK(t.len < len && is_start(&t, typed, sizeof(typed)));
+    CHECK(undone > 0);
+    while (text_redo(&t) == 0)
+        undone--;
+    CHECK(undone == 0 && t.len == TEXT_MAX && is_start(&t, typed, sizeof(typed)));
+    text_free(&t);
+}
+
+/* Memory that is nearly used up. The history gives its own back if the text needs it, and what can
+ * be undone is right, however far it goes. */
+static void test_little_memory(void)
+{
+    static char big[100000];
+    struct text t;
+    memset(big, 'x', sizeof(big));
+    text_init(&t);
+    CHECK(text_insert(&t, big, sizeof(big)) == 0);
+    text_mark_saved(&t);
+    for (int i = 0; i < 4; i++) {
+        text_select_all(&t);
+        CHECK(text_insert(&t, big, sizeof(big)) == 0);
+    }
+    heap_max = heap_bytes + 1000;               /* the text cannot grow beside the history */
+    CHECK(text_insert(&t, big, t.room - t.len + 1) == 0 && t.len > sizeof(big));
+    CHECK(text_undo(&t) == 0 && t.len == sizeof(big) && text_changed(&t));
+    CHECK(text_undo(&t) == TEXT_ERR_NO_UNDO);
+    text_mark_saved(&t);
+    text_put_caret(&t, 3, 0);
+    heap_max = heap_bytes + 1000;               /* nor without it */
+    CHECK(text_insert(&t, big, 1) == 0 && text_undo(&t) == 0 && !text_changed(&t));
+    text_put_caret(&t, 5, 1);
+    CHECK(text_insert(&t, big, sizeof(big)) == VFS_ERR_NO_MEMORY);
+    CHECK(t.len == sizeof(big) && t.anchor == 3 && t.caret == 5 && !text_changed(&t));
+    CHECK(text_undo(&t) == TEXT_ERR_NO_UNDO && text_redo(&t) == TEXT_ERR_NO_REDO);
+    heap_max = SIZE_MAX;
+
+    for (uint32_t i = 0; i < 300; i++)
+        big[i] = (char)('a' + i % 26);
+    for (uint32_t more = 0; more < 900; more += 3) {
+        text_take(&t, kmalloc(300), 0, 300);
+        heap_max = heap_bytes + more;
+        for (uint32_t i = 0; i < 300; i++)
+            CHECK(text_type(&t, big[i]) == 0);
+        for (uint32_t len = t.len; text_undo(&t) == 0; len = t.len)
+            CHECK(t.len < len && is_start(&t, big, 300));
+        while (text_redo(&t) == 0)
+            CHECK(is_start(&t, big, 300));
+        CHECK(t.len == 300 && is_start(&t, big, 300));
+        heap_max = SIZE_MAX;
+    }
+    text_free(&t);
+    CHECK(allocations == 0);
 }
 
 /* ---------- files ---------- */
@@ -464,7 +779,7 @@ static void test_round_trip(void)
         }
         write_file("/dir/in", bytes, len);
         CHECK(text_load(&t, "/dir/in", &print) == 0);
-        CHECK(t.len == len && t.caret == 0 && !t.changed);
+        CHECK(t.len == len && t.caret == 0 && !text_changed(&t));
         CHECK(text_file_differs("/dir/in", &print) == 0);
         CHECK(text_save(&t, "/dir/out", &print) == 0 && file_is("/dir/out", bytes, len));
         CHECK(text_save(&t, "/dir/in", &print) == 0 && file_is("/dir/in", bytes, len));
@@ -521,7 +836,8 @@ static void test_failed_save(void)
         heap_left = left;
         r = text_save(&t, "/dir/in", &print);
         heap_left = -1;
-        CHECK(t.changed && t.len == sizeof(text) && memcmp(t.bytes, text, sizeof(text)) == 0);
+        CHECK(t.len == sizeof(text) && memcmp(t.bytes, text, sizeof(text)) == 0);
+        CHECK(text_changed(&t));
         CHECK(file_is("/dir/~save00.tmp", "mine", 4) && entries("/dir") == 2);
         if (r != 0) {
             failed++;
@@ -559,7 +875,8 @@ static void test_full_disk(void)
         CHECK(text_save(&t, "/dir/in", &print) == VFS_ERR_NO_MEMORY);
         disk_left = -1;
         CHECK(file_is("/dir/in", "old", 3) && entries("/dir") == 1);
-        CHECK(t.changed && t.len == sizeof(text) && memcmp(t.bytes, text, sizeof(text)) == 0);
+        CHECK(t.len == sizeof(text) && memcmp(t.bytes, text, sizeof(text)) == 0);
+        CHECK(text_changed(&t));
         CHECK(text_file_differs("/dir/in", &print) == 0);
     }
     rename_error = 0;
@@ -568,6 +885,75 @@ static void test_full_disk(void)
     CHECK(file_is("/dir/in", text, sizeof(text)) && entries("/dir") == 1);
     disk_left = -1;
     disk_piece = UINT32_MAX;
+    text_free(&t);
+}
+
+static void type(struct text *t, const char *s)
+{
+    for (; *s; s++)
+        CHECK(text_type(t, *s) == 0);
+}
+
+static int text_is(const struct text *t, const char *s)
+{
+    return t->len == strlen(s) && (t->len == 0 || memcmp(t->bytes, s, t->len) == 0);
+}
+
+/* Undoing back to the text that was saved, which is not always where the file was loaded. */
+static void test_saved(void)
+{
+    struct text t;
+    struct text_print print;
+    static char big[TEXT_MAX];
+    text_init(&t);
+    write_file("/dir/in", "file", 4);
+    CHECK(text_load(&t, "/dir/in", &print) == 0);
+    CHECK(text_undo(&t) == TEXT_ERR_NO_UNDO && text_redo(&t) == TEXT_ERR_NO_REDO);
+    type(&t, "one ");
+    CHECK(text_changed(&t));
+    CHECK(text_save(&t, "/dir/in", &print) == 0);
+    text_mark_saved(&t);
+    CHECK(!text_changed(&t));
+    type(&t, "two ");                           /* a new step, although the caret did not move */
+    CHECK(text_changed(&t) && text_is(&t, "one two file"));
+    CHECK(text_undo(&t) == 0 && !text_changed(&t) && text_is(&t, "one file"));
+    CHECK(file_is("/dir/in", t.bytes, t.len));
+    CHECK(text_undo(&t) == 0 && text_changed(&t) && text_is(&t, "file"));
+    CHECK(text_redo(&t) == 0 && !text_changed(&t));
+    CHECK(text_redo(&t) == 0 && text_changed(&t));
+
+    disk_left = 0;                              /* a save that fails: "one file" still counts */
+    CHECK(text_save(&t, "/dir/in", &print) != 0 && text_changed(&t));
+    disk_left = -1;
+    CHECK(text_undo(&t) == 0 && !text_changed(&t) && file_is("/dir/in", t.bytes, t.len));
+    CHECK(text_redo(&t) == 0 && text_is(&t, "one two file"));
+
+    CHECK(text_save(&t, "/dir/other", &print) == 0);    /* as another file: now that one counts */
+    text_mark_saved(&t);
+    CHECK(text_undo(&t) == 0 && text_changed(&t));
+    CHECK(text_redo(&t) == 0 && !text_changed(&t) && file_is("/dir/other", t.bytes, t.len));
+
+    CHECK(text_undo(&t) == 0);                  /* an edit cuts off the way back there */
+    type(&t, "two ");
+    CHECK(text_is(&t, "one two file") && text_changed(&t));
+    CHECK(text_redo(&t) == TEXT_ERR_NO_REDO);
+    while (text_undo(&t) == 0)
+        CHECK(text_changed(&t));
+    while (text_redo(&t) == 0)
+        CHECK(text_changed(&t));
+
+    text_mark_saved(&t);                        /* and so does a history that is full */
+    memset(big, 'x', sizeof(big));
+    for (int i = 0; i < 2; i++) {
+        CHECK(text_insert(&t, big, TEXT_MAX - t.len) == 0);
+        text_select_all(&t);
+        text_erase(&t, 0);
+    }
+    while (text_undo(&t) == 0)
+        CHECK(text_changed(&t));
+
+    CHECK(text_load(&t, "/dir/in", &print) == 0 && !text_changed(&t) && text_is(&t, "one file"));
+    CHECK(text_undo(&t) == TEXT_ERR_NO_UNDO && text_redo(&t) == TEXT_ERR_NO_REDO);
     text_free(&t);
 }
 
@@ -634,10 +1020,17 @@ int main(void)
     printf("ok    random edits, as in the model\n");
     test_limit();
     printf("ok    the largest text\n");
+    test_full_history();
+    printf("ok    a history that is full\n");
+    test_long_run();
+    printf("ok    more typed than fits into the history\n");
+    test_little_memory();
+    printf("ok    a history without enough memory\n");
     on_new_files("loading and saving gives the same bytes", test_round_trip);
     on_new_files("files that are refused", test_refused);
     on_new_files("saving without memory", test_failed_save);
     on_new_files("saving on a full disk", test_full_disk);
+    on_new_files("undoing back to what was saved", test_saved);
     on_new_files("files that somebody else changes", test_differs);
     printf("All text tests passed.\n");
     return 0;

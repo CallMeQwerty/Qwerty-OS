@@ -78,8 +78,9 @@ try it outside QEMU.
   or the keyboard (arrows, Enter, Backspace, Delete). A double click or Enter opens a text file
   in the Text Editor
 - Text Editor: text files up to 1 MiB, with a selection (Shift or the mouse), cut, copy and paste
-  (Ctrl+X, Ctrl+C, Ctrl+V). It asks before changes would be lost, or before it writes over a file
-  that something else has changed, and keeps every byte that it cannot show. There is no undo yet
+  (Ctrl+X, Ctrl+C, Ctrl+V), undo and redo (Ctrl+Z, Ctrl+Y). It asks before changes would be lost, or
+  before it writes over a file that something else has changed, and keeps every byte that it cannot
+  show
 - Settings: the theme, the accent color, the wallpaper (with a preview), the resolution, the
   mouse speed and a 12- or 24-hour clock, applied as they change and
   [saved](docs/architecture/apps.md#saved-settings) in `/disk/settings.txt`

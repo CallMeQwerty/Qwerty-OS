@@ -35,9 +35,10 @@ Text Editor
   Shift with these    selects, and so does dragging with the mouse
   Ctrl+A              selects everything
   Ctrl+C and Ctrl+X   copy and cut what is selected, Ctrl+V pastes it
+  Ctrl+Z              takes back the last change, Ctrl+Y does it again
 
-  There is no undo. Small boxes stand for characters that this system cannot
-  show; they are saved as they were.
+  Small boxes stand for characters that this system cannot show; they are
+  saved as they were.
 
 Settings
 

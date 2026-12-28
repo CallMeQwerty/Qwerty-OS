@@ -67,7 +67,7 @@ static struct path next;                        /* the file to open */
 /* Would the text be lost if it were gone now? */
 static int unsaved(void)
 {
-    return text.changed && (file.len > 0 || text.len > 0);
+    return text_changed(&text) && (file.len > 0 || text.len > 0);
 }
 
 /* ---------- lines of text ---------- */
@@ -194,7 +194,6 @@ static void view_mouse(struct widget *wd, struct rect area, const struct wm_mous
 static int view_key(struct widget *wd, int c)
 {
     int select = (c & KEY_SHIFT) != 0, ctrl = (c & KEY_CTRL) != 0, r = 0;
-    char typed = (char)c;
     switch (KEY_PLAIN(c)) {
     case KEY_LEFT:
         text_move(&text, TEXT_LEFT, 1, select);
@@ -243,10 +242,16 @@ static int view_key(struct widget *wd, int c)
     case CTRL('V'):
         r = text_paste(&text, &clip);
         break;
+    case CTRL('Z'):
+        r = text_undo(&text);
+        break;
+    case CTRL('Y'):
+        r = text_redo(&text);
+        break;
     default:
         if (c != '\t' && (c < ' ' || c > '~'))
             return 0;
-        r = text_insert(&text, &typed, 1);
+        r = text_type(&text, (char)c);
     }
     message = NULL;
     show_text();
@@ -448,7 +453,7 @@ static void write_target(void)
     path_free(&file);
     file = target;
     path_init(&target);
-    text.changed = 0;
+    text_mark_saved(&text);
     end_question();
     say(&file, "saved");
     go_on();
