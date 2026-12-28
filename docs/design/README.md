@@ -1022,9 +1022,9 @@ or more against the wallpaper inside.
   it are Delete, Cancel and "This cannot be undone." Neither button is primary, and Cancel has
   the focus, so Enter cancels, and so does Escape. If any file or folder changes before the
   answer, Delete asks again, with the new number and "files have changed since, look again" in
-  the status line. A click on Delete counts only once half a second has passed without one
-  since the question was asked, so a double click cannot answer a question that nobody has
-  read. Cancel always works at once.
+  the status line. A click on Delete counts only if there was no other click, anywhere on the
+  screen, in the half second before it, and the question is that old, too. So quick clicks, however
+  many, cannot answer a question that nobody has read. Cancel always works at once.
 - **Changes from elsewhere.** The list follows changes that the shell makes within a second, but
   not while a question is open. If the folder itself is removed, the window shows the nearest
   folder above that is left, and says so in the status line.
@@ -1072,7 +1072,7 @@ It uses the widgets above and no colors of its own.
     before the answer, the editor asks again, and says so in the status line.
   - Saving under the name of another file: `"notes.txt" exists already. Replace it?`, with Replace
     and Cancel, which goes back to the name.
-  - As in Files, only Cancel counts within half a second of the last press.
+  - As in Files, only Cancel counts within half a second of the last click, or of the question.
 
 It uses the widgets above and no colors of its own.
 

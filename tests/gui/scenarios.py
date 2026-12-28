@@ -67,6 +67,27 @@ def double_click(x, y):
     return steps
 
 
+def quickly(*steps):
+    """Steps that must come right after each other. guitest-update takes no screenshot between
+    them."""
+    def together(desktop):
+        for step in steps:
+            step(desktop)
+    return together
+
+
+def quick_clicks(*places):
+    """A click at each of these places, about 0.2 s after the one before. With four or more, the
+    last ones come later than the kernel's half second after the first. They are one step, as with
+    quickly()."""
+    def steps(desktop):
+        for x, y in places:
+            start = time.monotonic()
+            desktop.click(x, y)
+            time.sleep(max(0, start + 0.2 - time.monotonic()))
+    return steps
+
+
 def held_click(x, y):
     """A click at (x, y) that takes longer than the time of a double click."""
     return press(x, y), pause(0.6), release()
@@ -234,11 +255,14 @@ WIDGETS_CANCEL = Region(274, 256, 80, 24)
 FILES_UP = (306, 180)
 FILES_NEW_FOLDER, FILES_RENAME, FILES_DELETE = (318, 212), (418, 212), (506, 212)
 DELETE_YES, DELETE_NO = (306, 212), (394, 212)
+DELETE_LOW = (306, 220)                 # also on it, but not the same place for a double click
 # Opens Settings and drags it so that its close button is over DELETE_YES.
 SETTINGS_OVER_DELETE = (
     click(START_BUTTON), click(menu_row(SETTINGS)),
     drag(500, 256, 500 + DELETE_YES[0] - SETTINGS.close.center[0],
          256 + DELETE_YES[1] - SETTINGS.close.center[1]))
+# Beside Files: on the desktop, and on the empty part of the taskbar.
+ON_DESKTOP, ON_TASKBAR = (100, 600), (800, 752)
 
 
 def files_row(i):
@@ -364,7 +388,9 @@ SCENARIOS = {
     ],
     # The second press of a double click does nothing if the first one put something else there:
     # when it closes a window over a question of the Files window, or maximizes one. It counts at
-    # another place, and after half a second, also if others in between did not.
+    # another place, and after half a second, also if others in between did not. The question is
+    # stricter: Delete takes no click within half a second after any other, wherever that was, nor
+    # after the question appeared.
     "second-press": [
         shell("touch a.txt b.txt c.txt d.txt"),
         click(START_BUTTON),
@@ -374,9 +400,27 @@ SCENARIOS = {
         double_click(*DELETE_YES),
         check("second-press-closed", FILES, TASKBAR),   # it still asks about a.txt
         *SETTINGS_OVER_DELETE,
-        click(*DELETE_YES),
-        click(DELETE_YES[0], DELETE_YES[1] + 8),
-        check("second-press-elsewhere", FILES),         # a.txt is gone
+        quick_clicks(*[DELETE_YES] * 5),
+        check("second-press-closed", FILES, TASKBAR, again=True),
+        key("esc"),
+        quickly(key("delete"), click(*DELETE_YES)),
+        check("second-press-closed", FILES, TASKBAR, again=True),
+        quick_clicks(ON_DESKTOP, DELETE_YES),
+        pause(0.6),
+        quick_clicks(ON_TASKBAR, DELETE_YES),
+        click(START_BUTTON),
+        pause(0.6),
+        quick_clicks(ON_DESKTOP, DELETE_YES),   # the first one closes the menu
+        check("second-press-closed", FILES, TASKBAR, again=True),
+        *SETTINGS_OVER_DELETE,
+        quick_clicks(DELETE_YES, DELETE_LOW),
+        move(*DELETE_YES),
+        check("second-press-closed", FILES, TASKBAR, again=True),
+        click(*DELETE_LOW),                     # deletes a.txt: New folder is there now
+        *SETTINGS_OVER_DELETE,
+        quick_clicks(DELETE_YES, DELETE_LOW),
+        check("second-press-elsewhere", FILES),         # it asks for the new folder's name
+        key("esc"),
         double_click(*FILES.maximize.center),
         check("second-press-maximized", MAXIMIZED),     # b.txt is selected, as before
         click(taskbar_button(WELCOME)),
@@ -401,6 +445,13 @@ SCENARIOS = {
         *held_click(*DELETE_YES),
         click(*DELETE_YES),
         check("second-press-held", FILES, TASKBAR),     # it still asks about a.txt
+        key("esc"),
+        press(*DELETE_YES),
+        key("delete"),                          # it asks while the button is held
+        pause(0.8),
+        release(),
+        click(*DELETE_YES),
+        check("second-press-held", FILES, TASKBAR, again=True),
         *SETTINGS_OVER_DELETE,
         drag(*DELETE_YES, DELETE_YES[0] + 6, DELETE_YES[1]),
         click(DELETE_YES[0] + 6, DELETE_YES[1]),
@@ -481,6 +532,11 @@ SCENARIOS = {
         release(),
         click(306, 437),
         check("second-press-1024", screen(), again=True),
+        key("home"),                            # 800x600
+        switched_to(SMALL),
+        quick_clicks(*[(306, 437)] * 5),
+        switched_to(DEFAULT),                   # the last ones raise Files, which still asks
+        check("second-press-raised", FILES.moved(0, 225).on_screen(), TASKBAR),
     ],
     # Resizing from a corner and from an edge, and the minimum size.
     "resize": [

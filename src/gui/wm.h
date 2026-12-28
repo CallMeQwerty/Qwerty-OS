@@ -204,6 +204,9 @@ void wm_set_pointer(int x, int y);
  * nothing at all if the click put something else there: another window, the desktop, the taskbar
  * or a popup, or another part of a window that has moved. */
 void wm_mouse(int x, int y, int buttons);
+/* The tick when the left button was last down, wherever on the screen that was, and whether the
+ * press did anything or not. During a WM_MOUSE_DOWN it is the end of the press before. */
+uint32_t wm_press_end(void);
 /* The key that keyboard_poll returned last: goes to the open popup, or else to the focused
  * window's key callback. While it is held down, its repeats go only to what got the press. */
 void wm_key(int c);

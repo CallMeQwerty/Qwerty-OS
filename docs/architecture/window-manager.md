@@ -186,6 +186,11 @@ of the screen.
   close the first. A double click counts from press to press, so a title bar that was dragged and is
   pressed again does not maximize the window.
 
+  For an open question that is not enough: a third quick click comes later than half a second after
+  the first, and one at another place counts. So a [question](widgets.md) takes an answer other than
+  the safe one only after half a second without any press. `wm_press_end` says when the button was
+  last down, wherever that was, and whether the press counted or not.
+
   Known limit: when a key closes or opens a popup or a window while the button is held, and the
   pointer then moves more than 4 pixels before the release, a press there counts at once.
 
