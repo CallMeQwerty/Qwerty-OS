@@ -170,8 +170,8 @@ build/hosttest/display_test: tests/host/display_test.c src/gui/display.c src/gui
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
 build/hosttest/settings_test: tests/host/settings_test.c src/gui/settings_file.c \
-    src/apps/settings.c src/gui/theme.c src/gui/wallpaper.c src/gui/clock.c src/fs/vfs.c \
-    src/fs/ramfs.c src/lib/listeners.c src/lib/printf.c \
+    src/apps/settings.c src/gui/display.c src/gui/theme.c src/gui/wallpaper.c src/gui/clock.c \
+    src/fs/vfs.c src/fs/ramfs.c src/lib/listeners.c src/lib/printf.c \
     $(wildcard src/*/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)

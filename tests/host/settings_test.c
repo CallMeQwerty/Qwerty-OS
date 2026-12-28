@@ -2,10 +2,12 @@
  * in the place of the disk. Each call to that disk can fail, run full or stop halfway, and the
  * file can hold anything: the settings must come back after a restart, no other line may change,
  * and a save that fails must leave the old file. The Settings window, src/apps/settings.c, must say
- * so while it is open.
+ * so while it is open. It also asks whether to keep a new resolution, with src/gui/display.c: only
+ * one that was kept may get into the file.
  *
  * Each test runs in a process of its own, because the modules have no way to start over. */
 #include "apps/settings.h"
+#include "drivers/bga.h"
 #include "drivers/mouse.h"
 #include "drivers/timer.h"
 #include "fs/filesystem.h"
@@ -132,11 +134,30 @@ void gfx_fill(int x, int y, int w, int h, uint32_t color)
     (void)x, (void)y, (void)w, (void)h, (void)color;
 }
 
-/* The display: it offers these, and starts in the default if another one was chosen. */
+/* The display, which offers these and the ones in between. */
 static const struct display_mode offered[] = { { 800, 600 }, { 1024, 768 }, { 1920, 1080 } };
-static int num_offered = 3;
-static struct display_mode chosen, on_screen;
+static struct bga_limits limits;                /* none */
+static int refused_w;                           /* the adapter takes no mode of this width */
+static struct display_mode on_screen;
 static int text_mode;
+
+int gfx_detect(void)
+{
+    return !text_mode;
+}
+
+void bga_get_limits(struct bga_limits *out)
+{
+    *out = limits;
+}
+
+enum gfx_result gfx_set_mode(int w, int h)
+{
+    if (w == refused_w)
+        return GFX_REFUSED;
+    on_screen = (struct display_mode){ w, h };
+    return GFX_OK;
+}
 
 int gfx_width(void)
 {
@@ -146,20 +167,6 @@ int gfx_width(void)
 int gfx_height(void)
 {
     return on_screen.h;
-}
-
-void display_choose(struct display_mode m)
-{
-    chosen = m;
-}
-
-static void switch_display(void)
-{
-    if (text_mode)
-        return;
-    for (int i = 0; i < num_offered; i++)
-        if (offered[i].w == chosen.w && offered[i].h == chosen.h)
-            on_screen = chosen;
 }
 
 /* ---------- the disk ---------- */
@@ -321,7 +328,8 @@ static struct state state_now(void)
                            speed };
 }
 
-static void set_state(struct state s)
+/* Another resolution waits for display_update. */
+static void choose_state(struct state s)
 {
     theme_set_mode((enum theme_mode)s.theme);
     theme_set_accent(&theme_accents[s.accent]);
@@ -329,7 +337,14 @@ static void set_state(struct state s)
     clock_set_format((enum clock_format)s.clock);
     mouse_set_speed(s.mouse);
     display_choose((struct display_mode){ s.w, s.h });
-    switch_display();
+}
+
+/* The user keeps the resolution, too. */
+static void set_state(struct state s)
+{
+    choose_state(s);
+    display_update();
+    display_keep();
 }
 
 static void check_state(struct state want)
@@ -345,24 +360,26 @@ static void check_state(struct state want)
 /* A start with the disk as it is. Everything in memory has its default until the file is read. */
 static void start(void)
 {
-    struct state s = normal;
-    on_screen = (struct display_mode){ 1024, 768 };
-    set_state(s);
+    on_screen = (struct display_mode){ 0, 0 };
+    choose_state(normal);
     settings_file_load();
-    CHECK(on_screen.w == 1024, "the display was switched while loading");
-    if (text_mode)
-        on_screen = (struct display_mode){ 0, 0 };
-    else
-        switch_display();
+    CHECK(on_screen.w == 0, "the display was switched while loading");
+    CHECK(display_start() == !text_mode, "the display did not start");
     settings_file_watch();
 }
+
+static struct window window;
+static const struct window_class *window_class; /* of the open Settings window, or NULL */
 
 /* What the event loop does in this many ticks. */
 static void run(int n)
 {
     for (; n > 0; n--) {
         ticks++;
+        display_update();
         settings_file_update(SETTINGS_FILE_SETTLE);
+        if (ticks % TIMER_HZ == 0 && window_class)
+            window_class->every_second(&window);
     }
 }
 
@@ -374,30 +391,71 @@ static void settle(void)
 
 /* ---------- the Settings window ---------- */
 
-/* What src/apps/settings.c needs of the window manager, the widgets, the display and the mouse.
- * Nothing is drawn; the test looks at what the window sets. */
-static struct window window;
-static const struct window_class *window_class;
+/* What src/apps/settings.c needs of the window manager, the widgets and the mouse. Nothing is
+ * drawn; the test looks at what the window sets, and does what the user would. */
+static struct widget_panel *widgets;            /* of the window */
 static struct widget *last_set;                 /* the last widget with a new text or value */
+static int sets;                                /* how often one got one */
+static int asked, moved_in;                     /* the calls of these two functions */
 
 struct window *wm_create(const struct window_class *cls, const char *title, int x, int y,
                          int content_w, int content_h, void *data)
 {
-    (void)title, (void)x, (void)y, (void)content_w, (void)content_h, (void)data;
+    (void)title, (void)x, (void)y, (void)content_w, (void)content_h;
     window_class = cls;
+    window.visible = 1;
+    widgets = data;
     return &window;
+}
+
+void wm_move_in(struct window *w)
+{
+    CHECK(w == &window, "another window is moved");
+    moved_in++;
+}
+
+void widget_panel_init(struct widget_panel *p, struct window *win)
+{
+    *p = (struct widget_panel){ .win = win };
+}
+
+void widget_panel_ask(struct widget_panel *p, struct widget *safe)
+{
+    asked += safe != NULL;
+    p->safe = safe;
+    if (safe)
+        p->focus = safe;
+}
+
+void widget_focus(struct widget *wd)
+{
+    wd->panel->focus = wd;
+}
+
+static void add(struct widget_panel *p, struct widget *wd, struct widget values)
+{
+    *wd = values;
+    wd->enabled = wd->visible = 1;
+    wd->panel = p;
+    if (p->last)
+        p->last->next = wd;
+    else
+        p->first = wd;
+    p->last = wd;
 }
 
 void widget_set_text(struct widget *wd, const char *text)
 {
     wd->text = text;
     last_set = wd;
+    sets++;
 }
 
 void widget_set_value(struct widget *wd, int value)
 {
     wd->value = value;
     last_set = wd;
+    sets++;
 }
 
 void widget_set_style(struct widget *wd, enum widget_style style)
@@ -405,44 +463,121 @@ void widget_set_style(struct widget *wd, enum widget_style style)
     wd->style = style;
 }
 
-int display_mode_count(void)
+void widget_set_visible(struct widget *wd, int visible)
 {
-    return num_offered;
+    wd->visible = visible;
 }
 
-struct display_mode display_mode_at(int i)
+void widget_set_enabled(struct widget *wd, int enabled)
 {
-    return offered[i];
+    wd->enabled = enabled;
+}
+
+void widget_on_change(struct widget *wd, widget_fn fn, void *user)
+{
+    wd->on_change = fn;
+    wd->change_user = user;
+}
+
+void widget_on_click(struct widget *wd, widget_fn fn, void *user)
+{
+    wd->on_click = fn;
+    wd->click_user = user;
 }
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 const uint8_t icon_settings[1];
 void wm_invalidate_content(struct window *w, struct rect r) {}
-void widget_panel_init(struct widget_panel *p, struct window *win) {}
 void widget_panel_draw(struct widget_panel *p, struct rect damage) {}
 void widget_window_mouse(struct window *w, const struct wm_mouse_event *e) {}
 void widget_window_key(struct window *w, int c) {}
-void widget_label(struct widget_panel *p, struct widget *wd, int x, int y, int w,
-                  const char *text) {}
-void widget_segmented(struct widget_panel *p, struct widget *wd, int x, int y,
-                      const char *const *options, int count, int selected) {}
-void widget_slider(struct widget_panel *p, struct widget *wd, int x, int y, int w, int min, int max,
-                   int value) {}
-void widget_list(struct widget_panel *p, struct widget *wd, int x, int y, int w, int rows,
-                 const char *const *items, int count, int selected) {}
-void widget_accent_swatches(struct widget_panel *p, struct widget *wd, int x, int y,
-                            int selected) {}
-void widget_on_change(struct widget *wd, widget_fn fn, void *user) {}
-void widget_set_visible(struct widget *wd, int visible) {}
-int display_current(void) { return 0; }
-const char *display_error(void) { return NULL; }
-void display_clear_error(void) {}
-int display_add_listener(void (*fn)(void)) { return 0; }
-void display_remove_listener(void (*fn)(void)) {}
 int mouse_add_listener(void (*fn)(void)) { return 0; }
 void mouse_remove_listener(void (*fn)(void)) {}
+
+void widget_label(struct widget_panel *p, struct widget *wd, int x, int y, int w, const char *text)
+{
+    add(p, wd, (struct widget){ .kind = WIDGET_LABEL, .text = text });
+}
+
+void widget_button(struct widget_panel *p, struct widget *wd, int x, int y, int w, const char *text)
+{
+    add(p, wd, (struct widget){ .kind = WIDGET_BUTTON, .text = text });
+}
+
+void widget_segmented(struct widget_panel *p, struct widget *wd, int x, int y,
+                      const char *const *options, int count, int selected)
+{
+    add(p, wd, (struct widget){ .kind = WIDGET_SEGMENTED, .value = selected });
+}
+
+void widget_slider(struct widget_panel *p, struct widget *wd, int x, int y, int w, int min, int max,
+                   int value)
+{
+    add(p, wd, (struct widget){ .kind = WIDGET_SLIDER, .value = value });
+}
+
+void widget_list(struct widget_panel *p, struct widget *wd, int x, int y, int w, int rows,
+                 const char *const *items, int count, int selected)
+{
+    add(p, wd, (struct widget){ .kind = WIDGET_LIST, .options = items, .count = count,
+                                .value = selected });
+}
+
+void widget_accent_swatches(struct widget_panel *p, struct widget *wd, int x, int y, int selected)
+{
+    add(p, wd, (struct widget){ .kind = WIDGET_SWATCHES, .value = selected });
+}
 #pragma GCC diagnostic pop
+
+/* The label or button with that text that the window shows now, or NULL. */
+static struct widget *shown(const char *text)
+{
+    for (struct widget *wd = widgets->first; wd; wd = wd->next)
+        if (wd->visible && wd->text && strcmp(wd->text, text) == 0)
+            return wd;
+    return NULL;
+}
+
+static void click(const char *text)
+{
+    struct widget *wd = shown(text);
+    CHECK(wd && wd->enabled && wd->on_click, "there is no button %s", text);
+    wd->on_click(wd, wd->click_user);
+}
+
+/* Finds the list with that item, and the item's index. */
+static struct widget *list_with(const char *item, int *index)
+{
+    for (struct widget *wd = widgets->first; wd; wd = wd->next)
+        for (*index = 0; wd->kind == WIDGET_LIST && *index < wd->count; ++*index)
+            if (strcmp(wd->options[*index], item) == 0)
+                return wd;
+    CHECK(0, "no list has %s", item);
+    return NULL;
+}
+
+/* Chooses an item in the list that has it. */
+static void pick(const char *item)
+{
+    int index;
+    struct widget *wd = list_with(item, &index);
+    CHECK(wd->visible && wd->enabled, "the list with %s takes no input", item);
+    wd->value = index;
+    wd->on_change(wd, wd->change_user);
+}
+
+static void open_settings(void)
+{
+    CHECK(settings_app.open() == &window, "no window");
+}
+
+static void close_settings(void)
+{
+    const struct window_class *cls = window_class;
+    window_class = NULL;
+    cls->destroy(&window);
+}
 
 /* ---------- the tests ---------- */
 
@@ -680,7 +815,7 @@ static void test_mode_not_offered(void)
 {
     plug_in();
     put_file("display=1920x1080\nclock=24\n");
-    num_offered = 2;
+    limits.width = 1024;
     start();
     check_state(normal);
     settle();
@@ -688,13 +823,22 @@ static void test_mode_not_offered(void)
     clock_set_format(CLOCK_12H);
     settle();
     check_file("display=1920x1080\nclock=12\n");
-    num_offered = 3;
+    limits.width = 0;
     start();
     check_state((struct state){ 0, 0, 0, 1920, 1080, 1, 5 });
-    num_offered = 2;
+    limits.width = 1024;
     start();
     display_choose((struct display_mode){ 800, 600 });
-    switch_display();
+    display_update();
+    settle();
+    check_file("display=1920x1080\nclock=12\n");
+    display_go_back();
+    settle();
+    CHECK(on_screen.w == 1024, "it did not go back");
+    check_file("display=1920x1080\nclock=12\n");
+    display_choose((struct display_mode){ 800, 600 });
+    display_update();
+    display_keep();
     settle();
     check_file("display=800x600\nclock=12\n");
 }
@@ -974,7 +1118,7 @@ static void test_window(void)
     static const char fine[] = "Changes apply at once and are saved in " SETTINGS_PATH ".";
     plug_in();
     start();
-    CHECK(settings_app.open() == &window, "no window");
+    open_settings();
     check_note(fine, WIDGET_MUTED);
     CHECK(vfs_mkdir(NEW_PATH) == 0, "no directory");
     theme_set_mode(THEME_DARK);
@@ -985,11 +1129,227 @@ static void test_window(void)
     settle();
     check_note(fine, WIDGET_MUTED);
 
-    window_class->destroy(&window);
+    close_settings();
     last_set = NULL;
     theme_set_mode(THEME_DARK);
     settle();
     CHECK(!settings_file_error() && !last_set, "the closed window still follows");
+}
+
+/* ---------- the question about a new resolution ---------- */
+
+static const char asks[] = "Keep this resolution?";
+
+/* The window asks, with this line for where it goes back to and when, and takes no other page. */
+static void check_question(const char *going_back)
+{
+    int i;
+    CHECK(shown(asks) && shown("Keep") && shown("Go back") && shown("Going back to"),
+          "a part of the question is missing");
+    CHECK(shown(going_back), "it does not say \"%s\"", going_back);
+    CHECK(widgets->safe == shown("Go back") && widgets->focus == widgets->safe,
+          "the safe answer is another one");
+    CHECK(shown("Display") && !shown("Mouse"), "another page is open");
+    struct widget *pages = list_with("Display", &i);
+    CHECK(pages->value == i && !pages->enabled, "the list of pages is on, or shows another page");
+}
+
+/* It is over, and this is the resolution now. */
+static void check_no_question(const char *mode)
+{
+    int i;
+    CHECK(!shown(asks) && !shown("Keep") && !shown("Go back") && !shown("Going back to"),
+          "a part of the question is still there");
+    CHECK(!widgets->safe && list_with("Display", &i)->enabled, "the window waits for an answer");
+    CHECK(widgets->focus == list_with(mode, &i) && widgets->focus->value == i,
+          "the focus is not on %s", mode);
+}
+
+/* The file has every setting, so that a save adds no line. */
+static void open_display_page(const char *file)
+{
+    put_file(file);
+    start();
+    open_settings();
+    pick("Display");
+    CHECK(!shown(asks), "it asks before there is a new resolution");
+}
+
+/* Chooses a resolution that works; the desktop is in 1024x768. */
+static void pick_mode(const char *mode)
+{
+    int asked_before = asked, moved_before = moved_in;
+    pick(mode);
+    run(1);
+    check_question("1024x768 in 15 s");
+    CHECK(asked == asked_before + 1 && moved_in == moved_before + 1,
+          "it was asked %d times, and the window moved in %d times", asked - asked_before,
+          moved_in - moved_before);
+}
+
+/* Only the answer Keep gets a resolution into the file. */
+static void test_keep(void)
+{
+    plug_in();
+    open_display_page("display=1024x768\nmouse=5\n");
+    pick_mode("800x600");
+    int before = changes;
+    settle();
+    CHECK(settings_file_save() == 0 && changes == before, "it was saved without an answer");
+    mouse_set_speed(7);                         /* the other settings are saved as always */
+    settle();
+    check_file("display=1024x768\nmouse=7\n");
+    click("Keep");
+    check_no_question("800x600");
+    settle();
+    check_file("display=800x600\nmouse=7\n");
+    run(20 * TIMER_HZ);
+    CHECK(on_screen.w == 800, "it went back");
+    start();
+    check_state((struct state){ 0, 0, 0, 800, 600, 0, 7 });
+}
+
+/* Everything else goes back, and nothing is written. */
+static void test_not_kept(void)
+{
+    enum { BUTTON, ESCAPE, CLOSE, MINIMIZE, TIME, OLD_ONE, WAYS };
+    plug_in();
+    open_display_page("display=1024x768\nmouse=5\n");
+    int before = changes;
+    for (int way = 0; way < WAYS; way++) {
+        pick_mode("800x600");
+        run(2 * TIMER_HZ);
+        CHECK(on_screen.w == 800, "way %d: it went back by itself", way);
+        switch (way) {
+        case BUTTON:   click("Go back"); break;
+        case ESCAPE:   window_class->key(&window, 0x1B); break;
+        case CLOSE:    close_settings(); break;
+        case MINIMIZE: window.visible = 0; run(TIMER_HZ); break;
+        case TIME:     run(13 * TIMER_HZ - 1); break;
+        case OLD_ONE:  pick("1024x768"); break;
+        }
+        run(1);
+        CHECK(on_screen.w == 1024, "way %d: it did not go back", way);
+        window.visible = 1;
+        if (way == CLOSE) {
+            open_settings();
+            CHECK(!shown(asks), "it asks again");
+            pick("Display");
+        } else {
+            check_no_question("1024x768");
+        }
+        settle();
+        CHECK(settings_file_save() == 0 && changes == before, "way %d: it was saved", way);
+    }
+    check_file("display=1024x768\nmouse=5\n");
+}
+
+/* The shell's halt saves what is not saved yet, but not the resolution. */
+static void test_end_without_answer(void)
+{
+    plug_in();
+    open_display_page("theme=light\ndisplay=1024x768\n");
+    pick_mode("1920x1080");
+    theme_set_mode(THEME_DARK);
+    CHECK(settings_file_save() == 0, "cannot save");
+    check_file("theme=dark\ndisplay=1024x768\n");
+    start();
+    check_state((struct state){ 1, 0, 0, 1024, 768, 0, 5 });
+}
+
+/* A new choice is a new question, and the way back stays the same. */
+static void test_choice_while_asking(void)
+{
+    plug_in();
+    open_display_page("display=1024x768\n");
+    pick_mode("800x600");
+    run(5 * TIMER_HZ);
+    pick_mode("1280x720");
+    refused_w = 1920;
+    pick("1920x1080");
+    run(1);
+    check_question("1024x768 in 15 s");
+    CHECK(shown("The display does not support 1920x1080."), "it does not say why");
+    click("Keep");
+    check_no_question("1280x720");
+    settle();
+    check_file("display=1280x720\n");
+}
+
+static void test_failed_switches(void)
+{
+    plug_in();
+    open_display_page("display=1024x768\n");
+    int before = changes;
+    refused_w = 1920;
+    pick("1920x1080");
+    run(1);
+    CHECK(!shown(asks), "it asks about one that is not there");
+    CHECK(shown("The display does not support 1920x1080."), "it does not say why");
+
+    pick_mode("800x600");
+    refused_w = 1024;
+    click("Go back");
+    run(1);
+    check_no_question("800x600");
+    CHECK(shown("The display does not support 1024x768."), "it does not say why");
+    settle();
+    CHECK(settings_file_save() == 0 && changes == before, "nobody kept it, and it was saved");
+    refused_w = 0;
+    pick("1024x768");
+    run(1);
+    check_no_question("1024x768");
+    CHECK(!display_error(), "%s", display_error());
+}
+
+/* Only the line with the seconds changes, once a second, and nothing does without a question. */
+static void test_countdown(void)
+{
+    plug_in();
+    open_display_page("display=1024x768\n");
+    int before = sets;
+    run(5 * TIMER_HZ);
+    CHECK(sets == before, "something is repainted without a question");
+    run(TIMER_HZ - (int)(ticks % TIMER_HZ));    /* a second begins */
+    pick_mode("800x600");
+    for (int left = 14; left > 0; left--) {
+        char line[32];
+        before = sets;
+        run(TIMER_HZ);
+        snprintf(line, sizeof(line), "1024x768 in %d s", left + 1);
+        CHECK(sets == before + 1 && strcmp(last_set->text, line) == 0,
+              "%d texts were set, the last is \"%s\" instead of \"%s\"", sets - before,
+              last_set->text, line);
+    }
+    /* That would take the focus away, and Keep would take no click for a while. */
+    CHECK(asked == 1 && moved_in == 1, "it asked %d times", asked);
+}
+
+/* The resolution is on trial without the window, or while it shows something else. */
+static void test_window_comes_later(void)
+{
+    plug_in();
+    put_file("display=1024x768\n");
+    start();
+    display_choose((struct display_mode){ 800, 600 });
+    run(15 * TIMER_HZ);
+    CHECK(on_screen.w == 800, "it went back too early");
+    run(1);
+    CHECK(on_screen.w == 1024, "it does not go back without the window");
+
+    display_choose((struct display_mode){ 800, 600 });
+    run(1);
+    open_settings();
+    check_question("1024x768 in 15 s");
+    click("Go back");
+    run(1);
+    check_no_question("1024x768");
+
+    pick("800x600");
+    pick("Mouse");                              /* in the same event, before the switch */
+    CHECK(!shown("Display"), "the page did not change");
+    run(1);
+    check_question("1024x768 in 15 s");
 }
 
 /* ---------- random files ---------- */
@@ -1199,6 +1559,13 @@ static const struct {
     { "a file that cannot be read is never replaced", test_cannot_read },
     { "the name for the new file is taken", test_new_file_there },
     { "the Settings window says why it was not saved", test_window },
+    { "a new resolution is saved when the user keeps it", test_keep },
+    { "every other answer goes back, and saves nothing", test_not_kept },
+    { "the session ends before the answer", test_end_without_answer },
+    { "another resolution instead of an answer", test_choice_while_asking },
+    { "switches that fail, there and back", test_failed_switches },
+    { "the seconds that are left", test_countdown },
+    { "a new resolution without the Settings window", test_window_comes_later },
     { "random lines", test_random_lines },
     { "random bytes", test_random_bytes },
 };

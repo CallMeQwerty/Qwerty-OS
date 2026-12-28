@@ -167,6 +167,9 @@ void wm_restore(struct window *w);
  * mouse holds with WM_MOUSE_CANCEL, puts every window, hidden ones too, where it can be reached
  * (see home in struct window) and invalidates the whole screen. */
 void wm_screen_changed(int x, int y);
+/* Moves w so far in that its whole frame is on the desktop, for something that the user must see.
+ * Its home stays, so the next change of the resolution puts it back there. */
+void wm_move_in(struct window *w);
 
 /* The window with the focus: the top window that is shown. NULL if none is. */
 struct window *wm_focused(void);

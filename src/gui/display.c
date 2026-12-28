@@ -1,5 +1,6 @@
 #include "gui/display.h"
 #include "drivers/bga.h"
+#include "drivers/timer.h"
 #include "gui/gfx.h"
 #include "lib/listeners.h"
 #include "lib/printf.h"
@@ -13,20 +14,35 @@ static const struct display_mode common[DISPLAY_MODES_MAX] = {
     { 1360, 768 }, { 1440, 900 }, { 1600, 900 }, { 1680, 1050 }, { 1920, 1080 },
 };
 
+#define TRIAL_TICKS (DISPLAY_TRIAL_SECONDS * (uint32_t)TIMER_HZ)
+
 static struct display_mode modes[DISPLAY_MODES_MAX];    /* the ones that the adapter offers */
 static int num_modes;
 
 static struct display_mode chosen = { DISPLAY_DEFAULT_W, DISPLAY_DEFAULT_H };
 static int waiting;                             /* chosen waits for display_update */
+static struct display_mode kept;
+static int on_trial;                            /* the mode on the screen, since trial_start */
+static uint32_t trial_start;
 static char error[DISPLAY_ERROR_LEN + 1];       /* empty if the last switch worked */
 static struct listeners listeners;
+
+static int same(struct display_mode a, struct display_mode b)
+{
+    return a.w == b.w && a.h == b.h;
+}
 
 static int find(struct display_mode m)
 {
     for (int i = 0; i < num_modes; i++)
-        if (modes[i].w == m.w && modes[i].h == m.h)
+        if (same(modes[i], m))
             return i;
     return -1;
+}
+
+static struct display_mode on_screen(void)
+{
+    return (struct display_mode){ gfx_width(), gfx_height() };
 }
 
 /* Lists the modes that fit into the adapter's limits. One that it does not tell is no limit:
@@ -62,8 +78,10 @@ int display_start(void)
     if (!gfx_detect())
         return 0;
     list_modes();
-    waiting = 0;
-    return switch_to(chosen) || switch_to(normal);
+    waiting = on_trial = 0;
+    int ok = switch_to(chosen) || switch_to(normal);
+    kept = on_screen();
+    return ok;
 }
 
 int display_mode_count(void)
@@ -78,7 +96,12 @@ struct display_mode display_mode_at(int i)
 
 int display_current(void)
 {
-    return find((struct display_mode){ gfx_width(), gfx_height() });
+    return find(on_screen());
+}
+
+struct display_mode display_kept(void)
+{
+    return kept;
 }
 
 void display_choose(struct display_mode mode)
@@ -89,14 +112,43 @@ void display_choose(struct display_mode mode)
 
 void display_update(void)
 {
+    if (!waiting && on_trial && timer_ticks() - trial_start >= TRIAL_TICKS)
+        display_go_back();
     if (!waiting)
         return;
     waiting = 0;
-    if (chosen.w == gfx_width() && chosen.h == gfx_height())
-        error[0] = '\0';                        /* chosen, and back again before the switch */
-    else
-        switch_to(chosen);
+    error[0] = '\0';
+    int back = same(chosen, kept);
+    /* It can be there already: chosen, and back again before the switch. */
+    if (same(chosen, on_screen()) || switch_to(chosen)) {
+        on_trial = !back;
+        trial_start = timer_ticks();            /* after the switch, which can take a while */
+    } else if (back) {
+        on_trial = 0;                           /* or it would try again all the time */
+    }
     listeners_call(&listeners);
+}
+
+int display_seconds_left(void)
+{
+    uint32_t gone = timer_ticks() - trial_start;
+    if (!on_trial)
+        return 0;
+    return gone < TRIAL_TICKS ? (int)((TRIAL_TICKS - gone + TIMER_HZ - 1) / TIMER_HZ) : 1;
+}
+
+void display_keep(void)
+{
+    if (!on_trial || waiting)
+        return;
+    kept = on_screen();
+    on_trial = 0;
+}
+
+void display_go_back(void)
+{
+    if (on_trial || waiting)
+        display_choose(kept);
 }
 
 const char *display_error(void)

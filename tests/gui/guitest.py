@@ -256,12 +256,12 @@ class Desktop:
         if self.proc.poll() is not None:
             raise TestError(f"QEMU exited (status {self.proc.returncode}) while {doing}")
 
-    def _wait(self, what, condition):
-        deadline = time.monotonic() + TIMEOUT
+    def _wait(self, what, condition, seconds=TIMEOUT):
+        deadline = time.monotonic() + seconds
         while not condition():
             self._check_running(f"waiting for {what}")
             if time.monotonic() > deadline:
-                raise TestError(f"timed out after {TIMEOUT:.0f} s waiting for {what}")
+                raise TestError(f"timed out after {seconds:.0f} s waiting for {what}")
             time.sleep(POLL)
 
     def _connect(self, sock_path):
@@ -425,11 +425,11 @@ class Desktop:
         if until:
             self._wait(repr(until), lambda: self.log_text().count(until) > seen)
 
-    def switched_to(self, mode):
+    def switched_to(self, mode, seconds=TIMEOUT):
         """Waits until the screen has this resolution. The pointer is where it was, or at the
         nearest edge."""
         self._wait(f"the resolution {mode}",
-                   lambda: images.size(self.screenshot()) == (mode.w, mode.h))
+                   lambda: images.size(self.screenshot()) == (mode.w, mode.h), seconds)
         self.mode = mode
         self.changing = [*ALWAYS_CHANGING, *mode.clock.masks]
         if self.mouse:

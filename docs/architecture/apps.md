@@ -88,7 +88,7 @@ command opens the Widgets window too:
 | System | 300x148 | Yes, down to 300x148: its labels have a fixed layout | Destroys it | Labels: usable memory, used and free memory, screen mode, uptime, clock, boot loader name |
 | Welcome | 324x130 | Yes, down to 324x130: its labels have a fixed layout | Destroys it | Labels: short usage notes |
 | Widgets | 776x276 | No: a fixed layout of widgets | Destroys it | Every kind of widget but the view, a status line that shows the last change, and a checkbox that disables the rest |
-| Settings | 488x220 | No: a fixed layout of widgets | Destroys it | A list of pages and the page shown: the theme and the accent, the wallpaper with a preview, the mouse speed, the clock format |
+| Settings | 488x220 | No: a fixed layout of widgets | Destroys it | A list of pages and the page shown: the theme and the accent, the wallpaper with a preview, the resolution and the question whether to keep a new one, the mouse speed, the clock format |
 
 The Terminal's close callback hides it instead of destroying it. The shell runs whether the
 window is open or not, so destroying it would free little, and the panic screen needs the
@@ -208,7 +208,7 @@ lives in the module that uses it:
 | Wallpaper | `gui/wallpaper` | `wallpaper_get`, `wallpaper_set` | Horizon |
 | Clock format | `gui/clock` | `clock_get_format`, `clock_set_format` | 24-hour |
 | Mouse speed | `drivers/mouse` | `mouse_get_speed`, `mouse_set_speed` | 5 |
-| Screen resolution | `gui/display` | `display_current`, `display_choose` | 1024x768 |
+| Screen resolution | `gui/display` | `display_kept`, `display_choose` and `display_keep` | 1024x768 |
 
 - **Listeners.** Each module calls its listeners after every change, whoever made it:
   `theme_add_listener`, `wallpaper_add_listener`, `clock_add_listener`,
@@ -239,7 +239,8 @@ lives in the module that uses it:
   settings as they are with `widget_set_value` and `widget_set_text`, which do not call
   `on_change`, so a change from the window comes back to it without a loop, and a change
   from the shell's `theme`, `accent`, `wallpaper`, `clock` or `mouse` command shows in the
-  window at once. The window adds its listener when it opens and removes it in `destroy`.
+  window at once. The display has a listener of its own, `follow_display`. The window adds them
+  when it opens and removes them in `destroy`.
   The line at the bottom says whether the changes are [saved](#saved-settings); `show_note`
   listens to every attempt.
   The wallpapers' and accents' names are the lower-case names that the shell takes, with
@@ -259,6 +260,14 @@ lives in the module that uses it:
 - **Screen resolution.** The one setting that can fail, and that applies between two events
   instead of at once; see [Resolution](graphics.md#resolution). After a failure the list goes
   back to the resolution in use, and the line below it says why. No shell command changes it.
+- **Keep this resolution?** A new resolution is [on trial](graphics.md#resolution) for 15 seconds,
+  and the Display page asks whether to keep it (`show_question`). Keep calls `display_keep`. Go
+  back, Escape, closing the window and minimizing it call `display_go_back`, and without any answer
+  the display goes back by itself, also if the window is not there. The question is one of the
+  toolkit's [questions](widgets.md), with Go back as the safe answer. The list of
+  resolutions stays on, so another one can be tried; the list of pages does not, so that the
+  question stays in view, and `wm_move_in` brings the whole window onto the desktop. Once a second
+  only the line with the seconds is repainted.
 
 ### Saved settings
 
@@ -290,10 +299,13 @@ while Qwerty OS runs, too, but is only read at the start.
   dragging the slider writes once, and closing the QEMU window a second after a change loses
   nothing. `halt` and `reboot` save at once (`settings_file_save`), and text mode after each
   command. A start writes nothing, and neither does a change back to what the file says.
+- **A new resolution** is saved once the user has kept it: what counts is `display_kept`, not the
+  mode on the screen. If the session ends during the question, with `halt` or by closing QEMU, the
+  next one starts in the old resolution. The other settings are saved during the question, too.
 - **What is written.** The file is read again, and only the values of the settings that changed
   since the last save are replaced. Everything else stays byte for byte: comments, the order, the
   lines of a newer Qwerty OS, and `display=1920x1080` on a display that does not offer it, until
-  the user chooses another resolution. Without a file, a new one gets all the settings.
+  the user keeps another resolution. Without a file, a new one gets all the settings.
 - **Safely.** The new text goes to `/disk/settings.new`, which then
   [takes the place](filesystem.md#using-files) of the old file in one step. If anything fails,
   the old file stays as it was and the choice stays in effect. The Settings window says why:
@@ -304,9 +316,9 @@ while Qwerty OS runs, too, but is only read at the start.
   default, and Settings says why. Only when there is no file, or an empty one, a new one is made.
 - **Without a disk** the settings last until the restart, and Settings says that.
 
-**Back to the defaults.** Remove the file, or only the line that is in the way. That helps when
-the saved resolution is too large for the monitor. The Terminal has the focus after a start, so
-these two lines work without seeing them:
+**Back to the defaults.** Remove the file, or only the line that is in the way. That also helps
+when the saved resolution is too large for another monitor than the one it was kept on. The Terminal
+has the focus after a start, so these two lines work without seeing them:
 
 ```
 rm /disk/settings.txt

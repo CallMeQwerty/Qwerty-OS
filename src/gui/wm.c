@@ -1108,6 +1108,21 @@ void wm_screen_changed(int x, int y)
     track_pointer(x, y, 0);
 }
 
+void wm_move_in(struct window *w)
+{
+    struct rect d = desktop_rect(), f = wm_frame_rect(w);
+    if (f.x > d.x + d.w - f.w)
+        f.x = d.x + d.w - f.w;
+    if (f.y > d.y + d.h - f.h)
+        f.y = d.y + d.h - f.h;
+    if (f.x < d.x)
+        f.x = d.x;
+    if (f.y < d.y)
+        f.y = d.y;
+    set_geometry(w, f.x, f.y, w->content_w, w->content_h);
+    track_pointer(mouse_x, mouse_y, 0);
+}
+
 void wm_cancel_mouse(void)
 {
     grab.kind = GRAB_NONE;

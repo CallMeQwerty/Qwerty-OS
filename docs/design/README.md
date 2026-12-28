@@ -919,7 +919,8 @@ Shared rules:
 
 - **Use.** The Settings app, in the start menu with a gear icon, changes the theme, the accent
   color, the wallpaper, the resolution, the mouse speed and the clock format. A change applies at
-  once, so there is no Apply or Cancel button, and is saved by itself.
+  once, so there is no Apply or Cancel button, and is saved by itself. Only a new resolution asks
+  whether to keep it, because the monitor may not show it.
 - **Note.** One line at the bottom of the window says what happens to the changes:
 
   | When | Text | Color |
@@ -942,18 +943,32 @@ Shared rules:
   |---|---|
   | Appearance | Theme: a segmented control, Light and Dark. Accent color: the six accent swatches, and 16 px after them the chosen accent's name, so the choice does not rest on color alone |
   | Wallpaper | A list of the six wallpapers, 136 px wide and 6 rows high, and 16 px to its right a 160 x 122 preview, as high as the list: the wallpaper drawn as the desktop draws it, in the current theme, inside a 1 px `control-border` border |
-  | Display | A list of the resolutions that the display offers, smallest first, 136 px wide and 5 rows high, and 12 px below it the muted hint "The default is 1024x768." |
+  | Display | A list of the resolutions that the display offers, smallest first, 136 px wide and 5 rows high, and 12 px below it the muted hint "The default is 1024x768." After a change, the question whether to keep it, 8 px to the right of the list |
   | Mouse | Mouse speed: a slider from 1 to 10, 200 px wide, with its value 12 px after it, and below it the muted hint "The default is 5." |
   | Clock | Format: a segmented control, 24-hour and 12-hour (see [Taskbar and desktop](#taskbar-and-desktop)) |
 
-- **Resolution.** Choosing one in the list applies it at once, with the arrow keys too, so it can
-  be changed back without the mouse, and without seeing the whole screen. Right after the change
-  the list has the focus, so the arrows are enough. If Settings is closed: Ctrl+Esc, End, Enter,
-  Tab, Down twice, Tab, and the arrows. Windows that would be outside a smaller desktop move in,
-  and move back with the larger one. If a resolution cannot be used, the screen stays as it is,
+- **Resolution.** Choosing one in the list applies it at once, with the arrow keys too, and asks
+  whether to keep it. Windows that would be outside a smaller desktop move in, and move back with
+  the larger one. If a resolution cannot be used, the screen stays as it is,
   the list selects the one in use again, and the hint gives the reason in `surface-text`: "Not
   enough memory for 1920x1080." or "The display does not support 1920x1080." It goes with the
   next change that works, and when the page is opened again.
+- **Keep this resolution?** The question is 168 px wide, at x = 308, and looks like this:
+
+  | y | Text |
+  |---|---|
+  | 44 | Keep this resolution? |
+  | 64 | Two buttons, 80 px wide and 8 px apart: Keep, Go back |
+  | 100 | Going back to |
+  | 118 | 1024x768 in 15 s |
+
+  It names the resolution that was kept last, and the seconds count down. At the end, or with Go
+  back, Escape, or when Settings is closed or minimized, that one comes back: nobody has to see
+  anything for it. Go back has the focus, and Keep takes a click only half a second after the
+  question appeared. With the keyboard, Keep is Shift+Tab and Enter. No button is the primary one.
+  The list of resolutions stays on, and choosing another one asks again; the list of pages is
+  disabled until the answer. If Settings hangs over an edge of the new desktop, all of it moves in.
+  Only a resolution that was kept is saved.
 - **Mouse speed.** The pointer moves speed / 5 pixels for each count the mouse reports. 5,
   the default, moves it one to one, as before there was a setting; 1 moves it a fifth as
   far and 10 twice as far. A slow speed carries what is left of a pixel over to the next
@@ -969,7 +984,7 @@ The window uses pairs from the tables above only. Its own elements:
 
 | Element | Pair | Light | Dark |
 |---|---|---|---|
-| Labels, the accent's name, the speed's value, why a resolution failed | `surface-text` on `surface` | 14.33:1 | 12.53:1 |
+| Labels, the question, the accent's name, the speed's value, why a resolution failed | `surface-text` on `surface` | 14.33:1 | 12.53:1 |
 | Page headings | `surface-accent` on `surface` | 5.48:1 | 6.96:1 |
 | Note and hint | `surface-text-muted` on `surface` | 5.87:1 | 6.02:1 |
 | Preview border | `control-border` against `surface` | 3.88:1 | 4.68:1 |

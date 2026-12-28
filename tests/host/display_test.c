@@ -2,11 +2,13 @@
  * src/drivers/bga.c and a simulated adapter and heap. The adapter in QEMU offers every mode and
  * never refuses one. Here it can have less memory, be an older one that does not tell its
  * limits, or refuse a mode, and the heap can run out at any time: the screen must stay as it was.
+ * The clock is simulated, too: a mode that nobody keeps goes after 15 seconds.
  *
  * Each test runs in a process of its own, because the modules have no way to start over. */
 #include "arch/x86/io.h"
 #include "drivers/bga.h"
 #include "drivers/pci.h"
+#include "drivers/timer.h"
 #include "gui/display.h"
 #include "gui/gfx.h"
 #include "kernel/heap.h"
@@ -34,6 +36,15 @@
         }                                        \
     } while (0)
 
+/* ---------- the clock ---------- */
+
+static uint32_t ticks;
+
+uint32_t timer_ticks(void)
+{
+    return ticks;
+}
+
 /* ---------- the adapter ---------- */
 
 enum { ID, XRES, YRES, BPP, ENABLE, VIRT_WIDTH = 6, MEMORY = 10, REGISTERS = 16 };
@@ -48,6 +59,7 @@ static struct {
                                                  * in VirtualBox; or it gets fewer rows, as in
                                                  * QEMU */
     uint16_t reg[REGISTERS], index;
+    uint32_t takes;                             /* ticks for a switch */
     int switches;                               /* how often a mode was turned on */
     int writes;
 } adapter;
@@ -77,6 +89,7 @@ static void enable(uint16_t value)
     }
     reg[VIRT_WIDTH] = reg[XRES];
     memset(video, 0, adapter.memory);
+    ticks += adapter.takes;
     adapter.switches++;
 }
 
@@ -252,6 +265,25 @@ static void check_error(const char *want)
           error ? error : "none");
 }
 
+/* The mode to go back to, and for how many seconds the one on the screen is still on trial. */
+static void check_trial(int kept_w, int kept_h, int seconds)
+{
+    struct display_mode kept = display_kept();
+    CHECK(kept.w == kept_w && kept.h == kept_h, "%dx%d is kept, not %dx%d", kept.w, kept.h, kept_w,
+          kept_h);
+    CHECK(display_seconds_left() == seconds, "%d seconds are left, not %d", display_seconds_left(),
+          seconds);
+}
+
+/* The event loop for n ticks. */
+static void run(uint32_t n)
+{
+    for (; n > 0; n--) {
+        ticks++;
+        display_update();
+    }
+}
+
 /* ---------- the tests ---------- */
 
 static void test_all_modes(void)
@@ -266,6 +298,7 @@ static void test_all_modes(void)
     CHECK(in_list(800, 600) && in_list(1024, 768) && in_list(1920, 1080), "a mode is missing");
     check_mode(1024, 768);
     check_error(NULL);
+    check_trial(1024, 768, 0);                  /* the desktop starts without a question */
     CHECK(adapter.switches == 1, "%d switches", adapter.switches);
 }
 
@@ -322,6 +355,7 @@ static void check_refused(void)
     display_update();
     check_error("The display does not support 1920x1080.");
     check_mode(1024, 768);
+    check_trial(1024, 768, 0);                  /* there is nothing to keep */
     check_painted(0x123456);
     CHECK(calls == 1, "%d calls of the listener", calls);
 
@@ -351,9 +385,10 @@ static void test_no_adapter(void)
     plug_in(0xFFFF, 0, 0, 4 * MIB);
     CHECK(!display_start(), "the display started");
     CHECK(display_current() == -1 && display_mode_count() == 0, "there is a mode");
+    check_trial(0, 0, 0);
 }
 
-/* What a file with the settings will do. */
+/* What a file with the settings does. */
 static void test_chosen_before_start(void)
 {
     plug_in(0xB0C5, 16000, 12000, 16 * MIB);
@@ -361,6 +396,7 @@ static void test_chosen_before_start(void)
     CHECK(display_start(), "the display did not start");
     check_mode(1280, 720);
     CHECK(adapter.switches == 1, "%d switches", adapter.switches);
+    check_trial(1280, 720, 0);
     display_update();                           /* nothing is left to do */
     CHECK(adapter.switches == 1 && calls == 0, "the switch came twice");
 }
@@ -371,6 +407,7 @@ static void test_chosen_not_offered(void)
     choose(1920, 1080);
     CHECK(display_start(), "the display did not start");
     check_mode(1024, 768);
+    check_trial(1024, 768, 0);
     check_error(NULL);
 }
 
@@ -568,6 +605,201 @@ static void test_hundred_switches(void)
     }
 }
 
+/* ---------- the tests of a mode on trial ---------- */
+
+/* Chooses a mode that works. 1024x768 is the one to go back to. */
+static void try_mode(int w, int h)
+{
+    choose(w, h);
+    display_update();
+    check_error(NULL);
+    check_mode(w, h);
+    check_trial(1024, 768, DISPLAY_TRIAL_SECONDS);
+}
+
+static void test_keep(void)
+{
+    start();
+    try_mode(1280, 720);
+    run(5 * TIMER_HZ);
+    check_trial(1024, 768, 10);
+    display_keep();
+    check_trial(1280, 720, 0);
+    CHECK(calls == 1, "%d calls of the listener", calls);
+    run(60 * TIMER_HZ);
+    display_go_back();                          /* nothing is on trial any more */
+    display_keep();
+    display_update();
+    check_mode(1280, 720);
+    CHECK(adapter.switches == 2 && calls == 1, "%d switches", adapter.switches);
+
+    choose(800, 600);                           /* the next one goes back to the one just kept */
+    display_update();
+    check_trial(1280, 720, DISPLAY_TRIAL_SECONDS);
+    display_go_back();
+    display_update();
+    check_mode(1280, 720);
+    check_trial(1280, 720, 0);
+}
+
+static void test_go_back(void)
+{
+    start();
+    try_mode(1280, 720);
+    display_go_back();
+    check_mode(1280, 720);                      /* until the event is over */
+    display_update();
+    check_error(NULL);
+    check_mode(1024, 768);
+    check_trial(1024, 768, 0);
+    CHECK(calls == 2, "%d calls of the listener", calls);
+    run(60 * TIMER_HZ);
+    CHECK(adapter.switches == 3 && calls == 2, "%d switches", adapter.switches);
+}
+
+/* Nobody answers. The 15 seconds begin when the picture is there, which takes 3 here, and the tick
+ * counter starts over in the middle of them. */
+static void test_no_answer(void)
+{
+    start();
+    ticks = UINT32_MAX - 10 * TIMER_HZ;
+    adapter.takes = 3 * TIMER_HZ;
+    try_mode(1920, 1080);
+    CHECK(ticks > UINT32_MAX - 8 * TIMER_HZ, "the switch took no time");
+    adapter.takes = 0;
+    for (int left = DISPLAY_TRIAL_SECONDS; left > 0; left--) {
+        for (int i = 0; i < TIMER_HZ; i++) {
+            check_mode(1920, 1080);
+            check_trial(1024, 768, left);
+            run(1);
+        }
+    }
+    CHECK(ticks < 8 * TIMER_HZ, "the counter did not start over");
+    check_error(NULL);
+    check_mode(1024, 768);
+    check_trial(1024, 768, 0);
+    run(60 * TIMER_HZ);
+    CHECK(adapter.switches == 3 && calls == 2, "%d switches, %d calls", adapter.switches, calls);
+}
+
+/* An event that takes a minute: the question is still open, and then its time is over. */
+static void test_late(void)
+{
+    start();
+    try_mode(1920, 1080);
+    ticks += 60 * TIMER_HZ;
+    check_trial(1024, 768, 1);
+    display_update();
+    check_mode(1024, 768);
+    check_trial(1024, 768, 0);
+}
+
+/* Each choice gets the whole time. The way back is to the one that was kept, not to the one
+ * before. */
+static void test_another_choice(void)
+{
+    start();
+    try_mode(1280, 720);
+    run(10 * TIMER_HZ);
+    try_mode(800, 600);
+    run(15 * TIMER_HZ - 1);
+    check_mode(800, 600);
+    check_trial(1024, 768, 1);
+    run(1);
+    check_mode(1024, 768);
+    check_trial(1024, 768, 0);
+
+    try_mode(1280, 720);                        /* choosing the old one is an answer */
+    choose(1024, 768);
+    display_update();
+    check_mode(1024, 768);
+    check_trial(1024, 768, 0);
+}
+
+/* The one on trial stays there for the rest of its time. */
+static void test_another_choice_fails(void)
+{
+    start();
+    try_mode(1280, 720);
+    run(10 * TIMER_HZ);
+    adapter.refused_w = 1920;
+    choose(1920, 1080);
+    display_update();
+    check_error("The display does not support 1920x1080.");
+    check_mode(1280, 720);
+    check_trial(1024, 768, 5);
+    run(5 * TIMER_HZ - 1);
+    check_mode(1280, 720);
+    run(1);
+    check_error(NULL);
+    check_mode(1024, 768);
+    check_trial(1024, 768, 0);
+}
+
+/* It is over, with the reason, and does not start again by itself. */
+static void check_no_way_back(const char *why)
+{
+    check_error(why);
+    check_mode(800, 600);
+    check_trial(1024, 768, 0);
+    CHECK(calls == 2, "%d calls of the listener", calls);
+    int writes = adapter.writes;
+    run(60 * TIMER_HZ);
+    display_go_back();
+    display_update();
+    check_error(why);
+    CHECK(adapter.writes == writes && calls == 2, "it tries again");
+    adapter.refused_w = 0;
+    room = SIZE_MAX;
+    try_mode(800, 600);                         /* the one on the screen: it can be kept now */
+    display_keep();
+    check_trial(800, 600, 0);
+}
+
+static void test_no_way_back_time(void)
+{
+    start();
+    try_mode(800, 600);
+    adapter.refused_w = 1024;
+    run(15 * TIMER_HZ);
+    check_no_way_back("The display does not support 1024x768.");
+}
+
+static void test_no_way_back_answer(void)
+{
+    start();
+    try_mode(800, 600);
+    room = bytes;
+    display_go_back();
+    display_update();
+    check_no_way_back("Not enough memory for 1024x768.");
+}
+
+/* Two answers in one event, before anything is switched. */
+static void test_answer_before_switch(void)
+{
+    start();
+    choose(800, 600);
+    display_go_back();
+    display_update();
+    check_mode(1024, 768);
+    check_trial(1024, 768, 0);
+    CHECK(adapter.switches == 1, "%d switches", adapter.switches);
+
+    try_mode(800, 600);
+    choose(1280, 720);
+    display_keep();                             /* 800x600, or 1280x720, which nobody saw? */
+    check_trial(1024, 768, 15);
+    display_update();
+    check_mode(1280, 720);
+    check_trial(1024, 768, 15);
+    display_go_back();
+    display_keep();                             /* too late */
+    display_update();
+    check_mode(1024, 768);
+    check_trial(1024, 768, 0);
+}
+
 static const struct {
     const char *name;
     void (*run)(void);
@@ -593,6 +825,15 @@ static const struct {
     { "the last choice in an event counts", test_last_choice_counts },
     { "the pointer moves onto a smaller screen", test_pointer },
     { "100 switches", test_hundred_switches },
+    { "a new mode is kept", test_keep },
+    { "going back from a new mode", test_go_back },
+    { "no answer: it goes back after 15 seconds", test_no_answer },
+    { "no answer, and an event that takes a minute", test_late },
+    { "another choice while a mode is on trial", test_another_choice },
+    { "another choice that fails", test_another_choice_fails },
+    { "no way back when the time is over", test_no_way_back_time },
+    { "no way back when the user wants it", test_no_way_back_answer },
+    { "an answer before the switch", test_answer_before_switch },
 };
 
 int main(void)

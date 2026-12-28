@@ -44,10 +44,14 @@ Settings
   Settings in the start menu changes the colors, the wallpaper, the size of
   the screen, the mouse and the clock. Qwerty OS remembers them in the file
   /disk/settings.txt, one line for each. To have the normal ones back, type
-  these two lines in the Terminal, also when you cannot see the screen well:
+  these two lines in the Terminal:
 
     rm /disk/settings.txt
     reboot
+
+  After a new size of the screen, Settings asks whether to keep it. If you
+  see nothing, wait: the old size comes back after 15 seconds. To keep the
+  new one, click Keep, or press Shift+Tab and Enter.
 
 Keys inside a window
 

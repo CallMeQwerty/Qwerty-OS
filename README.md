@@ -82,7 +82,8 @@ try it outside QEMU.
   that something else has changed, and keeps every byte that it cannot show. There is no undo yet
 - Settings: the theme, the accent color, the wallpaper (with a preview), the resolution, the
   mouse speed and a 12- or 24-hour clock, applied as they change and
-  [saved](docs/architecture/apps.md#saved-settings) in `/disk/settings.txt`
+  [saved](docs/architecture/apps.md#saved-settings) in `/disk/settings.txt`. A new resolution goes
+  back after 15 seconds unless you keep it
 - Start menu that launches the apps, or brings an open one to the front, with the mouse or
   the keyboard (the Windows key or Ctrl+Esc opens it, then arrows, Enter, Escape)
 - Drag windows by the title bar and click to bring one to the front; minimize, maximize
