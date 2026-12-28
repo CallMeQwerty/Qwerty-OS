@@ -21,7 +21,7 @@ the framebuffer that the heap does not use, and everything above the framebuffer
 | `0x00100000` (1 MiB) | Kernel `.text`, with the Multiboot header first |
 | next 4 KiB boundary | `.rodata` |
 | next 4 KiB boundary | `.data` |
-| next 4 KiB boundary | `.bss`: the 16 KiB boot stack, the IDT, the two 128 KiB page frame bitmaps, the page directory and the first page table, the terminal cells, the font, driver queues |
+| next 4 KiB boundary | `.bss`: the 16 KiB boot stack, the IDT, the two 128 KiB page frame bitmaps, the page directory and the first page table, the console's 1,025 lines, the font, driver queues |
 | `kernel_end` | End of the image, `.bss` included; `linker.ld` defines it and `kernel_start` (1 MiB) |
 | end of RAM | With `-m 3G`, `0xBFFE0000`; mapped up to the next 4 MiB boundary, `0xC0000000` |
 | `0xC0000000` with `-m 3G` | The kernel heap: the first 4 MiB boundary above RAM, growing up as it needs pages. The desktop's 3 MiB back buffer is its biggest block |
@@ -30,7 +30,8 @@ the framebuffer that the heap does not use, and everything above the framebuffer
 
 `linker.ld` aligns every section to 4 KiB and discards `.comment`, `.note` and `.eh_frame`.
 In a current build `.text` is about 100 KiB, `.rodata` about 20 KiB and `.data` under 1 KiB;
-`.bss` is about 310 KiB, most of it the frame bitmaps, so the image ends at about 1.4 MiB
+`.bss` is about 490 KiB, most of it the frame bitmaps and the console's lines, so the image
+ends at about 1.7 MiB
 (`size -A build/kernel.elf` shows the exact numbers).
 
 Things to keep in mind:
@@ -39,8 +40,9 @@ Things to keep in mind:
   buffer sized to the screen mode, come from the [kernel heap](#kernel-heap). What has to
   exist before the heap (the frame bitmaps, the page directory, the boot stack), what
   interrupt handlers use (the keyboard and mouse queues) and what has a fixed size by
-  design (the 80x25 terminal cells, the 4 KiB font, the shell's 128-character line, the
-  three built-in windows) stays static.
+  design (the 4 KiB font, the shell's 128-character line, the three built-in windows) stays
+  static. So do the console's grid and the 1,000 lines that it keeps (160 KiB), because the
+  console works before the heap does.
 - **No stack guard page.** The boot stack sits at the start of `.bss`, so a stack overflow
   silently overwrites `.data` and `.rodata` below it. Paging protects only the addresses it
   leaves unmapped; all of RAM, the kernel included, is writable.

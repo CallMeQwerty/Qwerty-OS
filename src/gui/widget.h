@@ -257,7 +257,8 @@ void widget_set_value(struct widget *wd, int value);
  * allow, so that the view does not jump; widget_set_value scrolls it into view if it was not.
  * Does not call on_change. */
 void widget_set_items(struct widget *wd, const char *const *items, int count, int selected);
-/* How many lines a view has. It scrolls back if it is past the last ones now. */
+/* How many lines a view has, or a scrollbar's view in all. It scrolls back if it is past the last
+ * ones now. Does not call on_change. */
 void widget_set_lines(struct widget *wd, int count);
 /* Scrolls a view: line first to its top, as far as the lines go, or as little as it takes to show
  * line. */

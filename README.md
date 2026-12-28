@@ -74,6 +74,8 @@ try it outside QEMU.
 - Seven apps: Terminal (the shell), Files, Text Editor, System (usable, used and free memory,
   updated live; screen, uptime, clock, boot loader), Welcome, Widgets and Settings. Terminal and
   Welcome open at boot, the others from the start menu
+- Terminal: keeps the last 1,000 lines that went past the top, to scroll back to with Page Up,
+  Page Down or the scrollbar
 - Files: browse the folders, make new ones, rename, and delete after a question, with the mouse
   or the keyboard (arrows, Enter, Backspace, Delete). A double click or Enter opens a text file
   in the Text Editor
@@ -101,7 +103,7 @@ try it outside QEMU.
 | --- | --- |
 | `help [files]` | List the commands, or with `files` those for files and directories |
 | `about` | Version, hardware summary, boot loader and kernel command line |
-| `clear` | Clear the screen (also Ctrl+L) |
+| `clear` | Clear the screen and the lines kept above it (also Ctrl+L) |
 | `echo <text>` | Print the text |
 | `uptime` | Time since boot |
 | `mem` | Memory reported by the boot loader, with the memory map. RAM above 4 GiB, which the kernel cannot use, is on a line of its own |
@@ -138,6 +140,9 @@ with spaces: `cat "to do.txt"`. There are no wildcards yet.
 The theme, accent, wallpaper, clock and mouse commands change what the Settings app
 changes, and an open Settings window follows them. The line editor supports Backspace,
 Ctrl+C to drop the line and Ctrl+L to clear the screen.
+
+In the Terminal, Page Up and Page Down scroll back to what has gone past the top, and so does
+the scrollbar that shows then. The next key that you type returns to the end.
 
 ## Quick start
 

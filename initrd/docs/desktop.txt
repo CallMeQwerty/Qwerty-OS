@@ -24,6 +24,11 @@ Files
   because there is no trash to get it back from. Text files open in the
   Text Editor.
 
+Terminal
+
+  Page Up and Page Down scroll through what the commands have printed, and so
+  does the bar at the right. /docs/commands.txt says what you can type.
+
 Text Editor
 
   Type, and save with Ctrl+S or the Save button. A new text needs a name:

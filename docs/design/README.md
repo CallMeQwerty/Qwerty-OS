@@ -830,6 +830,9 @@ Shared rules:
   the focus like other controls, with the focus ring around the whole scrollbar: Up and
   Down scroll one line, Home and End to the start and the end. With nothing to scroll it
   takes no focus and no clicks. A list's scrollbar does not take the focus; the list does.
+- **Over the Terminal.** While the Terminal is scrolled back, a scrollbar covers its last column.
+  It is as wide as the column, 8 px, with a 4 px thumb, so that a line of 79 characters can still
+  be read. At the end of the output there is none.
 - **Short tracks.** A track shorter than 28 px leaves no room for the 24 px thumb to move:
   it fills the track and cannot be dragged. A list that may overflow needs at least 2
   rows.

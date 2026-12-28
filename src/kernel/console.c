@@ -11,51 +11,110 @@
 _Static_assert(CONSOLE_COLS == VGA_TEXT_COLS && CONSOLE_ROWS == VGA_TEXT_ROWS,
                "the console grid is copied to and from the VGA text screen");
 
-/* ---------- cell grid (VGA text memory or a GUI buffer) ---------- */
+/* ---------- lines: the grid and what scrolled out above it ---------- */
+
+/* A ring of lines. The grid is the CONSOLE_ROWS lines from grid_top on, and the kept lines are
+ * those before it, so scrolling only moves grid_top on by one and copies nothing. While the
+ * grid is on the VGA text screen, its lines in the ring are unused. */
+#define RING_LINES (CONSOLE_KEPT + CONSOLE_ROWS)
+static volatile uint16_t ring[RING_LINES][CONSOLE_COLS];
+static int grid_top, kept;
 
 static volatile uint16_t *const vga_mem = VGA_TEXT_MEMORY;
-static volatile uint16_t *cells = VGA_TEXT_MEMORY;
 static int on_vga = 1;
-static int row, col;
+static int row, col;                            /* the cursor, in the grid */
 static uint8_t attr = VGA_LIGHT_GREY | (VGA_BLACK << 4);
-static int dirty_first = CONSOLE_ROWS, dirty_last = -1;
+static int view;                                /* how many lines back the view is */
+static int dirty_first = CONSOLE_ROWS, dirty_last = -1;     /* rows of the view */
 static void (*flush_hook)(void);
+
+/* The line of the ring for row r of the grid, or for a kept one: -1 is the last, -kept the
+ * oldest. */
+static volatile uint16_t *ring_line(int r)
+{
+    int i = grid_top + r;
+    if (i < 0)
+        i += RING_LINES;
+    else if (i >= RING_LINES)
+        i -= RING_LINES;
+    return ring[i];
+}
+
+/* The same, on the VGA text screen if the grid is there. */
+static volatile uint16_t *line_cells(int r)
+{
+    return on_vga && r >= 0 ? vga_mem + r * CONSOLE_COLS : ring_line(r);
+}
 
 static inline uint16_t cell(char c)
 {
     return (uint16_t)(unsigned char)c | (uint16_t)attr << 8;
 }
 
-static void mark_dirty(int first, int last)
+static void copy_line(volatile uint16_t *to, const volatile uint16_t *from)
 {
-    if (first < dirty_first)
-        dirty_first = first;
-    if (last > dirty_last)
-        dirty_last = last;
+    for (int i = 0; i < CONSOLE_COLS; i++)
+        to[i] = from[i];
+}
+
+static void blank_line(int r)
+{
+    volatile uint16_t *cells = line_cells(r);
+    for (int i = 0; i < CONSOLE_COLS; i++)
+        cells[i] = cell(' ');
+}
+
+/* Row r of the grid changed: the view shows it that much further down, if at all. */
+static void mark_dirty(int r)
+{
+    r += view;
+    if (r >= CONSOLE_ROWS)
+        return;
+    if (r < dirty_first)
+        dirty_first = r;
+    if (r > dirty_last)
+        dirty_last = r;
+}
+
+static void mark_all_dirty(void)
+{
+    dirty_first = 0;
+    dirty_last = CONSOLE_ROWS - 1;
 }
 
 static void update_cursor(void)
 {
     if (!on_vga) {
-        mark_dirty(row, row);               /* the GUI draws the cursor */
+        mark_dirty(row);                    /* the GUI draws the cursor */
         return;
     }
     vga_set_cursor(row, col);
 }
 
+/* The grid's first line becomes the last kept one. With CONSOLE_KEPT of them, the oldest falls
+ * out, and its place in the ring is the grid's new last line. */
 static void scroll(void)
 {
-    for (int i = 0; i < (CONSOLE_ROWS - 1) * CONSOLE_COLS; i++)
-        cells[i] = cells[i + CONSOLE_COLS];
-    for (int i = (CONSOLE_ROWS - 1) * CONSOLE_COLS; i < CONSOLE_ROWS * CONSOLE_COLS; i++)
-        cells[i] = cell(' ');
+    if (on_vga) {
+        copy_line(ring_line(0), vga_mem);
+        for (int r = 0; r < CONSOLE_ROWS - 1; r++)
+            copy_line(line_cells(r), line_cells(r + 1));
+    }
+    grid_top = (grid_top + 1) % RING_LINES;
+    if (kept < CONSOLE_KEPT)
+        kept++;
     row = CONSOLE_ROWS - 1;
-    mark_dirty(0, CONSOLE_ROWS - 1);
+    blank_line(row);
+
+    if (view > 0 && view < CONSOLE_KEPT)
+        view++;                             /* the same lines, one further back: no change */
+    else
+        mark_all_dirty();                   /* at the end, or the oldest line was in view */
 }
 
 static void screen_putchar(char c)
 {
-    mark_dirty(row, row);                   /* old cursor position */
+    mark_dirty(row);                        /* old cursor position */
     switch (c) {
     case '\n':
         col = 0;
@@ -71,7 +130,7 @@ static void screen_putchar(char c)
             row--;
             col = CONSOLE_COLS - 1;
         }
-        cells[row * CONSOLE_COLS + col] = cell(' ');
+        line_cells(row)[col] = cell(' ');
         break;
     case '\t':
         col = (col + 8) & ~7;
@@ -81,7 +140,7 @@ static void screen_putchar(char c)
         }
         break;
     default:
-        cells[row * CONSOLE_COLS + col] = cell(c);
+        line_cells(row)[col] = cell(c);
         if (++col >= CONSOLE_COLS) {
             col = 0;
             row++;
@@ -103,10 +162,11 @@ void console_init(void)
 
 void console_clear(void)
 {
-    for (int i = 0; i < CONSOLE_COLS * CONSOLE_ROWS; i++)
-        cells[i] = cell(' ');
+    for (int r = 0; r < CONSOLE_ROWS; r++)
+        blank_line(r);
     row = col = 0;
-    mark_dirty(0, CONSOLE_ROWS - 1);
+    kept = view = 0;
+    mark_all_dirty();
     update_cursor();
     serial_putchar('\n');                   /* a terminal cannot be cleared: start a new line */
 }
@@ -147,34 +207,54 @@ char console_getchar(void)
     }
 }
 
-void console_use_buffer(uint16_t *buf)
+void console_use_memory(void)
 {
-    for (int i = 0; i < CONSOLE_COLS * CONSOLE_ROWS; i++)
-        buf[i] = vga_mem[i];
-    cells = buf;
+    if (!on_vga)
+        return;
+    for (int r = 0; r < CONSOLE_ROWS; r++)
+        copy_line(ring_line(r), line_cells(r));
     on_vga = 0;
-    mark_dirty(0, CONSOLE_ROWS - 1);
+    mark_all_dirty();
 }
 
 void console_use_vga(void)
 {
     if (on_vga)
         return;
-    for (int i = 0; i < CONSOLE_COLS * CONSOLE_ROWS; i++)
-        vga_mem[i] = cells[i];
-    cells = vga_mem;
     on_vga = 1;
+    for (int r = 0; r < CONSOLE_ROWS; r++)
+        copy_line(line_cells(r), ring_line(r));
+    view = 0;
     update_cursor();
 }
 
-const volatile uint16_t *console_cells(void)
+int console_kept(void)
 {
-    return cells;
+    return kept;
+}
+
+int console_view(void)
+{
+    return view;
+}
+
+void console_set_view(int back)
+{
+    back = back < 0 ? 0 : back > kept ? kept : back;
+    if (back == view)
+        return;
+    view = back;
+    mark_all_dirty();
+}
+
+const volatile uint16_t *console_view_row(int r)
+{
+    return line_cells(r - view);
 }
 
 void console_cursor(int *r, int *c)
 {
-    *r = row;
+    *r = row + view;
     *c = col;
 }
 
