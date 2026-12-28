@@ -302,13 +302,13 @@ lives in the module that uses it:
   instead of at once; see [Resolution](graphics.md#resolution). After a failure the list goes
   back to the resolution in use, and the line below it says why. No shell command changes it.
 - **Keep this resolution?** A new resolution is [on trial](graphics.md#resolution) for 15 seconds,
-  and the Display page asks whether to keep it (`show_question`). Keep calls `display_keep`. Go
-  back, Escape, closing the window and minimizing it call `display_go_back`, and without any answer
-  the display goes back by itself, also if the window is not there. The question is one of the
-  toolkit's [questions](widgets.md), with Go back as the safe answer. The list of
-  resolutions stays on, so another one can be tried; the list of pages does not, so that the
-  question stays in view, and `wm_move_in` brings the whole window onto the desktop. Once a second
-  only the line with the seconds is repainted.
+  and the Display page asks whether to keep it (`show_question`). Keep calls `display_keep`, and
+  `wm_stay` for a window that was moved in. Go back, Escape, closing the window and minimizing it
+  call `display_go_back`, and without any answer the display goes back by itself, also if the
+  window is not there. The question is one of the toolkit's [questions](widgets.md), with Go back
+  as the safe answer. The list of resolutions stays on, so another one can be tried; the list of
+  pages does not, so that the question stays in view, and `wm_move_in` brings the whole window
+  onto the desktop. Once a second only the line with the seconds is repainted.
 
 ### Saved settings
 

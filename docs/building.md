@@ -322,8 +322,9 @@ heap, or switch the mode. `vm` shows what is mapped.
 
 ### The desktop is too large for the monitor
 
-Wait: a new resolution goes away after 15 seconds unless you choose Keep. For one that was kept on
-another monitor, see [Saved settings](architecture/apps.md#saved-settings).
+Wait: a new resolution goes away after 15 seconds unless you choose Keep. If it was kept, on this
+monitor or on another one, close QEMU and start it again; if the desktop is still too large then,
+type the two lines from [Saved settings](architecture/apps.md#saved-settings) without seeing them.
 
 ### The clock shows the wrong time
 

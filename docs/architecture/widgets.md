@@ -192,6 +192,9 @@ void appearance_open(void)
   its repeats (`keyboard_repeated`) could act there. Enter and Space therefore act once for each
   press outside a text field or a view, and these two take only the repeats of a key that was
   pressed in them (`key_focus`): Space held on New folder in Files puts no spaces into the name.
+  The arrows, Home and End repeat only in the widget that got the press, and not any more after a
+  question: a resolution that was chosen with an arrow is not chosen again when Settings goes back
+  while the key is still held.
   A repeat that no widget would use is left to the window only if the press was, too (`key_used`):
   Backspace held in the path of Files does not go up a folder once a click has taken the focus
   from the path.

@@ -265,12 +265,12 @@ from then on says which resolution it is for: `check("name", screen(on=SMALL), o
 `SMALL.low(START_BUTTON)` is where something at the bottom left of the screen is there, and
 `LARGE.maximized` a maximized window's frame. Settings asks whether to keep the new resolution, and
 goes back after 15 seconds: `KEEP_WITH_KEYS` answers with Keep. After another answer,
-`went_back(DEFAULT)` waits like `switched_to`, but fails if it takes so long that the answer may
-have been missed. A second check with the name of an earlier one and
-`again=True` says that everything looks as it did then; `make guitest-update` compares it too,
-instead of writing the reference again. `remember_heap()` and `same_heap()` compare the bytes and
-blocks in use that the shell's `free` prints. `MACHINES` gives a scenario other QEMU options, such
-as less memory.
+`went_back(DEFAULT)` waits like `switched_to`, but fails if it comes more than 10 seconds after
+the last switch, because the answer may have been missed. A second check with the name of an
+earlier one and `again=True` says that everything looks as it did then; `make guitest-update`
+compares it too, instead of writing the reference again. `remember_heap()` and `same_heap()`
+compare the bytes and blocks in use that the shell's `free` prints. `MACHINES` gives a scenario
+other QEMU options, such as less memory.
 
 A scenario in `DISKS` has a hard disk, a new image in a temporary folder. `restart()` kills QEMU,
 as closing its window does, and boots again with the same disk; `restart(on=SMALL)` expects the
@@ -313,8 +313,9 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `resolution-edges` | `resolution-edges`, Welcome over the right edge, the Terminal as low as it goes, and Files larger than 800x600; `resolution-edges-800`, all of them moved in, and Files smaller; then `resolution-edges` again, after ten switches there and back, four of them with Escape, also to 1920x1080 with the pointer in its far corner, and with the same memory in use as before |
 | `resolution-maximized` | `resolution-800-maximized`, Welcome maximized and 800x600 chosen with the mouse; `resolution-1920-maximized`, the same window in 1920x1080; `resolution-1920-restored` after its restore button; `resolution-1920-moved` after it was made larger than 800x600 and moved there: it has its size back; `resolution-800-editor`, the Text Editor maximized in 1920x1080 and then in 800x600, scrolled to the caret, with its selection; `resolution-1920-editor`, the same back in 1920x1080 |
 | `resolution-800` | `resolution-800-drag` after a switch to 800x600 during a drag, which ends it, with Welcome minimized; `resolution-800-windows` after Welcome was raised, which is on the screen, and System opened, which is moved in and shows the new size; `resolution-800-moved` after System was dragged over the edges, where it stays; `resolution-800-back` in 1024x768, with Welcome back in its place, and System where it was dragged to |
-| `resolution-question` | The question whether to keep a new resolution, with the mouse: `resolution-not-asked`, Settings over the right and the bottom edge in 1024x768, and the same again after 800x600 and a click on Go back; `resolution-question`, all of Settings on the desktop in 800x600, still asking after a click on Keep that came right after the switch; `resolution-kept` after a later click on Keep |
-| `resolution-no-answer` | `resolution-question-closed` after Settings was closed during the question: the desktop is back in 1024x768; `resolution-question-minimized` after it was minimized and shown again: it does not ask any more. The 15 seconds are tested [on the host](#host-tests) |
+| `resolution-question` | The question whether to keep a new resolution, with the mouse: `resolution-not-asked`, Settings over the right and the bottom edge in 1024x768, and the same again after 800x600 and a click on Go back; `resolution-question`, all of Settings on the desktop in 800x600, still asking after a click on Keep that came right after the switch; `resolution-kept` after a later click on Keep, and the same again after 1024x768 and Go back: Settings does not hang over the edge again |
+| `resolution-clicks` | Five clicks, 0.2 seconds apart, on a resolution that brings Keep under the pointer: `resolution-1280`, Settings near the right edge in 1280x720; `resolution-clicks`, 1024x768 after the clicks on it, still asking; `resolution-1280` again after both were kept, with Settings back where it was; `resolution-left`, 800x600 with Settings moved in from over the left edge, and Go back lit under the pointer that rests there |
+| `resolution-no-answer` | `resolution-question-closed` after Settings was closed during the question: the desktop is back in 1024x768; `resolution-question-minimized` after it was minimized and shown again: it does not ask any more; the same after Home was held down on the list, also during the question and a click on Go back: it does not choose 800x600 again. The 15 seconds are tested [on the host](#host-tests) |
 | `resolution-not-saved` | With a disk: `resolution-question-dark`, the question after `theme dark`; `resolution-not-saved`, the desktop in 1024x768, but dark, after QEMU was killed during the question, and again after `halt` during the next one |
 | `resolution-memory` | With 10 MiB of RAM: `resolution-no-memory` after choosing 1920x1080, which fails: the list has 1024x768 selected again, and the line below says why; `resolution-no-memory-gone` after the page was opened again; `resolution-after-no-memory` after 800x600, which works; `resolution-panic`, the panic screen there after `crash null` |
 | `files-mouse` | `files`, the Files window as the start menu opens it, with folders and files that the shell made before: folders first, and names in order whatever their letter case; `files-clicked` after a click on a folder, which only selects it, with the pointer on another row; `files-no-app` after a double click on an image, which no app opens yet; `files-folder` after a double click on a folder with a name in it that is too long for its row; `files-up` after a click on a file and on Up, with the folder selected again; `files-list-changed` after a double click on a row that got another folder between the two presses, which selects that folder and does not open it |
@@ -406,7 +407,7 @@ that shows when it is dragged past an edge of the desktop.
   | `settings-dark`, `widgets-disabled-dark`, `files-min-size-dark`, `editor-min-size-dark` | An app's window after a full repaint |
   | `widgets-enter` | Many keys and changed widgets, without a full repaint |
   | `settings-saved`, `settings-saved-removed` | The desktop after a restart with saved settings, and with the defaults again |
-  | `resolution-1920`, `resolution-1920-restored`, `resolution-1920-moved`, `resolution-800-maximized`, `resolution-800-drag`, `resolution-800-windows`, `resolution-edges-800`, `resolution-question`, `resolution-panic` | A resolution other than the default, where any part of the screen may be wrong |
+  | `resolution-1920`, `resolution-1920-restored`, `resolution-1920-moved`, `resolution-1280`, `resolution-800-maximized`, `resolution-800-drag`, `resolution-800-windows`, `resolution-edges-800`, `resolution-question`, `resolution-panic` | A resolution other than the default, where any part of the screen may be wrong |
   | `resolution-back`, `resolution-edges`, `resolution-800-back`, `resolution-not-asked`, `resolution-question-closed`, `resolution-question-minimized` | What another resolution left behind |
   | `resolution-not-saved` | The desktop after a restart, without a resolution that nobody kept |
 

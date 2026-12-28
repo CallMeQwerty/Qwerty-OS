@@ -67,8 +67,10 @@ widgets' check mark: each row is `(w + 7) / 8` bytes, the leftmost pixel in the 
   once. This does not need the Settings window, which only
   [asks the question](apps.md#settings-and-change-listeners) and shows `display_seconds_left`.
   Another mode that is chosen during the trial gets the whole time again, and the way back stays the
-  same. If that one fails, the time of the one on the screen goes on. If the way back fails, the
-  trial is over and the screen stays as it is, so that it is not tried again and again.
+  same. The time is only looked at between two events, so a shell command that is still running
+  delays the way back until it is over. If another mode fails, the time of the one on the screen
+  goes on. If the way back fails, the trial is over and the screen stays as it is, so that it is
+  not tried again and again.
 
 A switch needs both back buffers for a moment. If there is no memory for that and the new screen
 is not larger, it uses the old buffer, and gives back what is too much once the adapter has

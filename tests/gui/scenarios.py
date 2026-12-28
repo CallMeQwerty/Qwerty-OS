@@ -21,9 +21,9 @@ import time
 
 from places import (
     ABOVE_WINDOWS, BELOW_WINDOWS, BETWEEN, CLOCK_12H, CLOSED_START_MENU, DEFAULT, EDITOR, FILES,
-    LARGE, MAXIMIZED, OPEN_AT_BOOT, SETTINGS, SETTINGS_ASKING, SMALL, START_BUTTON, START_MENU,
-    SYSTEM, TASKBAR, TERMINAL, TERMINAL_FREE_FRAMES, WELCOME, WIDGETS, WINDOWS_END, Region,
-    menu_row, screen, taskbar_button)
+    LARGE, MAXIMIZED, MIDDLE, OPEN_AT_BOOT, SETTINGS, SETTINGS_ASKING, SMALL, START_BUTTON,
+    START_MENU, SYSTEM, TASKBAR, TERMINAL, TERMINAL_FREE_FRAMES, WELCOME, WIDGETS, WINDOWS_END,
+    Region, menu_row, screen, taskbar_button)
 
 # ---- steps ----
 
@@ -178,9 +178,10 @@ def switched_to(mode):
 
 
 def went_back(mode):
-    """The same after an answer that goes back to the resolution before. It fails if that takes so
-    long that the answer may have been missed: the kernel goes back by itself after 15 s."""
-    return lambda desktop: desktop.switched_to(mode, seconds=10)
+    """The same after an answer that goes back to the resolution before. It fails if that comes more
+    than 10 s after the last switch: the answer may have been missed, because the kernel goes back
+    by itself after 15 s."""
+    return lambda desktop: desktop.went_back(mode)
 
 
 def restart(on=DEFAULT, damage=()):
@@ -249,7 +250,7 @@ SWATCH_PURPLE = (538, 404)
 WALLPAPER_LAGOON = (490, 363)
 # Display: the first of the list's rows, 20 high from y 313, and the answers to the question that
 # comes after a change. The keys give the answer Keep: the other one has the focus.
-MODE_800 = (480, 323)
+MODE_800, MODE_1024, MODE_1280 = (480, 323), (480, 343), (480, 383)     # 1280x720
 KEEP, GO_BACK = (614, 344), (702, 344)
 KEEP_WITH_KEYS = key("shift-tab", "ret")
 # Opens Settings on that page, with the focus on the list.
@@ -1667,7 +1668,8 @@ SCENARIOS = {
     # The question whether to keep a new resolution, with the mouse. Settings hangs over the right
     # and the bottom edge, and is moved in for it, to (308, 322). Go back works at once and puts
     # everything back where it was. A click on Keep right after the question appeared does nothing,
-    # and a later one ends the question.
+    # and a later one ends the question. From then on Settings belongs where it was moved in to: the
+    # next question does not leave it over the edge.
     "resolution-question": [
         plain_terminal(),
         click(START_BUTTON),
@@ -1686,6 +1688,41 @@ SCENARIOS = {
         check("resolution-question", screen(SETTINGS_ASKING.moved(44, 78), on=SMALL), on=SMALL),
         click(KEEP[0] + 44, KEEP[1] + 78),
         check("resolution-kept", SETTINGS.moved(44, 78), on=SMALL),
+        quickly(click(MODE_1024[0] + 44, MODE_1024[1] + 78), switched_to(DEFAULT),
+                click(GO_BACK[0] + 44, GO_BACK[1] + 78)),
+        went_back(SMALL),
+        move(KEEP[0] + 44, KEEP[1] + 78),
+        check("resolution-kept", SETTINGS.moved(44, 78), on=SMALL, again=True),
+    ],
+    # The same with five quick clicks. In 1280x720, Settings is near the right edge, and 1024x768
+    # brings Keep under the pointer: none of the clicks may answer. Once it is kept, and then
+    # 1280x720 again, Settings is back where it was, as every window that was not moved in. Last, it
+    # hangs over the left edge, and Go back comes under the pointer, which rests.
+    "resolution-clicks": [
+        plain_terminal(),
+        *OPEN_DISPLAY_PAGE,
+        click(*MODE_1280),
+        switched_to(MIDDLE),
+        pause(0.6),
+        click(*KEEP),
+        drag(500, 256, 902, 256),               # Settings to (666, 244)
+        move(MODE_1024[0] + 402, MODE_1024[1]),
+        check("resolution-1280", screen(on=MIDDLE), on=MIDDLE),
+        quick_clicks(*[(MODE_1024[0] + 402, MODE_1024[1])] * 5),
+        switched_to(DEFAULT),
+        check("resolution-clicks", screen(SETTINGS_ASKING.moved(268, 0))),
+        click(KEEP[0] + 268, KEEP[1]),
+        click(MODE_1280[0] + 268, MODE_1280[1]),
+        switched_to(MIDDLE),
+        pause(0.6),
+        click(KEEP[0] + 402, KEEP[1]),
+        move(MODE_1024[0] + 402, MODE_1024[1]),
+        check("resolution-1280", screen(on=MIDDLE), on=MIDDLE, again=True),
+        drag(1066, 256, 200, 256),              # Settings to (-200, 244)
+        move(GO_BACK[0] - 264, GO_BACK[1]),
+        key("home"),
+        switched_to(SMALL),
+        check("resolution-left", SETTINGS_ASKING.moved(-264, 0), on=SMALL),
     ],
     # Nobody answers: the question goes with its window, closed or minimized, and the resolution
     # goes back. That it does so after 15 seconds is tested on the host, which has no need to wait.
@@ -1704,6 +1741,10 @@ SCENARIOS = {
         went_back(DEFAULT),
         click(taskbar_button(SETTINGS)),
         check("resolution-question-minimized", screen()),
+        hold_key("home", meanwhile=quickly(switched_to(SMALL), click(*GO_BACK))),
+        went_back(DEFAULT),                     # and the held key does not choose it again
+        move(taskbar_button(SETTINGS)),
+        check("resolution-question-minimized", screen(), again=True),
     ],
     # With a disk: a resolution that was not kept is not saved, but the theme that was changed
     # during the question is. QEMU is killed during one question, and the shell's halt ends the

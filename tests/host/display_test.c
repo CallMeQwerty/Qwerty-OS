@@ -714,6 +714,14 @@ static void test_another_choice(void)
     display_update();
     check_mode(1024, 768);
     check_trial(1024, 768, 0);
+
+    try_mode(1280, 720);                        /* chosen in the moment when the time is over */
+    run(15 * TIMER_HZ - 1);
+    ticks++;
+    choose(800, 600);
+    display_update();
+    check_mode(800, 600);
+    check_trial(1024, 768, DISPLAY_TRIAL_SECONDS);
 }
 
 /* The one on trial stays there for the rest of its time. */

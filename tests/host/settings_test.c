@@ -396,7 +396,7 @@ static void settle(void)
 static struct widget_panel *widgets;            /* of the window */
 static struct widget *last_set;                 /* the last widget with a new text or value */
 static int sets;                                /* how often one got one */
-static int asked, moved_in;                     /* the calls of these two functions */
+static int asked, moved_in, stayed;             /* the calls of these functions */
 
 struct window *wm_create(const struct window_class *cls, const char *title, int x, int y,
                          int content_w, int content_h, void *data)
@@ -412,6 +412,12 @@ void wm_move_in(struct window *w)
 {
     CHECK(w == &window, "another window is moved");
     moved_in++;
+}
+
+void wm_stay(struct window *w)
+{
+    CHECK(w == &window, "another window stays");
+    stayed++;
 }
 
 void widget_panel_init(struct widget_panel *p, struct window *win)
@@ -1199,8 +1205,10 @@ static void test_keep(void)
     mouse_set_speed(7);                         /* the other settings are saved as always */
     settle();
     check_file("display=1024x768\nmouse=7\n");
+    CHECK(stayed == 0, "the window stays before the answer");
     click("Keep");
     check_no_question("800x600");
+    CHECK(stayed == 1, "the next question can start over the edge");
     settle();
     check_file("display=800x600\nmouse=7\n");
     run(20 * TIMER_HZ);
@@ -1240,6 +1248,7 @@ static void test_not_kept(void)
         }
         settle();
         CHECK(settings_file_save() == 0 && changes == before, "way %d: it was saved", way);
+        CHECK(stayed == 0, "way %d: the window does not go back", way);
     }
     check_file("display=1024x768\nmouse=5\n");
 }

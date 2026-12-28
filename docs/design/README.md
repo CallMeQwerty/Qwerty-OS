@@ -967,11 +967,12 @@ Shared rules:
 
   It names the resolution that was kept last, and the seconds count down. At the end, or with Go
   back, Escape, or when Settings is closed or minimized, that one comes back: nobody has to see
-  anything for it. Go back has the focus, and Keep takes a click only half a second after the
-  question appeared. With the keyboard, Keep is Shift+Tab and Enter. No button is the primary one.
-  The list of resolutions stays on, and choosing another one asks again; the list of pages is
-  disabled until the answer. If Settings hangs over an edge of the new desktop, all of it moves in.
-  Only a resolution that was kept is saved.
+  anything for it. Go back has the focus, and as with Delete in [Files](#files-window), a click on
+  Keep does not count within half a second of another click, or of the question. With the keyboard,
+  Keep is Shift+Tab and Enter. No button is the primary one. The list of resolutions stays on, under
+  the same rule for clicks, and choosing another one asks again; the list of pages is disabled until
+  the answer. If Settings hangs over an edge of the new desktop, all of it moves in. Only a
+  resolution that was kept is saved.
 - **Mouse speed.** The pointer moves speed / 5 pixels for each count the mouse reports. 5,
   the default, moves it one to one, as before there was a setting; 1 moves it a fifth as
   far and 10 twice as far. A slow speed carries what is left of a pixel over to the next

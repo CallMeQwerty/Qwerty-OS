@@ -224,6 +224,7 @@ class Mode:
 DEFAULT = Mode(SCREEN_W, SCREEN_H)
 SMALL = Mode(800, 600)                  # the smallest and the largest that Settings offers
 LARGE = Mode(1920, 1080)
+MIDDLE = Mode(1280, 720)                # a little wider than the default, and not as high
 # The ones between LARGE and DEFAULT, from the largest on.
 BETWEEN = [Mode(1680, 1050), Mode(1600, 900), Mode(1440, 900), Mode(1360, 768), Mode(1280, 1024),
            Mode(1280, 800), Mode(1280, 720), Mode(1152, 864)]

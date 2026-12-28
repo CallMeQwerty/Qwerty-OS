@@ -1131,6 +1131,13 @@ void wm_move_in(struct window *w)
     track_pointer(mouse_x, mouse_y, 0);
 }
 
+void wm_stay(struct window *w)
+{
+    struct rect r = fit_home(w);
+    if (!w->maximized && (w->x != r.x || w->y != r.y))
+        wm_move(w, w->x, w->y);
+}
+
 void wm_cancel_mouse(void)
 {
     grab.kind = GRAB_NONE;

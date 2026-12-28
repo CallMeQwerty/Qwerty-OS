@@ -170,6 +170,8 @@ void wm_screen_changed(int x, int y);
 /* Moves w so far in that its whole frame is on the desktop, for something that the user must see.
  * Its home stays, so the next change of the resolution puts it back there. */
 void wm_move_in(struct window *w);
+/* If wm_move_in has moved w, its place becomes its home. */
+void wm_stay(struct window *w);
 
 /* The window with the focus: the top window that is shown. NULL if none is. */
 struct window *wm_focused(void);

@@ -934,6 +934,7 @@ void widget_panel_ask(struct widget_panel *p, struct widget *safe)
         repaint(p->pressed);
     p->pressed = NULL;
     p->safe = safe;
+    p->key_focus = NULL;                        /* nor does a key that is held go on */
     p->asked_tick = timer_ticks();
     if (safe)
         widget_focus(safe);
@@ -1212,7 +1213,7 @@ static int use_key(struct widget_panel *p, int c, int repeated)
     case KEY_RIGHT:
     case KEY_HOME:
     case KEY_END:
-        return f ? move_value(f, c) : 0;
+        return f && p->key_focus == f ? move_value(f, c) : 0;
     }
     return 0;
 }

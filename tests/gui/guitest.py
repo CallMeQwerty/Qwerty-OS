@@ -430,11 +430,18 @@ class Desktop:
         nearest edge."""
         self._wait(f"the resolution {mode}",
                    lambda: images.size(self.screenshot()) == (mode.w, mode.h), seconds)
+        self.switched = time.monotonic()
         self.mode = mode
         self.changing = [*ALWAYS_CHANGING, *mode.clock.masks]
         if self.mouse:
             self.mouse = min(self.mouse[0], mode.w - 1), min(self.mouse[1], mode.h - 1)
             self.pointer = POINTER.moved(*self.mouse)
+
+    def went_back(self, mode):
+        """The same after an answer that goes back to the resolution before. It must be there 10 s
+        after the last switch, or the answer may have been missed: the kernel goes back by itself
+        after 15 s."""
+        self.switched_to(mode, max(0, self.switched + 10 - time.monotonic()))
 
     def heap_in_use(self):
         """What the kernel heap holds, as the shell's free command says it."""

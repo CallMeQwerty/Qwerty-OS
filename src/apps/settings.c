@@ -265,6 +265,7 @@ static void keep_clicked(struct widget *wd, void *user)
     (void)wd;
     (void)user;
     display_keep();
+    wm_stay(settings_window);                   /* or the next question starts over the edge */
     show_question();
 }
 
