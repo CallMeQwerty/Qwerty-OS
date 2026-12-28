@@ -74,8 +74,10 @@ new window, widget or interaction also adds a scenario to `tests/gui/scenarios.p
 ## Status updates
 
 When the owner asks for a status update, or how things are looking, show the status page and
-add a few sentences in chat. Like a part report it is for the owner only: never commit, push or
-publish it.
+add a few sentences in chat. Also refresh it, steps 1 and 2 below, after every major change: a
+merge, a new pull request, the result of a review, the start of new work, a complication, or
+something that waits for the owner. Send it only when the owner asks. Like a part report it is
+for the owner only: never commit, push or publish it.
 
 1. Update `.claude/reports/status/now.json`: the headline, the stage and a short note for each
    feature in work, complications, and what waits for the owner. The top of
