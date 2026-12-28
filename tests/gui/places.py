@@ -126,7 +126,9 @@ SYSTEM = SYSTEM.masked(SYSTEM.inside(84, 52, 80, 34),       # the Used and Free 
                        SYSTEM.inside(108, 124, 40, 16))     # Clock's, in either format
 WELCOME = Window("Welcome", 680, 40, 324, 130)
 WIDGETS = Window("Widgets", 172, 200, 776, 276)
-SETTINGS = Window("Settings", 264, 244, 488, 220)
+SETTINGS = Window("Settings", 264, 244, 488, 220, resizable=False)
+# While it asks whether to keep a resolution: the seconds that are left.
+SETTINGS_ASKING = SETTINGS.masked(SETTINGS.inside(406, 142, 40, 16))
 FILES = Window("Files", 252, 132, 520, 356)
 EDITOR = Window("Text Editor", 280, 84, 692, 440)
 
@@ -222,6 +224,10 @@ class Mode:
 DEFAULT = Mode(SCREEN_W, SCREEN_H)
 SMALL = Mode(800, 600)                  # the smallest and the largest that Settings offers
 LARGE = Mode(1920, 1080)
+MIDDLE = Mode(1280, 720)                # a little wider than the default, and not as high
+# The ones between LARGE and DEFAULT, from the largest on.
+BETWEEN = [Mode(1680, 1050), Mode(1600, 900), Mode(1440, 900), Mode(1360, 768), Mode(1280, 1024),
+           Mode(1280, 800), Mode(1280, 720), Mode(1152, 864)]
 
 
 def screen(*windows, clock=None, on=DEFAULT):

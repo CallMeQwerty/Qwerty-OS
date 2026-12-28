@@ -156,14 +156,14 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e);
  * if a widget used the key, 0 if the window may use it for something else. KEY_SHIFT and KEY_CTRL
  * make no difference but in a view. What a key does can put the focus on something else, so while
  * it is held down, its repeats do not go into a text field or a view that did not get the press,
- * nor to the window if a widget used the press, and Enter and Space act once for each press
- * outside text fields and views. */
+ * nor to the window if a widget used the press. The arrows, Home and End change only a widget that
+ * got the press, and Enter and Space act once for each press outside text fields and views. */
 int widget_panel_key(struct widget_panel *p, int c);
-/* For a question that has appeared or changed, so that it gets an answer of its own: a button
- * that is held loses its press, and a press on anything but safe counts only if the time of a
- * double click has passed since this call, and since the end of the last press, wherever on the
- * screen that was. safe is the answer that changes nothing, such as Cancel; it gets the focus.
- * Call it with NULL when the question is over, and every press counts again. */
+/* For a question that has appeared or changed, so that it gets an answer of its own: a button or
+ * an arrow key that is held does nothing more, and a press on anything but safe counts only if the
+ * time of a double click has passed since this call, and since the end of the last press, wherever
+ * on the screen that was. safe is the answer that changes nothing, such as Cancel; it gets the
+ * focus. Call it with NULL when the question is over, and every press counts again. */
 void widget_panel_ask(struct widget_panel *p, struct widget *safe);
 
 /* Window callbacks for a window whose data is its panel. */

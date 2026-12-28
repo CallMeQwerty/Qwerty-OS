@@ -4,7 +4,6 @@
 #include "fs/vfs.h"
 #include "gui/clock.h"
 #include "gui/display.h"
-#include "gui/gfx.h"
 #include "gui/theme.h"
 #include "gui/wallpaper.h"
 #include "lib/kstring.h"
@@ -86,10 +85,11 @@ static void format_wallpaper(int value, char *buf, size_t size)
 #define MODE_W_MAX 32767                        /* so that the number is not negative */
 #define MODE_H_MAX 65535
 
-/* The one on the screen, because a chosen one may have failed. */
+/* Not the one on the screen: the user may not see anything there, and has not kept it yet. */
 static int get_display(void)
 {
-    return MODE(gfx_width(), gfx_height());
+    struct display_mode m = display_kept();
+    return MODE(m.w, m.h);
 }
 
 /* Any size will do: display_start takes the default if the adapter does not offer it. */

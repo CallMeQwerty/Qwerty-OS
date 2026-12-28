@@ -20,9 +20,10 @@ To add a scenario, add an entry to SCENARIOS, run
 import time
 
 from places import (
-    ABOVE_WINDOWS, BELOW_WINDOWS, CLOCK_12H, CLOSED_START_MENU, DEFAULT, EDITOR, FILES, LARGE,
-    MAXIMIZED, OPEN_AT_BOOT, SETTINGS, SMALL, START_BUTTON, START_MENU, SYSTEM, TASKBAR, TERMINAL,
-    TERMINAL_FREE_FRAMES, WELCOME, WIDGETS, WINDOWS_END, Region, menu_row, screen, taskbar_button)
+    ABOVE_WINDOWS, BELOW_WINDOWS, BETWEEN, CLOCK_12H, CLOSED_START_MENU, DEFAULT, EDITOR, FILES,
+    LARGE, MAXIMIZED, MIDDLE, OPEN_AT_BOOT, SETTINGS, SETTINGS_ASKING, SMALL, START_BUTTON,
+    START_MENU, SYSTEM, TASKBAR, TERMINAL, TERMINAL_FREE_FRAMES, WELCOME, WIDGETS, WINDOWS_END,
+    Region, menu_row, screen, taskbar_button)
 
 # ---- steps ----
 
@@ -176,6 +177,13 @@ def switched_to(mode):
     return lambda desktop: desktop.switched_to(mode)
 
 
+def went_back(mode):
+    """The same after an answer that goes back to the resolution before. It fails if that comes more
+    than 10 s after the last switch: the answer may have been missed, because the kernel goes back
+    by itself after 15 s."""
+    return lambda desktop: desktop.went_back(mode)
+
+
 def restart(on=DEFAULT, damage=()):
     """Kills QEMU and boots again with the same disk, in the resolution on: see Desktop.restart.
     The scenario must be in DISKS."""
@@ -240,8 +248,13 @@ THEME_LIGHT, THEME_DARK = (470, 344), (550, 344)
 SWATCH_PURPLE = (538, 404)
 # Wallpaper: the list's rows, 20 high from y 313: horizon, dusk, lagoon, blueprint, ...
 WALLPAPER_LAGOON = (490, 363)
-# Display: the first of the list's rows, 20 high from y 313.
-MODE_800 = (480, 323)
+# Display: the first of the list's rows, 20 high from y 313, and the answers to the question that
+# comes after a change. The keys give the answer Keep: the other one has the focus.
+MODE_800, MODE_1024, MODE_1280 = (480, 323), (480, 343), (480, 383)     # 1280x720
+KEEP, GO_BACK = (614, 344), (702, 344)
+KEEP_WITH_KEYS = key("shift-tab", "ret")
+# Opens Settings on that page, with the focus on the list.
+OPEN_DISPLAY_PAGE = (key("meta_l", "end", "ret"), key("tab", "down", "down", "tab"))
 # Mouse: the slider, 200 wide, where its thumb's middle is at speed 8.
 SPEED_8 = (583, 340)
 # Clock: the format's two segments.
@@ -261,8 +274,9 @@ SETTINGS_OVER_DELETE = (
     click(START_BUTTON), click(menu_row(SETTINGS)),
     drag(500, 256, 500 + DELETE_YES[0] - SETTINGS.close.center[0],
          256 + DELETE_YES[1] - SETTINGS.close.center[1]))
-# Beside Files: on the desktop, and on the empty part of the taskbar.
-ON_DESKTOP, ON_TASKBAR = (100, 600), (800, 752)
+# Where a press does nothing: in Files on the right of the answers, on the desktop, and on the empty
+# part of the taskbar.
+BESIDE_ANSWERS, ON_DESKTOP, ON_TASKBAR = (700, 212), (100, 600), (800, 752)
 
 
 def files_row(i):
@@ -402,6 +416,7 @@ SCENARIOS = {
         *SETTINGS_OVER_DELETE,
         quick_clicks(*[DELETE_YES] * 5),
         check("second-press-closed", FILES, TASKBAR, again=True),
+        quick_clicks(BESIDE_ANSWERS, DELETE_YES),
         key("esc"),
         quickly(key("delete"), click(*DELETE_YES)),
         check("second-press-closed", FILES, TASKBAR, again=True),
@@ -507,36 +522,40 @@ SCENARIOS = {
         click(START_BUTTON),
         click(menu_row(FILES)),
         key("delete"),
-        drag(400, 144, 400, 369),               # its Delete button to (306, 437)
+        drag(400, 144, 400, 353),               # its Delete button to (306, 421)
         click(START_BUTTON),
         click(menu_row(SETTINGS)),
         click(*PAGE_DISPLAY),
         drag(500, 256, 326, 518),               # Settings to (90, 506)
         double_click(306, 585),                 # 800x600: Welcome's button is there now
         switched_to(SMALL),
-        check("second-press-800", screen(on=SMALL), on=SMALL),  # Settings, at y 338, is in front
-        double_click(306, 437),                 # 1024x768: Settings goes back to y 506
-        switched_to(DEFAULT),
-        check("second-press-1024", screen()),   # it still asks about a.txt
+        # Settings, at y 322, is in front. It asks whether to keep 800x600.
+        check("second-press-800", screen(SETTINGS_ASKING.moved(-174, 78), on=SMALL), on=SMALL),
+        double_click(306, 421),                 # 1024x768: Settings goes back to y 506
+        went_back(DEFAULT),
+        check("second-press-1024", screen()),   # Files still asks about a.txt
         key("home"),                            # 800x600
         switched_to(SMALL),
-        *held_click(306, 437),                  # it switches while the button is held
-        click(306, 437),
-        switched_to(DEFAULT),
+        pause(0.6),                             # the question takes no click before that
+        *held_click(306, 421),                  # it switches while the button is held
+        click(306, 421),
+        went_back(DEFAULT),
         check("second-press-1024", screen(), again=True),
         key("home"),                            # 800x600
         switched_to(SMALL),
-        press(300, 437),
-        switched_to(DEFAULT),
-        move(306, 437),                         # after the switch, with the button still down
+        pause(0.6),
+        press(300, 421),
+        went_back(DEFAULT),
+        move(306, 421),                         # after the switch, with the button still down
         release(),
-        click(306, 437),
+        click(306, 421),
         check("second-press-1024", screen(), again=True),
         key("home"),                            # 800x600
         switched_to(SMALL),
-        quick_clicks(*[(306, 437)] * 5),
-        switched_to(DEFAULT),                   # the last ones raise Files, which still asks
-        check("second-press-raised", FILES.moved(0, 225).on_screen(), TASKBAR),
+        pause(0.6),
+        quick_clicks(*[(306, 421)] * 5),
+        went_back(DEFAULT),                     # the last ones raise Files, which still asks
+        check("second-press-raised", FILES.moved(0, 209).on_screen(), TASKBAR),
     ],
     # Resizing from a corner and from an edge, and the minimum size.
     "resize": [
@@ -974,6 +993,7 @@ SCENARIOS = {
         key("meta_l", "end", "ret"),            # Settings, the last row
         key("tab", "down", "down", "tab", "home"),  # Display, and the smallest resolution
         switched_to(SMALL),
+        KEEP_WITH_KEYS,
         click(SETTINGS.close),
         move(SMALL.w // 2, SMALL.h // 2),       # where the pointer is after a start
         shell("theme dark", "accent purple", "wallpaper lagoon", "clock 12", "mouse 8"),
@@ -1502,8 +1522,8 @@ SCENARIOS = {
         pause(),
         leave("halt"),
     ],
-    # The resolution with the keyboard alone, from the start menu to the arrow keys, for when it is
-    # too large for the monitor. It goes to 1920x1080 and, through all the ones in between, back.
+    # The resolution with the keyboard alone, from the start menu to the answer. It goes to
+    # 1920x1080 and, through all the ones in between without an answer to any of them, back.
     "resolution-keys": [
         plain_terminal(),
         key("meta_l", "end", "ret"),            # Settings, the last row
@@ -1511,20 +1531,25 @@ SCENARIOS = {
         check("resolution-page", SETTINGS),
         key("tab", "end"),                      # the resolutions: the largest
         switched_to(LARGE),
+        KEEP_WITH_KEYS,
         check("resolution-1920", screen(on=LARGE), on=LARGE),
         click(SETTINGS.close),                  # to start again without the mouse
         key("meta_l"),
         check("resolution-1920-menu", LARGE.low(START_MENU), LARGE.low(START_BUTTON), on=LARGE),
         key("end", "ret"),
         key("tab", "down", "down", "tab"),
-        key(*["up"] * 9),
+        # Tab goes from Go back, round the list of pages, which is off, to the resolutions.
+        *[step for mode in BETWEEN for step in (key("up"), switched_to(mode), key("tab"))],
+        key("up"),
         switched_to(DEFAULT),
+        KEEP_WITH_KEYS,
         check("resolution-back", screen()),
     ],
     # There and back: two windows hang over the edges of the desktop, and Files is larger than the
     # small one. There, each can be reached, and Files fits. Back, after ten switches, the screen
-    # is as it was, and so is the heap. The pointer comes along from the far corner of 1920x1080:
-    # it is in the wrong place at the end if the kernel lost it there.
+    # is as it was, and so is the heap. Escape goes back to a resolution that was kept, too. The
+    # pointer comes along from the far corner of 1920x1080: it is in the wrong place at the end if
+    # the kernel lost it there.
     "resolution-edges": [
         click(START_BUTTON),
         click(menu_row(FILES)),
@@ -1543,15 +1568,17 @@ SCENARIOS = {
         check("resolution-edges", screen()),
         key("home"),
         switched_to(SMALL),
+        KEEP_WITH_KEYS,
         check("resolution-edges-800", screen(on=SMALL), on=SMALL),
-        *[key("down"), switched_to(DEFAULT), key("home"), switched_to(SMALL)] * 3,
+        *[key("down"), switched_to(DEFAULT), key("esc"), went_back(SMALL)] * 3,
         key("end"),
         switched_to(LARGE),
         move(1900, 1070),
-        key("home"),
-        switched_to(SMALL),
+        key("esc"),
+        went_back(SMALL),
         key("down"),
         switched_to(DEFAULT),
+        KEEP_WITH_KEYS,
         move(*PAGE_DISPLAY),
         check("resolution-edges", screen(), again=True),
         same_heap(),
@@ -1569,9 +1596,13 @@ SCENARIOS = {
         click(*PAGE_DISPLAY),
         click(*MODE_800),
         switched_to(SMALL),
+        pause(0.6),
+        click(*KEEP),
+        move(*MODE_800),
         check("resolution-800-maximized", screen(on=SMALL), on=SMALL),
         key("end"),
         switched_to(LARGE),
+        KEEP_WITH_KEYS,
         check("resolution-1920-maximized", LARGE.maximized, on=LARGE),
         click(LARGE.maximized.maximize),
         check("resolution-1920-restored", screen(on=LARGE), on=LARGE),
@@ -1579,11 +1610,13 @@ SCENARIOS = {
         click(SETTINGS.title_bar),
         key("home"),
         switched_to(SMALL),
+        KEEP_WITH_KEYS,
         click(SMALL.low(taskbar_button(WELCOME))),
         drag(300, 10, 340, 40),                 # Welcome, 40 to the right and 30 down
         click(SMALL.low(taskbar_button(SETTINGS))),
         key("end"),
         switched_to(LARGE),
+        KEEP_WITH_KEYS,
         check("resolution-1920-moved", screen(on=LARGE), on=LARGE),
         *OPEN_FIRST_FILE,
         click(EDITOR.maximize),
@@ -1591,11 +1624,13 @@ SCENARIOS = {
         click(LARGE.low(taskbar_button(SETTINGS))),
         key("home"),
         switched_to(SMALL),
+        KEEP_WITH_KEYS,
         click(SMALL.maximized.title_bar),       # the Text Editor's
         check("resolution-800-editor", screen(on=SMALL), on=SMALL),
         click(SMALL.low(taskbar_button(SETTINGS))),
         key("end"),
         switched_to(LARGE),
+        KEEP_WITH_KEYS,
         click(LARGE.maximized.title_bar),
         check("resolution-1920-editor", screen(on=LARGE), on=LARGE),
     ],
@@ -1615,6 +1650,7 @@ SCENARIOS = {
         switched_to(SMALL),
         move(400, 300),                         # nothing follows
         release(),
+        KEEP_WITH_KEYS,
         check("resolution-800-drag", screen(on=SMALL), on=SMALL),
         click(SMALL.low(taskbar_button(WELCOME))),
         click(SMALL.low(START_BUTTON)),
@@ -1628,7 +1664,110 @@ SCENARIOS = {
         click(480, 276),                        # Settings' title bar
         key("down"),
         switched_to(DEFAULT),
+        KEEP_WITH_KEYS,
         check("resolution-800-back", screen(SYSTEM.moved(-84, 200))),
+    ],
+    # The question whether to keep a new resolution, with the mouse. Settings hangs over the right
+    # and the bottom edge, and is moved in for it, to (308, 322). Go back works at once and puts
+    # everything back where it was. A click on Keep right after the question appeared does nothing,
+    # and a later one ends the question. From then on Settings belongs where it was moved in to: the
+    # next question does not leave it over the edge.
+    "resolution-question": [
+        plain_terminal(),
+        click(START_BUTTON),
+        click(menu_row(SETTINGS)),
+        click(*PAGE_DISPLAY),
+        drag(500, 256, 868, 602),               # Settings to (632, 590)
+        move(400, 560),
+        check("resolution-not-asked", screen()),
+        quickly(click(MODE_800[0] + 368, MODE_800[1] + 346), switched_to(SMALL),
+                click(GO_BACK[0] + 44, GO_BACK[1] + 78)),
+        went_back(DEFAULT),
+        move(400, 560),
+        check("resolution-not-asked", screen(), again=True),
+        move(KEEP[0] + 44, KEEP[1] + 78),
+        quickly(key("home"), switched_to(SMALL), click(KEEP[0] + 44, KEEP[1] + 78)),
+        check("resolution-question", screen(SETTINGS_ASKING.moved(44, 78), on=SMALL), on=SMALL),
+        click(KEEP[0] + 44, KEEP[1] + 78),
+        check("resolution-kept", SETTINGS.moved(44, 78), on=SMALL),
+        quickly(click(MODE_1024[0] + 44, MODE_1024[1] + 78), switched_to(DEFAULT),
+                click(GO_BACK[0] + 44, GO_BACK[1] + 78)),
+        went_back(SMALL),
+        move(KEEP[0] + 44, KEEP[1] + 78),
+        check("resolution-kept", SETTINGS.moved(44, 78), on=SMALL, again=True),
+    ],
+    # The same with five quick clicks. In 1280x720, Settings is near the right edge, and 1024x768
+    # brings Keep under the pointer: none of the clicks may answer. Once it is kept, and then
+    # 1280x720 again, Settings is back where it was, as every window that was not moved in. Last, it
+    # hangs over the left edge, and Go back comes under the pointer, which rests.
+    "resolution-clicks": [
+        plain_terminal(),
+        *OPEN_DISPLAY_PAGE,
+        click(*MODE_1280),
+        switched_to(MIDDLE),
+        pause(0.6),
+        click(*KEEP),
+        drag(500, 256, 902, 256),               # Settings to (666, 244)
+        move(MODE_1024[0] + 402, MODE_1024[1]),
+        check("resolution-1280", screen(on=MIDDLE), on=MIDDLE),
+        quick_clicks(*[(MODE_1024[0] + 402, MODE_1024[1])] * 5),
+        switched_to(DEFAULT),
+        check("resolution-clicks", screen(SETTINGS_ASKING.moved(268, 0))),
+        click(KEEP[0] + 268, KEEP[1]),
+        click(MODE_1280[0] + 268, MODE_1280[1]),
+        switched_to(MIDDLE),
+        pause(0.6),
+        click(KEEP[0] + 402, KEEP[1]),
+        move(MODE_1024[0] + 402, MODE_1024[1]),
+        check("resolution-1280", screen(on=MIDDLE), on=MIDDLE, again=True),
+        drag(1066, 256, 200, 256),              # Settings to (-200, 244)
+        move(GO_BACK[0] - 264, GO_BACK[1]),
+        key("home"),
+        switched_to(SMALL),
+        check("resolution-left", SETTINGS_ASKING.moved(-264, 0), on=SMALL),
+    ],
+    # Nobody answers: the question goes with its window, closed or minimized, and the resolution
+    # goes back. That it does so after 15 seconds is tested on the host, which has no need to wait.
+    "resolution-no-answer": [
+        plain_terminal(),
+        *OPEN_DISPLAY_PAGE,
+        key("home"),
+        switched_to(SMALL),
+        click(SETTINGS.close),
+        went_back(DEFAULT),
+        check("resolution-question-closed", screen()),
+        *OPEN_DISPLAY_PAGE,
+        key("home"),
+        switched_to(SMALL),
+        click(SETTINGS.minimize),
+        went_back(DEFAULT),
+        click(taskbar_button(SETTINGS)),
+        check("resolution-question-minimized", screen()),
+        hold_key("home", meanwhile=quickly(switched_to(SMALL), click(*GO_BACK))),
+        went_back(DEFAULT),                     # and the held key does not choose it again
+        move(taskbar_button(SETTINGS)),
+        check("resolution-question-minimized", screen(), again=True),
+    ],
+    # With a disk: a resolution that was not kept is not saved, but the theme that was changed
+    # during the question is. QEMU is killed during one question, and the shell's halt ends the
+    # session during the next one.
+    "resolution-not-saved": [
+        *OPEN_DISPLAY_PAGE,
+        key("home"),
+        switched_to(SMALL),
+        shell("theme dark"),
+        plain_terminal(),
+        check("resolution-question-dark", SETTINGS_ASKING, on=SMALL),
+        restart(),
+        plain_terminal(),
+        check("resolution-not-saved", screen()),
+        *OPEN_DISPLAY_PAGE,
+        key("home"),
+        switched_to(SMALL),
+        leave("halt"),
+        restart(),
+        plain_terminal(),
+        check("resolution-not-saved", screen(), again=True),
     ],
     # A machine without the memory for 1920x1080: the resolution stays, and Settings says why and
     # shows the one in use, until the page is opened again. Then another one works, and the panic
@@ -1645,6 +1784,7 @@ SCENARIOS = {
         key("tab"),
         key("up"),                              # from 1024x768, the one in use
         switched_to(SMALL),
+        KEEP_WITH_KEYS,
         check("resolution-after-no-memory", SETTINGS, on=SMALL),
         serial("crash null"),
         check("resolution-panic", screen(TERMINAL.masked(PANIC_REGISTERS), on=SMALL), on=SMALL),
@@ -1684,4 +1824,4 @@ MACHINES = {
 }
 
 # The scenarios with a disk. The others have none.
-DISKS = {"settings-saved", "editor-halt"}
+DISKS = {"settings-saved", "resolution-not-saved", "editor-halt"}

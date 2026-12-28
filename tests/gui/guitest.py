@@ -256,12 +256,12 @@ class Desktop:
         if self.proc.poll() is not None:
             raise TestError(f"QEMU exited (status {self.proc.returncode}) while {doing}")
 
-    def _wait(self, what, condition):
-        deadline = time.monotonic() + TIMEOUT
+    def _wait(self, what, condition, seconds=TIMEOUT):
+        deadline = time.monotonic() + seconds
         while not condition():
             self._check_running(f"waiting for {what}")
             if time.monotonic() > deadline:
-                raise TestError(f"timed out after {TIMEOUT:.0f} s waiting for {what}")
+                raise TestError(f"timed out after {seconds:.0f} s waiting for {what}")
             time.sleep(POLL)
 
     def _connect(self, sock_path):
@@ -425,16 +425,23 @@ class Desktop:
         if until:
             self._wait(repr(until), lambda: self.log_text().count(until) > seen)
 
-    def switched_to(self, mode):
+    def switched_to(self, mode, seconds=TIMEOUT):
         """Waits until the screen has this resolution. The pointer is where it was, or at the
         nearest edge."""
         self._wait(f"the resolution {mode}",
-                   lambda: images.size(self.screenshot()) == (mode.w, mode.h))
+                   lambda: images.size(self.screenshot()) == (mode.w, mode.h), seconds)
+        self.switched = time.monotonic()
         self.mode = mode
         self.changing = [*ALWAYS_CHANGING, *mode.clock.masks]
         if self.mouse:
             self.mouse = min(self.mouse[0], mode.w - 1), min(self.mouse[1], mode.h - 1)
             self.pointer = POINTER.moved(*self.mouse)
+
+    def went_back(self, mode):
+        """The same after an answer that goes back to the resolution before. It must be there 10 s
+        after the last switch, or the answer may have been missed: the kernel goes back by itself
+        after 15 s."""
+        self.switched_to(mode, max(0, self.switched + 10 - time.monotonic()))
 
     def heap_in_use(self):
         """What the kernel heap holds, as the shell's free command says it."""

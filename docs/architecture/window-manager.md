@@ -110,6 +110,10 @@ of the screen.
   Even then it has its old size again, unless the user changed that too: `set_home` keeps a width
   or a height that stays as it is on the screen.
   Apps open their windows at places for 1024x768, which `wm_create` fits in the same way.
+  `wm_move_in` moves a window that hangs over an edge all the way in, for the question whether to
+  [keep a new resolution](apps.md#settings-and-change-listeners). Its `home` stays, so the next
+  change of the resolution puts it back. When the user keeps this one, `wm_stay` makes the new
+  place its home, or the next question would leave it over the edge again.
 - **Maximize.** `wm_maximize` makes the window's frame fill `desktop_rect()`, the screen above
   the taskbar, 1024x736 by default; `wm_restore` puts it back to its `home`. The maximize
   button, and a double click on the title bar, toggle between the two. A double click is a

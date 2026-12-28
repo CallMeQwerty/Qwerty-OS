@@ -41,11 +41,18 @@
 #define PREVIEW_W      160
 #define PREVIEW_H      (WALLPAPER_ROWS * 20 + 2)
 
-/* The display page: the list of resolutions, and a line 12 px below it. */
+/* The display page: the list of resolutions, and a line 12 px below it. The question whether to
+ * keep a new one is beside the list, as wide as its text and as its two answers. */
 #define MODE_ROWS   5
 #define MODE_HINT_Y (LABEL_Y + MODE_ROWS * 20 + 2 + 12)
+#define QUESTION_X  (PAGE_X + PAGES_W + 8)
+#define QUESTION_W  168
+#define ANSWER_W    80
+#define BACK_TO_Y   100
+#define COUNTDOWN_Y 118
 
 #define NAME_MAX 16                             /* the longest name shown, with the NUL */
+#define ESC      0x1B
 
 enum page { PAGE_APPEARANCE, PAGE_WALLPAPER, PAGE_DISPLAY, PAGE_MOUSE, PAGE_CLOCK, NUM_PAGES };
 
@@ -64,6 +71,7 @@ static struct widget appearance_heading, theme_label, theme_choice, accent_label
     accent_name;
 static struct widget wallpaper_heading, wallpaper_list;
 static struct widget display_heading, mode_list, mode_hint;
+static struct widget question, keep, back, back_to, countdown;
 static struct widget mouse_heading, speed_label, speed, speed_value, speed_hint;
 static struct widget clock_heading, format_label, format;
 static struct widget note;
@@ -74,6 +82,10 @@ static struct widget *const appearance_page[] = {
 };
 static struct widget *const wallpaper_page[] = { &wallpaper_heading, &wallpaper_list, NULL };
 static struct widget *const display_page[] = { &display_heading, &mode_list, &mode_hint, NULL };
+/* These belong to the display page, too, but only show while a resolution is on trial. */
+static struct widget *const question_widgets[] = {
+    &question, &keep, &back, &back_to, &countdown, NULL,
+};
 static struct widget *const mouse_page[] = {
     &mouse_heading, &speed_label, &speed, &speed_value, &speed_hint, NULL,
 };
@@ -83,14 +95,15 @@ static struct widget *const *const page_widgets[NUM_PAGES] = {
 };
 
 /* The accents' and wallpapers' names as the window shows them, from the lower-case names
- * that the shell takes, the resolutions, the line below them, the speed as text and the line at
- * the bottom of the window. */
+ * that the shell takes, the resolutions, the line below them, what the question counts down to,
+ * the speed as text and the line at the bottom of the window. */
 static char accent_names[THEME_NUM_ACCENTS][NAME_MAX];
 static char wallpaper_names[WALLPAPER_COUNT][NAME_MAX];
 static const char *wallpaper_items[WALLPAPER_COUNT];
 static char mode_names[DISPLAY_MODES_MAX][NAME_MAX];
 static const char *mode_items[DISPLAY_MODES_MAX];
 static char mode_text[DISPLAY_ERROR_LEN + 1];
+static char countdown_text[QUESTION_W / GFX_GLYPH_W + 1];
 static char speed_text[4];
 static char note_text[NOTE_LEN + 1];
 
@@ -149,8 +162,6 @@ static void follow_settings(void)
     widget_set_value(&accent, a);
     widget_set_text(&accent_name, accent_names[a]);
     widget_set_value(&wallpaper_list, (int)(wallpaper_get() - wallpapers));
-    widget_set_value(&mode_list, display_current());    /* not the one that failed */
-    show_mode_hint();
     widget_set_value(&speed, mouse_get_speed());
     ksnprintf(speed_text, sizeof(speed_text), "%d", mouse_get_speed());
     widget_set_text(&speed_value, speed_text);
@@ -159,7 +170,7 @@ static void follow_settings(void)
         wm_invalidate_content(settings_window, preview_rect());
 }
 
-/* ---------- the user's changes ---------- */
+/* ---------- the pages ---------- */
 
 static void show_page(enum page p)
 {
@@ -173,6 +184,50 @@ static void show_page(enum page p)
             widget_set_visible(*wd, i == (int)p);
     wm_invalidate_content(settings_window, preview_rect());    /* drawn or cleared */
 }
+
+/* ---------- the question about a new resolution ---------- */
+
+static void show_countdown(void)
+{
+    struct display_mode m = display_kept();
+    ksnprintf(countdown_text, sizeof(countdown_text), "%dx%d in %d s", m.w, m.h,
+              display_seconds_left());
+    widget_set_text(&countdown, countdown_text);
+}
+
+/* Asks while a resolution is on trial, again for each new one, and not any more when it is over.
+ * The list stays on, to try another one; the pages do not, so that the question stays in view. */
+static void show_question(void)
+{
+    int asks = display_seconds_left() > 0;
+    if (!asks && !question.visible)
+        return;
+    for (struct widget *const *wd = question_widgets; *wd; wd++)
+        widget_set_visible(*wd, asks);
+    widget_set_enabled(&pages_list, !asks);
+    if (!asks) {
+        widget_panel_ask(&panel, NULL);
+        widget_focus(&mode_list);
+        return;
+    }
+    if (page != PAGE_DISPLAY) {                 /* chosen, and left before the switch */
+        widget_set_value(&pages_list, PAGE_DISPLAY);
+        show_page(PAGE_DISPLAY);
+    }
+    show_countdown();
+    widget_panel_ask(&panel, &back);
+    wm_move_in(settings_window);
+}
+
+/* After every switch, and after one that failed. */
+static void follow_display(void)
+{
+    widget_set_value(&mode_list, display_current());    /* not the one that failed */
+    show_mode_hint();
+    show_question();
+}
+
+/* ---------- the user's changes ---------- */
 
 static void page_changed(struct widget *wd, void *user)
 {
@@ -198,11 +253,27 @@ static void wallpaper_changed(struct widget *wd, void *user)
     wallpaper_set(&wallpapers[wd->value]);
 }
 
-/* The switch comes after this event, and then follow_settings. */
+/* The switch comes after this event, and then follow_display. */
 static void mode_changed(struct widget *wd, void *user)
 {
     (void)user;
     display_choose(display_mode_at(wd->value));
+}
+
+static void keep_clicked(struct widget *wd, void *user)
+{
+    (void)wd;
+    (void)user;
+    display_keep();
+    wm_stay(settings_window);                   /* or the next question starts over the edge */
+    show_question();
+}
+
+static void back_clicked(struct widget *wd, void *user)
+{
+    (void)wd;
+    (void)user;
+    display_go_back();
 }
 
 static void speed_changed(struct widget *wd, void *user)
@@ -242,12 +313,31 @@ static void settings_draw(struct window *w, struct rect damage)
         draw_preview(damage);
 }
 
+static void settings_key(struct window *w, int c)
+{
+    if (c == ESC)
+        display_go_back();
+    else
+        widget_window_key(w, c);
+}
+
+static void settings_every_second(struct window *w)
+{
+    if (display_seconds_left() == 0)
+        return;
+    if (w->visible)
+        show_countdown();
+    else
+        display_go_back();                      /* minimized: nobody sees the question */
+}
+
 static void settings_destroy(struct window *w)
 {
     (void)w;
+    display_go_back();
     theme_remove_listener(follow_settings);
     wallpaper_remove_listener(follow_settings);
-    display_remove_listener(follow_settings);
+    display_remove_listener(follow_display);
     mouse_remove_listener(follow_settings);
     clock_remove_listener(follow_settings);
     settings_file_remove_listener(show_note);
@@ -258,7 +348,8 @@ static void settings_destroy(struct window *w)
 static const struct window_class settings_class = {
     .draw = settings_draw,
     .mouse = widget_window_mouse,
-    .key = widget_window_key,
+    .key = settings_key,
+    .every_second = settings_every_second,
     .destroy = settings_destroy,
 };
 
@@ -301,6 +392,15 @@ static void add_widgets(void)
     widget_on_change(&mode_list, mode_changed, NULL);
     widget_label(p, &mode_hint, PAGE_X, MODE_HINT_Y, DISPLAY_ERROR_LEN * GFX_GLYPH_W, mode_text);
     show_mode_hint();
+    widget_label(p, &question, QUESTION_X, LABEL_Y, QUESTION_W, "Keep this resolution?");
+    widget_button(p, &keep, QUESTION_X, CONTROL_Y, ANSWER_W, "Keep");
+    widget_on_click(&keep, keep_clicked, NULL);
+    widget_button(p, &back, QUESTION_X + QUESTION_W - ANSWER_W, CONTROL_Y, ANSWER_W, "Go back");
+    widget_on_click(&back, back_clicked, NULL);
+    widget_label(p, &back_to, QUESTION_X, BACK_TO_Y, QUESTION_W, "Going back to");
+    widget_label(p, &countdown, QUESTION_X, COUNTDOWN_Y, QUESTION_W, countdown_text);
+    for (struct widget *const *wd = question_widgets; *wd; wd++)
+        widget_set_visible(*wd, 0);
 
     heading(&mouse_heading, "Mouse");
     widget_label(p, &speed_label, PAGE_X, LABEL_Y, 0, "Mouse speed");
@@ -344,9 +444,10 @@ struct window *settings_open(void)
     widget_panel_init(&panel, settings_window);
     add_widgets();
     show_page(PAGE_APPEARANCE);
+    show_question();                            /* it can be on trial without this window */
 
     if (theme_add_listener(follow_settings) || wallpaper_add_listener(follow_settings) ||
-        display_add_listener(follow_settings) || mouse_add_listener(follow_settings) ||
+        display_add_listener(follow_display) || mouse_add_listener(follow_settings) ||
         clock_add_listener(follow_settings) || settings_file_add_listener(show_note))
         panic("Settings: a list of setting listeners is full");
     return settings_window;
