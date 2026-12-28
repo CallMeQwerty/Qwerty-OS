@@ -15,7 +15,7 @@
  * free, a pointer the heap did not hand out, an overwritten header or canary) panics
  * with what was wrong and where.
  *
- * There is no lock: interrupt handlers must not use the heap. */
+ * Any thread may use the heap. A mutex protects it, so interrupt handlers must not. */
 
 #define HEAP_ALIGN 16
 
@@ -57,8 +57,9 @@ void heap_trim(void);
  * counts. Panics on the first problem. */
 void heap_check(void);
 
-/* For tests of what a caller does when memory runs out: the heap hands out n more blocks and
- * then none, until heap_fail_after(-1). A krealloc that need not move its block still works. */
+/* For tests of what a caller does when memory runs out: the heap hands out n more blocks to the
+ * calling thread and then none, until heap_fail_after(-1). A krealloc that need not move its
+ * block still works. The other threads notice nothing; one thread at a time can use this. */
 void heap_fail_after(int n);
 
 /* A quick check of the heap at boot: allocates, resizes and frees a few blocks, checks

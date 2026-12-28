@@ -1,4 +1,5 @@
 #include "drivers/rtc.h"
+#include "arch/x86/cpu.h"
 #include "arch/x86/io.h"
 #include "lib/kstring.h"
 
@@ -7,10 +8,14 @@
 
 /* CMOS real-time clock. QEMU keeps it in UTC unless started with -rtc base=localtime. */
 
+/* Two ports for one register, so no other thread may come in between. */
 static uint8_t cmos_read(uint8_t reg)
 {
+    uint32_t flags = irq_save();
     outb(0x70, reg);
-    return inb(0x71);
+    uint8_t value = inb(0x71);
+    irq_restore(flags);
+    return value;
 }
 
 static void wait_update_done(void)

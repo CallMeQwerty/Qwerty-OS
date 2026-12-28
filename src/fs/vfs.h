@@ -21,8 +21,10 @@
  * a change, a part of it may be done. The tree is still usable then, and no other file is
  * damaged.
  *
- * Interrupt handlers must never call the VFS: it uses the kernel heap, and like the heap it
- * has no lock. */
+ * Any thread may call it. One call runs at a time, whichever file system it is for, so a call sees
+ * the others as a whole or not at all. The descriptors are shared, and so is the position of each:
+ * two threads that read from one descriptor each get a part. Interrupt handlers must never call
+ * the VFS. */
 
 #define VFS_NAME_MAX  255                       /* bytes in one name of a path, at most */
 #define VFS_SIZE_MAX  0xFFFFFFFFu               /* bytes in one file, at most, as on FAT32 */

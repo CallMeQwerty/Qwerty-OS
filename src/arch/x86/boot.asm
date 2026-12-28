@@ -18,18 +18,19 @@ align 4
 section .bss align=4096
 global boot_stack_guard
 global boot_stack
+global boot_stack_end
 boot_stack_guard:
     resb 4096
 boot_stack:
     resb 16384
-stack_top:
+boot_stack_end:
 
 section .text
 global _start
 extern kernel_main
 
 _start:
-    mov esp, stack_top              ; on a page boundary: 16-byte aligned at the call below
+    mov esp, boot_stack_end           ; on a page boundary: 16-byte aligned at the call below
     sub esp, 8
     push ebx                        ; arg 2: multiboot info pointer
     push eax                        ; arg 1: multiboot magic

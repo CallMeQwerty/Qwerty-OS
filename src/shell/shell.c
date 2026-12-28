@@ -22,6 +22,7 @@
 #include "kernel/memory.h"
 #include "kernel/multiboot.h"
 #include "kernel/pmm.h"
+#include "kernel/thread.h"
 #include "kernel/vmm.h"
 #include "lib/kstring.h"
 #include "shell/disktest.h"
@@ -277,8 +278,8 @@ static void cmd_mouse(const char *args)
         kprintf("The mouse speed applies to the desktop only, which is not running.\n");
 }
 
-/* Blocks the shell and, in GUI mode, the whole desktop until the scheduler arrives
- * (roadmap v0.5.0), so the wait is capped at one minute. */
+/* Blocks the shell and, in GUI mode, the whole desktop, which runs in the same thread. So the wait
+ * is capped at one minute. */
 #define SLEEP_MAX_MS 60000u
 
 static void cmd_sleep(const char *args)
@@ -324,6 +325,29 @@ static void cmd_heaptest(const char *args)
         return;
     }
     heap_stress_test(operations);
+}
+
+/* Each is asked for on its own, so one that ends meanwhile can hide the one after it. */
+static void cmd_threads(const char *args)
+{
+    (void)args;
+    struct thread_info t;
+    for (unsigned i = 0; thread_get_info(i, &t) == 0; i++)
+        kprintf("  %s%s%s%s%u of %u bytes of stack used\n", t.name,
+                "                " + strlen(t.name), t.state, "         " + strlen(t.state),
+                t.stack_used, t.stack_size);
+}
+
+#define THREADTEST_DEFAULT 200u
+#define THREADTEST_MAX     100000u
+
+static void cmd_threadtest(const char *args)
+{
+    unsigned rounds = THREADTEST_DEFAULT;
+    if (*args && (parse_uint(args, &rounds) || rounds == 0 || rounds > THREADTEST_MAX))
+        kprintf("usage: threadtest [rounds, 1 to %u]\n", THREADTEST_MAX);
+    else
+        thread_stress_test(rounds);
 }
 
 #define FSTEST_DEFAULT      20000u
@@ -386,12 +410,30 @@ static __attribute__((noinline)) unsigned overflow_stack(unsigned depth)
     return depth == UINT32_MAX ? 0 : overflow_stack(depth + 1) + here[0];
 }
 
+static void use_up_stack(void *arg)
+{
+    (void)arg;
+    overflow_stack(0);
+}
+
+/* The page fault comes in the middle of a kprintf, which holds the console's lock. */
+static void print_nowhere(void *arg)
+{
+    kprintf("This text is at address 16: %s\n", (const char *)arg);
+}
+
 #define STACK_LEFT 900                          /* bytes: a panic that paints takes more */
 
 static void cmd_crash(const char *args)
 {
-    if (strcmp(args, "stack") == 0) {
-        overflow_stack(0);
+    /* In a thread of its own, to show that the panic names it. */
+    int stack = strcmp(args, "stack") == 0;
+    if (stack || strcmp(args, "lock") == 0) {
+        struct thread *t = stack ? thread_create("deep", use_up_stack, NULL)
+                                 : thread_create("printer", print_nowhere, (void *)16);
+        if (t)
+            thread_join(t);
+        kprintf(t ? "The thread ended without a panic.\n" : "crash: out of memory\n");
         return;
     }
     if (strcmp(args, "full") == 0) {
@@ -421,7 +463,7 @@ static void cmd_crash(const char *args)
         return;
     }
     if (*args) {
-        kprintf("usage: crash [null|heap|stack|full|lost]\n");
+        kprintf("usage: crash [null|heap|stack|full|lost|lock]\n");
         return;
     }
     /* A real div instruction: in C, gcc rewrites 1/x without dividing. Raises #DE. */
@@ -518,7 +560,9 @@ static const struct command commands[] = {
     { "sleep",     "sleep <ms> - wait",                                             cmd_sleep     },
     { "disks",     "list the disks and their free space",                           cmd_disks     },
     { "disktest",  "disktest <disk> [write|check <n>] - test a disk",               disktest      },
-    { "crash",     "crash [null|heap|stack|full|lost] - show the panic screen",     cmd_crash     },
+    { "threads",   "list the kernel's threads",                                     cmd_threads   },
+    { "threadtest", "threadtest [n] - stress-test threads and locks",               cmd_threadtest },
+    { "crash",     "crash [null|heap|stack|full|lost|lock] - show the panic screen", cmd_crash    },
     { "reboot",    "reboot [now] - restart the machine, now: lose unsaved text",    cmd_reboot    },
     { "halt",      "halt [now] - power off or stop, now: lose unsaved text",        cmd_halt      },
 };
@@ -533,7 +577,7 @@ static void cmd_help(const char *args)
         return;
     }
     for (unsigned i = 0; i < NUM_COMMANDS; i++)
-        kprintf("  %s%s- %s\n", commands[i].name, "          " + strlen(commands[i].name),
+        kprintf("  %s%s- %s\n", commands[i].name, "           " + strlen(commands[i].name),
                 commands[i].help);
     kprintf("For files: ls, cd, pwd, cat, touch, mkdir, rm, cp, mv. 'help files' tells more.\n");
 }

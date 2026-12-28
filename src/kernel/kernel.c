@@ -20,6 +20,7 @@
 #include "kernel/multiboot.h"
 #include "kernel/panic.h"
 #include "kernel/pmm.h"
+#include "kernel/thread.h"
 #include "kernel/vmm.h"
 #include "shell/shell.h"
 
@@ -53,6 +54,7 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
     const char *heap_failure = heap_self_test();
     if (heap_failure)
         panic("Kernel heap self-test failed\n%s.", heap_failure);
+    thread_init();                              /* this code is the thread "main" from now on */
     const char *fs_failure = fs_self_test();    /* before there is a root to leave traces in */
     if (fs_failure)
         panic("File system self-test failed\n%s.", fs_failure);

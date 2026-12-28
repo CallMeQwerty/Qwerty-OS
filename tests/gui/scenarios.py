@@ -1811,6 +1811,13 @@ SCENARIOS = {
         serial("crash full"),
         check("panic-stack-full", TERMINAL.masked(PANIC_REGISTERS_SHORT)),
     ],
+    # A panic in a second thread, in the middle of a kprintf: it must get through the console's lock
+    # to print, and paint the desktop, which belongs to the first thread.
+    "panic-lock": [
+        plain_terminal(),
+        serial("crash lock"),
+        check("panic-lock-held", TERMINAL.masked(PANIC_REGISTERS)),
+    ],
     # The panic screen while the Terminal is scrolled back, with the thumb held: it shows the end of
     # the output, without the scrollbar.
     "scrollback-panic": [

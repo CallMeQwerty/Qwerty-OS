@@ -21,8 +21,9 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
 | Reboot and power-off | `arch/x86/power.c` | `0x64` 8042 status and command; `0x604` and `0xB004` ACPI PM1a control | |
 
 - **PIT.** Channel 0 in mode 3 with divisor `1193182 / 100`, so IRQ 0 fires 100 times a
-  second and increments `ticks`. `timer_sleep_ms` rounds up to whole 10 ms ticks and halts
-  between them.
+  second, increments `ticks` and lets the [scheduler](threads.md#scheduler) end the current
+  thread's turn. `timer_sleep_ms` rounds up to whole 10 ms ticks and lets other threads run
+  meanwhile.
 - **Keyboard.** Scan code set 1, US layout. Tracks Shift, Ctrl and Caps Lock; Ctrl plus a
   letter arrives as 1-26. Keys that are not characters arrive as codes above `0x7F`, which
   the shell ignores as it ignores every non-ASCII byte: the arrows (`KEY_UP`, `KEY_DOWN`,
@@ -63,7 +64,8 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
 - **Input queues.** The keyboard fills a 128-entry ring of characters and key codes,
   the mouse a 64-entry ring of events. Each has one producer and one consumer: the IRQ
   handler only moves `head`, the reader only moves `tail`, so neither needs a lock. When a
-  queue is full, new input is dropped.
+  queue is full, new input is dropped. After each key or event the handler calls `input_arrived`
+  (`drivers/input.c`), which wakes the thread that waits for input.
 - **RTC.** Waits for the update-in-progress flag to clear and reads seconds, minutes and
   hours until two reads in a row agree. Converts from BCD and from 12-hour format when
   status register B says so. `rtc_now` also reads the date, for the times of files on a disk, and
@@ -71,6 +73,9 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
   `-rtc base=localtime`, which the Makefile passes.
 - **Serial.** COM1 at 38400 baud, 8N1, FIFOs on, no interrupts. Output turns `\n` into
   CR LF and `\b` into backspace, space, backspace. Input turns CR into `\n` and DEL into `\b`.
+  If the line does not drain within 100,000 looks at its status, the character is dropped, and
+  so is each one after it at the first look, until the line drains again: a serial port that
+  nobody reads slows a command down once and not for every character.
 - **PCI.** Configuration mechanism #1. `pci_find_device(vendor, device)` scans all 256
   buses and 32 slots, and functions 1-7 only for multi-function devices.
 - **Bochs display adapter.** `bga_detect` accepts IDs `0xB0C2`-`0xB0CF` (versions with
@@ -130,14 +135,15 @@ Every function returns 0 or a negative code:
   that cache is written out. In QEMU a flush makes the host write the image to its disk, which
   took 1 to 15 ms, against 1 ms or less for a write of 4 KiB. So `block_write` does not flush by
   itself, and a file system flushes at the points that matter to it.
-- **Long transfers.** There is no scheduler yet, so the desktop stands still during a call. A
-  call moves at most 128 sectors, 64 KiB, which is the largest cluster of FAT32 and takes about
-  5 ms in QEMU without KVM (13 to 17 MB/s). Code that moves more calls again for each piece, and
-  can later let other work run in between.
+- **One at a time.** Any thread may call. A [mutex](threads.md#locks) for all disks keeps the
+  calls apart, because two drives on a channel share its registers.
+- **Long transfers.** Other threads have their turns during a call, but one that needs a disk
+  waits for the end of it. A call moves at most 128 sectors, 64 KiB, which is the largest cluster of FAT32 and takes about
+  5 ms in QEMU without KVM (13 to 17 MB/s). Code that moves more calls again for each piece.
 - **Interrupts stay on** during a transfer, so the clock runs, and keys and mouse movements
   wait in their queues. The drive waits for the CPU between any two words, so an interrupt
   cannot make it lose data. With interrupts off a call is refused: the time limits would
-  stand still, and an interrupt handler could be in the middle of another transfer.
+  stand still, and an interrupt handler cannot wait for the mutex.
 
 ### IDE driver
 

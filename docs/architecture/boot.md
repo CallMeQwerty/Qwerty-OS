@@ -22,7 +22,8 @@ flowchart TD
     vmmtest -->|yes| heap["heap_init: the heap's place above RAM"]
     heap --> heaptest{"heap_self_test passed?"}
     heaptest -->|no| heapstop["Panic: print why and halt"]
-    heaptest -->|yes| fstest{"fs_self_test passed?"}
+    heaptest -->|yes| threads["thread_init: the idle thread"]
+    threads --> fstest{"fs_self_test passed?"}
     fstest -->|no| fsstop["Panic: print why and halt"]
     fstest -->|yes| root["ramfs_create, vfs_mount: an empty RAM file system at /"]
     root --> drivers["timer_init, keyboard_init, mouse_init"]
@@ -66,6 +67,7 @@ flowchart TD
    | `vmm_self_test()` | Maps, checks and unmaps a test page. If it fails, `panic` prints why and halts |
    | `heap_init()` | Places the kernel heap at the start of the free window above RAM; see [Kernel heap](memory.md#kernel-heap). Nothing is mapped until something allocates |
    | `heap_self_test()` | Allocates, resizes and frees a few blocks and checks that damage is detected. If it fails, `panic` prints why and halts |
+   | `thread_init()` | Makes the idle thread. The code that runs is the thread `main` from now on; see [Threads and locks](threads.md) |
    | `fs_self_test()` | Mounts, uses and unmounts file systems of its own; see [File systems](filesystem.md#tests). If it fails, `panic` prints why and halts |
    | `vfs_mount("/", ...)` | Mounts an empty RAM file system as the root. Without memory for it, the kernel panics |
    | `timer_init()` | PIT at 100 Hz, unmasks IRQ 0 |
@@ -122,17 +124,17 @@ overflow`:
 
 ```text
 *** KERNEL PANIC: Stack overflow ***
-The boot stack ran into the guard page below it.
-err=00000000  eip=0012fb96  cs=0008  eflags=00000206
-eax=000000c9  ebx=001bf1a6  ecx=00134fd2  edx=001bf1ab
-esi=001bf1a0  edi=00000014  ebp=00142038  esp=00141ff0  cr2=00141fec
-System halted.
+The thread "deep" ran into the guard page below its stack.
+err=00000000  eip=001320e6  cs=0008  eflags=00000282
+eax=000000cc  ebx=00000000  ecx=00000000  edx=ff80ffe8
+esi=00000000  edi=00000000  ebp=ff80c018  esp=ff80bfd0  cr2=ff80bfcc
+System halted. Thread: deep
 ```
 
-`crash stack` shows it. A stack pointer that leads to any other address that is not mapped ends in
-`Double fault (exception 8)`, as `crash lost` shows. There is no way back from a double fault, and
-no other task switch in hardware. `cpu_tss` is otherwise unused until user mode, which needs its
-`esp0`: the stack that the CPU loads when an interrupt comes in ring 3.
+`crash stack` shows it, in a thread of its own. A stack pointer that leads to any other address that
+is not mapped ends in `Double fault (exception 8)`, as `crash lost` shows. There is no way back from
+a double fault, and no other task switch in hardware. `cpu_tss` is otherwise unused until user mode,
+which needs its `esp0`: the stack that the CPU loads when an interrupt comes in ring 3.
 
 ### The panic stack
 
@@ -197,6 +199,7 @@ sequenceDiagram
         Handler->>Driver: irq_handlers[n](regs)
         Driver-->>Handler: Return
         Handler->>PIC: EOI, slave first for IRQ 8-15
+        Note over Handler: Other threads may run here
         Handler-->>Common: Return
     end
     Common->>CPU: Pop registers, drop vector and error code, iret
@@ -225,8 +228,9 @@ Step by step:
      print, in white on red, `*** KERNEL PANIC: <first line of the message> ***` and the
      rest of the message. `panic_regs` adds the error code, `EIP`, `CS`, `EFLAGS`, the
      general registers, `ESP` as it was before the exception, and `CR2`. Then they print
-     `System halted.`, call `console_flush()` so the desktop shows it, and halt. All of this
-     happens on the [panic stack](#the-panic-stack).
+     `System halted.` with the name of the thread that ran, call `console_flush()` so the
+     desktop shows it, and halt. All of this happens on the [panic stack](#the-panic-stack).
+     It works from any thread, and [locks](threads.md#locks) do not stop it.
 
      A fault while the panic prints or paints, for example in the console's cells or in a
      bad `%s` argument, panics again. That nested panic prints the same text to the serial
@@ -237,6 +241,8 @@ Step by step:
      in-service register. A spurious IRQ 7 gets no EOI; a spurious IRQ 15 gets an EOI on the
      master only, which did see the cascade. Otherwise the registered handler runs, if any,
      and `pic_eoi` acknowledges the IRQ: slave then master for IRQ 8-15, master only for
-     0-7.
+     0-7. If the handler woke a thread, or the timer ended a turn,
+     `thread_leave_interrupt` then [switches to another thread](threads.md#scheduler), and
+     this one goes on from here when its turn comes.
 5. **Return.** `isr_common` pops the segment registers and `popa`, drops the vector and the
    error code, and `iret` restores `EIP`, `CS` and `EFLAGS`, including the interrupt flag.

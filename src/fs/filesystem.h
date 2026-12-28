@@ -34,7 +34,8 @@ struct vfs_name {
     uint32_t len;
 };
 
-/* Each function returns 0 or a VFS_ERR_ code. dir is always a directory of this file system.
+/* Each function returns 0 or a VFS_ERR_ code. dir is always a directory of this file system. The
+ * VFS calls one function at a time, of all file systems, so none needs a lock of its own.
  *
  * Success means that the whole change is with the device: contents, size and directory entry.
  * Nothing may wait in memory for a later call or for release.
@@ -93,5 +94,9 @@ struct filesystem {
 /* Keeps node in use until vfs_put, and returns it. */
 struct vnode *vfs_hold(struct vnode *node);
 void vfs_put(struct vnode *node);
+
+/* The VFS's lock, for calls to a mounted file system that do not go through the VFS. */
+void vfs_lock(void);
+void vfs_unlock(void);
 
 #endif

@@ -1,6 +1,7 @@
 #include "kernel/pmm.h"
 #include "kernel/console.h"
 #include "kernel/multiboot.h"
+#include "kernel/mutex.h"
 #include "lib/kstring.h"
 
 #include <stddef.h>
@@ -30,6 +31,10 @@ static uint32_t search_word;                    /* no free frame in the words be
 static int modules_apart;                       /* the modules share no frame with anything */
 
 static const struct multiboot_info *boot_info;
+
+/* The functions that change the bitmaps hold it. The counts are single words, which can be read
+ * at any time. */
+static struct mutex lock = MUTEX("page frames", MUTEX_FRAMES);
 
 /* Set by linker.ld around the whole kernel image. */
 extern const char kernel_start[], kernel_end[];
@@ -200,7 +205,8 @@ void pmm_init(const struct multiboot_info *mbi)
     }
 }
 
-uint32_t pmm_alloc_frame(void)
+/* pmm_alloc_frame without the lock, for the self-test: it takes every frame of the machine. */
+static uint32_t take_frame(void)
 {
     for (uint32_t w = search_word; w < BITMAP_WORDS; w++) {
         if (used[w] == 0xFFFFFFFFu)
@@ -215,6 +221,12 @@ uint32_t pmm_alloc_frame(void)
     return 0;
 }
 
+uint32_t pmm_alloc_frame(void)
+{
+    MUTEX_HOLD(&lock);
+    return take_frame();
+}
+
 /* Why addr cannot be freed, or NULL if it can. Changes nothing. */
 static const char *free_error(uint32_t addr)
 {
@@ -227,7 +239,8 @@ static const char *free_error(uint32_t addr)
     return NULL;
 }
 
-int pmm_free_frame(uint32_t addr)
+/* pmm_free_frame without the lock. */
+static int give_frame(uint32_t addr)
 {
     const char *error = free_error(addr);
     if (error) {
@@ -241,6 +254,12 @@ int pmm_free_frame(uint32_t addr)
     if (frame / 32 < search_word)
         search_word = frame / 32;
     return 0;
+}
+
+int pmm_free_frame(uint32_t addr)
+{
+    MUTEX_HOLD(&lock);
+    return give_frame(addr);
 }
 
 /* The frames that pmm_release_module(index) can free: returns how many, and the first in *first. */
@@ -264,6 +283,7 @@ uint32_t pmm_module_frames(uint32_t index)
 
 uint32_t pmm_release_module(uint32_t index)
 {
+    MUTEX_HOLD(&lock);
     uint32_t first, n = module_frames(index, &first);
     for (uint32_t i = 0; i < n; i++) {
         clear_bit(reserved, first + i);
@@ -366,7 +386,7 @@ const char *pmm_self_test(void)
     /* Allocate every free frame. They come lowest first, so each address must be
      * above the one before; that also shows that no frame is handed out twice. */
     uint32_t count = 0, first = 0, prev = 0, addr;
-    while ((addr = pmm_alloc_frame()) != 0) {
+    while ((addr = take_frame()) != 0) {
         if (addr % PMM_FRAME_SIZE)
             return "a frame is not 4 KiB aligned";
         if (count > 0 && addr <= prev)
@@ -386,22 +406,22 @@ const char *pmm_self_test(void)
 
     /* Nothing else allocates yet, so the frames to free are all that are not reserved. */
     for (uint32_t frame = 0; frame < MAX_FRAMES; frame++) {
-        if (!test_bit(reserved, frame) && pmm_free_frame(frame << FRAME_SHIFT) != 0)
+        if (!test_bit(reserved, frame) && give_frame(frame << FRAME_SHIFT) != 0)
             return "an allocated frame could not be freed";
     }
     if (pmm_free_frames() != free_before || memcmp(used, reserved, sizeof(used)) != 0)
         return "frames leaked after freeing every frame";
 
     /* The lowest frame is handed out again, and frees that would corrupt the bitmap
-     * are refused. free_error() is what pmm_free_frame() checks, without the message.
+     * are refused. free_error() is what give_frame() checks, without the message.
      * The unaligned address points into an allocated frame, so that only the alignment
      * check can refuse it. */
-    addr = pmm_alloc_frame();
+    addr = take_frame();
     if (addr != first)
         return "the lowest free frame was not handed out again";
     if (!free_error(addr + 1))
         return "a free of an unaligned address was not caught";
-    if (pmm_free_frame(addr) != 0)
+    if (give_frame(addr) != 0)
         return "an allocated frame could not be freed";
     if (!free_error(addr))
         return "a double free was not caught";

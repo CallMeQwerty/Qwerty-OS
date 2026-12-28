@@ -19,7 +19,7 @@ system can be tested without a display:
    each one. The kernel clears the UART FIFO when it sets up COM1, so nothing is typed before
    the first prompt.
 3. Run `help`, `echo`, `mem`, `vm`, `free`, `heaptest`, `free` again, `fstest`,
-   `fstest shell`, a [session with files](#sessions), `help files`, `uptime`, a bad `color`,
+   `fstest shell`, `threadtest`, `threads`, a [session with files](#sessions), `help files`, `uptime`, a bad `color`,
    switches of the theme and the accent, a bad `theme` and `accent`, a switch of the
    wallpaper, a bad `wallpaper`, `clock 12`, `clock 24` and a bad `clock`, `mouse 8`, a bad
    `mouse` and `mouse 5`, `widgets`, `disks`, an unknown command, a bad `halt` and `reboot`, and
@@ -32,7 +32,7 @@ system can be tested without a display:
    use at boot. The heap must report a passed self-test at `0xc0000000`. `vm` must report
    `CR0.PG = 1` and the expected map: the first page unmapped, RAM up to `0xc0000000`, the
    heap's pages from there, nothing up to the framebuffer, the framebuffer's 4 MiB, and
-   nothing above it. `heaptest` must print `heaptest: passed`. Both `free` outputs must
+   above it only the idle thread's stack, with nothing mapped around it. `heaptest` must print `heaptest: passed`. Both `free` outputs must
    agree with the boot line: the same total, reserved and allocated adding up to used and
    used and free to the total, in KiB and in MiB, reserved at most 128 KiB below what was
    in use at boot, free 2 to 16 MiB below what was free then (the desktop's back buffer),
@@ -51,6 +51,8 @@ system can be tested without a display:
    and the `cat` of a binary file in `fstest shell` must print `?` for its control characters.
    Its `cp` to a disk that fails for good must say that an unfinished copy may be left,
    and its `mv` in a directory that is gone must say so.
+   `threadtest` must print `threadtest: passed`, and the line of each of its threads must come
+   whole. `threads` must list `main` and `idle`, and none of the threads of `threadtest`.
    The kernel boots without an archive, so `fstest files` must find `/` empty, and there must be
    no message about it.
 5. Boot a second time with a 64 KiB Multiboot module of zeros (`-initrd`). The allocator's
@@ -147,15 +149,16 @@ system can be tested without a display:
 26. Boot a twenty-third time with the same file and a directory `settings.new`. A change must
     leave the file alone until the directory is gone. Then `halt` must save every change, keep the
     other lines and the file's name, and leave a volume without errors.
-27. Boot a twenty-fourth time, and run `vm` and `crash stack`. It must end in the panic `Stack
-    overflow`, with `CR2` in the page that `vm` shows as not mapped: the guard page below the boot
-    stack. Without the [task for double faults](boot.md#double-faults-and-the-task-state-segments)
+27. Boot a twenty-fourth time, and run `crash stack`. It must end in the panic `Stack overflow`
+    with the name of the thread, and with `CR2` right below its stack. Without the [task for double faults](boot.md#double-faults-and-the-task-state-segments)
     the PC would reset.
 28. Boot a twenty-fifth time, and run `crash full`, an invalid instruction with 900 bytes of stack
     left. That must be the only panic, not followed by a stack overflow.
 29. Boot a twenty-sixth time, and run `crash lost`, a push with a stack pointer into the first
     page. It must end in the panic `Double fault`, which must not claim a stack overflow.
-30. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
+30. Boot a twenty-seventh time, and run `crash lock`, which fails in the middle of a `kprintf`. The
+    panic must print although the thread holds the console's lock.
+31. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
     a flush return an error (the first of these disks has a file system, away from the bad
     sector), and a `null-co` disk takes 12 seconds for each read, longer than the
     driver waits. Each must end in the right error, and the other disk on the slow one's channel
@@ -346,6 +349,7 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `panic` | `panic-page-fault`, the panic screen after `crash null` with the Terminal minimized and the start menu open: the panic closes the menu and shows the Terminal |
 | `panic-stack` | `panic-stack-overflow`, the Terminal with the panic screen after `crash stack`, which the task for double faults paints |
 | `panic-full` | `panic-stack-full`, the Terminal with the panic screen after `crash full`: a panic with 900 bytes of stack left, less than it takes to paint the desktop |
+| `panic-lock` | `panic-lock-held`, the Terminal with the panic screen after `crash lock`: a thread other than the desktop's failed in the middle of a `kprintf`, with the console's lock held |
 | `panic-taskbar` | `panic-taskbar-hover-cleared`, the panic screen after `crash null` with the pointer on Welcome's taskbar button, which the panic draws without the hover |
 
 **Updating the references.** A change that is meant to look different runs
@@ -432,6 +436,23 @@ QEMU cannot show. It takes about half a minute and needs only `gcc` and Python. 
 compiled with the address and undefined behavior sanitizers. `tests/host/include/` has the
 headers that take the place of the kernel's own: port access goes to the test instead of to the
 hardware.
+
+### Threads
+
+`tests/host/thread_test.c` runs `kernel/thread.c` and `kernel/mutex.c` with contexts of the C
+library in the place of the kernel's stacks. Interrupts come at random wherever the kernel turns
+them on: a tick, or a device that wakes a thread. That is far more often than in QEMU, and in
+another order with each of the 60 random seeds. Threads count under two mutexes, one inside the
+other, pass things on through wait queues, wait for the device, sleep while the ticks start again
+from 0, and start and end. No switch may happen with interrupts on, no interrupt while they are
+off, and no thread may free the stack that it runs on. If every thread waits for 100,000 ticks, a
+wake-up was lost. Then the test makes each mistake that must panic, such as locks in the wrong
+order, and compares the message. AddressSanitizer does not know threads that change stacks, so
+this test runs with the other sanitizer only.
+
+The other host tests have a single thread, but the kernel's own mutexes
+(`tests/host/one_thread.c`): a lock taken twice or in the wrong order, or still held at the end,
+fails the test.
 
 ### IDE disks
 

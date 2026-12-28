@@ -1,18 +1,19 @@
 #include "drivers/timer.h"
-#include "arch/x86/cpu.h"
 #include "arch/x86/idt.h"
 #include "arch/x86/io.h"
+#include "kernel/thread.h"
 
 #include <stdint.h>
 
 #define PIT_BASE_HZ 1193182u
 
-static volatile uint32_t ticks;
+static volatile uint32_t ticks;                 /* only the interrupt handler writes it */
 
 static void timer_irq(struct regs *r)
 {
     (void)r;
     ticks++;
+    thread_tick();
 }
 
 void timer_init(void)
@@ -32,9 +33,6 @@ uint32_t timer_ticks(void)
 
 void timer_sleep_ms(uint32_t ms)
 {
-    uint32_t start = ticks;
     const uint32_t ms_per_tick = 1000 / TIMER_HZ;
-    uint32_t wait = ms / ms_per_tick + (ms % ms_per_tick != 0);    /* round up, no overflow */
-    while (ticks - start < wait)                /* unsigned math survives wraparound */
-        irq_enable_and_halt();
+    thread_sleep(ms / ms_per_tick + (ms % ms_per_tick != 0));      /* round up, no overflow */
 }

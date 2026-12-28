@@ -33,6 +33,21 @@ static inline int irq_enabled(void)
     return (eflags & EFLAGS_IF) != 0;
 }
 
+/* Turns interrupts off for a few instructions, whether they are on or not: irq_restore, with
+ * what irq_save returned, puts them back as they were. */
+static inline uint32_t irq_save(void)
+{
+    uint32_t eflags;
+    __asm__ volatile ("pushfl; popl %0; cli" : "=r"(eflags) : : "memory");
+    return eflags;
+}
+
+static inline void irq_restore(uint32_t eflags)
+{
+    if (eflags & EFLAGS_IF)
+        irq_enable();
+}
+
 /* Enables interrupts and sleeps until the next one. sti takes effect only after the
  * next instruction, so no IRQ can arrive before hlt: called with interrupts off after
  * finding nothing to do, it cannot miss the wakeup. Keep both in one asm statement, so

@@ -1,0 +1,112 @@
+#ifndef QWERTY_KERNEL_THREAD_H
+#define QWERTY_KERNEL_THREAD_H
+
+#include <stdint.h>
+
+/* Kernel threads and the scheduler. All threads share the kernel's address space, and each has a
+ * stack of its own. One CPU runs one of them at a time: in turn, for at most a tick of the timer
+ * while others are ready.
+ *
+ * docs/architecture/threads.md says which thread owns what, and which lock protects what the
+ * threads share. Most code needs kernel/mutex.h and not the wait queues here. */
+
+struct mutex;
+struct thread;
+
+/* Threads that wait for the same thing, the first one first. All zeros is an empty queue. */
+struct wait_queue {
+    struct thread *first, *last;
+};
+
+enum thread_state {
+    THREAD_READY,                               /* could run, and waits for its turn */
+    THREAD_RUNNING,
+    THREAD_WAITING,                             /* in a wait queue, or until a tick, or both */
+    THREAD_EXITED,                              /* only thread_join is left to do */
+};
+
+#define THREAD_NAME_MAX 16
+
+/* The fields belong to thread.c, and held to mutex.c. */
+struct thread {
+    char name[THREAD_NAME_MAX];
+    enum thread_state state;
+    uintptr_t context;                          /* while it does not run: see context.h */
+    uintptr_t stack, stack_end;
+    void (*entry)(void *arg);
+    void *arg;
+    struct wait_queue *queue;                   /* where it waits; NULL: nowhere */
+    struct thread *next;                        /* in that queue */
+    int timed;                                  /* it waits until tick wake_at at the latest */
+    int timed_out;                              /* the last wait ended because of that */
+    uint32_t wake_at;
+    struct mutex *held;                         /* the one that it locked last */
+    struct wait_queue joiners;
+    struct thread *all_next;
+};
+
+/* The code that runs before this is the thread "main", and stays it. Call it after heap_init and
+ * before interrupts are on. Panics without memory. */
+void thread_init(void);
+
+/* Starts a thread that runs entry(arg) and ends when that returns. The name is copied, and cut
+ * after 15 characters. Returns NULL without memory. Whoever starts a thread must also join it. */
+struct thread *thread_create(const char *name, void (*entry)(void *arg), void *arg);
+/* Waits until t has ended, and gives back its memory; t is gone then. The caller must not hold a
+ * mutex, because t could need it to end. */
+void thread_join(struct thread *t);
+/* Ends the calling thread. */
+__attribute__((noreturn)) void thread_exit(void);
+
+struct thread *thread_current(void);
+
+/* Lets the other threads that are ready run first. */
+void thread_yield(void);
+/* Waits for a number of ticks. The first one can come at once. */
+void thread_sleep(uint32_t ticks);
+
+/* Waiting for something that another thread or an interrupt handler does:
+ *
+ *     uint32_t flags = irq_save();
+ *     while (!there)
+ *         thread_wait(&queue);
+ *     irq_restore(flags);
+ *
+ * and on the other side, after there = 1, thread_wake_all(&queue). Between the look and the wait
+ * interrupts must be off, or the wake-up could come in between and be lost: thread_wait panics if
+ * they are on. While the thread waits, the others run with interrupts on. */
+void thread_wait(struct wait_queue *q);
+/* The same for at most that many ticks. Returns 0 if it was woken, or -1 after that time. */
+int thread_wait_ticks(struct wait_queue *q, uint32_t ticks);
+
+/* Make threads that wait in q ready, from any thread or interrupt handler. A handler that woke one
+ * also ends the turn of the thread that it interrupted. thread_wake_one takes the one that waits
+ * longest, and returns it, or NULL. */
+struct thread *thread_wake_one(struct wait_queue *q);
+void thread_wake_all(struct wait_queue *q);
+
+/* For the timer's interrupt handler, once per tick, after it has counted the tick. */
+void thread_tick(void);
+/* For isr_handler, around each interrupt. The second one can switch to another thread, so the
+ * interrupt must be acknowledged before it. */
+void thread_enter_interrupt(void);
+void thread_leave_interrupt(void);
+int  thread_in_interrupt(void);
+
+/* Is addr in the guard page or pages below the current thread's stack? */
+int thread_stack_overflowed(uintptr_t addr);
+
+/* For the shell: copies what there is to know about thread number index, 0 the oldest. Returns
+ * 0, or -1 if there are not that many. */
+struct thread_info {
+    char name[THREAD_NAME_MAX];
+    const char *state;                          /* "ready", "running", "waiting" ... */
+    uint32_t stack_used, stack_size;            /* in bytes; used is the most it ever was */
+};
+int thread_get_info(unsigned index, struct thread_info *out);
+
+/* The test behind the shell's threadtest command (kernel/thread_stress.c). Prints what it did and
+ * "threadtest: passed", or what failed. Returns 0 if it passed. */
+int thread_stress_test(uint32_t rounds);
+
+#endif

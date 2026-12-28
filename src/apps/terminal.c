@@ -45,8 +45,9 @@ static void terminal_draw(struct window *w, struct rect damage)
     if (r1 > CONSOLE_ROWS - 1)
         r1 = CONSOLE_ROWS - 1;
 
+    uint16_t cells[CONSOLE_COLS];
     for (int r = r0; r <= r1; r++) {
-        const volatile uint16_t *cells = console_view_row(r);
+        console_view_row(r, cells);
         for (int c = c0; c <= c1; c++) {
             uint16_t v = cells[c];
             uint8_t attr = (uint8_t)(v >> 8);
@@ -58,7 +59,8 @@ static void terminal_draw(struct window *w, struct rect damage)
     int cr, cc;
     console_cursor(&cr, &cc);
     if (cr >= r0 && cr <= r1 && cc < CONSOLE_COLS) {
-        uint8_t attr = (uint8_t)(console_view_row(cr)[cc] >> 8);
+        console_view_row(cr, cells);
+        uint8_t attr = (uint8_t)(cells[cc] >> 8);
         gfx_fill(cc * GFX_GLYPH_W, cr * GFX_GLYPH_H + TERM_CURSOR_Y, GFX_GLYPH_W, TERM_CURSOR_H,
                  t->terminal_text[attr & 0x0F]);
     }

@@ -1,6 +1,7 @@
 #include "fs/vfs.h"
 #include "fs/filesystem.h"
 #include "kernel/heap.h"
+#include "kernel/mutex.h"
 #include "kernel/panic.h"
 
 #include <stddef.h>
@@ -31,6 +32,21 @@ struct mount {
 };
 
 static struct mount mounts[VFS_MOUNT_MAX];
+
+/* One for everything: descriptors, mounts, vnodes and the insides of every file system. Each
+ * vfs_ function that needs any of it holds it from the first line to the last, so file systems
+ * always run with it held, and never have two calls at once. */
+static struct mutex lock = MUTEX("file systems", MUTEX_VFS);
+
+void vfs_lock(void)
+{
+    mutex_lock(&lock);
+}
+
+void vfs_unlock(void)
+{
+    mutex_unlock(&lock);
+}
 
 /* Goes up with each call that has a file system change something, whatever becomes of it: one
  * that fails can have done a part of it. */
@@ -332,6 +348,7 @@ static int open_node(const char *path, int flags, struct vnode **out)
 
 int vfs_open(const char *path, int flags)
 {
+    MUTEX_HOLD(&lock);
     if (!flags_ok(flags))
         return VFS_ERR_INVALID;
     /* The descriptor and its memory first: without them no file is made or emptied. */
@@ -355,6 +372,7 @@ int vfs_open(const char *path, int flags)
 
 int vfs_close(int fd)
 {
+    MUTEX_HOLD(&lock);
     struct open_file *f = open_file(fd);
     if (!f)
         return VFS_ERR_BAD_FD;
@@ -368,6 +386,7 @@ int vfs_close(int fd)
 
 int vfs_dup(int fd)
 {
+    MUTEX_HOLD(&lock);
     struct open_file *f = open_file(fd);
     if (!f)
         return VFS_ERR_BAD_FD;
@@ -381,6 +400,7 @@ int vfs_dup(int fd)
 
 int32_t vfs_read(int fd, void *buf, uint32_t len)
 {
+    MUTEX_HOLD(&lock);
     struct open_file *f;
     int r = file_for(fd, VFS_READ, &f);
     if (r != 0)
@@ -400,6 +420,7 @@ int32_t vfs_read(int fd, void *buf, uint32_t len)
 
 int32_t vfs_write(int fd, const void *buf, uint32_t len)
 {
+    MUTEX_HOLD(&lock);
     struct open_file *f;
     int r = file_for(fd, VFS_WRITE, &f);
     if (r != 0)
@@ -422,6 +443,7 @@ int32_t vfs_write(int fd, const void *buf, uint32_t len)
 
 int64_t vfs_seek(int fd, int64_t offset, enum vfs_whence whence)
 {
+    MUTEX_HOLD(&lock);
     struct open_file *f = open_file(fd);
     if (!f)
         return VFS_ERR_BAD_FD;
@@ -443,6 +465,7 @@ int64_t vfs_seek(int fd, int64_t offset, enum vfs_whence whence)
 
 int vfs_truncate(int fd, uint32_t size)
 {
+    MUTEX_HOLD(&lock);
     struct open_file *f;
     int r = file_for(fd, VFS_WRITE, &f);
     if (r != 0)
@@ -459,6 +482,7 @@ static void fill_stat(const struct vnode *node, struct vfs_stat *out)
 
 int vfs_fstat(int fd, struct vfs_stat *out)
 {
+    MUTEX_HOLD(&lock);
     struct open_file *f = open_file(fd);
     if (!f)
         return VFS_ERR_BAD_FD;
@@ -468,6 +492,7 @@ int vfs_fstat(int fd, struct vfs_stat *out)
 
 int vfs_readdir(int fd, struct vfs_dirent *out)
 {
+    MUTEX_HOLD(&lock);
     struct open_file *f = open_file(fd);
     if (!f)
         return VFS_ERR_BAD_FD;
@@ -480,6 +505,7 @@ int vfs_readdir(int fd, struct vfs_dirent *out)
 
 int vfs_stat(const char *path, struct vfs_stat *out)
 {
+    MUTEX_HOLD(&lock);
     struct vnode *node;
     int r = find(path, &node);
     if (r != 0)
@@ -491,6 +517,7 @@ int vfs_stat(const char *path, struct vfs_stat *out)
 
 int vfs_mkdir(const char *path)
 {
+    MUTEX_HOLD(&lock);
     struct place place;
     struct vnode *node = NULL;
     int r = find_place(path, &place);
@@ -511,6 +538,7 @@ int vfs_mkdir(const char *path)
 
 int vfs_unlink(const char *path)
 {
+    MUTEX_HOLD(&lock);
     struct place place;
     struct vnode *node;
     int r = find_place(path, &place);
@@ -528,6 +556,7 @@ int vfs_unlink(const char *path)
 
 int vfs_rmdir(const char *path)
 {
+    MUTEX_HOLD(&lock);
     struct place place;
     struct vnode *node;
     int r = find_place(path, &place);
@@ -592,6 +621,7 @@ static int move_entry(struct vnode *node, const struct place *from, const struct
 
 int vfs_rename(const char *from, const char *to)
 {
+    MUTEX_HOLD(&lock);
     struct place old, new;
     struct vnode *node;
     int r = find_place(from, &old);
@@ -627,6 +657,7 @@ static int find_both(const char *a, const char *b, struct vnode **node_a, struct
 
 int vfs_same(const char *a, const char *b)
 {
+    MUTEX_HOLD(&lock);
     struct vnode *node_a, *node_b;
     int r = find_both(a, b, &node_a, &node_b);
     if (r != 0)
@@ -639,6 +670,7 @@ int vfs_same(const char *a, const char *b)
 
 int vfs_is_inside(const char *path, const char *dir)
 {
+    MUTEX_HOLD(&lock);
     struct vnode *inner, *outer;
     int r = find_both(path, dir, &inner, &outer);
     if (r != 0)
@@ -654,6 +686,7 @@ int vfs_is_inside(const char *path, const char *dir)
 
 int vfs_has_mount(const char *path)
 {
+    MUTEX_HOLD(&lock);
     struct vnode *node;
     int r = find(path, &node);
     if (r != 0)
@@ -668,6 +701,7 @@ int vfs_has_mount(const char *path)
 
 int vfs_mount(const char *path, struct filesystem *fs)
 {
+    MUTEX_HOLD(&lock);
     if (fs->holds != 0)
         return VFS_ERR_BUSY;                    /* mounted already */
     struct mount *m = &mounts[0];
@@ -700,6 +734,7 @@ int vfs_mount(const char *path, struct filesystem *fs)
 
 int vfs_unmount(const char *path)
 {
+    MUTEX_HOLD(&lock);
     struct vnode *node;
     int r = find(path, &node);
     if (r != 0)
@@ -724,6 +759,7 @@ int vfs_unmount(const char *path)
 
 int vfs_sync(void)
 {
+    MUTEX_HOLD(&lock);
     int result = 0;
     for (int i = 0; i < VFS_MOUNT_MAX; i++) {
         struct filesystem *fs = mounts[i].fs;

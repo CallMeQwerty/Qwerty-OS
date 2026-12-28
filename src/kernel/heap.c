@@ -1,4 +1,5 @@
 #include "kernel/heap.h"
+#include "kernel/mutex.h"
 #include "kernel/panic.h"
 #include "kernel/pmm.h"
 #include "kernel/vmm.h"
@@ -44,10 +45,12 @@ static struct block *free_list;
 static uint32_t free_count;                     /* blocks on the free list */
 static uint32_t used_bytes, free_bytes, allocations;
 /* Where the current kmalloc, kzalloc, krealloc, kfree or heap_check was called from,
- * for the panic message. The heap is never entered twice at once: no interrupt handler
- * uses it, and there is one CPU. */
+ * for the panic message. */
 static const void *caller;
 static int blocks_left = -1;                    /* set by heap_fail_after; -1: no limit */
+static const struct thread *limited;            /* the thread that it is for */
+/* Every public function holds it, so all of the above changes together. */
+static struct mutex lock = MUTEX("kernel heap", MUTEX_HEAP);
 
 /* ---------- blocks ---------- */
 
@@ -387,13 +390,14 @@ void heap_init(void)
 static void *alloc(size_t size)
 {
     uint32_t need = block_size_for(size);
-    if (!need || blocks_left == 0)
+    int limit = blocks_left >= 0 && limited == thread_current();
+    if (!need || (limit && blocks_left == 0))
         return NULL;
     struct block *b = find_fit(need);
     if (!b && !(b = grow(need)))
         return NULL;
 
-    if (blocks_left > 0)
+    if (limit)
         blocks_left--;
     list_remove(b, "kmalloc");
     /* b was free, so the block after it is in use: the rest needs no merging. */
@@ -427,14 +431,19 @@ static void free_pointer(void *p, const char *fn)
 
 void *kmalloc(size_t size)
 {
+    MUTEX_HOLD(&lock);
     caller = __builtin_return_address(0);
     return alloc(size);
 }
 
 void *kzalloc(size_t size)
 {
-    caller = __builtin_return_address(0);
-    void *p = alloc(size);
+    void *p;
+    {
+        MUTEX_HOLD(&lock);
+        caller = __builtin_return_address(0);
+        p = alloc(size);
+    }
     if (p)
         memset(p, 0, size);
     return p;
@@ -442,6 +451,7 @@ void *kzalloc(size_t size)
 
 void kfree(void *p)
 {
+    MUTEX_HOLD(&lock);
     caller = __builtin_return_address(0);
     if (p)
         free_pointer(p, "kfree");
@@ -449,6 +459,7 @@ void kfree(void *p)
 
 void *krealloc(void *p, size_t size)
 {
+    MUTEX_HOLD(&lock);
     caller = __builtin_return_address(0);
     if (!p)
         return alloc(size);
@@ -504,6 +515,7 @@ void *krealloc(void *p, size_t size)
 
 void heap_trim(void)
 {
+    MUTEX_HOLD(&lock);
     caller = __builtin_return_address(0);
     if (!last || last->magic != BLOCK_FREE)
         return;
@@ -526,6 +538,7 @@ void heap_trim(void)
 
 void heap_get_stats(struct heap_stats *s)
 {
+    MUTEX_HOLD(&lock);
     s->start = heap_start;
     s->size = heap_end - heap_start;
     s->used_bytes = used_bytes;
@@ -535,7 +548,9 @@ void heap_get_stats(struct heap_stats *s)
 
 void heap_fail_after(int n)
 {
+    MUTEX_HOLD(&lock);
     blocks_left = n;
+    limited = thread_current();
 }
 
 /* Walks the heap. Returns NULL, or what is wrong, with the block (*bad) and the
@@ -598,6 +613,7 @@ static const char *walk(const struct block **bad, const void **at)
 
 void heap_check(void)
 {
+    MUTEX_HOLD(&lock);
     caller = __builtin_return_address(0);
     const struct block *bad;
     const void *at;

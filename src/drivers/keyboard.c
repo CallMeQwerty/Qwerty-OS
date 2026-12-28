@@ -1,6 +1,7 @@
 #include "drivers/keyboard.h"
 #include "arch/x86/idt.h"
 #include "arch/x86/io.h"
+#include "drivers/input.h"
 #include "drivers/timer.h"
 
 #include <stdint.h>
@@ -69,6 +70,7 @@ static void push(int c)
         buf[head] = (uint16_t)c;
         repeats[head] = (char)repeating;
         head = next;
+        input_arrived();
     }
 }
 

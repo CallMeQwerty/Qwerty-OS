@@ -17,6 +17,9 @@ each) in the high byte. The grid lives in one of two places:
 `console_use_memory` copies the text screen into the ring and switches to it, so the boot
 messages appear in the Terminal window. `console_use_vga` switches back.
 
+- **Threads.** Any thread may print, and what one `kprintf` prints stays together. There are
+  [two locks](threads.md#locks): one for a whole `kprintf` and the serial port, and one for the
+  grid, which is held for one character at a time. The color is the console's, not the thread's.
 - **Serial mirror.** `console_putchar` writes every character to the grid and to COM1. A
   serial terminal cannot be cleared, so `console_clear` sends it a newline instead.
 - **Kept lines.** The last 1,000 lines that scrolled out at the top (`CONSOLE_KEPT`) are kept,
@@ -28,7 +31,7 @@ messages appear in the Terminal window. `console_use_vga` switches back.
   ring, so the desktop can scroll back to the boot messages too. `console_clear` forgets the
   kept lines.
 - **View.** The Terminal shows 25 lines in a row, the view: `console_view` says how many lines
-  back from the end it is, and `console_view_row` has the cells of its rows. New output does not
+  back from the end it is, and `console_view_row` copies the cells of one of its rows. New output does not
   move what a view that is scrolled back shows: each new line puts it one line further back. If
   its lines fall out of the kept ones, it stays on the oldest that are left. `console_set_view`
   scrolls it, and `console_clear` returns it to the end.
@@ -39,12 +42,9 @@ messages appear in the Terminal window. `console_use_vga` switches back.
   hands each character to an emit function. `ksnprintf` uses the same engine to write into a
   string. Both support `%c %s %d %i %u %x %p %%` with the `0` flag and a width.
 - **Input.** `console_getchar` (text mode only) returns the next key from the keyboard queue
-  or the serial port. While there is none, it runs `cli` (`irq_disable`), checks the keyboard
-  queue again and then `sti; hlt` (`irq_enable_and_halt`). `sti` takes effect after the next
-  instruction, so an IRQ cannot slip in between the check and `hlt`. The serial port has no
-  IRQ; the 100 Hz timer wakes the CPU to poll it. These helpers and `irq_enable` are in
-  `arch/x86/cpu.h`, so the console, the GUI, the timer and `kernel_main` have no inline
-  `cli`, `sti` or `hlt`.
+  or the serial port. While there is none, it turns interrupts off, checks the keyboard queue
+  again and [waits](threads.md#waiting) for input or the next tick (`input_wait`). The serial
+  port has no IRQ, so it is polled 100 times a second.
 - **Flush hook.** `console_flush` calls a hook that the GUI sets to repaint the screen. The
   panic screen and `halt` call it, so their last words reach the screen before the CPU stops.
 
@@ -65,13 +65,14 @@ messages appear in the Terminal window. `console_use_vga` switches back.
   `commands`. Output goes through `kprintf`. `help` may be longer than the Terminal's 25 rows,
   because it can scroll back. The file commands still take one line of it and have `help files`
   for the rest, so that the list stays easy to read, also in text mode, which cannot scroll back.
-- **Blocking.** A command runs inside the event loop, so the desktop stops until it
-  returns: nothing is repainted, the pointer stands still, and the command's output appears
+- **Blocking.** A command runs inside the event loop, in the thread `main`, so the desktop stops
+  until it returns: nothing is repainted, the pointer stands still, and the command's output appears
   at the end. Keys typed meanwhile wait in the keyboard's queue of 128 and are handled after
-  it. That is why `sleep` is capped at 60 seconds until the scheduler arrives in v0.5.0.
+  it. That is why `sleep` is capped at 60 seconds. The next step of v0.5.0 is a thread for
+  the commands.
 
-Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `heaptest`,
-`fstest`, `color`, `theme`, `accent`, `wallpaper`, `clock`, `mouse`, `widgets`, `sleep`,
+Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `threads`,
+`heaptest`, `threadtest`, `fstest`, `color`, `theme`, `accent`, `wallpaper`, `clock`, `mouse`, `widgets`, `sleep`,
 `disks`, `disktest`, `crash`, `reboot`, `halt`, and for files `ls`, `cd`, `pwd`, `cat`, `touch`,
 `mkdir`, `rm`, `cp` and `mv`. The [README](../../README.md#shell) describes each one.
 

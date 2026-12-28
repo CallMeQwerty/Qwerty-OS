@@ -16,15 +16,18 @@ enum vga_color {
 /* An 80x25 grid of VGA-style cells (char | attribute << 8). At boot the grid is
  * the VGA text screen; the GUI moves it to memory and draws it in a window. The
  * lines that scroll out at its top are kept, the last CONSOLE_KEPT of them.
- * All output is mirrored to the COM1 serial port. */
+ * All output is mirrored to the COM1 serial port.
+ *
+ * Any thread may print, but no interrupt handler. What one call prints stays together. The color
+ * is the console's, not the thread's. */
 void console_init(void);
 /* Empties the grid, and forgets the kept lines. */
 void console_clear(void);
 void console_set_color(uint8_t fg, uint8_t bg);
 void console_putchar(char c);
 void console_write(const char *s);
-/* Blocks (halting the CPU between interrupts) until a key arrives from the
- * PS/2 keyboard or the serial port. */
+/* Waits until a key arrives from the PS/2 keyboard or the serial port. Only for the thread that
+ * reads the input: see drivers/input.h. */
 char console_getchar(void);
 
 /* Formatted output to the console; lib/printf.h lists the formats. */
@@ -41,9 +44,10 @@ void console_use_vga(void);                 /* back to the VGA text screen */
 int  console_kept(void);                    /* how many lines are kept now */
 int  console_view(void);                    /* how many lines back the view is, 0 at the end */
 void console_set_view(int back);            /* as far back as there are lines, or to the end */
-/* The cells of one row of the view, and the cursor's place in it. The cursor's row is
- * CONSOLE_ROWS or more while the cursor is below the view. */
-const volatile uint16_t *console_view_row(int row);
+/* Copies the cells of one row of the view, and says where the cursor is in it. The cursor's row is
+ * CONSOLE_ROWS or more while the cursor is below the view. What another thread prints between two
+ * of these calls is in the next console_take_dirty. */
+void console_view_row(int row, uint16_t cells[CONSOLE_COLS]);
 void console_cursor(int *row, int *col);
 /* The rows of the view that changed since the last call. Returns 0 if none did. */
 int  console_take_dirty(int *first_row, int *last_row);

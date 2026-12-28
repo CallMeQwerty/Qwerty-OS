@@ -235,13 +235,14 @@ for (;;) {
     terminal_sync();
     wm_compose();
     /* once a second: second_passed() */
-    /* cli; if no keyboard or mouse input is waiting: sti; hlt, else sti */
+    /* interrupts off; if no keyboard or mouse input is waiting: input_wait() */
 }
 ```
 
-The idle step uses the same `cli`, check, `sti; hlt` sequence as `console_getchar`, so the
-CPU sleeps until the next interrupt without missing input. The timer wakes it at least 100
-times a second, which also polls the serial port and updates the clock.
+The loop runs in the thread `main`, and the window manager, the apps and everything that draws
+belong to that thread: they have no locks. When there is no input, the loop
+[waits](threads.md#waiting) for the next key, mouse event or tick, and other threads run. It gets
+at least 100 turns a second that way, which also polls the serial port and updates the clock.
 
 Before a panic halts the CPU, the flush hook (`panic_repaint`) forgets any drag, resize,
 pressed title-bar button, hovered window and window's or taskbar's hold on the mouse with

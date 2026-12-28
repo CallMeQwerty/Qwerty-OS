@@ -1,11 +1,16 @@
 #include "drivers/block.h"
 #include "arch/x86/cpu.h"
+#include "kernel/mutex.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
 static struct block_device *devices[BLOCK_MAX_DEVICES];
 static unsigned device_count;
+
+/* One for all disks: two drives on an IDE channel share its registers, and could not work at the
+ * same time either. */
+static struct mutex lock = MUTEX("disks", MUTEX_DISKS);
 
 const char *block_error_text(int error)
 {
@@ -60,16 +65,25 @@ static int check_request(const struct block_device *dev, uint32_t sector, uint32
 int block_read(struct block_device *dev, uint32_t sector, uint32_t count, void *buf)
 {
     int error = check_request(dev, sector, count);
-    return error ? error : dev->ops->read(dev, sector, count, buf);
+    if (error)
+        return error;
+    MUTEX_HOLD(&lock);
+    return dev->ops->read(dev, sector, count, buf);
 }
 
 int block_write(struct block_device *dev, uint32_t sector, uint32_t count, const void *buf)
 {
     int error = check_request(dev, sector, count);
-    return error ? error : dev->ops->write(dev, sector, count, buf);
+    if (error)
+        return error;
+    MUTEX_HOLD(&lock);
+    return dev->ops->write(dev, sector, count, buf);
 }
 
 int block_flush(struct block_device *dev)
 {
-    return irq_enabled() ? dev->ops->flush(dev) : BLOCK_ERR_INVALID;
+    if (!irq_enabled())
+        return BLOCK_ERR_INVALID;
+    MUTEX_HOLD(&lock);
+    return dev->ops->flush(dev);
 }
