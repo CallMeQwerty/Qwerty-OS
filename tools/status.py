@@ -14,9 +14,10 @@ open. What it cannot know comes from .claude/reports/status/now.json:
  "problems": [], "you": []
 }
 
-"work" has the issues in work, and open pull requests that belong to no issue. Its stages are
-those in STAGES but the last: GitHub says what is merged. "size" is small, medium or large, in
-the order in which the issues are planned, and stays in the file from one update to the next.
+"work" has the issues in work, and the open pull requests that close no issue of the milestone.
+Its stages are those in STAGES but the last: GitHub says what is merged. "size" is small, medium
+or large, in the order in which the issues are planned, and stays in the file from one update to
+the next.
 
 The page is .claude/reports/status/index.html. Both files are ignored by git. Needs gh.
 """
@@ -32,6 +33,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 TEMPLATE = ROOT / ".claude/templates/status.html"
 FOLDER = ROOT / ".claude/reports/status"
 REPO = "CallMeQwerty/Qwerty-OS"
+RELEASE_BRANCH = "release/next"
 DATA_TAG = '<script type="application/json" id="status">'  # the example data comes after it
 
 # The steps of a feature, with the share of the work that is behind it then.
@@ -68,10 +70,18 @@ def day(stamp):
     return f"{date.day} {date:%b}"
 
 
+def pull_requests(milestone):
+    """The pull requests of a milestone, and every other open one but the release's."""
+    fields = "number,title,state,headRefName,closingIssuesReferences"
+    found = gh("pr", "list", "-R", REPO, "--state", "all", "--limit", "200",
+               "--search", f'milestone:"{milestone["title"]}"', "--json", fields)
+    found += gh("pr", "list", "-R", REPO, "--state", "open", "--limit", "200", "--json", fields)
+    return list({pr["number"]: pr for pr in found if pr["headRefName"] != RELEASE_BRANCH}.values())
+
+
 def closed_issues(pr):
-    """The issues that a pull request closes, from its text."""
-    found = re.findall(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):? +#(\d+)", pr["body"], re.I)
-    return {int(n) for n in found}
+    """The issues that a pull request closes."""
+    return {issue["number"] for issue in pr["closingIssuesReferences"]}
 
 
 def tests_on_main():
@@ -105,13 +115,17 @@ def percent(issue, now):
 def read_now():
     path = FOLDER / "now.json"
     try:
-        now = json.loads(path.read_text(encoding="utf-8"))
+        now = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as error:
         sys.exit(f"{path}: {error}")
+    if not isinstance(now, dict):
+        sys.exit(f"{path}: must be an object, see the top of tools/status.py")
     for key, empty in (("headline", ""), ("work", {}), ("size", {}), ("problems", []), ("you", [])):
-        now.setdefault(key, empty)
+        if not isinstance(now.setdefault(key, empty), type(empty)):
+            sys.exit(f"{path}: \"{key}\" must be like {json.dumps(empty)}")
     for name, entry in now["work"].items():
-        if entry.get("stage") not in PERCENT or entry["stage"] == "merged":
+        stage = entry.get("stage") if isinstance(entry, dict) else None
+        if stage not in PERCENT or stage == "merged":
             sys.exit(f"{path}: {name} needs a stage: {', '.join(list(PERCENT)[:-1])}")
     for name, size in now["size"].items():
         if size not in WEIGHT:
@@ -125,8 +139,7 @@ def build(now):
     issues = gh("issue", "list", "-R", REPO, "--state", "all", "--limit", "1000",
                 "--json", "number,title,state,closedAt,milestone")
     current = next((m for m in milestones if m["state"] == "open"), milestones[-1])
-    prs = gh("pr", "list", "-R", REPO, "--state", "all", "--limit", "200",
-             "--search", f'milestone:"{current["title"]}"', "--json", "number,title,state,body")
+    prs = pull_requests(current)
 
     def of(milestone):
         return sorted((i for i in issues if (i["milestone"] or {}).get("title") == milestone["title"]),
@@ -158,12 +171,14 @@ def build(now):
             if item["pr"]:
                 warn(f"PR {item['pr']} is open for issue {issue['number']}, which is not in \"work\"")
             following.append(item)
+    numbers = {issue["number"] for issue in mine}
     for pr in prs:
-        if pr["state"] != "OPEN" or closed_issues(pr):
+        if pr["state"] != "OPEN" or closed_issues(pr) & numbers:
             continue
         entry = left.pop(f"PR {pr['number']}", None)
         if not entry:
-            warn(f"PR {pr['number']} is open and belongs to no issue, but is not in \"work\"")
+            warn(f"PR {pr['number']} is open and closes no issue of {current['title']}, "
+                 "but is not in \"work\"")
             continue
         work.append({"number": pr["number"], "kind": "pull", "pr": pr["number"], "size": "",
                      "title": entry.get("title", pr["title"]), "stage": entry["stage"],
@@ -205,11 +220,12 @@ def theme(milestone):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     status = build(read_now())
     template = TEMPLATE.read_text(encoding="utf-8")
     start = template.index(DATA_TAG) + len(DATA_TAG)
     end = template.index("</script>", start)
-    data = json.dumps(status, ensure_ascii=False, indent=1).replace("</", "<\\/")
+    data = json.dumps(status, ensure_ascii=False, indent=1).replace("<", "\\u003c")
     page = FOLDER / "index.html"
     page.write_text(f"{template[:start]}\n{data}\n{template[end:]}", encoding="utf-8")
     here = status["milestone"]
