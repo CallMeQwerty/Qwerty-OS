@@ -387,7 +387,7 @@ static void step(struct text *t, int failing)
     uint32_t to = m.caret < m.anchor ? m.anchor : m.caret;
     uint32_t len = 0, selected = to - from;
     int r = 0, select = (int)rnd(2);
-    int edit = 0;                               /* bytes take the place of those from from to to */
+    int edit = 0;                               /* it replaces what is from from to to */
     int before = 0;                             /* blocks that it takes before the edit */
     enum model_run run = NO_RUN;
     if (again > 0) {
@@ -529,7 +529,9 @@ static void test_limit(void)
     text_init(&t);
     memset(big, 'x', sizeof(big));
     CHECK(text_insert(&t, big, TEXT_MAX) == 0 && t.len == TEXT_MAX);
+    text_mark_saved(&t);
     CHECK(text_type(&t, 'y') == TEXT_ERR_TOO_LARGE && text_enter(&t) == TEXT_ERR_TOO_LARGE);
+    CHECK(!text_changed(&t));                   /* an edit that is refused changes nothing */
     CHECK(t.len == TEXT_MAX && t.caret == TEXT_MAX && t.bytes[TEXT_MAX - 1] == 'x');
     text_move(&t, TEXT_LEFT, 1, 1);
     CHECK(text_insert(&t, "yz", 2) == TEXT_ERR_TOO_LARGE && t.anchor == TEXT_MAX);
@@ -565,15 +567,21 @@ static int is_start(const struct text *t, const char *bytes, uint32_t len)
     return t->len <= len && (t->len == 0 || memcmp(t->bytes, bytes, t->len) == 0);
 }
 
-/* Edits of many kilobytes: the newest can be undone, as many as fit, and no more memory is used. */
+/* Edits of many kilobytes, with undos and redos in between. The history must take exactly the
+ * memory of the steps that fit into it: an edit first drops what was undone, and then the oldest
+ * steps, but no more of them than it has to. */
 static void test_full_history(void)
 {
-    static struct shot shots[LARGE_EDITS + 1];
-    static uint32_t size[LARGE_EDITS];
+    static struct shot shots[LARGE_EDITS + 1];  /* the text after so many steps */
+    static uint32_t size[LARGE_EDITS];          /* what the step after it takes */
     static char some[300000];
     struct text t;
     text_init(&t);
+    CHECK(text_type(&t, 'a') == 0);
+    uint32_t head = (uint32_t)(heap_bytes - t.room - 1);    /* of a step, beside its bytes */
     for (seed = 1; seed <= 20; seed++) {
+        int first = 0, done = 0, last = 0;      /* from first to done they can be undone */
+        uint32_t used = 0;
         for (uint32_t i = 0; i < sizeof(some); i++)
             some[i] = rnd(40) ? (char)('a' + rnd(26)) : '\n';
         char *bytes = kmalloc(sizeof(some));
@@ -581,6 +589,12 @@ static void test_full_history(void)
         text_take(&t, bytes, sizeof(some), sizeof(some));
         shots[0] = shot_of(t.bytes, t.len);
         for (int i = 0; i < LARGE_EDITS; i++) {
+            for (uint32_t n = rnd(4) ? 0 : rnd(6); n > 0; n--) {
+                if (rnd(4) && done > first)
+                    CHECK(text_undo(&t) == 0 && is_shot(&t, &shots[--done]));
+                else if (done < last)
+                    CHECK(text_redo(&t) == 0 && is_shot(&t, &shots[++done]));
+            }
             uint32_t at = rnd(t.len + 1), len = rnd(4) ? 1 + rnd(100000) : 1;
             uint32_t rest = t.len - at, to = at + rnd((rest < 60000 ? rest : 60000) + 1);
             if (t.len + len > TEXT_MAX)
@@ -588,26 +602,31 @@ static void test_full_history(void)
             text_put_caret(&t, at, 0);
             text_put_caret(&t, to, 1);
             CHECK(text_insert(&t, some + rnd(sizeof(some) - len), len) == 0);
-            size[i] = to - at + len;
-            shots[i + 1] = shot_of(t.bytes, t.len);
-            CHECK(heap_bytes - t.room <= TEXT_HISTORY_MAX);
+            for (; last > done; last--) {
+                used -= size[last - 1];
+                free(shots[last].bytes);
+            }
+            size[done] = head + to - at + len;
+            used += size[done];
+            while (used > TEXT_HISTORY_MAX)
+                used -= size[first++];
+            shots[++done] = shot_of(t.bytes, t.len);
+            last = done;
+            CHECK(heap_bytes == t.room + used);
         }
-        int i = LARGE_EDITS;
-        uint32_t kept = 0;
+        CHECK(first > 0);
         while (text_undo(&t) == 0) {
-            CHECK(i > 0);
-            kept += size[--i];
-            CHECK(is_shot(&t, &shots[i]));
+            CHECK(done > first);
+            CHECK(is_shot(&t, &shots[--done]));
         }
-        CHECK(i > 0);                           /* 100 bytes are more than what a step needs */
-        CHECK(kept + size[i - 1] + 100u * (uint32_t)(LARGE_EDITS - i + 1) > TEXT_HISTORY_MAX);
+        CHECK(done == first);
         while (text_redo(&t) == 0) {
-            CHECK(i < LARGE_EDITS);
-            CHECK(is_shot(&t, &shots[++i]));
+            CHECK(done < last);
+            CHECK(is_shot(&t, &shots[++done]));
         }
-        CHECK(i == LARGE_EDITS);
-        for (i = 0; i <= LARGE_EDITS; i++)
-            free(shots[i].bytes);
+        CHECK(done == last);
+        for (; last >= 0; last--)
+            free(shots[last].bytes);
     }
     text_free(&t);
     CHECK(allocations == 0);

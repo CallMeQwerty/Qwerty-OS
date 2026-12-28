@@ -1272,7 +1272,8 @@ SCENARIOS = {
     # Undo and redo: a paste over a selection is one step, which brings the selection back, and what
     # was typed is another. The keys do nothing to the text while the editor asks something. Held
     # down, they go on to the end, and say so. Back at the text of the file, nothing is unsaved any
-    # more, and halt goes on.
+    # more: closing the window asks nothing, and halt goes on. The window gives back all its memory,
+    # also when it closes with steps to undo and to redo.
     "editor-undo": [
         *OPEN_FIRST_FILE,
         keys("New, "),
@@ -1289,6 +1290,21 @@ SCENARIOS = {
         check("editor-redone", EDITOR),         # nothing to redo
         hold_key("z", ctrl=True),
         check("editor-undone-all", EDITOR),     # nothing to undo, and not "(not saved)"
+        click(EDITOR.close),
+        pause(),
+        remember_heap(),                        # with what was copied, which stays
+        key("ret"),                             # one.txt again, from Files
+        keys("New, "),
+        key("backspace", "ctrl-z"),
+        click(EDITOR.close),
+        pause(),
+        click(*EDITOR_OTHER),                   # Don't save
+        pause(),
+        same_heap(),
+        key("ret"),
+        keys("x"),
+        key("ctrl-z"),
+        pause(),
         leave("halt"),
     ],
     # The Text Editor in other sizes: maximized, and the smallest, with a question that has three
@@ -1312,10 +1328,11 @@ SCENARIOS = {
         check("editor-min-size-dark", screen(TERMINAL)),
     ],
     # halt and reboot do not throw away text: they name it, and the session goes on. Once it is
-    # saved, halt powers off. A new text counts too, in a minimized window and while the editor asks
-    # for its name, but not when it is empty again. halt now and reboot now end the session in any
-    # case. The settings cannot be saved here, and trying to would print a line: a refused halt has
-    # none before its own. The pauses are for the keys, which the serial port could overtake.
+    # saved, halt powers off, but not after a save that failed. A new text counts too, in a
+    # minimized window and while the editor asks for its name, but not when it is empty again. halt
+    # now and reboot now end the session in any case. The settings cannot be saved here, and trying
+    # to would print a line: a refused halt has none before its own. The pauses are for the keys,
+    # which the serial port could overtake.
     "editor-halt": [
         shell("mkdir /disk/settings.new", "clock 12"),
         plain_terminal(),
@@ -1345,7 +1362,19 @@ SCENARIOS = {
         serial("reboot", until=UNSAVED.format("New file", "reboot")),
         leave("reboot now"),
         restart(),
-        key("meta_l", "down", "down", "ret"),
+        shell("mkdir docs", "cp one.txt docs/a.txt"),
+        key("meta_l", "down", "ret"),           # Files
+        key("down", "ret", "ret"),              # docs, below the folder disk, and a.txt in it
+        keys("New, "),
+        pause(),
+        shell("rm -r docs"),
+        key("ctrl-s"),                          # fails: its folder is gone
+        pause(),
+        serial("halt", until=UNSAVED.format("a.txt", "halt")),
+        click(EDITOR.close),
+        pause(),
+        click(*EDITOR_OTHER),                   # Don't save
+        key("meta_l", "down", "down", "ret"),   # an empty text
         keys("x"),
         key("backspace"),
         pause(),

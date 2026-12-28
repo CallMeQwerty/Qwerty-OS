@@ -185,12 +185,13 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
   smaller.
 - **The history has a limit,** `TEXT_HISTORY_MAX`: 1 MiB, and 4 KiB more so that deleting the
   whole of the largest text can be undone. It counts the bytes of the steps and what describes
-  them, not the heap's own headers. When it is full, the oldest steps go. An edit that is larger
-  than that works, but neither it nor what came before it can be undone. The same goes for an edit
-  without memory for its step. If the text itself has to grow and cannot, the history gives up its
-  memory first. It is always emptied as a whole, because with a gap it would give back a wrong
-  text. A key in a text of 1 MiB takes as long as without a history, also when that is full: about
-  3 ms at the start of the text, in the same QEMU, without the repaint.
+  them, not the heap's own headers, so many tiny steps take up to 1.8 MiB in memory. When it is
+  full, the oldest steps go. An edit that is larger than that works, but neither it nor what came
+  before it can be undone. The same goes for an edit without memory for its step. If the text
+  itself has to grow and cannot, the history gives up its memory first. It is always emptied as a
+  whole, because with a gap it would give back a wrong text. A key in a text of 1 MiB takes as long
+  as without a history, also when that is full: about 3 ms at the start of the text, in the same
+  QEMU, without the repaint.
 - **What counts as saved.** Every edit gives the text a new number, and undo and redo bring the
   old ones back. While the number is that of the text that was loaded or saved last, nothing is
   unsaved (`text_changed`). "Save as" counts like any save: from then on it is the text in the new

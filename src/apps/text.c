@@ -25,7 +25,7 @@ struct text_edit {
     uint32_t removed, inserted;                 /* how many bytes */
     uint32_t room;
     uint32_t caret, anchor;                     /* before the edit */
-    uint32_t version;                           /* of the text that undoing leads to, or redoing */
+    uint32_t version;                           /* of the text on the other side of it */
     char bytes[];                               /* what was removed, then what was inserted */
 };
 
@@ -59,6 +59,13 @@ void text_init(struct text *t)
     t->goal = NO_GOAL;
 }
 
+/* What a step with this much room takes. sizeof can count padding at the end, which would hide a
+ * write past the bytes from the sanitizer of the host test. */
+static uint32_t edit_size(uint32_t room)
+{
+    return (uint32_t)offsetof(struct text_edit, bytes) + room;
+}
+
 /* The step that can be done again next, or NULL. */
 static struct text_edit *first_undone(const struct text *t)
 {
@@ -75,7 +82,7 @@ static void forget_undone(struct text *t)
         t->oldest = NULL;
     while (e) {
         struct text_edit *newer = e->newer;
-        t->history -= sizeof(*e) + e->room;
+        t->history -= edit_size(e->room);
         kfree(e);
         e = newer;
     }
@@ -279,7 +286,7 @@ static void make_room(struct text *t, uint32_t more)
             t->oldest->older = NULL;
         else
             t->done = NULL;
-        t->history -= sizeof(*e) + e->room;
+        t->history -= edit_size(e->room);
         kfree(e);
     }
 }
@@ -292,10 +299,10 @@ static struct text_edit *grow_newest(struct text *t, uint32_t more)
     if (need <= e->room)
         return e;
     uint32_t room = need + need / 4 + 32;
-    if (room > TEXT_HISTORY_MAX - sizeof(*e))
+    if (edit_size(room) > TEXT_HISTORY_MAX)
         return NULL;
     make_room(t, room - e->room);
-    e = krealloc(e, sizeof(*e) + room);
+    e = krealloc(e, edit_size(room));
     if (!e)
         return NULL;
     t->history += room - e->room;
@@ -347,24 +354,23 @@ static void remember(struct text *t, uint32_t from, uint32_t to, const char *byt
     if (extend(t, from, to, bytes, len, run))
         return;
     forget_undone(t);
-    if (room <= TEXT_HISTORY_MAX - sizeof(*e)) {
-        make_room(t, sizeof(*e) + room);
-        e = kmalloc(sizeof(*e) + room);
+    if (edit_size(room) <= TEXT_HISTORY_MAX) {
+        make_room(t, edit_size(room));
+        e = kmalloc(edit_size(room));
     }
     if (!e) {
         forget_all(t);
         return;
     }
-    *e = (struct text_edit){
-        .older = t->done,
-        .at = from,
-        .removed = removed,
-        .inserted = len,
-        .room = room,
-        .caret = t->caret,
-        .anchor = t->anchor,
-        .version = t->version,
-    };
+    e->older = t->done;
+    e->newer = NULL;
+    e->at = from;
+    e->removed = removed;
+    e->inserted = len;
+    e->room = room;
+    e->caret = t->caret;
+    e->anchor = t->anchor;
+    e->version = t->version;
     memcpy(e->bytes, t->bytes + from, removed);
     memcpy(e->bytes + removed, bytes, len);
     if (t->done)
@@ -372,7 +378,7 @@ static void remember(struct text *t, uint32_t from, uint32_t to, const char *byt
     else
         t->oldest = e;
     t->done = e;
-    t->history += sizeof(*e) + room;
+    t->history += edit_size(room);
 }
 
 /* ---------- edits ---------- */
