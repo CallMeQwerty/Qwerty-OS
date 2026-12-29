@@ -27,6 +27,9 @@
 #define MIB   (1024u * 1024)
 #define ALL   DISPLAY_MODES_MAX                 /* what an adapter without limits offers */
 #define GUARD 0x5A                              /* fills the video memory */
+#define ROOM  (2 * VMM_PAGE_SIZE)               /* what a back buffer may take for its place */
+#define TLB   (64 * VMM_PAGE_SIZE)              /* what QEMU's smallest table covers */
+#define INTO  0x160                             /* where the kernel's block is in its first page */
 
 #define CHECK(ok, ...)                           \
     do {                                         \
@@ -136,20 +139,26 @@ int pci_find_device(uint16_t vendor, uint16_t device, struct pci_address *out)
     return vendor == 0x1234 && device == 0x1111;
 }
 
-/* ---------- the memory ---------- */
+/* ---------- the memory ----------
+ *
+ * malloc gives a large block a page of its own. The kernel's heap has other blocks and a header
+ * before it, so here a block begins INTO bytes after malloc's. */
 
 static int blocks;                              /* in use */
 static size_t bytes, room = SIZE_MAX;           /* in use, and how many there are */
 static int cannot_shrink, cannot_map;
+static void *newest;                            /* the block that the heap handed out last */
 
 void *kmalloc(size_t size)
 {
-    void *p = size > room - bytes ? NULL : malloc(size);
+    uint8_t *p = size > room - bytes ? NULL : malloc(size + INTO);
     if (!p)
         return NULL;
+    p += INTO;
     memset(p, 0xEE, size);
     blocks++;
     bytes += size;
+    newest = p;
     return p;
 }
 
@@ -157,32 +166,46 @@ void kfree(void *p)
 {
     if (p) {
         blocks--;
-        bytes -= malloc_usable_size(p);         /* what was asked for, with ASan */
+        p = (uint8_t *)p - INTO;
+        bytes -= malloc_usable_size(p) - INTO;  /* what was asked for, with ASan */
     }
     free(p);
 }
 
 void *krealloc(void *p, size_t size)
 {
-    size_t old = malloc_usable_size(p);
-    CHECK(p && size > 0 && size <= old, "krealloc makes %zu bytes of %zu", size, old);
+    CHECK(p, "krealloc gets no block");
+    p = (uint8_t *)p - INTO;
+    size_t old = malloc_usable_size(p) - INTO;
+    CHECK(size > 0 && size <= old, "krealloc makes %zu bytes of %zu", size, old);
     if (cannot_shrink)
         return NULL;
     bytes -= old - size;
-    return realloc(p, size);
+    uint8_t *q = realloc(p, size + INTO);
+    CHECK(q, "no memory for the test");
+    return newest = q + INTO;
 }
 
 /* Whenever more of the framebuffer is needed than before, it gets a new address, as in a kernel
- * that has mapped another device after it. */
+ * that has mapped another device after it. With map_page it gets one each time, that many pages
+ * after a multiple of 256 KiB. */
+static uint8_t *mapped;
+static int map_page = -1;
+
 uintptr_t vmm_map_device(uint32_t phys, uint32_t size)
 {
-    static void *mapped;
     static uint32_t mapped_size;
     CHECK(phys == 0xFD000000u, "the framebuffer is mapped at %#x", phys);
     CHECK(size <= 2 * adapter.memory, "%u bytes of video memory are mapped", size);
     if (cannot_map)
         return 0;
-    if (size > mapped_size) {
+    if (map_page >= 0) {
+        uint8_t *area = mmap(NULL, size + 2 * TLB, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        CHECK(area != MAP_FAILED, "no memory for the test");
+        area += (TLB - (uintptr_t)area % TLB) % TLB + (uint32_t)map_page * VMM_PAGE_SIZE;
+        mapped = mmap(area, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, video_file, 0);
+        CHECK(mapped != MAP_FAILED, "no memory for the test");
+    } else if (size > mapped_size) {
         mapped = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, video_file, 0);
         CHECK(mapped != MAP_FAILED, "no memory for the test");
         mapped_size = size;
@@ -271,7 +294,27 @@ static void check_mode(int w, int h)
     CHECK(i >= 0 && display_mode_at(i).w == w && display_mode_at(i).h == h,
           "the current mode is number %d", i);
     CHECK(blocks == 1, "%d blocks are in use", blocks);
-    CHECK(cannot_shrink || bytes == (size_t)w * (size_t)h * 4, "%zu bytes are in use", bytes);
+    size_t pixels = (size_t)w * (size_t)h * 4;
+    CHECK(cannot_shrink || (bytes >= pixels && bytes <= pixels + ROOM), "%zu bytes are in use",
+          bytes);
+}
+
+/* No pixel's page in the back buffer has the number of its page on the screen in the lowest 6
+ * bits. gfx tells nobody where the back buffer is: its first pixel gets a color of its own. */
+static void check_apart(void)
+{
+    gfx_fill(0, 0, gfx_width(), 1, 0);
+    gfx_fill(0, 0, 1, 1, 0x5EA4C8);
+    uint32_t *back = newest;
+    while ((uint8_t *)back < (uint8_t *)newest + ROOM && *back != 0x5EA4C8)
+        back++;
+    CHECK(*back == 0x5EA4C8, "the back buffer starts more than %u bytes into its block", ROOM);
+    for (uint32_t at = 0; at < VMM_PAGE_SIZE; at += 4)
+        CHECK((((uintptr_t)back + at) / VMM_PAGE_SIZE -
+               ((uintptr_t)mapped + at) / VMM_PAGE_SIZE) % 64 != 0,
+              "%dx%d: QEMU finds the back buffer at %p and the screen at %p in the same entry",
+              gfx_width(), gfx_height(), (void *)back, (void *)mapped);
+    gfx_fill(0, 0, 1, 1, 0);                    /* the next one can start later in the same block */
 }
 
 static void check_error(const char *want)
@@ -487,6 +530,46 @@ static void test_no_memory(void)
     check_mode(1920, 1080);
 }
 
+/* Enough for the picture, but not for a choice of its place. */
+static void test_no_room_for_a_place(void)
+{
+    plug_in(0xB0C5, 16000, 12000, 16 * MIB);
+    room = 1024 * 768 * 4;
+    CHECK(display_start(), "the display did not start");
+    check_mode(1024, 768);
+    paint(0x123456);
+    check_painted(0x123456);
+    room = bytes + 1920 * 1080 * 4;
+    choose(1920, 1080);
+    display_update();
+    check_error(NULL);
+    check_mode(1920, 1080);
+    CHECK(bytes == 1920 * 1080 * 4, "%zu bytes are in use", bytes);
+    paint(0x654321);
+    check_painted(0x654321);
+}
+
+/* Wherever the screen is mapped, and in every resolution. With no memory for a second back buffer,
+ * the way down has to find a new place in the old one. */
+static void test_apart(void)
+{
+    start();
+    for (map_page = 0; map_page < 64; map_page++) {
+        room = SIZE_MAX;
+        for (int i = ALL - 1; i >= 0; i--) {
+            struct display_mode m = display_mode_at(i);
+            if (m.w * m.h > gfx_width() * gfx_height())
+                room = SIZE_MAX;
+            choose(m.w, m.h);
+            display_update();
+            check_error(NULL);
+            check_mode(m.w, m.h);
+            check_apart();
+            room = bytes;
+        }
+    }
+}
+
 static void test_no_mapping(void)
 {
     start();
@@ -539,6 +622,11 @@ static void check_way_down(size_t more)
     choose(800, 600);
     display_update();
     check_error(NULL);
+    check_mode(800, 600);
+    room = bytes;                               /* the buffer has no room for more now */
+    choose(1024, 768);
+    display_update();
+    check_error("Not enough memory for 1024x768.");
     check_mode(800, 600);
 }
 
@@ -852,6 +940,8 @@ static const struct {
     { "no memory at the start", test_no_memory_at_start },
     { "no room to map the screen at the start", test_no_mapping_at_start },
     { "no memory for a back buffer", test_no_memory },
+    { "memory for a back buffer, but not for the choice of its place", test_no_room_for_a_place },
+    { "the back buffer and the screen in QEMU's table", test_apart },
     { "from 1920x1080 down without memory for a second back buffer", test_way_down },
     { "the same with memory for a small one", test_way_down_some_room },
     { "a back buffer that cannot be made smaller", test_cannot_shrink },

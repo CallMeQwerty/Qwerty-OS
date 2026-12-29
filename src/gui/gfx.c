@@ -7,7 +7,9 @@
 
 /* ---------- state ---------- */
 
-static uint32_t *backbuf;                       /* width * height pixels, from the heap */
+static uint32_t *backbuf;                       /* width * height pixels, inside back_block */
+static void *back_block;                        /* from the heap */
+static uint32_t back_size;                      /* its size in bytes */
 static uint8_t *lfb;
 static uint32_t lfb_phys;
 static uint32_t pitch;                          /* bytes per screen row */
@@ -29,6 +31,28 @@ static inline void fill32(uint32_t *dst, uint32_t value, uint32_t n)
     __asm__ volatile ("rep stosl" : "+D"(dst), "+c"(n) : "a"(value) : "memory");
 }
 
+/* Without KVM, QEMU finds the page of every access in a table that it indexes with the lowest bits
+ * of the page's number. If the back buffer and the screen use the same entry, each pixel that
+ * gfx_present copies throws the other page out, and it takes over ten times as long. The table has
+ * from 2^6 to 2^20 entries (CPU_TLB_DYN_MIN_BITS and _MAX_BITS in QEMU 8.2) and changes its size
+ * while QEMU runs. Pages whose numbers differ in their lowest 6 bits have two entries at every
+ * size. */
+#define TLB_PAGES 64u
+#define BACK_ROOM (2 * VMM_PAGE_SIZE)           /* what place_back_buffer may need */
+
+/* Where in a block of size bytes the bytes of the back buffer go, for a screen at address fb: on
+ * the first page that cannot share an entry with the screen's. The rows of both have the same
+ * length, so what holds for the first pixel holds for all. A block without the room is used from
+ * its start: it works, and is slower at worst. */
+static uint32_t *place_back_buffer(void *block, uint32_t size, uint32_t bytes, uintptr_t fb)
+{
+    uintptr_t start = (uintptr_t)block;
+    uintptr_t at = (start + VMM_PAGE_SIZE - 1) & ~(uintptr_t)(VMM_PAGE_SIZE - 1);
+    if ((at - fb) / VMM_PAGE_SIZE % TLB_PAGES == 0)
+        at += VMM_PAGE_SIZE;
+    return at - start + bytes <= size ? (uint32_t *)at : block;
+}
+
 int gfx_detect(void)
 {
     return bga_detect();
@@ -43,14 +67,21 @@ enum gfx_result gfx_set_mode(int w, int h)
     uint32_t bytes = (uint32_t)w * (uint32_t)h * 4;
     uint32_t fb_phys = bga_framebuffer();
     uintptr_t fb = vmm_map_device(fb_phys, bytes);
-    uint32_t *buf = fb ? kmalloc(bytes) : NULL;
-    if (fb && !buf && bytes <= (uint32_t)width * (uint32_t)height * 4)
-        buf = backbuf;                          /* large enough, so there is always a way down */
-    if (!buf)
+    uint32_t size = bytes + BACK_ROOM;
+    void *block = fb ? kmalloc(size) : NULL;
+    if (fb && !block) {
+        size = bytes;                           /* without the choice of a place */
+        block = kmalloc(size);
+    }
+    if (fb && !block && bytes <= back_size) {
+        size = back_size;                       /* large enough, so there is always a way down */
+        block = back_block;
+    }
+    if (!block)
         return GFX_NO_MEMORY;
     if (!bga_set_mode(w, h, 32)) {
-        if (buf != backbuf)
-            kfree(buf);
+        if (block != back_block)
+            kfree(block);
         if (backbuf) {                          /* the mode before, with what it showed */
             bga_set_mode(width, height, 32);
             gfx_present(rect_make(0, 0, width, height));
@@ -58,8 +89,10 @@ enum gfx_result gfx_set_mode(int w, int h)
         return GFX_REFUSED;
     }
 
-    uint32_t *old = backbuf;
-    backbuf = buf;
+    void *old = back_block;
+    back_block = block;
+    back_size = size;
+    backbuf = place_back_buffer(block, size, bytes, fb);
     width  = w;
     height = h;
     pitch  = (uint32_t)bga_virtual_width() * 4;
@@ -71,10 +104,13 @@ enum gfx_result gfx_set_mode(int w, int h)
     if (cursor_y > h - 1)
         cursor_y = h - 1;
     /* Last: if the heap panics, the new mode shows it. */
-    if (buf != old)
+    if (block != old) {
         kfree(old);
-    else if ((buf = krealloc(old, bytes)))      /* gives back what is too much */
-        backbuf = buf;
+    } else if (size > bytes + BACK_ROOM && (block = krealloc(old, bytes + BACK_ROOM))) {
+        back_block = block;                     /* it gave back what is too much */
+        back_size = bytes + BACK_ROOM;
+        backbuf = place_back_buffer(block, back_size, bytes, fb);
+    }
     return GFX_OK;
 }
 
