@@ -285,8 +285,9 @@ int fat_resize_file(struct fat_volume *v, struct fat_node *n, uint32_t size)
         r = update_entry(v, n);
         if (r != 0)
             n->v.size = old;
-        /* Also if no cluster comes free: what is behind the new end can be written again. */
-        else if (size < old)
+        /* Also if no cluster comes free: what is behind the new end can be written again. A
+         * removed file has no entry that must be on the disk before that. */
+        else if (size < old && n->sector)
             r = fat_flush_entry(v);
     }
     /* From here on the file is as it should be, or as it was. */

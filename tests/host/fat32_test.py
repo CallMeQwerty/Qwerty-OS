@@ -1955,8 +1955,10 @@ def open_files():
     check(m.read_fd(fd, 1 << 20) == data + b"more")
     m.write_at(fd, len(data) + 4, data)
     m.call("vfs_truncate", fd, 3 * len(data))
-    check(m.disk.flushes == 0, "a flush for a file without an entry")
     check(m.read_fd(fd, 1 << 20) == (data + b"more" + data).ljust(3 * len(data), b"\0"))
+    m.call("vfs_truncate", fd, len(data) + 1000)
+    check(m.disk.flushes == 0, "a flush for a file without an entry")
+    check(m.read_fd(fd, 1 << 20) == (data + b"more" + data)[:len(data) + 1000])
     check(Volume(m.image()).tree() == {"/other": b"o" * 5000})
     m.close(fd)
     check_image(m.image(), {"/other": b"o" * 5000})     # its clusters are free again
@@ -2587,10 +2589,10 @@ def changed_files():
 
 
 def failed_changes(kind, every):
-    """The disk fails at each of its calls in turn while an open file is changed, or something new is
-    made. What the driver knows of the file must be what is on the disk. No cluster may be lost, and
-    the change must work once the disk does. Only an error in a FAT or an entry may keep that from
-    happening: the volume is read-only then."""
+    """The disk fails at each of its calls in turn while an open file is changed, or something new
+    is made. What the driver knows of the file must be what is on the disk. No cluster may be lost,
+    and the change must work once the disk does. Only an error in a FAT or an entry may keep that
+    from happening: the volume is read-only then."""
     m = Machine()
     new, name = b"new contents " * 150, "/OLD/a" + " very" * 40 + " long name"
     changes = {
@@ -2602,10 +2604,13 @@ def failed_changes(kind, every):
         "contents for an empty file with a cluster": (
             "/ZERO.TXT", lambda fd: m.write_at(fd, 0, new)),
         "longer": ("/FILE.TXT", lambda fd: m.call("vfs_truncate", fd, 6000)),
+        "longer, an empty file": ("/EMPTY.TXT", lambda fd: m.call("vfs_truncate", fd, 3000)),
         "shorter": ("/FILE.TXT", lambda fd: m.call("vfs_truncate", fd, 700)),
         "to nothing": ("/FILE.TXT", lambda fd: m.call("vfs_truncate", fd, 0)),
         "a new directory": ("/new", lambda _: m.call("vfs_mkdir", "/new")),
         "a new directory with a long name": (name, lambda _: m.call("vfs_mkdir", name)),
+        # Unlike /OLD, the root is in use all the time, so the driver goes on with what it knows.
+        "a new directory, the root grows": (name[4:], lambda _: m.call("vfs_mkdir", name[4:])),
     }
     failed = refused = 0
 
@@ -2635,6 +2640,7 @@ def failed_changes(kind, every):
         end = None
         if not m.read_only():
             check(not lost(volume), *lost(volume))
+            check(not volume.fat_differences, "the FATs differ")
             if not done:
                 change(fd)
             volume = check_image(m.image(), clean=False)

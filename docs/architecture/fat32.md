@@ -122,14 +122,18 @@ a cluster.
   - at `halt` and `reboot`, before the last sector of formatting, between the steps of a rename,
     and after the first change of a session has set the count to "unknown".
 - **Without a flush** are writes inside a file, new files without contents, removing such a file,
-  and what is added to a file that was removed but is still open. Nothing relies on them. The
-  flushes cost some time: with QEMU for Windows and an SSD, `cp` of 10 MiB, in 320 writes, takes 1.7
-  seconds instead of 1.4.
+  and a new size or more contents for a file that was removed but is still open. Nothing relies on
+  them. The flushes cost some time: with QEMU for Windows and an SSD, `cp` of 10 MiB, in 320 writes,
+  takes 1.7 seconds instead of 1.4.
 - **If a flush fails**, the call fails too, and the clusters that it took for a file or a directory
   come free again: no entry leads to them yet. If it is the one between the end of a chain that was
   cut and the clusters behind it, those stay in the chain until the file grows or is removed. So
-  trying again does not use up the disk. Only after a flush for an entry that has let go of
-  something, nobody knows what the disk holds, and the volume becomes read-only.
+  trying again does not use up the disk. After a flush for an entry that has let go of something,
+  nobody knows what the disk holds, and the volume becomes read-only. So it does after one between
+  the steps of a [rename](#renaming), whose record then has to stay for the next mount. One case can
+  still lose clusters: a file that was removed is still open during a `vfs_sync`, closing it is the
+  first change after that, and the flush before that change fails. A close has nobody to try again
+  for, so its clusters stay marked as used, once.
 - **After a power cut** every file can be opened, and the volume can still be changed. The last
   calls may be lost, back to the last flush. Each file has its size from before or after one of
   them, and everything up to that size is right. It has its full name or is gone. Only a write
