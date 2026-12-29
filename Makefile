@@ -66,7 +66,9 @@ KERNEL := $(BUILD)/kernel.elf
 # The sed escapes spaces in file names; the folders are in the list to notice a deleted file.
 INITRD     := $(BUILD)/initrd.tar
 INITRD_SRC := $(shell find initrd | sed 's/ /\\ /g')
-PROGRAMS   := $(BUILD)/programs/hello
+# hello is the template of the SDK. The others are programs/*.c.
+OWN        := $(patsubst programs/%.c,%,$(wildcard programs/*.c))
+PROGRAMS   := $(addprefix $(BUILD)/programs/,hello $(OWN))
 
 # The GUI tests' kernel has a fixed version, because the version is on the desktop and a
 # release, which changes version.txt, must not change the screenshots.
@@ -79,7 +81,7 @@ SCENARIOS :=
 JOBS ?=
 
 .PHONY: all disk run run-term iso run-iso iso-test test hosttest hosttest-program guitest \
-        guitest-update guitest-kernel release-test sdk programs clean
+        guitest-update guitest-kernel release-test sdk programs $(OWN:%=program-%) clean
 
 all: $(KERNEL) $(INITRD)
 
@@ -156,10 +158,13 @@ unexport CFLAGS
 sdk:
 	@$(MAKE) --no-print-directory -C sdk SDK=../build/sdk OBJ=../build/sdk-obj
 
-# The programs, in build/programs: so far the template. It is /bin/hello in Qwerty OS, but nothing
-# can start it there yet.
-programs: sdk
+# The programs, in build/programs. They are in /bin in Qwerty OS, but nothing can start them there
+# yet.
+programs: sdk $(OWN:%=program-%)
 	@$(MAKE) --no-print-directory -C build/sdk/template SDK=.. BUILD=../../programs
+
+$(OWN:%=program-%): program-%: sdk
+	@$(MAKE) --no-print-directory -C programs NAME=$*
 
 # Runs on this machine, not in QEMU: printf next to that of this machine, the scheduler with
 # interrupts at random moments, the IDE driver with simulated drives that are slow or stop, the
@@ -195,6 +200,7 @@ hosttest: build/hosttest/printf_test \
 	$(HOSTCC) $(HOSTCFLAGS) -fsyntax-only include/qwerty/abi.h
 	python3 -B tests/host/program_test.py build/sdk build/programs/hello \
 	    build/hosttest/program/calls
+	python3 -B tests/host/bin_test.py build/programs
 
 # Its headers in tests/host/threads, with interrupts that really come, go before those of the other
 # tests. AddressSanitizer does not know threads that switch stacks, so this test does without.
