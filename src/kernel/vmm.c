@@ -15,8 +15,6 @@
 #define PG_PRESENT    (1u << 0)
 #define PG_WRITE      (1u << 1)                 /* the same bit as VMM_WRITE */
 #define PG_PCD        (1u << 4)                 /* cache disabled: UC- with the default PAT */
-#define PG_ACCESSED   (1u << 5)                 /* set by the CPU */
-#define PG_DIRTY      (1u << 6)                 /* set by the CPU, in pages only */
 #define PG_LARGE      (1u << 7)                 /* PDE only: a 4 MiB page, no page table */
 #define PG_ADDR       0xFFFFF000u               /* frame of a page or page table */
 #define PG_LARGE_ADDR 0xFFC00000u               /* frame of a 4 MiB page */
@@ -29,6 +27,8 @@ static uint32_t page_directory[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
 static uint32_t low_table[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
 /* Page directory entries of the RAM map, page 0's table included. */
 static uint32_t ram_pdes;
+/* Page directory entries in use for devices, from VMM_DEVICES_START on. */
+static uint32_t device_pdes;
 /* The functions that read or change the tables hold it. */
 static struct mutex lock = MUTEX("page tables", MUTEX_PAGING);
 
@@ -161,53 +161,53 @@ void vmm_flush_tlb(void)
     write_cr3(read_cr3());
 }
 
+/* Do the device mappings from pdes[at] on, as many as there are, hold the count 4 MiB pages
+ * that start at phys? */
+static int device_mapped_at(const uint32_t *pdes, uint32_t at, uint32_t phys, uint32_t count)
+{
+    for (uint32_t i = 0; i < count && at + i < device_pdes; i++)
+        if ((pdes[at + i] & PG_LARGE_ADDR) != phys + i * LARGE_PAGE_SIZE)
+            return 0;
+    return 1;
+}
+
 uintptr_t vmm_map_device(uint32_t phys, uint32_t size)
 {
     MUTEX_HOLD(&lock);
-    if (size == 0)
+    if (size == 0 || size - 1 > UINT32_MAX - phys)
         return 0;
-    uint32_t first = phys >> 22;
-    uint32_t last = (uint32_t)(((uint64_t)phys + size - 1) >> 22);
-    if (last >= ENTRIES)
+    /* No device is in RAM. An address there, such as 0, is one that the firmware never set, and
+     * whoever wrote to it would overwrite the kernel or free frames. */
+    if (phys / VMM_PAGE_SIZE < pmm_ram_end_frame())
+        return 0;
+    const uint32_t first = phys & PG_LARGE_ADDR, offset = phys - first;
+    const uint32_t count = pde_index(phys + (size - 1)) - pde_index(first) + 1;
+    uint32_t *pdes = &page_directory[pde_index(VMM_DEVICES_START)];
+
+    /* The first place that has all of it, or its beginning with nothing after it, or nothing:
+     * the end of the mappings. */
+    uint32_t at = 0;
+    while (!device_mapped_at(pdes, at, first, count))
+        at++;
+    if (count > pde_index(VMM_DEVICES_END) - pde_index(VMM_DEVICES_START) - at)
         return 0;
 
-    /* Identity-mapped, like everything else for now, and uncached: PCD with PWT clear
-     * selects UC- with the default PAT. Reads and writes go straight to the device, but
-     * an MTRR can still make the range write-combining, as firmware may do for a
-     * framebuffer. A 4 MiB page that maps the same addresses the same way already is
-     * fine; anything else in the way is not. */
-    const uint32_t flags = PG_PRESENT | PG_WRITE | PG_PCD | PG_LARGE;
-    for (uint32_t i = first; i <= last; i++) {
-        uint32_t want = (i * LARGE_PAGE_SIZE) | flags;
-        uint32_t have = page_directory[i] & ~(PG_ACCESSED | PG_DIRTY);
-        if ((have & PG_PRESENT) && have != want)
-            return 0;
-    }
-    for (uint32_t i = first; i <= last; i++) {
-        page_directory[i] = (i * LARGE_PAGE_SIZE) | flags;
-        invlpg(i * LARGE_PAGE_SIZE);
-    }
-    return phys;
+    /* Uncached: PCD with PWT clear selects UC- with the default PAT. Reads and writes go
+     * straight to the device, but an MTRR can still make the range write-combining, as
+     * firmware may do for a framebuffer. Nothing was mapped here before, so nothing is in
+     * the TLB. */
+    for (; device_pdes < at + count; device_pdes++)
+        pdes[device_pdes] = (first + (device_pdes - at) * LARGE_PAGE_SIZE) | PG_PRESENT |
+                            PG_WRITE | PG_PCD | PG_LARGE;
+    return VMM_DEVICES_START + at * LARGE_PAGE_SIZE + offset;
 }
 
 int vmm_free_window(uintptr_t *start, uintptr_t *end)
 {
-    MUTEX_HOLD(&lock);
-    /* From the end of the RAM map up to the first device mapping. The threads' stacks and
-     * the last 4 MiB are left out: the self-test borrows those, and they are a place for
-     * temporary mappings later. Page tables (4 KiB pages, such as the heap's) do not end the
-     * window. */
-    uint32_t first = ram_pdes, stop = pde_index(VMM_STACKS_START);
-    for (uint32_t i = first; i < stop; i++) {
-        if (is_large(page_directory[i])) {
-            stop = i;
-            break;
-        }
-    }
-    if (first >= stop)
+    if (ram_pdes >= pde_index(VMM_DEVICES_START))
         return -1;
-    *start = first * LARGE_PAGE_SIZE;
-    *end = stop * LARGE_PAGE_SIZE;
+    *start = ram_pdes * LARGE_PAGE_SIZE;
+    *end = VMM_DEVICES_START;
     return 0;
 }
 
