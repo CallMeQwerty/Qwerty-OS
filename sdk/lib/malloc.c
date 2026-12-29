@@ -36,7 +36,7 @@ _Static_assert(sizeof(struct links) <= ALIGN, "the smallest block has no room fo
 
 static struct block *free_list;
 /* An area without a block in use that stays, so that a program that takes and gives back one block
- * again and again does not ask the kernel each time. */
+ * again and again does not ask the kernel each time. It is in the list too. */
 static struct block *spare;
 
 static struct links *links(struct block *b)
@@ -83,7 +83,8 @@ static struct block *used_block(void *p)
         stop("free or realloc with an address that is not from malloc, or a write before it");
     if (b->size < SMALLEST || b->size % ALIGN || !is_block(after(b)) || after(b)->before != b->size)
         stop("a write behind the end of memory from malloc");
-    if (b->before && (!is_block(before(b)) || before(b)->size != b->before))
+    if (b->before % ALIGN ||
+        (b->before && (!is_block(before(b)) || before(b)->size != b->before)))
         stop("a write before the start of memory from malloc");
     return b;
 }
@@ -102,7 +103,8 @@ static void list_insert(struct block *b)
 static void list_remove(struct block *b)
 {
     struct links l = *links(b);
-    if ((l.prev ? links(l.prev)->next : free_list) != b || (l.next && links(l.next)->prev != b))
+    if (b->size % ALIGN || after(b)->before != b->size ||
+        (l.prev ? links(l.prev)->next : free_list) != b || (l.next && links(l.next)->prev != b))
         stop("a write to memory that is free");
     if (l.prev)
         links(l.prev)->next = l.next;
@@ -121,6 +123,21 @@ static void resize(struct block *b, uint32_t size)
     after(b)->before = size;
 }
 
+/* Gives the area of b, which is not in the list, back to the kernel. If that fails, it stays in use
+ * here. */
+static void give_back(struct block *b)
+{
+    if (sys_unmap(b, b->size + HEADER) < 0)
+        list_insert(b);
+}
+
+static void give_back_spare(void)
+{
+    struct block *b = spare;
+    list_remove(b);
+    give_back(b);
+}
+
 /* A new area, with one free block that has room for size bytes. Returns 0, or -1 without memory. */
 static int add_area(uint32_t size)
 {
@@ -130,6 +147,10 @@ static int add_area(uint32_t size)
     int result = sys_map(bytes, &address);
     if (result < 0 && bytes > least)
         result = sys_map(bytes = least, &address);
+    if (result < 0 && spare) {                  /* which is too small, or it would be in use now */
+        give_back_spare();
+        result = sys_map(bytes, &address);
+    }
     if (result < 0)
         return -1;
     struct block *b = address;
@@ -156,14 +177,15 @@ static void release(struct block *b)
         list_remove(b);
         resize(b, b->size + size);
     }
-    if (!b->before && !after(b)->size) {        /* the whole area */
-        uint32_t bytes = b->size + HEADER;
-        if (bytes > AREA || spare) {
-            if (sys_unmap(b, bytes) == 0)
-                return;
-        } else {
-            spare = b;
-        }
+    int whole = !b->before && !after(b)->size;
+    if (whole && (b->size + HEADER > AREA || (spare && spare->size >= b->size))) {
+        give_back(b);
+        return;
+    }
+    if (whole) {
+        if (spare)
+            give_back_spare();                  /* a smaller one, from when memory was short */
+        spare = b;
     }
     list_insert(b);
 }
@@ -172,7 +194,7 @@ static void release(struct block *b)
 static struct block *find(uint32_t size)
 {
     for (struct block *b = free_list; b; b = links(b)->next) {
-        if (b->magic != FREE)
+        if ((uintptr_t)b % ALIGN || b->magic != FREE)
             stop("a write to memory that is free");
         if (b->size >= size)
             return b;
@@ -180,11 +202,13 @@ static struct block *find(uint32_t size)
     return NULL;
 }
 
-/* Cuts off what a block in use has more than size bytes, if that is enough for a block. */
+/* Cuts off what a block in use has more than size bytes, if that is enough for a block. A large
+ * block, which has an area of its own, keeps the rest of its last page: a small block in there
+ * would keep the whole area from going back. */
 static void cut(struct block *b, uint32_t size)
 {
     uint32_t rest = b->size - size;
-    if (rest < SMALLEST)
+    if (rest < SMALLEST || (size + HEADER > AREA && rest < PAGE))
         return;
     resize(b, size);
     resize(after(b), rest);

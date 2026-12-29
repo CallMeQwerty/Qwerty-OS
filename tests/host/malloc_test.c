@@ -250,6 +250,16 @@ static void test_kernel_calls(void)
     q_free(p);
     CHECK(mapped == kept, "%u bytes, not %u", mapped, kept);
 
+    /* When it shrinks, whole pages of it can be used again. */
+    p = q_malloc(1000000);
+    CHECK(q_realloc(p, 100000) == p, "it moves to shrink");
+    before = maps;
+    void *in_the_rest = q_malloc(800000);
+    CHECK(in_the_rest && maps == before, "%d calls", maps - before);
+    q_free(in_the_rest);
+    q_free(p);
+    CHECK(mapped == kept, "%u bytes, not %u", mapped, kept);
+
     /* Sizes that just fit into whole pages, or just do not. */
     for (uint32_t size = 2 * KEPT - 64; size <= 2 * KEPT + 16; size++) {
         char *q = q_malloc(size);
@@ -279,8 +289,68 @@ static void test_little_memory(void)
     CHECK(all && p && !q && q_errno == 18, "%p, %p, %p", all, p, q);
     q_errno = 0;
     limit = UINT32_MAX;
+
+    /* A page is all that is kept now. Three pages would be less than malloc likes to ask for, but
+     * enough, so there is no need to give it back. */
     q_free(p);
+    limit = mapped + 3 * PAGE;
+    p = q_malloc(2 * PAGE);
+    CHECK(p && mapped == KEPT + 4 * PAGE, "%p, %u bytes", p, mapped);
+    q_free(p);
+    limit = UINT32_MAX;
+
+    /* It must not stay so when there is memory again. */
+    int before = maps;
+    for (int i = 0; i < 1000; i++)
+        q_free(q_malloc(20000));
+    CHECK(maps == before + 1, "%d calls", maps - before);
+
+    /* The other way round: a page does not take the place of more. */
+    void *rest = q_malloc(KEPT - 32);
+    limit = mapped + PAGE;
+    p = q_malloc(100);
+    limit = UINT32_MAX;
+    CHECK(rest && p && mapped == 2 * KEPT + PAGE, "%u bytes", mapped);
     q_free(all);
+    q_free(rest);
+    q_free(p);
+    before = maps;
+    q_free(q_malloc(KEPT - 32));
+    CHECK(mapped == KEPT && maps == before, "%u bytes, %d calls", mapped, maps - before);
+
+    /* What is kept goes back if that makes room for something else, and stays in use if not. */
+    limit = KEPT + 8 * PAGE;
+    refuse_unmap = 1;
+    CHECK(!q_malloc(90000) && q_errno == 18, "errno %d", q_errno);
+    q_errno = 0;
+    refuse_unmap = 0;
+    before = maps;
+    q_free(q_malloc(KEPT - 32));
+    CHECK(maps == before, "what is kept is lost");
+    p = q_malloc(90000);
+    CHECK(p && q_errno == 0 && mapped < 90000 + PAGE, "%u bytes, errno %d", mapped, q_errno);
+    limit = UINT32_MAX;
+    q_free(p);
+}
+
+/* A small block must not keep the area of a large one from going back. */
+static void test_growing(void)
+{
+    static const uint32_t start[] = { KEPT - 16, 100000 };
+    for (size_t i = 0; i < sizeof(start) / sizeof(start[0]); i++) {
+        void *small[20], *p = NULL;
+        uint32_t size = start[i];
+        for (int n = 0; n < 20; n++, size += size / 4) {
+            p = q_realloc(p, size);
+            small[n] = q_malloc(40);
+            CHECK(p && small[n], "%u bytes", size);
+        }
+        CHECK(mapped < size + 2 * KEPT, "%u bytes for %u", mapped, size);
+        q_free(p);
+        CHECK(mapped == KEPT, "%u bytes for 20 small blocks", mapped);
+        for (int n = 0; n < 20; n++)
+            q_free(small[n]);
+    }
 }
 
 static void test_in_place(void)
@@ -289,6 +359,9 @@ static void test_in_place(void)
     CHECK(q_realloc(p, 300) == p, "smaller");
     CHECK(q_malloc(600) == p + 320, "the rest is not free");
     q_free(p + 320);
+    CHECK(q_realloc(p, 500) == p, "larger, with more room behind it than it needs");
+    CHECK(q_malloc(400) == p + 528, "what it does not need is not free");
+    q_free(p + 528);
     CHECK(q_realloc(p, 1000) == p, "larger, with room behind it");
     CHECK(q_realloc(p, 1000) == p, "the same");
     char *q = q_realloc(p, 2000);
@@ -298,6 +371,14 @@ static void test_in_place(void)
 }
 
 /* ---------- mistakes ---------- */
+
+/* The header in front of p, as malloc.c has it. */
+enum { MAGIC, SIZE, BEFORE };
+
+static uint32_t *header(void *p)
+{
+    return (uint32_t *)p - 4;
+}
 
 static void twice(void)
 {
@@ -342,18 +423,51 @@ static void past_the_end(void)
     q_free(p);
 }
 
+static void past_the_end_unseen(void)           /* the magic number is still there */
+{
+    char *p = q_malloc(100);
+    header(q_malloc(100))[BEFORE] += 16;
+    q_free(p);
+}
+
 static void before_the_start(void)
 {
-    char *p = q_malloc(100), *q = q_malloc(100);
-    ((uint32_t *)(void *)q)[-2] -= 16;          /* the size of the block before */
-    (void)p;
+    q_malloc(100);
+    char *q = q_malloc(100);
+    header(q)[BEFORE] -= 16;
+    q_free(q);
+}
+
+static void before_the_start_text(void)         /* so far away that nothing can be read there */
+{
+    q_malloc(100);
+    char *q = q_malloc(100);
+    memset(&header(q)[BEFORE], 'x', 4);
+    q_free(q);
+}
+
+static void before_the_start_other(void)        /* there is a block, but of another size */
+{
+    char *p = q_malloc(100);
+    q_malloc(100);
+    char *q = q_malloc(100);
+    header(q)[BEFORE] = (uint32_t)(q - p);
+    q_free(q);
+}
+
+static void before_the_start_no_block(void)     /* there is the right size, but no block */
+{
+    q_calloc(100, 1);
+    char *q = q_malloc(100);
+    header(q)[BEFORE] = 64;
+    header(q - 64)[SIZE] = 64;
     q_free(q);
 }
 
 static void size_overwritten(void)
 {
     char *p = q_malloc(100);
-    ((uint32_t *)(void *)p)[-3] = 0;
+    header(p)[SIZE] = 0;
     q_free(p);
 }
 
@@ -369,13 +483,52 @@ static void write_after_free(void)
     q_malloc(100);
 }
 
+static void text_after_free(void)               /* the next block is at no address of a block */
+{
+    char *p = q_malloc(100);
+    q_malloc(100);
+    q_free(p);
+    memset(p, 'x', sizeof(void *));
+    q_malloc(200);
+}
+
+static void link_after_free(void)               /* only the way back in the list */
+{
+    char *p = q_malloc(1000);
+    q_malloc(100);
+    char *q = q_malloc(100);
+    q_malloc(100);
+    q_free(p);
+    q_free(q);
+    ((void **)(void *)p)[1] = NULL;
+    q_malloc(1000);
+}
+
 static void header_after_free(void)
 {
     char *p = q_malloc(100);
     q_malloc(100);
     q_free(p);
-    ((uint32_t *)(void *)p)[-4] = 0;            /* the magic number */
+    header(p)[MAGIC] = 0;
     q_malloc(200);
+}
+
+static void size_after_free(void)               /* the next block would reach into the one behind */
+{
+    char *p = q_malloc(96);
+    q_calloc(1000, 1);
+    q_free(p);
+    header(p)[SIZE] = 1008;
+    q_malloc(500);
+}
+
+static void size_text_after_free(void)
+{
+    char *p = q_malloc(96);
+    q_malloc(100);
+    q_free(p);
+    memset(&header(p)[SIZE], 'x', 4);
+    q_malloc(500);
 }
 
 static void test_mistakes(void)
@@ -387,9 +540,17 @@ static void test_mistakes(void)
         { not_aligned, "free or realloc with an address that is not from malloc" },
         { inside, "free or realloc with an address that is not from malloc, or a write before it" },
         { past_the_end, "a write behind the end of memory from malloc" },
+        { past_the_end_unseen, "a write behind the end of memory from malloc" },
         { before_the_start, "a write before the start of memory from malloc" },
+        { before_the_start_text, "a write before the start of memory from malloc" },
+        { before_the_start_other, "a write before the start of memory from malloc" },
+        { before_the_start_no_block, "a write before the start of memory from malloc" },
         { size_overwritten, "a write behind the end of memory from malloc" },
         { write_after_free, "a write to memory that is free" },
+        { text_after_free, "a write to memory that is free" },
+        { link_after_free, "a write to memory that is free" },
+        { size_after_free, "a write to memory that is free" },
+        { size_text_after_free, "a write to memory that is free" },
         { header_after_free, "a write to memory that is free" },
     };
     for (size_t i = 0; i < sizeof(mistakes) / sizeof(mistakes[0]); i++) {
@@ -414,6 +575,7 @@ int main(void)
     test_in_place();
     test_kernel_calls();
     test_little_memory();
+    test_growing();
     test_mistakes();
     test_random();
     printf("All tests of malloc passed.\n");
