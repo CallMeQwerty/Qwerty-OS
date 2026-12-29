@@ -137,7 +137,7 @@ try it outside QEMU.
 | `sleep <ms>` | Wait, at most 60 seconds |
 | `disks` | List the disks with their model and size, and the space on the one at `/disk` |
 | `disktest <disk>` | Check that a disk can be read, and how fast; `write <n>` and `check <n>` after it work only on [test disks](docs/architecture/shell.md#disk-commands) |
-| `crash [null\|low\|heap\|stack\|full\|lost\|lock]` | Show the panic screen: divide by zero, with `null` read address 0, with `low` read a low address that is not mapped, with `heap` free a block twice, with `stack` use up a thread's stack, with `full` fail when the stack is almost used up, with `lost` use a stack pointer that leads nowhere, or with `lock` fail while a lock is held |
+| `crash [null\|low\|code\|heap\|stack\|full\|lost\|lock]` | Show the panic screen: divide by zero, with `null` read address 0, with `low` read a low address that is not mapped, with `code` write to the kernel's own code, with `heap` free a block twice, with `stack` use up a thread's stack, with `full` fail when the stack is almost used up, with `lost` use a stack pointer that leads nowhere, or with `lock` fail while a lock is held |
 | `reboot [now]` | Restart the machine. While a window holds unsaved text, only say which; with `now`, restart in any case |
 | `halt [now]` | Power off (QEMU and Bochs) or stop the CPU, with the same rule |
 
@@ -265,10 +265,10 @@ Later milestones add networking and an HTTPS web browser, on the way to v1.0.0. 
   Bochs. The kernel also looks for VirtualBox's adapter, but only QEMU is tested. Without
   one, Qwerty OS stays in 80x25 text mode with the shell. Most real PCs have no such adapter;
   booting real hardware is planned for v1.0.0.
-- **Little protection.** Everything runs in ring 0. Paging catches null pointers and stray
-  pointers to where nothing is mapped, but all that is mapped, the kernel's code included, is
-  writable, so a bug anywhere can take the whole system down. Do not use it for anything that
-  matters.
+- **Little protection.** Everything runs in ring 0. Paging catches null pointers, stray
+  pointers to where nothing is mapped and writes to the kernel's code and constants, but
+  everything else that is mapped is writable, so a bug anywhere can take the whole system
+  down. Do not use it for anything that matters.
 - **Pentium Pro or newer.** The kernel is built for i686 and its paging uses 4 MiB pages, so
   a Pentium or older CPU cannot run it.
 - **One of everything.** One CPU core, one screen, a US keyboard layout, and only PS/2 input:
