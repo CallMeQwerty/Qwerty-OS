@@ -1,10 +1,10 @@
 /* Runs the scheduler and the mutexes, src/kernel/thread.c and mutex.c, on the host, and with them
- * code that several threads use: the page frames, the page tables, the disks, the clock, the
- * console, and what is between `main` and the shell. What the boot loader left in memory is here,
- * too. The threads are contexts of the C library. Interrupts come at random, at any branch and
- * before any access to memory in the kernel's code while it has them on. That is far more often
- * than in QEMU, in places that a tick hardly ever finds there, and in another order with every
- * seed.
+ * code that several threads use: the handles, the descriptors, the page frames, the page tables,
+ * the disks, the clock, the console, and what is between `main` and the shell. What the boot
+ * loader left in memory is here, too. The threads are contexts of the C library. Interrupts come
+ * at random, at any branch and before any access to memory in the kernel's code while it has them
+ * on. That is far more often than in QEMU, in places that a tick hardly ever finds there, and in
+ * another order with every seed.
  *
  * Each test runs in a process of its own, because the scheduler has no way to start over. */
 #include "arch/x86/boot.h"
@@ -17,10 +17,14 @@
 #include "drivers/serial.h"
 #include "drivers/timer.h"
 #include "drivers/vga.h"
+#include "fs/file.h"
 #include "fs/initrd.h"
+#include "fs/ramfs.h"
 #include "fs/ustar.h"
+#include "fs/vfs.h"
 #include "kernel/bootinfo.h"
 #include "kernel/console.h"
+#include "kernel/handles.h"
 #include "kernel/heap.h"
 #include "kernel/kstack.h"
 #include "kernel/mutex.h"
@@ -32,6 +36,7 @@
 #include "kernel/vmm.h"
 #include "shell/input.h"
 
+#include <malloc.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -230,10 +235,25 @@ void *kzalloc(size_t size)
     return calloc(1, size);
 }
 
+void *kmalloc(size_t size)
+{
+    allocations++;
+    return malloc(size);
+}
+
+void *krealloc(void *p, size_t size)
+{
+    allocations += !p;
+    return realloc(p, size);
+}
+
+/* Overwrites the block: whoever still uses it must not get away with that. */
 void kfree(void *p)
 {
-    if (p)
-        allocations--;
+    if (!p)
+        return;
+    allocations--;
+    memset(p, 0xDD, malloc_usable_size(p));
     free(p);
 }
 
@@ -688,6 +708,139 @@ static void test_kept_frames(void)
     pmm_keep_free(0);
     run(take_what_there_is, WORKERS);
     CHECK(pmm_free_frames() == 0, "%u page frames are still kept", pmm_free_frames());
+}
+
+/* All threads open, use, copy and close the same few handles. */
+#define HANDLES 4                               /* so few that the threads always meet */
+#define THINGS  (WORKERS * ROUNDS)
+
+static struct handle_table handles;
+static struct thing {
+    struct object object;
+    int ended;
+} things[THINGS];
+static int made;
+
+static void end_thing(struct object *o)
+{
+    struct thing *t = (struct thing *)o;
+    CHECK(o->holds == 0 && !t->ended, "an object ended twice, or while it is held");
+    t->ended = 1;
+}
+
+static const struct object_type thing_type = { end_thing }, other_type = { end_thing };
+
+static void use_handles(void *arg)
+{
+    (void)arg;
+    for (int i = 0; i < ROUNDS; i++) {
+        int handle = handle_reserve(&handles);
+        if (handle >= 0) {
+            struct thing *new = &things[made++];
+            object_init(&new->object, &thing_type);
+            handle_set(&handles, handle, &new->object);
+        }
+
+        struct object *o = handle_get(&handles, (int)rnd(HANDLES), rnd(2) ? &thing_type : NULL);
+        if (o) {
+            thread_yield();                     /* others may close it, and it must stay */
+            CHECK(!((struct thing *)o)->ended, "an object ended while a thread used it");
+            handle = handle_reserve(&handles);
+            if (handle >= 0) {                  /* a second handle for the same */
+                object_hold(o);
+                handle_set(&handles, handle, o);
+            }
+            object_put(o);
+        }
+        handle_close(&handles, (int)rnd(HANDLES));
+    }
+}
+
+static void test_handles(void)
+{
+    struct object filler;
+    object_init(&filler, &other_type);
+    for (int i = 0; i < HANDLE_MAX; i++)
+        CHECK(handle_reserve(&handles) == i, "handle %d is not free", i);
+    CHECK(handle_reserve(&handles) == -1, "a full table has a free handle");
+    CHECK(!handle_get(&handles, 0, NULL) && handle_close(&handles, 0) == -1,
+          "a handle that is only reserved is open");
+    for (int i = 0; i < HANDLES; i++)
+        handle_cancel(&handles, i);
+    for (int i = HANDLES; i < HANDLE_MAX; i++) {
+        object_hold(&filler);
+        handle_set(&handles, i, &filler);
+    }
+    CHECK(!handle_get(&handles, HANDLES, &thing_type), "a handle leads to another type");
+    CHECK(!handle_get(&handles, -1, NULL) && !handle_get(&handles, HANDLE_MAX, NULL) &&
+          handle_close(&handles, -1) == -1 && handle_close(&handles, HANDLE_MAX) == -1,
+          "a number outside the table is a handle");
+
+    run(use_handles, WORKERS);
+    CHECK(filler.holds == HANDLE_MAX - HANDLES + 1, "%u holds on what nobody used", filler.holds);
+    handle_close_all(&handles);
+    CHECK(filler.holds == 1, "%u holds after all handles were closed", filler.holds);
+    for (int i = 0; i < made; i++)
+        CHECK(things[i].ended, "an object is left, held %u times", things[i].object.holds);
+    CHECK(made > ROUNDS, "only %d objects", made);
+}
+
+/* All threads use the same few descriptors. Each file is removed as soon as it is open, so with the
+ * last hold on it everything goes, also while another thread is in the middle of a call. */
+#define SHARED    3                             /* descriptors */
+#define FILE_SIZE 5000                          /* more than a block of the RAM file system */
+
+static int files_read;
+
+/* Opens a new file that is full of one letter, and removes it. */
+static int open_letter(int worker, char letter)
+{
+    char path[] = { '/', 'm', '/', (char)('0' + worker), 0 }, data[FILE_SIZE];
+    struct file *f;
+    memset(data, letter, sizeof(data));
+    CHECK(file_open(path, VFS_WRITE | VFS_CREATE | VFS_EXCLUSIVE, &f) == 0, "no new file");
+    CHECK(file_write(f, data, sizeof(data)) == FILE_SIZE, "a file is not written");
+    file_put(f);
+    int fd = vfs_open(path, VFS_READ);
+    CHECK(fd >= 0 && vfs_unlink(path) == 0, "a file is not there");
+    return fd;
+}
+
+static void use_descriptors(void *arg)
+{
+    char data[FILE_SIZE];
+    for (int i = 0; i < ROUNDS / 2; i++) {
+        int fd = (int)rnd(SHARED), mine = -1;
+        if (rnd(2))
+            mine = open_letter((int)(intptr_t)arg, (char)('a' + rnd(26)));
+        else if (rnd(2))
+            mine = vfs_dup(fd);
+        if (mine >= SHARED)                     /* the others leave it alone */
+            CHECK(vfs_close(mine) == 0, "a descriptor of one thread is closed");
+        vfs_seek(fd, 0, VFS_SEEK_START);
+        int32_t n = vfs_read(fd, data, sizeof(data));
+        CHECK(n >= 0 || n == VFS_ERR_BAD_FD, "a read returns %d", n);
+        for (int32_t k = 0; k < n; k++)
+            CHECK(data[k] == data[0] && data[k] >= 'a' && data[k] <= 'z', "a read gets nonsense");
+        files_read += n > 0;
+        if (rnd(2))
+            vfs_close((int)rnd(SHARED));
+    }
+}
+
+static void test_descriptors(void)
+{
+    quiet = 1;
+    CHECK(vfs_mount("/", ramfs_create()) == 0 && vfs_mkdir("/m") == 0, "no file system");
+    int before = allocations;
+    CHECK(vfs_mount("/m", ramfs_create()) == 0, "no second file system");
+    quiet = 0;
+    run(use_descriptors, WORKERS);
+    CHECK(files_read > ROUNDS / 2, "only %d reads", files_read);
+    for (int fd = 0; fd < VFS_OPEN_MAX; fd++)
+        CHECK(vfs_close(fd) == VFS_ERR_BAD_FD || fd < SHARED, "descriptor %d is left", fd);
+    CHECK(vfs_unmount("/m") == 0, "a file is still open");
+    CHECK(allocations == before, "%d blocks of memory are left", allocations - before);
 }
 
 /* With 3 GiB of RAM the heap has all of its addresses, up to the devices. Frames come from above
@@ -1411,6 +1564,29 @@ static void test_unlocked_in_wrong_order(void)
     mutex_unlock(&outer);
 }
 
+static void test_put_too_often(void)
+{
+    expected = "An object was put back more often than it was held";
+    struct thing *t = &things[0];
+    object_init(&t->object, &thing_type);
+    object_put(&t->object);
+    object_put(&t->object);
+}
+
+static void test_set_without_reserve(void)
+{
+    expected = "A handle is set that is not reserved";
+    object_init(&things[0].object, &thing_type);
+    handle_set(&handles, 0, &things[0].object);
+}
+
+static void test_close_all_with_interrupts_off(void)
+{
+    expected = "The handles of a table are closed with interrupts off";
+    irq_disable();
+    handle_close_all(&handles);
+}
+
 static void end_with_lock(void *arg)
 {
     (void)arg;
@@ -1774,6 +1950,8 @@ static const struct {
     { "a wait with a limit", test_limits, 1, 0 },
     { "one tick each, in turn", test_turns, 1, 0 },
     { "threads end and leave nothing", test_exit, 10, 0 },
+    { "handles for several threads", test_handles, SEEDS, 0 },
+    { "descriptors for several threads", test_descriptors, SEEDS, 0 },
     { "page frames for several threads", test_page_frames, SEEDS, 0 },
     { "page frames that are kept free", test_kept_frames, SEEDS, 0 },
     { "page tables for several threads", test_page_tables, SEEDS, 0 },
@@ -1794,6 +1972,9 @@ static const struct {
     { "panic: a lock taken twice", test_locked_twice, 1, 1 },
     { "panic: a lock that another holds unlocked", test_unlocked_by_another, 1, 1 },
     { "panic: locks unlocked in the wrong order", test_unlocked_in_wrong_order, 1, 1 },
+    { "panic: an object put back too often", test_put_too_often, 1, 1 },
+    { "panic: a handle set that is not reserved", test_set_without_reserve, 1, 1 },
+    { "panic: a table closed with interrupts off", test_close_all_with_interrupts_off, 1, 1 },
     { "panic: a thread ends with a lock", test_exit_with_lock, 1, 1 },
     { "panic: a join with a lock", test_join_with_lock, 1, 1 },
     { "panic: a thread joins itself", test_join_itself, 1, 1 },

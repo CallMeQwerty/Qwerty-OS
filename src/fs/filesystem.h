@@ -7,8 +7,8 @@
 
 /* What a file system gives the VFS. Everything else uses fs/vfs.h.
  *
- * The VFS takes paths apart, crosses mount points, handles "." and "..", keeps descriptors and
- * positions, and refuses what makes no sense on any file system. A file system looks up and
+ * The VFS takes paths apart, crosses mount points, handles "." and "..", keeps open files and
+ * their positions, and refuses what makes no sense on any file system. A file system looks up and
  * changes one name in one directory at a time, and moves the bytes. How it compares names, and
  * which ones it allows, is its own business. */
 
@@ -92,7 +92,8 @@ struct filesystem {
                                                  * system must not hold its own root */
 };
 
-/* Keeps node in use until vfs_put, and returns it. */
+/* Keeps node in use until vfs_put, and returns it. Both need the VFS's lock, which is held
+ * whenever it calls a file system. */
 struct vnode *vfs_hold(struct vnode *node);
 void vfs_put(struct vnode *node);
 

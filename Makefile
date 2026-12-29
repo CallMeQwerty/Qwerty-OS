@@ -12,6 +12,8 @@ HOSTCFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
               -fno-sanitize-recover=all -Itests/host/include -Isrc
 # For the tests of code with locks: the kernel's mutexes, and a scheduler with one thread.
 HOSTLOCKS  := tests/host/one_thread.c src/kernel/mutex.c
+# For the tests of code that uses files.
+HOSTVFS    := src/fs/vfs.c src/fs/descriptors.c src/kernel/handles.c $(HOSTLOCKS)
 VERSION := $(shell cat version.txt)
 # 3 GiB of RAM; clock in local time for the taskbar
 QEMUFLAGS ?= -m 3G -rtc base=localtime
@@ -190,8 +192,9 @@ build/hosttest/thread_test: tests/host/thread_test.c build/hosttest/thread_kerne
 # place the test takes. -O0 keeps small functions and all accesses. The test puts the kernel's image
 # at 0xC0080000, further from the code than other memory models and position-independent code reach.
 build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kernel/request.c \
-    src/kernel/pmm.c src/kernel/vmm.c src/kernel/bootinfo.c src/kernel/console.c \
-    src/drivers/block.c src/drivers/input.c src/drivers/rtc.c src/fs/initrd.c src/shell/input.c \
+    src/kernel/handles.c src/kernel/pmm.c src/kernel/vmm.c src/kernel/bootinfo.c \
+    src/kernel/console.c src/drivers/block.c src/drivers/input.c src/drivers/rtc.c \
+    src/fs/vfs.c src/fs/descriptors.c src/fs/ramfs.c src/fs/initrd.c src/shell/input.c \
     src/lib/printf.c $(THREADHDR)
 	@mkdir -p $(@D)
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 -fno-pie -mcmodel=large \
@@ -219,7 +222,7 @@ build/hosttest/console_test: tests/host/console_test.c src/kernel/console.c src/
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
 build/hosttest/text_test: tests/host/text_test.c src/apps/text.c src/apps/text_file.c \
-    src/fs/vfs.c src/fs/ramfs.c src/fs/path.c src/fs/tree.c $(HOSTLOCKS) src/apps/text.h \
+    $(HOSTVFS) src/fs/ramfs.c src/fs/path.c src/fs/tree.c src/apps/text.h \
     src/apps/text_file.h \
     $(wildcard src/fs/*.h src/kernel/*.h src/lib/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
@@ -233,14 +236,14 @@ build/hosttest/display_test: tests/host/display_test.c src/gui/display.c src/gui
 
 build/hosttest/settings_test: tests/host/settings_test.c src/gui/settings_file.c \
     src/apps/settings.c src/gui/display.c src/gui/theme.c src/gui/wallpaper.c src/gui/clock.c \
-    src/fs/vfs.c src/fs/ramfs.c src/lib/listeners.c src/lib/printf.c $(HOSTLOCKS) \
+    $(HOSTVFS) src/fs/ramfs.c src/lib/listeners.c src/lib/printf.c \
     $(wildcard src/*/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
 # The FAT32 driver as a library, which the test in Python loads.
-build/hosttest/fat32.so: tests/host/fat32_lib.c $(wildcard src/fs/fat32/*.c) src/fs/vfs.c \
-    src/drivers/block.c src/lib/kstring.c $(HOSTLOCKS) \
+build/hosttest/fat32.so: tests/host/fat32_lib.c $(wildcard src/fs/fat32/*.c) $(HOSTVFS) \
+    src/drivers/block.c src/lib/kstring.c \
     $(wildcard src/*/*.h src/fs/fat32/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -shared -fPIC -Wl,-Bsymbolic -o $@ $(filter %.c,$^)

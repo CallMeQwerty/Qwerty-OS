@@ -492,24 +492,33 @@ does. Each request must run there, one at a time, and be done when its thread go
 wake `main` at once and not only with the next tick. When they never stop asking, `main` must still
 get back to its events after each request.
 
-Five more parts run code that is only right with its lock, or with interrupts off: several
-threads take and free page frames (`kernel/pmm.c`), try to map the same pages, map device memory
-(both `kernel/vmm.c`), use two disks whose driver counts its callers (`drivers/block.c`), and
-read the clock (`drivers/rtc.c`). No frame may be handed out twice or get lost, those that
-`pmm_keep_free` keeps must stay free, each page must go to one thread and lead to its frame, and
-the clock must always say the same time. The part with the devices also checks where one can
-grow, and that a full area refuses the next one and keeps the others. Another part starts paging
-on a machine with 3 GiB: the heap must have all its addresses, up to the devices, and page frames
-must come from above the direct map first, but those for page tables from inside it, and none
-when that is used up. The addresses for programs must stay empty, and so must the guard pages.
-The kernel's entries in the page directory must stay as `vmm_init` made them, because every
-process will have a copy. Among the mistakes that must panic are a page of the kernel's that has
-no page table, a pointer for a physical address behind the direct map or the other way round, a
-boot loader that puts its data out of the kernel's reach or reports more modules than can be, and
-a machine with too little RAM for the page tables. A boot loader without modules may give any
-address for their list. A module that ends above the direct map must take no memory, and nobody
-may read it (`fs/initrd.c`); one beside it must be unpacked all the same, and one that leaves too
-little for the page tables must be named in the panic.
+Six more parts run code that is only right with its lock, or with interrupts off: several threads
+open, use and close the same few handles (`kernel/handles.c`), take and free page frames
+(`kernel/pmm.c`), try to map the same pages, map device memory (both `kernel/vmm.c`), use two
+disks whose driver counts its callers (`drivers/block.c`), and read the clock (`drivers/rtc.c`).
+What a handle leads to must end once, and not while a thread uses it. No frame may be handed out
+twice or get lost, those that `pmm_keep_free` keeps must stay free, each page must go to one
+thread and lead to its frame, and the clock must always say the same time. The part with the
+devices also checks where one can grow, and that a full area refuses the next one and keeps the
+others.
+
+The descriptors (`fs/descriptors.c`) are in it with the real VFS and the RAM file system. Five
+threads read, copy and close the same three, whose files are removed already, so that the last
+hold on one takes its contents along. Memory that is given back is overwritten at once. So a call
+that goes on with a file that another thread has closed, without a hold of its own, reads nonsense
+or crashes. At the end no memory may be missing, and the file system must let itself be unmounted.
+
+Another part starts paging on a machine with 3 GiB: the heap must have all its addresses, up to
+the devices, and page frames must come from above the direct map first, but those for page
+tables from inside it, and none when that is used up. The addresses for programs must stay
+empty, and so must the guard pages. The kernel's entries in the page directory must stay as
+`vmm_init` made them, because every process will have a copy. Among the mistakes that must panic
+are a page of the kernel's that has no page table, a pointer for a physical address behind the
+direct map or the other way round, a boot loader that puts its data out of the kernel's reach or
+reports more modules than can be, and a machine with too little RAM for the page tables. A boot
+loader without modules may give any address for their list. A module that ends above the direct
+map must take no memory, and nobody may read it (`fs/initrd.c`); one beside it must be unpacked
+all the same, and one that leaves too little for the page tables must be named in the panic.
 
 For the desktop beside a command there are two more. Two threads print while `main` scrolls and
 paints like the Terminal, only the rows that the console names (`kernel/console.c`). In the end
