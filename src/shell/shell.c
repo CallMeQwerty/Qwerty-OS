@@ -16,6 +16,7 @@
 #include "gui/wallpaper.h"
 #include "gui/widget.h"
 #include "gui/wm.h"
+#include "kernel/bootinfo.h"
 #include "kernel/console.h"
 #include "kernel/heap.h"
 #include "kernel/memory.h"
@@ -49,8 +50,8 @@ static void cmd_about(const char *args)
                 gfx_width(), gfx_height());
     else
         kprintf("CMOS clock, text mode, console mirrored to COM1.\n");
-    if (boot_info->flags & MB_INFO_LOADER_NAME)
-        kprintf("Booted by: %s\n", (const char *)phys_to_virt(boot_info->boot_loader_name));
+    if (bootinfo_loader_name())
+        kprintf("Booted by: %s\n", bootinfo_loader_name());
     if ((boot_info->flags & MB_INFO_CMDLINE) && boot_info->cmdline)
         kprintf("Command line: %s\n", (const char *)phys_to_virt(boot_info->cmdline));
 }
@@ -103,6 +104,13 @@ static void cmd_mem(const char *args)
         kprintf("Above 4 GiB:  ");
         print_kib(usable.above_4g_kib);
         kprintf(", which the kernel cannot use\n");
+    }
+    kprintf("Boot data:    at %p\n", (void *)virt_to_phys(boot_info));
+    if ((boot_info->flags & MB_INFO_MODS) && boot_info->mods_count) {
+        const struct multiboot_module *mods = phys_to_virt(boot_info->mods_addr);
+        for (uint32_t i = 0; i < boot_info->mods_count; i++)
+            kprintf("Boot module:  %p - %p\n", (void *)mods[i].mod_start,
+                    (void *)(mods[i].mod_end - 1));
     }
 
     if (!(boot_info->flags & MB_INFO_MEM_MAP))
@@ -463,8 +471,14 @@ static void cmd_crash(const char *args)
         kprintf("Read address 0 without a page fault: the first page is mapped.\n");
         return;
     }
+    if (strcmp(args, "low") == 0) {
+        /* The physical address where the kernel is loaded: RAM, but no address of the kernel's. */
+        __asm__ volatile ("movl 0x100000, %%eax" : : : "eax", "memory");
+        kprintf("Read address 0x100000 without a page fault: low addresses are mapped.\n");
+        return;
+    }
     if (*args) {
-        kprintf("usage: crash [null|heap|stack|full|lost|lock]\n");
+        kprintf("usage: crash [null|low|heap|stack|full|lost|lock]\n");
         return;
     }
     /* A real div instruction: in C, gcc rewrites 1/x without dividing. Raises #DE. */
@@ -569,7 +583,7 @@ static const struct command commands[] = {
     { "disktest",  "disktest <disk> [write|check <n>] - test a disk",       disktest,      ANY  },
     { "threads",   "list the kernel's threads",                             cmd_threads,   ANY  },
     { "threadtest", "threadtest [n] - stress-test threads and locks",       cmd_threadtest, ANY  },
-    { "crash", "crash [null|heap|stack|full|lost|lock] - show the panic screen", cmd_crash, ANY  },
+    { "crash", "crash [null|low|heap|stack|full|lost|lock] - show a panic screen", cmd_crash, ANY },
     { "reboot",    "reboot [now] - restart the machine, now: lose unsaved text", cmd_reboot, MAIN },
     { "halt",      "halt [now] - power off or stop, now: lose unsaved text", cmd_halt,     MAIN },
 };

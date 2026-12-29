@@ -280,16 +280,15 @@ free_row_tenths() {
 }
 
 # Prints the first five digits of the address of each single page that 'vm' shows as not mapped
-# in the first 4 MiB, apart from the first page.
+# in the first 4 MiB of RAM, apart from the first page.
 unmapped_pages() {
-    sed -n 's/^  \(00[0-3][0-9a-f][0-9a-f]\)000-\1fff  not mapped.*/\1/p' "$LOG" |
-        grep -v '^00000$' | sort -u
+    sed -n 's/^  \(c0[0-3][0-9a-f][0-9a-f]\)000-\1fff  not mapped.*/\1/p' "$LOG" | sort -u
 }
 
 # There must be one, the guard page below the boot stack.
 check_stack_guard() {
-    check "^  00001000-00[0-3][0-9a-f]*fff -> 00001000  4 KiB pages, read/write"
-    check "^  00[0-3][0-9a-f]*000-003fffff -> 00[0-3][0-9a-f]*000  4 KiB pages, read/write"
+    check "^  c0001000-c0[0-3][0-9a-f]*fff -> 00001000  4 KiB pages, read/write"
+    check "^  c0[0-3][0-9a-f]*000-c03fffff -> 00[0-3][0-9a-f]*000  4 KiB pages, read/write"
     if [ "$(unmapped_pages | wc -l)" -eq 1 ]; then
         echo "ok    page 0x$(unmapped_pages)000 is not mapped, the boot stack's guard"
     else
@@ -301,11 +300,12 @@ check_stack_guard() {
 # with the usable RAM below 4 GiB of 'mem' (check_page_frames). Its total is the
 # allocator's total in KiB; reserved and allocated add up to used, used and free to the
 # total, in KiB and in MiB. The reserved frames are those in use at boot apart from the
-# 64 KiB the heap mapped for the root file system and their page table: at most 128 KiB
-# less. The desktop allocates its 3 MiB back buffer after the boot line, partly in heap
-# pages that were mapped already, so free is 2 to 16 MiB lower than then. The heap's
-# mapped bytes are whole pages, its bytes in use and free add up to them, and they are
-# part of the allocated frames.
+# kernel's page tables, 768 KiB with 3 GiB of RAM, the 64 KiB the heap mapped for the root
+# file system and the idle thread's stack: at most 128 KiB more than the page tables. The
+# desktop allocates its 3 MiB back buffer after the boot line, partly in heap pages that
+# were mapped already, so free is 2 to 16 MiB lower than then. The heap's mapped bytes are
+# whole pages, its bytes in use and free add up to them, and they are part of the allocated
+# frames.
 check_free() {
     out=$(free_output "$1")
     counts=$(page_frame_counts)
@@ -344,7 +344,7 @@ check_free() {
         [ $((used_tenths + free_tenths)) -ne "$total_tenths" ]; then
         error "the MiB of 'free' do not add up, in tenths: $reserved_tenths +" \
             "$allocated_tenths used of $used_tenths, $free_tenths free of $total_tenths"
-    elif [ "$reserved" -gt "$boot_used" ] || [ $((boot_used - reserved)) -gt 128 ]; then
+    elif [ $((boot_used - reserved)) -lt 768 ] || [ $((boot_used - reserved)) -gt 896 ]; then
         error "'free' reports $reserved KiB reserved, $boot_used KiB were in use at boot"
     elif [ $((boot_free - free)) -lt 2048 ] || [ $((boot_free - free)) -gt 16384 ]; then
         error "'free' reports $free KiB free, $boot_free KiB were free at boot"
@@ -375,9 +375,8 @@ heap_numbers() {
 # unmaps it; with -m 3G there is none. Nothing else may change: the heap's bytes in use and
 # allocations must be as before, and its free bytes lower by just the bytes unmapped. Their
 # frames go back, so free and allocated together must not change, and neither may the
-# reserved frames. Allocated frames may grow only by page tables for the 4 MiB spans the
-# heap grew into beyond its size before (the heap starts on a 4 MiB boundary), which stay
-# mapped. With -m 3G it grows from 3076 to 4212 KiB, into the second span.
+# reserved frames. Not even a page table may stay: with -m 3G the heap grows from 3076 to
+# 4212 KiB, into its second 4 MiB, but the kernel has all its page tables from the start.
 check_free_after_heaptest() {
     before=$(free_output 1)
     after=$(free_output 2)
@@ -395,8 +394,6 @@ check_free_after_heaptest() {
     set -- $heap_before $heap_after
     start=$((${grew% *} * 1024))
     trimmed=$(($1 - start))
-    tables=$(((${grew#* } + 4095) / 4096 - ($1 / 1024 + 4095) / 4096))
-    [ "$tables" -ge 0 ] || tables=0
     kept=$(($(free_row "$after" allocated) - $(free_row "$before" allocated) + trimmed / 1024))
     if [ "$trimmed" -lt 0 ] || [ "$trimmed" -ge 65536 ] || [ $((trimmed % 4096)) -ne 0 ]; then
         error "'heaptest' trimmed $trimmed bytes of free end before it started ($1 bytes" \
@@ -408,12 +405,11 @@ check_free_after_heaptest() {
     elif [ "$(free_row "$after" reserved)" -ne "$(free_row "$before" reserved)" ] ||
         [ $(($(free_row "$after" free) + $(free_row "$after" allocated))) -ne \
             $(($(free_row "$before" free) + $(free_row "$before" allocated))) ] ||
-        [ "$kept" -lt 0 ] || [ "$kept" -gt $((tables * 4)) ]; then
-        error "'heaptest' kept $kept KiB of frames, at most $tables page tables" \
-            "($((tables * 4)) KiB) expected"
+        [ "$kept" -ne 0 ]; then
+        error "'heaptest' kept $kept KiB of frames"
     else
         echo "ok    'free' after 'heaptest': $((trimmed / 1024)) KiB of free end trimmed," \
-            "$kept KiB kept, at most $tables page tables"
+            "no frame kept"
     fi
 }
 
@@ -482,10 +478,16 @@ if [ -n "$ISO" ]; then
     boot iso
     wait_for_shell &&
         run 'fstest files' &&
+        run 'mem' &&
         run 'about'
     stop_qemu
     check "Graphics: 1024x768, 32-bit"
     check "GRUB"
+    # However much RAM there is, GRUB puts its data below 1 MiB and the archive in the lowest free
+    # place above that. The kernel reaches the first 256 MiB.
+    grep "^Boot [dm]" "$LOG" || true
+    check "^Boot data:    at 0x000"
+    check "^Boot module:  0x00[0-9a-f]* - 0x00"
     check_files "$ROOT/initrd"
     no_complaint
     [ "$boot_failed" -eq 0 ] || dump_log "boot from the CD image"
@@ -937,26 +939,27 @@ stop_qemu
 check "Qwerty OS $VERSION"
 check "GDT, IDT, PIC, paging, timer, keyboard and mouse ready."
 check "^Page frames: [0-9]* of [0-9]* free, self-test passed\."
-# The heap starts at the first 4 MiB boundary above RAM; its self-test runs at boot.
-check "^Kernel heap at 0xc0000000, self-test passed\."
-# 'vm' reads CR0 and CR4 when it runs and walks the page tables. With -m 3G, RAM ends just
-# below 0xc0000000. The heap's pages follow, the desktop's back buffer among them, then
-# nothing up to 0xfb800000, where the devices are: QEMU's framebuffer, at 0xfd000000 in
-# physical memory, is mapped there, uncached. Below the last 4 MiB are the stacks of the idle
-# thread and of the shell's, with nothing mapped around them. The last 4 MiB must be free
-# again after the paging self-test, which borrows them. In the first 4 MiB two pages are left
-# out: the first one, and the guard page below the boot stack.
+# The heap's self-test runs at boot.
+check "^Kernel heap at 0xd0000000, self-test passed\."
+# 'vm' reads CR0 and CR4 when it runs and walks the page tables. Nothing may be mapped below
+# 0xc0000000. From there on are the first 256 MiB of RAM. In the first 4 MiB of them two pages are
+# left out: the first one, and the guard page below the boot stack. The heap's pages follow at
+# 0xd0000000, the desktop's back buffer among them. Their frames come from above those 256 MiB.
+# Then there is nothing up to 0xfe800000, where the devices are: QEMU's framebuffer, 3 MiB at
+# 0xfd000000 in physical memory, is mapped there, uncached. Below the last 4 MiB are the stacks of
+# the idle thread and of the shell's, with nothing mapped around them. The last 4 MiB must be free
+# again after the paging self-test, which borrows them.
 check "^Paging: on (CR0.PG = 1, CR4.PSE = 1)"
-check "^  00000000-00000fff  not mapped"
+check "^  00000000-c0000fff  not mapped"
 check_stack_guard
-check "^  00400000-bfffffff -> 00400000  4 MiB pages, read/write"
-check "^  c0000000-c0[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
-check "^  c0[0-9a-f]*-fb7fffff  not mapped"
-check "^  fb800000-fbbfffff -> fd000000  4 MiB pages, read/write, uncached"
-check "^  fbc00000-ff803fff  not mapped"
-check "^  ff804000-ff80[4-7]fff -> [0-9a-f]*  4 KiB pages, read/write"
+check "^  c0400000-cfffffff -> 00400000  4 MiB pages, read/write"
+check "^  d0000000-d0[0-9a-f]* -> 10[0-9a-f]*  4 KiB pages, read/write"
+check "^  d0[0-9a-f]*-fe7fffff  not mapped"
+check "^  fe800000-feafffff -> fd000000  4 KiB pages, read/write, uncached"
+check "^  feb00000-ff803fff  not mapped"
+check "^  ff804000-ff80[4-7]fff -> 10[0-9a-f]*  4 KiB pages, read/write"
 check "^  ff808000-ff80bfff  not mapped"
-check "^  ff80c000-ff80[c-f]fff -> [0-9a-f]*  4 KiB pages, read/write"
+check "^  ff80c000-ff80[c-f]fff -> 10[0-9a-f]*  4 KiB pages, read/write"
 check "^  ff810000-ffffffff  not mapped"
 check "Graphics: 1024x768, 32-bit, framebuffer at 0xfd000000"
 check "Type 'help' for a list of commands."
@@ -1006,6 +1009,7 @@ check "^hello from Qwerty OS"
 check "^30[67][0-9]\.[0-9] MiB of usable memory below 4 GiB\."
 check "Upper memory:"
 check "^Usable RAM:   [0-9]* KiB (30[67][0-9]\.[0-9] MiB) below 4 GiB"
+check "^Boot data:    at 0x000"
 check "0000000000100000 - [0-9a-f]\{16\}  usable"
 if seen "above 4 GiB" || seen "^Above 4 GiB"; then
     error "RAM above 4 GiB reported with -m 3G"
@@ -1177,26 +1181,27 @@ wait_for_shell &&
 stop_qemu
 
 check "KERNEL PANIC: Kernel heap: double free"
-check "^kfree(0xc0[0-9a-f]*): block at 0xc0[0-9a-f]*, magic f4eeb10c"
-check "^Problem at 0xc0[0-9a-f]*, called from 0x00[0-9a-f]*\."
+check "^kfree(0xd0[0-9a-f]*): block at 0xd0[0-9a-f]*, magic f4eeb10c"
+check "^Problem at 0xd0[0-9a-f]*, called from 0xc0[0-9a-f]*\."
 check "^System halted."
 [ "$boot_failed" -eq 0 ] || dump_log "sixth boot"
 
 # Seventh boot: with 16 MiB of RAM, so that frames run out long before the address space.
-# The heap starts right above the RAM map. 'heaptest oom' makes kmalloc and krealloc fail
-# for want of frames, which must give back every frame they mapped apart from page tables,
-# then fills the heap until kmalloc returns NULL and frees it all again. 'fstest oom' does the
-# same with files, which must stay readable and removable with no memory left.
+# 'heaptest oom' makes kmalloc and krealloc fail for want of frames, which must give back
+# every frame they mapped, then fills the heap until kmalloc returns NULL and frees it all
+# again. 'fstest oom' does the same with files, which must stay readable and removable with
+# no memory left.
 boot oom -m 16M
 wait_for_shell &&
     run 'heaptest oom' &&
     run 'fstest oom'
 stop_qemu
 
-check "^Kernel heap at 0x01000000, self-test passed\."
+check "^Kernel heap at 0xd0000000, self-test passed\."
 check "^heaptest: kmalloc([0-9]* KiB) -> NULL, frames back"
 check "^heaptest: krealloc to [0-9]* KiB -> NULL, the block kept its contents"
 check "^heaptest: [0-9]* blocks of 64 KiB filled the heap"
+check "^heaptest: all freed, heap as before, frames back"
 check "^heaptest: passed"
 check "^fstest: two files hold [0-9]* KiB"
 check "^fstest: passed"
@@ -1205,15 +1210,15 @@ if seen "KERNEL PANIC"; then
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "seventh boot"
 
-# Eighth boot: with 4 MiB of RAM, which the first page table maps alone, so the RAM map has
-# no 4 MiB page. The paging self-test must pass without one, and the heap must start right
-# above RAM, at 4 MiB. The desktop's 3 MiB back buffer does not fit: the kernel must say so,
-# give back the frames it took for it, and start the shell in text mode. The root file system
-# is then all there is in the heap's first 64 KiB, so 'heaptest oom' starts with a free end
-# shorter than the 64 KiB that kfree unmaps (#81) and must still find the heap as it was.
-# Without a desktop, 'wallpaper', 'clock' and 'mouse' must say that they apply to the desktop
-# only, 'widgets' that there is no desktop to open its window on, and 'about' must not name a
-# resolution. 'halt' has no windows to ask about unsaved text, and powers off.
+# Eighth boot: with 4 MiB of RAM, which the first page table maps alone, so the direct map
+# has no 4 MiB page. The paging self-test must pass without one. The desktop's 3 MiB back
+# buffer does not fit: the kernel must say so, give back the frames it took for it, and
+# start the shell in text mode. The root file system is then all there is in the heap's
+# first 64 KiB, so 'heaptest oom' starts with a free end shorter than the 64 KiB that kfree
+# unmaps (#81) and must still find the heap as it was. Without a desktop, 'wallpaper',
+# 'clock' and 'mouse' must say that they apply to the desktop only, 'widgets' that there is
+# no desktop to open its window on, and 'about' must not name a resolution. 'halt' has no
+# windows to ask about unsaved text, and powers off.
 boot small -m 4M
 wait_for_shell &&
     run 'vm' &&
@@ -1230,11 +1235,12 @@ wait_for_shell &&
     wait_until "QEMU to power off after 'halt'" qemu_stopped
 stop_qemu
 
-check "^Kernel heap at 0x00400000, self-test passed\."
+check "^Kernel heap at 0xd0000000, self-test passed\."
 check "^Display adapter found, but setting up graphics failed"
 check "Staying in text mode\."
 check_stack_guard
-check "^  00400000-004[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
+check "^  c0400000-cfffffff  not mapped"
+check "^  d0000000-d00[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
 check "^heaptest: all freed, heap as before"
 check "^heaptest: passed"
 check "^Wallpaper: dusk"
@@ -1423,11 +1429,17 @@ check "^Display adapter found, but setting up graphics failed"
 boot two-modules -initrd "$WORK/module.bin,$INITRD"
 wait_for_shell &&
     run 'fstest files' &&
+    run 'mem' &&
     run 'free'
 stop_qemu
 
 check_files "$ROOT/initrd"
 no_complaint
+if [ "$(grep -c "^Boot module:  0x00[0-9a-f]* - 0x00" "$LOG")" -eq 2 ]; then
+    echo "ok    'mem' shows both modules"
+else
+    error "'mem' does not show two modules right behind the kernel"
+fi
 reserved=$(free_row "$(free_output 1)" reserved)
 if [ -n "$reserved" ] && [ "$reserved" -eq $((${first_reserved:-0} + 64)) ]; then
     echo "ok    only the archive's memory is free again: $reserved KiB reserved, 64 for the other"
@@ -1739,7 +1751,8 @@ check "^System halted\. Thread: printer"
 
 # Twenty-eighth boot: a PC like VirtualBox, with RAM up to 3.5 GiB and the framebuffer right behind
 # it, at 0xe0000000: a display adapter with 256 MiB of memory leaves QEMU no other place. The heap
-# is at that address, so the framebuffer must be mapped somewhere else, and the desktop must start.
+# can get to that address, so the framebuffer must be mapped somewhere else, and the desktop must
+# start.
 boot framebuffer-behind-ram -m 3583M -vga none -device VGA,vgamem_mb=256
 wait_for_shell &&
     run 'vm' &&
@@ -1747,17 +1760,74 @@ wait_for_shell &&
     run 'about'
 stop_qemu
 
-check "^Kernel heap at 0xe0000000, self-test passed\."
 check "^Graphics: 1024x768, 32-bit, framebuffer at 0xe0000000"
-check "^  00400000-dfffffff -> 00400000  4 MiB pages, read/write"
-check "^  e0000000-e0[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
-check "^  fb800000-fbbfffff -> e0000000  4 MiB pages, read/write, uncached"
+check "^  fe800000-feafffff -> e0000000  4 KiB pages, read/write, uncached"
 check "^heaptest: passed"
 check "^CMOS clock, 1024x768 desktop with windows"
 if seen "KERNEL PANIC"; then
     error "kernel panicked"
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "twenty-eighth boot"
+
+# Twenty-ninth boot: 'crash low' reads the physical address 0x100000, where the kernel is loaded.
+# The kernel starts there before paging is on, but nothing may be mapped at that address any more.
+boot low
+wait_for_shell &&
+    type_line 'crash low' &&
+    wait_until "the panic screen" null_read_done
+stop_qemu
+
+check "KERNEL PANIC: Page fault (exception 14) \*\*\*"
+check "^Address 0x00100000: page not present, read, kernel mode"
+check "^System halted\. Thread: shell"
+[ "$boot_failed" -eq 0 ] || dump_log "twenty-ninth boot"
+
+# Thirtieth boot: the archive ends above the first 256 MiB of RAM, which are all that the kernel can
+# read. It must say so, start without the files, and have all of that memory for itself. The archive
+# is a small one with zeros after it, in a sparse file.
+cp "$INITRD" "$WORK/huge.tar"
+truncate -s 256M "$WORK/huge.tar"
+boot huge -initrd "$WORK/huge.tar"
+wait_for_shell &&
+    run 'mem' &&
+    run 'fstest files' &&
+    run 'free'
+stop_qemu
+
+check "^Initial files: a boot module ends above 256 MiB, out of reach"
+check "^Boot module:  0x00[0-9a-f]* - 0x10"
+check "^fstest: 0 files"
+check "Graphics: 1024x768, 32-bit"
+reserved=$(free_row "$(free_output 1)" reserved)
+if [ -n "$reserved" ] && [ "$reserved" = "$first_reserved" ]; then
+    echo "ok    the archive takes no memory: $reserved KiB reserved, as without it"
+else
+    error "${reserved:-no} KiB reserved with a huge archive, ${first_reserved:-no} KiB without it"
+fi
+archive_start=$(tr -d '\r' < "$LOG" | sed -n 's/^Boot module:  0x\([0-9a-f]*\) - .*/\1/p')
+[ "$boot_failed" -eq 0 ] || dump_log "thirtieth boot"
+
+# Thirty-first boot: the same file as the second module. The first one must be unpacked.
+boot huge-second -initrd "$INITRD,$WORK/huge.tar"
+wait_for_shell &&
+    run 'fstest files'
+stop_qemu
+
+check_files "$ROOT/initrd"
+no_complaint
+[ "$boot_failed" -eq 0 ] || dump_log "thirty-first boot"
+
+# Thirty-second boot: the archive ends exactly at 256 MiB. The kernel can read it, but nothing is
+# left there for its page tables. The panic must say what took the memory.
+truncate -s $((0x10000000 - 0x${archive_start:-0})) "$WORK/huge.tar"
+boot exact -initrd "$WORK/huge.tar"
+wait_until "the panic screen" null_read_done
+stop_qemu
+
+check "KERNEL PANIC: No RAM left below 256 MiB for the kernel's page tables\. \*\*\*"
+check "^Boot modules, such as the initial files, take 26[0-9]* KiB of it\."
+[ "$boot_failed" -eq 0 ] || dump_log "thirty-second boot"
+rm "$WORK/huge.tar"
 
 # The boot with the bad disks, which ran beside the others.
 wait "$BAD_DISKS_PID" || failed=1

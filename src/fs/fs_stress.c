@@ -1391,8 +1391,7 @@ static uint32_t free_memory_kib(void)
     uintptr_t start, end;
     uint32_t frames = pmm_free_frames() * 4;
     heap_get_stats(&heap);
-    if (vmm_free_window(&start, &end) != 0)
-        return frames;
+    vmm_heap_window(&start, &end);
     uint32_t addresses = (end - heap.start - heap.size) / 1024;
     return addresses < frames ? addresses : frames;
 }

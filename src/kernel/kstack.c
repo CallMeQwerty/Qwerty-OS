@@ -6,9 +6,8 @@
 
 #include <stdint.h>
 
-/* Each slot has the guard first and then the stack. */
-#define SLOT_SIZE (2 * KSTACK_SIZE)
-#define SLOTS     ((VMM_STACKS_END - VMM_STACKS_START) / SLOT_SIZE)
+/* Each slot has the guard first and then the stack: see kstack_is_guard(). */
+#define SLOTS ((VMM_STACKS_END - VMM_STACKS_START) / KSTACK_SLOT)
 
 static uint8_t taken[SLOTS];
 
@@ -48,7 +47,7 @@ uintptr_t kstack_alloc(void)
     if (slot == SLOTS)
         return 0;
 
-    uintptr_t stack = VMM_STACKS_START + slot * SLOT_SIZE + KSTACK_SIZE;
+    uintptr_t stack = VMM_STACKS_START + slot * KSTACK_SLOT + KSTACK_SIZE;
     if (map(stack) != 0) {
         taken[slot] = 0;
         return 0;
@@ -60,5 +59,5 @@ uintptr_t kstack_alloc(void)
 void kstack_free(uintptr_t stack)
 {
     unmap(stack, KSTACK_SIZE);
-    taken[(stack - VMM_STACKS_START) / SLOT_SIZE] = 0;
+    taken[(stack - VMM_STACKS_START) / KSTACK_SLOT] = 0;
 }

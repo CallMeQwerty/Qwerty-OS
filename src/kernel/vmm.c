@@ -1,8 +1,8 @@
 #include "kernel/vmm.h"
 #include "arch/x86/boot.h"
 #include "arch/x86/cpu.h"
-#include "arch/x86/tss.h"
 #include "kernel/console.h"
+#include "kernel/kstack.h"
 #include "kernel/mutex.h"
 #include "kernel/panic.h"
 #include "kernel/phys.h"
@@ -23,19 +23,27 @@
 #define ENTRIES         1024
 #define LARGE_PAGE_SIZE 0x400000u               /* 4 MiB: what one PDE covers */
 
-static uint32_t page_directory[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
-/* The first 4 MiB in 4 KiB pages, so that the first page can stay unmapped. */
-static uint32_t low_table[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
-/* Page directory entries of the RAM map, page 0's table included. */
-static uint32_t ram_pdes;
-/* Page directory entries in use for devices, from VMM_DEVICES_START on. */
-static uint32_t device_pdes;
+uint32_t page_directory[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
+/* The first 4 MiB of RAM in 4 KiB pages, so that single pages can stay unmapped. */
+uint32_t low_table[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
+/* Page directory entries of the direct map, low_table's included. */
+static uint32_t direct_pdes;
+/* The heap's part of the address space has page tables up to here. */
+static uintptr_t heap_limit;
+/* Pages in use for devices, from VMM_DEVICES_START on. */
+static uint32_t device_pages;
+_Static_assert(VMM_HEAP_START == KERNEL_OFFSET + DIRECT_MAP_SIZE &&
+               VMM_HEAP_END == VMM_DEVICES_START && VMM_DEVICES_END == VMM_STACKS_START &&
+               VMM_STACKS_END == VMM_TEMP_START, "one part follows the other");
 /* The functions that read or change the tables hold it. */
 static struct mutex lock = MUTEX("page tables", MUTEX_PAGING);
 
-static uint32_t *table_at(uint32_t phys)
+void phys_panic(const char *function, uintptr_t address)
 {
-    return phys_to_virt(phys);
+    /* One less than the return address: the call is the last thing in there, so what comes after it
+     * can be another function. */
+    panic("%s: %p is not in the direct map,\ncalled from %p.", function, (void *)address,
+          (void *)((uintptr_t)__builtin_return_address(0) - 1));
 }
 
 static uint32_t pde_index(uintptr_t virt)
@@ -53,6 +61,41 @@ static int is_large(uint32_t pde)
     return (pde & (PG_PRESENT | PG_LARGE)) == (PG_PRESENT | PG_LARGE);
 }
 
+/* The page table entry of a page. Its 4 MiB must have a page table. */
+static uint32_t *entry_of(uintptr_t virt)
+{
+    uint32_t *table = phys_to_virt(page_directory[pde_index(virt)] & PG_ADDR);
+    return &table[pte_index(virt)];
+}
+
+/* A frame in the direct map, without which the kernel cannot start. Modules can take that much of
+ * it, if they end right below its end. */
+static uint32_t low_frame(void)
+{
+    uint32_t frame = pmm_alloc_low_frame();
+    if (!frame)
+        panic("No RAM left below 256 MiB for the kernel's page tables.\n"
+              "Boot modules, such as the initial files, take %u KiB of it.",
+              pmm_kept_module_frames() * (VMM_PAGE_SIZE / 1024));
+    return frame;
+}
+
+/* Gives count times 4 MiB of addresses, from start on, an empty page table each. */
+static void add_tables(uintptr_t start, uint32_t count)
+{
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t table = low_frame();
+        memset(phys_to_virt(table), 0, VMM_PAGE_SIZE);
+        /* Read/write here; each page's own entry decides. */
+        page_directory[pde_index(start) + i] = table | PG_PRESENT | PG_WRITE;
+    }
+}
+
+static uint32_t min(uint32_t a, uint32_t b)
+{
+    return a < b ? a : b;
+}
+
 void vmm_init(void)
 {
     uint32_t eax, ebx, ecx, edx;
@@ -60,55 +103,47 @@ void vmm_init(void)
     if (!(edx & CPUID_EDX_PSE))
         panic("This CPU has no 4 MiB pages (PSE), which paging needs");
 
-    /* The first 4 MiB in 4 KiB pages: low memory with the EBDA, the VGA memory and the
-     * ROMs, and the start of the kernel. Page 0 holds the real-mode IVT and the BIOS
-     * data area (0x400-0x4FF). Nothing reads them after boot, so the page stays
-     * unmapped and a null pointer faults. Code that needs the BIOS data area, such as
-     * an ACPI table search reading the EBDA segment at 0x40E, must map frame 0 at
-     * another address for as long as it reads it. */
+    /* boot.asm mapped all of the direct map. Page 0 holds the real-mode IVT and the BIOS data
+     * area (0x400-0x4FF). Nothing reads them after boot, so the page is left out, and a
+     * physical address of 0 that became a pointer faults. Code that needs the BIOS data area,
+     * such as an ACPI table search reading the EBDA segment at 0x40E, must map frame 0 at
+     * another address for as long as it reads it. The guard page below the boot stack is left
+     * out, too: see boot.asm. */
     low_table[0] = 0;
-    for (uint32_t i = 1; i < ENTRIES; i++)
-        low_table[i] = (i * VMM_PAGE_SIZE) | PG_PRESENT | PG_WRITE;
-    /* The guard page below the boot stack stays unmapped, too: see boot.asm. */
-    if (pde_index((uintptr_t)boot_stack_guard) != 0)
-        panic("The boot stack is not in the first 4 MiB");
     low_table[pte_index((uintptr_t)boot_stack_guard)] = 0;
-    page_directory[0] = virt_to_phys(low_table) | PG_PRESENT | PG_WRITE;
 
-    /* The rest of RAM in 4 MiB pages: the kernel, the frames pmm hands out (page
-     * tables, later the heap) and the Multiboot data stay reachable through the same
-     * addresses as before. 1024 frames make 4 MiB. Firmware areas at the end of RAM
-     * that share a 4 MiB page with it are mapped too; everything above is not. */
-    ram_pdes = (pmm_ram_end_frame() + ENTRIES - 1) / ENTRIES;
-    for (uint32_t i = 1; i < ram_pdes; i++)
-        page_directory[i] = (i * LARGE_PAGE_SIZE) | PG_PRESENT | PG_WRITE | PG_LARGE;
+    /* So is what is above the end of RAM. Firmware areas there that share a 4 MiB page with RAM
+     * stay mapped. 1024 frames make 4 MiB. */
+    const uint32_t ram_pdes = (pmm_ram_end_frame() + ENTRIES - 1) / ENTRIES;
+    direct_pdes = min(ram_pdes, DIRECT_MAP_SIZE / LARGE_PAGE_SIZE);
+    for (uint32_t i = direct_pdes; i < DIRECT_MAP_SIZE / LARGE_PAGE_SIZE; i++)
+        page_directory[pde_index(KERNEL_OFFSET) + i] = 0;
 
-    write_cr4(read_cr4() | CR4_PSE);
-    write_cr3(virt_to_phys(page_directory));
-    tss_set_page_directory(virt_to_phys(page_directory));
-    write_cr0(read_cr0() | CR0_PG | CR0_WP);
+    /* All page tables that the kernel will ever have, so that its part of the page directory
+     * never changes again. The heap needs no more addresses than there is RAM. */
+    const uint32_t heap_pdes = min(ram_pdes, pde_index(VMM_HEAP_END - VMM_HEAP_START));
+    heap_limit = VMM_HEAP_START + heap_pdes * LARGE_PAGE_SIZE;
+    add_tables(VMM_HEAP_START, heap_pdes);
+    add_tables(VMM_DEVICES_START, ENTRIES - pde_index(VMM_DEVICES_START));
+    vmm_flush_tlb();
 }
 
 int vmm_map(uintptr_t virt, uint32_t phys, uint32_t flags)
 {
     MUTEX_HOLD(&lock);
-    /* Page 0 stays unmapped: mapping it would turn off the null pointer check. */
-    if (virt < VMM_PAGE_SIZE || virt % VMM_PAGE_SIZE || phys % VMM_PAGE_SIZE)
+    /* The first addresses are for programs, which will have page directories of their own. In this
+     * one they stay empty, also so that a null pointer faults. Then comes the direct map: what is
+     * not mapped there is left out for good. A guard page that got mapped would guard nothing. */
+    if (virt < VMM_HEAP_START || kstack_is_guard(virt) || virt % VMM_PAGE_SIZE ||
+        phys % VMM_PAGE_SIZE)
         return -1;
 
-    uint32_t *pde = &page_directory[pde_index(virt)];
-    if (is_large(*pde))
-        return -1;
-    if (!(*pde & PG_PRESENT)) {
-        uint32_t table = pmm_alloc_frame();
-        if (!table)
-            return -1;
-        memset(table_at(table), 0, VMM_PAGE_SIZE);
-        /* Read/write here; each page's own entry decides. */
-        *pde = table | PG_PRESENT | PG_WRITE;
-    }
+    uint32_t pde = page_directory[pde_index(virt)];
+    /* Every page directory will have a copy of the kernel's entries, so there are no new ones. */
+    if (!(pde & PG_PRESENT))
+        panic("vmm_map: %p is in no part of the kernel's address space", (void *)virt);
 
-    uint32_t *pte = &table_at(*pde & PG_ADDR)[pte_index(virt)];
+    uint32_t *pte = entry_of(virt);
     if (*pte & PG_PRESENT)
         return -1;
     *pte = phys | PG_PRESENT | (flags & VMM_WRITE);
@@ -123,7 +158,7 @@ int vmm_unmap(uintptr_t virt)
     if (virt % VMM_PAGE_SIZE || !(pde & PG_PRESENT) || is_large(pde))
         return -1;
 
-    uint32_t *pte = &table_at(pde & PG_ADDR)[pte_index(virt)];
+    uint32_t *pte = entry_of(virt);
     if (!(*pte & PG_PRESENT))
         return -1;
     *pte = 0;
@@ -141,7 +176,7 @@ int vmm_translate(uintptr_t virt, uint32_t *phys)
         *phys = (pde & PG_LARGE_ADDR) | (uint32_t)(virt % LARGE_PAGE_SIZE);
         return 0;
     }
-    uint32_t pte = table_at(pde & PG_ADDR)[pte_index(virt)];
+    uint32_t pte = *entry_of(virt);
     if (!(pte & PG_PRESENT))
         return -1;
     *phys = (pte & PG_ADDR) | (uint32_t)(virt % VMM_PAGE_SIZE);
@@ -153,12 +188,13 @@ void vmm_flush_tlb(void)
     write_cr3(read_cr3());
 }
 
-/* Do the device mappings from pdes[at] on, as many as there are, hold the count 4 MiB pages
- * that start at phys? */
-static int device_mapped_at(const uint32_t *pdes, uint32_t at, uint32_t phys, uint32_t count)
+/* Do the device's pages from number at on, as many as there are, lead to the count pages that start
+ * at phys? */
+static int device_mapped_at(uint32_t at, uint32_t phys, uint32_t count)
 {
-    for (uint32_t i = 0; i < count && at + i < device_pdes; i++)
-        if ((pdes[at + i] & PG_LARGE_ADDR) != phys + i * LARGE_PAGE_SIZE)
+    for (uint32_t i = 0; i < count && at + i < device_pages; i++)
+        if ((*entry_of(VMM_DEVICES_START + (at + i) * VMM_PAGE_SIZE) & PG_ADDR) !=
+            phys + i * VMM_PAGE_SIZE)
             return 0;
     return 1;
 }
@@ -172,54 +208,53 @@ uintptr_t vmm_map_device(uint32_t phys, uint32_t size)
      * whoever wrote to it would overwrite the kernel or free frames. */
     if (phys / VMM_PAGE_SIZE < pmm_ram_end_frame())
         return 0;
-    const uint32_t first = phys & PG_LARGE_ADDR, offset = phys - first;
-    const uint32_t count = pde_index(phys + (size - 1)) - pde_index(first) + 1;
-    uint32_t *pdes = &page_directory[pde_index(VMM_DEVICES_START)];
+    const uint32_t first = phys & PG_ADDR, offset = phys - first;
+    const uint32_t count = (phys + (size - 1)) / VMM_PAGE_SIZE - first / VMM_PAGE_SIZE + 1;
 
     /* The first place that has all of it, or its beginning with nothing after it, or nothing:
      * the end of the mappings. */
     uint32_t at = 0;
-    while (!device_mapped_at(pdes, at, first, count))
+    while (!device_mapped_at(at, first, count))
         at++;
-    if (count > pde_index(VMM_DEVICES_END) - pde_index(VMM_DEVICES_START) - at)
+    if (count > (VMM_DEVICES_END - VMM_DEVICES_START) / VMM_PAGE_SIZE - at)
         return 0;
 
     /* Uncached: PCD with PWT clear selects UC- with the default PAT. Reads and writes go
      * straight to the device, but an MTRR can still make the range write-combining, as
      * firmware may do for a framebuffer. Nothing was mapped here before, so nothing is in
      * the TLB. */
-    for (; device_pdes < at + count; device_pdes++)
-        pdes[device_pdes] = (first + (device_pdes - at) * LARGE_PAGE_SIZE) | PG_PRESENT |
-                            PG_WRITE | PG_PCD | PG_LARGE;
-    return VMM_DEVICES_START + at * LARGE_PAGE_SIZE + offset;
+    for (; device_pages < at + count; device_pages++)
+        *entry_of(VMM_DEVICES_START + device_pages * VMM_PAGE_SIZE) =
+            (first + (device_pages - at) * VMM_PAGE_SIZE) | PG_PRESENT | PG_WRITE | PG_PCD;
+    return VMM_DEVICES_START + at * VMM_PAGE_SIZE + offset;
 }
 
-int vmm_free_window(uintptr_t *start, uintptr_t *end)
+void vmm_heap_window(uintptr_t *start, uintptr_t *end)
 {
-    if (ram_pdes >= pde_index(VMM_DEVICES_START))
-        return -1;
-    *start = ram_pdes * LARGE_PAGE_SIZE;
-    *end = VMM_DEVICES_START;
-    return 0;
+    *start = VMM_HEAP_START;
+    *end = heap_limit;
 }
 
 /* ---------- self-test ---------- */
 
 /* Maps a frame at a second address, checks both addresses reach the same memory and
  * the refusals of vmm_map() and vmm_unmap(), then undoes everything. */
-static const char *map_test(uint32_t pde_slot, uint32_t frame)
+static const char *map_test(uint32_t frame)
 {
-    const uintptr_t virt = pde_slot * LARGE_PAGE_SIZE + 5 * VMM_PAGE_SIZE;
+    const uintptr_t virt = VMM_TEMP_START + 5 * VMM_PAGE_SIZE;
     volatile uint32_t *direct = phys_to_virt(frame);
     volatile uint32_t *alias = (volatile uint32_t *)virt;
     uint32_t phys;
 
     if (vmm_translate(virt, &phys) == 0)
-        return "an address in an empty 4 MiB is mapped";
-    if (vmm_map(0, frame, VMM_WRITE) == 0) {
-        vmm_unmap(0);
-        return "page 0 was mapped";
-    }
+        return "a free address is mapped";
+    if (vmm_map(0, frame, VMM_WRITE) == 0 ||
+        vmm_map(KERNEL_OFFSET - VMM_PAGE_SIZE, frame, VMM_WRITE) == 0)
+        return "a page below the kernel's addresses was mapped";
+    if (vmm_map(KERNEL_OFFSET, frame, VMM_WRITE) == 0 ||
+        vmm_map((uintptr_t)boot_stack_guard, frame, VMM_WRITE) == 0 ||
+        vmm_map(VMM_STACKS_START, frame, VMM_WRITE) == 0)
+        return "a page that has to fault was mapped";
     /* While virt is free, so that only the alignment checks can refuse these. */
     if (vmm_map(virt + 1, frame, VMM_WRITE) == 0 || vmm_map(virt, frame + 1, VMM_WRITE) == 0)
         return "an unaligned address was mapped";
@@ -237,11 +272,12 @@ static const char *map_test(uint32_t pde_slot, uint32_t frame)
 
     if (vmm_map(virt, frame, VMM_WRITE) == 0)
         return "a page was mapped twice";
-    /* An address inside the RAM map's highest 4 MiB page. RAM up to 4 MiB has none:
+    /* An address inside the direct map's highest 4 MiB page. RAM up to 4 MiB has none:
      * low_table maps it in 4 KiB pages, which vmm_map refuses as mapped already, like
      * the page above. */
-    if (ram_pdes > 1 && vmm_map((ram_pdes - 1) * LARGE_PAGE_SIZE, frame, VMM_WRITE) == 0)
-        return "a page was mapped inside the RAM map";
+    if (direct_pdes > 1 &&
+        vmm_map(KERNEL_OFFSET + (direct_pdes - 1) * LARGE_PAGE_SIZE, frame, VMM_WRITE) == 0)
+        return "a page was mapped inside the direct map";
 
     if (vmm_unmap(virt) != 0)
         return "a mapped page could not be unmapped";
@@ -254,26 +290,9 @@ static const char *map_test(uint32_t pde_slot, uint32_t frame)
 
 const char *vmm_self_test(void)
 {
-    /* The highest 4 MiB with nothing mapped; vmm_map() gives it a page table. */
-    uint32_t slot = ENTRIES - 1;
-    while (slot > 0 && (page_directory[slot] & PG_PRESENT))
-        slot--;
-    if (slot == 0)
-        return "no 4 MiB of the address space is free";
-
     const uint32_t free_before = pmm_free_frames();
-    uint32_t frame = pmm_alloc_frame();
-    if (!frame)
-        return "no frame for the test page";
-    const char *error = map_test(slot, frame);
-
-    /* Give back the page table and the frame, so the address space and the frame
-     * counts are as before. */
-    uint32_t pde = page_directory[slot];
-    page_directory[slot] = 0;
-    vmm_flush_tlb();
-    if ((pde & PG_PRESENT) && pmm_free_frame(pde & PG_ADDR) != 0 && !error)
-        error = "the test's page table could not be freed";
+    uint32_t frame = low_frame();               /* the test writes to it through the direct map */
+    const char *error = map_test(frame);
     if (pmm_free_frame(frame) != 0 && !error)
         error = "the test frame could not be freed";
     if (!error && pmm_free_frames() != free_before)
@@ -345,7 +364,7 @@ void vmm_print_map(void)
             add_page(&r, &have_run, virt, pde, LARGE_PAGE_SIZE);
             continue;
         }
-        const uint32_t *table = table_at(pde & PG_ADDR);
+        const uint32_t *table = phys_to_virt(pde & PG_ADDR);
         for (uint32_t j = 0; j < ENTRIES; j++)
             add_page(&r, &have_run, virt + j * VMM_PAGE_SIZE, table[j], VMM_PAGE_SIZE);
     }

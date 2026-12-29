@@ -20,7 +20,6 @@
 #define CHECK_EVERY 64
 #define SEED        0x51574552u                 /* "QWER": the same run every time */
 #define FILL_BLOCK  (64u * 1024)
-#define TABLE_SPAN  (4u * 1024 * 1024)          /* address space one page table maps */
 
 /* Prints why a test failed and leaves through its clean-up. */
 #define FAIL(...)                                                                          \
@@ -217,25 +216,17 @@ int heap_oom_test(void)
     kprintf("heaptest: out of memory, with %u KiB of RAM free\n", free0 * 4);
 
     /* More than there is: the heap maps pages until frames run out, then must give every
-     * one back. Only the page tables it took stay, one per 4 MiB. */
+     * one back. */
     if ((p = kmalloc(want)))
         FAIL("kmalloc(%u KiB) succeeded\n", want / 1024);
     uint32_t free1 = pmm_free_frames();
-    uint32_t tables = want / TABLE_SPAN + 2;
-    if (left_alone(&start) && (free1 > free0 || free0 - free1 > tables))
-        FAIL("a failed kmalloc kept %d frames, more than %u page tables\n", (int)(free0 - free1),
-             tables);
+    if (left_alone(&start) && free1 != free0)
+        FAIL("a failed kmalloc kept %d frames\n", (int)(free0 - free1));
     heap_get_stats(&now);
     if (now.others == start.others && now.size != start.size)
         FAIL("a failed kmalloc left the heap at %u KiB, it was %u KiB\n", now.size / 1024,
              start.size / 1024);
-    /* Again: the page tables are there now, so every frame must come back. */
-    p = kmalloc(want);
-    uint32_t again = pmm_free_frames();
-    if (p || (left_alone(&start) && again != free1))
-        FAIL("a second failed kmalloc kept %d frames\n", (int)(free1 - again));
-    kprintf("heaptest: kmalloc(%u KiB) -> NULL, frames back, %u kept as page tables\n", want / 1024,
-            free0 - free1);
+    kprintf("heaptest: kmalloc(%u KiB) -> NULL, frames back\n", want / 1024);
 
     /* krealloc to more than there is fails and leaves the block as it was. */
     if (!(p = kmalloc(1000)))
@@ -276,14 +267,10 @@ int heap_oom_test(void)
         (now.others == start.others && now.size != start.size))
         FAIL("the heap has %u KiB, it had %u KiB, and %d blocks were not given back\n",
              now.size / 1024, start.size / 1024, now.own_blocks - start.own_blocks);
-    /* The fill may have needed page tables beyond the first test's. */
     uint32_t free2 = pmm_free_frames();
-    tables = blocks / (TABLE_SPAN / FILL_BLOCK) + 2;
-    if (left_alone(&start) && (free2 > free1 || free1 - free2 > tables))
-        FAIL("filling and freeing the heap kept %d frames, more than %u page tables\n",
-             (int)(free1 - free2), tables);
-    kprintf("heaptest: all freed, heap as before, frames back, %u kept as page tables\n",
-            free0 - free2);
+    if (left_alone(&start) && free2 != free0)
+        FAIL("filling and freeing the heap kept %d frames\n", (int)(free0 - free2));
+    kprintf("heaptest: all freed, heap as before, frames back\n");
     kprintf("heaptest: passed\n");
     result = 0;
 
