@@ -34,6 +34,9 @@ size_t strcspn(const char *__s, const char *__any);
 char  *strpbrk(const char *__s, const char *__any);
 char  *strtok(char *__restrict __s, const char *__restrict __any);
 
+/* A copy in memory from malloc, for the program to free. NULL if there is no memory. */
+char  *strdup(const char *__s);
+
 /* Words for a value of errno. */
 char  *strerror(int __error);
 

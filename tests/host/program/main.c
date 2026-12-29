@@ -2,6 +2,7 @@
  * the numbers of our system calls mean something else, such as chmod.
  *
  * It makes every call, with arguments that the test knows, and looks at the results. */
+#include <assert.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdint.h>
@@ -182,11 +183,38 @@ static void first(void)
     say("first\n");
 }
 
+static_assert(sizeof(void *) == 4, "a program has 32 bits");
+
+/* Returns 1 if the check is there and lets the program go on. */
+static int check_this(int n)
+{
+    int looked = 0;
+    assert(++looked && n != 100 % 7);
+    return looked;
+}
+
+#define NDEBUG
+#include <assert.h>
+
+/* The same without the check. */
+static int check_nothing(int n)
+{
+    int looked = 0;
+    assert(++looked && n != 100 % 7);
+    return looked + n - n;
+}
+
 int main(int argc, char **argv, char **env)
 {
-    if (argc == 2) {
+    if (argc == 2 && strcmp(argv[1], "divide") == 0) {
         volatile uint64_t zero = 0;
         return (int)(5 / zero);                 /* the kernel has to notice this */
+    }
+    if (argc == 2) {
+        CHECK(check_nothing(2) == 0 && check_this(1) == 1);
+        say("it goes on\n");
+        check_this(2);
+        return 0;                               /* not reached */
     }
     test_start(argc, argv, env);
     test_calls();

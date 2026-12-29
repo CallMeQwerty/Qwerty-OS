@@ -59,6 +59,7 @@
 #define srand       q_srand
 #define qsort       q_qsort
 #define bsearch     q_bsearch
+#define strdup      q_strdup
 #define fopen       q_fopen
 #define fclose      q_fclose
 #define fflush      q_fflush

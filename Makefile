@@ -287,7 +287,7 @@ build/hosttest/stdio_test: tests/host/stdio_test.c build/hosttest/stdio.o build/
 LIBCHDR := tests/host/libc_names.h $(wildcard sdk/include/*.h sdk/include/*/*.h include/qwerty/*.h)
 build/hosttest/libc.o: $(addprefix sdk/lib/,string.c ctype.c numbers.c sort.c divide.c bits.c \
     error.c) src/lib/kstring.c src/lib/kstring.h
-build/hosttest/malloc.o: sdk/lib/malloc.c
+build/hosttest/malloc.o: sdk/lib/malloc.c sdk/lib/strdup.c
 build/hosttest/stdio.o: sdk/lib/stdio.c sdk/lib/internal.h src/lib/printf.c src/lib/printf.h
 build/hosttest/stdio.o: HOSTCFLAGS += -Dvformat=__vformat -Dksnprintf=snprintf -Dkvsnprintf=vsnprintf
 build/hosttest/libc.o build/hosttest/malloc.o build/hosttest/stdio.o: $(LIBCHDR)

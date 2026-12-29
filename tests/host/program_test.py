@@ -273,7 +273,8 @@ def calls_test(calls):
     def entry(kind, size, name):
         return struct.pack("<II8x256s", kind, size, name)
 
-    symbols = subprocess.run(["nm", calls], capture_output=True, text=True, check=True).stdout
+    symbols = subprocess.run(["nm", f"{calls}.debug"], capture_output=True, text=True,
+                             check=True).stdout
     area = int(re.search(r"^(\w+) b area", symbols, re.M)[1], 16)
     steps = [
         ("SLEEP", 0, 4000000000),
@@ -326,6 +327,18 @@ def fault_test(calls):
         check(False, "it goes on:", result)
 
 
+def assert_test(calls):
+    """What an assert says, and that the program ends there. Each part is a call."""
+    with open(f"{ROOT}/tests/host/program/main.c", encoding="utf-8") as f:
+        line = f.read().split("assert(++looked")[0].count("\n") + 1
+    parts = ("main.c", ":", str(line), ": ", "check_this", ": not true: ",
+             "++looked && n != 100 % 7", "\n")
+    steps = [("WRITE", len(part), ABI["HANDLE_ERROR"], Out(b"", part.encode()), len(part))
+             for part in parts]
+    result = run(calls, ["/bin/calls", "assert"], [], steps)
+    check(result == ("it goes on\n", 134), result)
+
+
 class Segment:
     def __init__(self, fields):
         self.kind, self.offset, self.address, _, self.in_file, self.size, self.flags, _ = fields
@@ -365,6 +378,25 @@ def elf_test(path):
             check([s.flags for s in inside] == [want], name, "has", [s.flags for s in inside])
 
 
+def strip_test(path):
+    """The program without and with the debug data is the same to the kernel."""
+    files = []
+    for name in (path, f"{path}.debug"):
+        with open(name, "rb") as f:
+            elf = f.read()
+        files.append([(vars(s), elf[s.offset:s.offset + s.in_file]) for s in segments(elf)])
+    check(files[0] == files[1], "the segments are not the same")
+
+    def output(*command):
+        return subprocess.run(command, capture_output=True, text=True, check=True).stdout
+
+    parts = output("readelf", "-SW", path)
+    check(".debug" not in parts and ".symtab" not in parts, "it is not stripped")
+    main = re.search(r"^(\w+) T main$", output("nm", f"{path}.debug"), re.M)[1]
+    line = output("addr2line", "-e", f"{path}.debug", main)
+    check(re.search(r"main\.c:\d", line), "nothing for a debugger:", line)
+
+
 def instructions_test(path):
     """No FPU, MMX or SSE: the kernel would end the program."""
     text = subprocess.run(["objdump", "-d", "--no-show-raw-insn", path], capture_output=True,
@@ -382,7 +414,9 @@ def names_test(sdk):
     for folder, _, files in os.walk(f"{sdk}/include"):
         for name in files:
             with open(f"{folder}/{name}", encoding="utf-8") as f:
-                text = re.sub(r"/\*.*?\*/|^#.*?$|^SYS_LAYOUT.*?$", "", f.read(), flags=re.S | re.M)
+                # Without comments, macros, also those of several lines, and SYS_LAYOUT.
+                text = re.sub(r"/\*.*?\*/|^#([^\n]*\\\n)*[^\n]*$|^SYS_LAYOUT.*?$", "", f.read(),
+                              flags=re.S | re.M)
             declared |= set(re.findall(r"(\w+)\((?!\*)", text))
     listed = subprocess.run(["nm", "-g", "--defined-only", f"{sdk}/lib/libc.a"],
                             capture_output=True, text=True, check=True).stdout
@@ -392,10 +426,11 @@ def names_test(sdk):
     check(not more, "names that belong to the programs:", sorted(more))
 
 
-# What a name can be made of in a header without belonging to the program.
+# What a name can be made of in a header without belonging to the program. The last one is a word of
+# the preprocessor, which cannot be a macro.
 KEYWORDS = set("""auto break case char const continue default do double else enum extern float for
     goto if inline int long register restrict return short signed sizeof static struct switch
-    typedef union unsigned void volatile while""".split())
+    typedef union unsigned void volatile while defined""".split())
 
 
 def headers_test(sdk):
@@ -546,8 +581,10 @@ def main():
             ("the template", hello_test, hello),
             ("every system call", calls_test, calls),
             ("a division by 0", fault_test, calls),
+            ("an assert", assert_test, calls),
             ("the file of the template", elf_test, hello),
             ("the file with every call", elf_test, calls),
+            ("the file without debug data", strip_test, hello),
             ("no FPU or SSE in the library", instructions_test, f"{sdk}/lib/libc.a"),
             ("no FPU or SSE in a program", instructions_test, calls),
             ("the names in the library", names_test, sdk),

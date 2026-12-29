@@ -90,8 +90,9 @@ next version too. So some are stricter than the CPU needs:
 
 ## The C library
 
-It is small and has only what works. In it are `string.h`, `ctype.h`, `errno.h`, `limits.h`,
-`stdint.h`, `stdlib.h` and `stdio.h`. `stdarg.h`, `stddef.h` and `stdbool.h` are the compiler's own.
+It is small and has only what works. In it are `assert.h`, `ctype.h`, `errno.h`, `limits.h`,
+`stdint.h`, `stdio.h`, `stdlib.h` and `string.h`. `stdarg.h`, `stddef.h` and `stdbool.h` are the
+compiler's own.
 
 - **Two kinds of functions.** Those of the C standard set `errno`, whose values are the `SYS_ERR_`
   codes without the minus. The `sys_` functions of `qwerty/sys.h` are the plain system calls: they
@@ -137,3 +138,6 @@ include $(SDK)/program.mk
 
 It compiles every `.c` file in its folder to `build/hello`. `SRC` names the files instead, `BUILD`
 another folder, and `CFLAGS` more flags for the compiler. To start, copy `template/` out of the SDK.
+
+`build/hello` is the file for Qwerty OS. `build/hello.debug` is the same program with the names and
+lines of its source, for `gdb`, `objdump` and `addr2line`. It is several times as large.

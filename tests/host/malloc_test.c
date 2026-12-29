@@ -14,6 +14,7 @@ void *q_malloc(size_t);
 void *q_calloc(size_t, size_t);
 void *q_realloc(void *, size_t);
 void q_free(void *);
+char *q_strdup(const char *);
 extern int q_errno;
 
 #define CHECK(ok, ...) do { \
@@ -370,6 +371,26 @@ static void test_in_place(void)
     q_free(end);
 }
 
+static void test_strdup(void)
+{
+    char text[200];
+    memset(text, 'x', sizeof(text));
+    for (size_t len = 0; len < sizeof(text); len++) {
+        text[len] = '\0';
+        char *copy = q_strdup(text), *next = q_malloc(1);
+        CHECK(copy && copy != text && strcmp(copy, text) == 0, "%zu characters", len);
+        q_free(next);                           /* notices a write past the end of the copy */
+        q_free(copy);
+        text[len] = 'x';
+    }
+    static char large[KEPT + 1];                /* more than malloc keeps */
+    memset(large, 'x', KEPT);
+    limit = mapped;
+    CHECK(!q_strdup(large) && q_errno == 18, "errno %d without memory", q_errno);
+    q_errno = 0;
+    limit = UINT32_MAX;
+}
+
 /* ---------- mistakes ---------- */
 
 /* The header in front of p, as malloc.c has it. */
@@ -576,6 +597,7 @@ int main(void)
     test_kernel_calls();
     test_little_memory();
     test_growing();
+    test_strdup();
     test_mistakes();
     test_random();
     printf("All tests of malloc passed.\n");

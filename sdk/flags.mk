@@ -5,6 +5,7 @@ CROSS ?=
 CC    := $(CROSS)gcc
 LD    := $(CROSS)ld
 AR    := $(CROSS)ar
+STRIP := $(CROSS)strip
 
 # Only the headers of the SDK and the compiler's own: those of the computer that builds the program
 # are for another system.
