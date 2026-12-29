@@ -162,6 +162,12 @@ The milestone starts with a short polish round, without a release of its own:
 - [#140] Undo and redo in the Text Editor
 - [#141] Ask whether to keep a new screen resolution
 
+Three smaller fixes found in reviews are in this milestone too:
+
+- [#78] Map devices at their own virtual addresses
+- [#136] FAT32: give back clusters after a failed flush
+- [#148] Text Editor: warn when it holds the only copy of a text
+
 **Status:** in progress.
 
 ## v0.6.0: Audio
@@ -303,6 +309,7 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [#65]: https://github.com/CallMeQwerty/Qwerty-OS/issues/65
 [#66]: https://github.com/CallMeQwerty/Qwerty-OS/issues/66
 [#67]: https://github.com/CallMeQwerty/Qwerty-OS/issues/67
+[#78]: https://github.com/CallMeQwerty/Qwerty-OS/issues/78
 [#79]: https://github.com/CallMeQwerty/Qwerty-OS/issues/79
 [#81]: https://github.com/CallMeQwerty/Qwerty-OS/issues/81
 [#84]: https://github.com/CallMeQwerty/Qwerty-OS/issues/84
@@ -315,8 +322,10 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [#110]: https://github.com/CallMeQwerty/Qwerty-OS/issues/110
 [#130]: https://github.com/CallMeQwerty/Qwerty-OS/issues/130
 [#134]: https://github.com/CallMeQwerty/Qwerty-OS/issues/134
+[#136]: https://github.com/CallMeQwerty/Qwerty-OS/issues/136
 [#139]: https://github.com/CallMeQwerty/Qwerty-OS/issues/139
 [#140]: https://github.com/CallMeQwerty/Qwerty-OS/issues/140
 [#141]: https://github.com/CallMeQwerty/Qwerty-OS/issues/141
+[#148]: https://github.com/CallMeQwerty/Qwerty-OS/issues/148
 [#155]: https://github.com/CallMeQwerty/Qwerty-OS/issues/155
 [#160]: https://github.com/CallMeQwerty/Qwerty-OS/issues/160

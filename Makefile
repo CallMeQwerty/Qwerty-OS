@@ -160,10 +160,12 @@ hosttest: build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyb
 
 # Its headers in tests/host/threads, with interrupts that really come, go before those of the other
 # tests. AddressSanitizer does not know threads that switch stacks, so this test does without.
+# -no-pie: its data must be at addresses of 32 bits, because virt_to_phys (kernel/phys.h) cuts them.
 THREADHDR := $(wildcard src/*/*.h src/arch/x86/*.h tests/host/include/*/*/*.h \
                         tests/host/threads/*/*/*.h)
 build/hosttest/thread_test: tests/host/thread_test.c build/hosttest/thread_kernel.o $(THREADHDR)
-	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -o $@ $(filter %.c %.o,$^)
+	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -no-pie -o $@ \
+	    $(filter %.c %.o,$^)
 
 # The kernel's code in it calls a function of the test at every branch and before every access to
 # memory, where an interrupt can come. The second kind of call is meant for ThreadSanitizer, whose

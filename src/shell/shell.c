@@ -20,6 +20,7 @@
 #include "kernel/heap.h"
 #include "kernel/memory.h"
 #include "kernel/multiboot.h"
+#include "kernel/phys.h"
 #include "kernel/pmm.h"
 #include "kernel/request.h"
 #include "kernel/thread.h"
@@ -49,9 +50,9 @@ static void cmd_about(const char *args)
     else
         kprintf("CMOS clock, text mode, console mirrored to COM1.\n");
     if (boot_info->flags & MB_INFO_LOADER_NAME)
-        kprintf("Booted by: %s\n", (const char *)(uintptr_t)boot_info->boot_loader_name);
+        kprintf("Booted by: %s\n", (const char *)phys_to_virt(boot_info->boot_loader_name));
     if ((boot_info->flags & MB_INFO_CMDLINE) && boot_info->cmdline)
-        kprintf("Command line: %s\n", (const char *)(uintptr_t)boot_info->cmdline);
+        kprintf("Command line: %s\n", (const char *)phys_to_virt(boot_info->cmdline));
 }
 
 static void cmd_clear(const char *args)
@@ -108,10 +109,10 @@ static void cmd_mem(const char *args)
         return;
 
     kprintf("Memory map:\n");
-    uintptr_t p   = boot_info->mmap_addr;
-    uintptr_t end = boot_info->mmap_addr + boot_info->mmap_length;
+    uint32_t p   = boot_info->mmap_addr;
+    uint32_t end = boot_info->mmap_addr + boot_info->mmap_length;
     while (p < end) {
-        const struct multiboot_mmap_entry *e = (const struct multiboot_mmap_entry *)p;
+        const struct multiboot_mmap_entry *e = phys_to_virt(p);
         p += e->size + sizeof(e->size);
         if (e->len == 0)
             continue;

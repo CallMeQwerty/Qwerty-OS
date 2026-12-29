@@ -139,6 +139,9 @@ int text_undo(struct text *t);
 /* Does the step again that was undone last, or returns TEXT_ERR_NO_REDO. The next edit drops all
  * that could be done again. It needs no memory. */
 int text_redo(struct text *t);
+/* Empties the history, for something else that needs its memory. Returns 1, or 0 if it was empty
+ * already. */
+int text_forget(struct text *t);
 
 /* The text as it is now has been saved. The next edit starts a new step, so that undoing can stop
  * here. */

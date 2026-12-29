@@ -80,13 +80,15 @@ command, as in `Terminal: cp` (`wm_set_note`), so that it does not look stuck.
 | The user | What happens |
 | --- | --- |
 | types in the Terminal | It waits in the queue. When the command is over, it shows after the prompt and runs, as if it was typed then |
-| presses Ctrl+C | What waits in the queue is thrown away. The command goes on: nothing can stop one yet, which is why `sleep` is capped at 60 seconds |
+| presses Ctrl+C | What waits in the queue is thrown away. The command goes on: nothing can stop one yet, which is why `sleep` is capped at 60 seconds. Over the serial port Ctrl+C does nothing once 256 keys wait, because the port is not read then |
 | types `halt` or `reboot` | It waits like any other line. So neither ever finds another command running, and the check for unsaved text needs to know only about windows |
 | scrolls back | The view stays on its lines while the command prints below them |
 | closes or minimizes the Terminal | The command goes on, and its output is there when the Terminal is back |
 | changes the theme or the resolution | It happens at once. The question whether to keep a resolution gets its answer, or runs out, on time |
 | deletes or replaces a file that the command reads | The command reads the old file [to its end](filesystem.md#in-use-moved-removed) |
-| changes, adds, renames or deletes something in what `cp -r` or `mv` takes | Files and the Text Editor say "a command is still using it", and nothing changes ([`vfs_keep`](filesystem.md#in-use-moved-removed)). A text stays in the editor, and can be saved once the command is over. So a copy is complete, and `mv` to another file system removes only what it has copied |
+| changes, adds, renames or deletes something in what `cp -r` or `mv` takes, or `rm -r` removes | Files and the Text Editor say "a command is still using it", and nothing changes ([`vfs_keep`](filesystem.md#in-use-moved-removed)). A text stays in the editor, and can be saved once the command is over |
+| does that with the copy that `cp` or `mv` is making, `copy0.tmp` | The same. With `mv` it goes on until the original is gone, also when the copy has its name already. So a copy is complete, and `mv` to another file system removes only what it has copied |
+| renames or deletes a folder that has one of these in it | The same, and nothing in the folder is deleted |
 | deletes something else in Files | It goes, though the command changes files all the time ([Files](apps.md#files)) |
 
 Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `threads`,
@@ -105,6 +107,12 @@ so, they name it and do nothing else:
 > halt
 one.txt is not saved in the Text Editor. Save it, or use "halt now".
 ```
+
+A text whose file is no longer there counts too, because the editor has the only copy of it. After
+`mv one.txt better.txt` nothing would be lost, but the editor does not follow a file to its new
+name, so `halt` names `one.txt` then as well. Saving would make a second file with the old name:
+close the window with Don't save, or use `halt now`. If the disk with the file has failed, the text
+counts too, because nobody can tell whether the file is still there.
 
 `halt now` and `reboot now` go on in any case. Then both save the
 [settings](apps.md#saved-settings), wait until no other thread is in the middle of a change to a
@@ -181,12 +189,13 @@ rm: ../papers: is the current directory or contains it
   - Only a file replaces a file. Directories are never replaced or merged.
 - **Copies are complete or not there.** The copy is made next to the target under a free name,
   `copy0.tmp` or a higher number, and `vfs_rename` gives it the target's name once every byte is
-  written. If anything fails, the target is what it was, and the unfinished copy is removed. If
-  that fails too, or the file system cannot tell whether the copy is there, `cp` says where to
-  look. When QEMU is closed in the middle, only `copy0.tmp` is left. The price is that replacing
-  a file needs room for the old and the new one together.
+  written. From its first moment nobody else can change it or put something into it. If anything
+  fails, the target is what it was, and the unfinished copy is removed. If that fails too, or the
+  copy is not found, `cp` says where to look. When QEMU is closed in the middle, only `copy0.tmp`
+  is left. The price is that replacing a file needs room for the old and the new one together.
 - **`mv` to another file system** copies in the same way, and removes the source only after
-  the copy has its name. If the source cannot be removed then, it says so, and both are there.
+  the copy has its name. Until the source is gone, nobody else can change the copy. If the source
+  cannot be removed, `mv` says so, and both are there.
 - **Whole trees.** `rm -r`, `cp -r` and `mv` keep the path of where they are and nothing else.
   They go down by adding a name and up by cutting it off. Then `rm -r` starts the directory's
   listing again, and a copy goes on after the entry it came from. So stack and descriptors do

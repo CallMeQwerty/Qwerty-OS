@@ -211,7 +211,8 @@ int heap_oom_test(void)
     heap_trim();                                /* as in heap_stress_test */
     heap_get_stats(&start);
     uint32_t free0 = pmm_free_frames();
-    uint64_t more = ((uint64_t)free0 + 256) * PMM_FRAME_SIZE;
+    /* A block of another thread at the end of the heap can leave much free in front of it. */
+    uint64_t more = ((uint64_t)free0 + 256) * PMM_FRAME_SIZE + start.free_bytes;
     uint32_t want = more > 0x3FFFF000u ? 0x3FFFF000u : (uint32_t)more;
     kprintf("heaptest: out of memory, with %u KiB of RAM free\n", free0 * 4);
 

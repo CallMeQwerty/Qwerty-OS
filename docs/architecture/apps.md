@@ -132,8 +132,10 @@ renames and deletes. How it looks and answers is in the
   while the window is visible, it lists the folder again if `vfs_changes`
   ([File systems](filesystem.md#using-files)) has moved. It also does so after each of its own
   actions and when the start menu brings the window back. The chosen entry stays chosen, by its
-  name; if it is gone, the one in its place is. While a question is open the list waits, so that
-  what the question is about stays on the screen.
+  name; if it is gone, the one in its place is. If the names are the same as before, only the
+  sizes are painted again: a command that writes somewhere else changes the tree all the time, and
+  new items in the list would cancel a double click between its two presses. While a question is
+  open the list waits, so that what the question is about stays on the screen.
 - **A folder that goes away.** If the folder itself is gone, the nearest one above that is still
   there takes its place, and the status line says which one was not found.
 - **Out of memory.** A new listing replaces the old one only when it is complete. If there is no
@@ -154,7 +156,9 @@ renames and deletes. How it looks and answers is in the
   is what the last question was about, and each question needs a press of its own
   (`widget_panel_ask`, see [Widgets](widgets.md)). What a command writes somewhere else
   meanwhile does not count, or nothing could be deleted during a long `cp`. `vfs_changes` from
-  before the count saves the second one if nothing changed at all. `tree_remove` stops at the
+  before the count saves the second one if nothing changed at all. The print does not look at the
+  contents: another file with the same name, type and size, for example after `mv b.txt a.txt` in
+  the Terminal, counts as the one of the question and is deleted. `tree_remove` stops at the
   first thing that does not go, and the status line names that. Neither recurses. Up to a path
   of 255 characters, a file or an empty folder goes without any memory, and a folder with
   contents needs only what `vfs_open` takes, so files can be deleted when they have filled the
@@ -172,7 +176,7 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
 | File | What it does |
 | --- | --- |
 | `apps/text` | `struct text`: the text in memory, the caret, the selection, every edit, the history to undo, and what was copied (`struct clip`) |
-| `apps/text_file` | Loading and saving, and finding out whether a file has changed |
+| `apps/text_file` | Loading and saving, and finding out whether a file has changed or is gone |
 | `apps/editor` | The window: it draws the text in a [view](widgets.md), passes on keys and presses, and asks the questions |
 
 - **One block of bytes.** The text is what the file is: its bytes, one after the other in a single
@@ -195,7 +199,8 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
   zero byte, which no text has, is refused too. The message says which, and the text that was open
   stays. An edit takes the memory it needs before it changes anything, so without memory it does
   nothing but say so. Deleting always works, and saving needs only what the file system takes and
-  the path of the new file.
+  the path of the new file. If even that is not there, saving empties the history and tries once
+  more.
 - **Undo and redo.** Ctrl+Z takes back the last step and Ctrl+Y does it again. The history is a
   part of `struct text`, below every edit, so that no edit can go past it. A step (`struct
   text_edit`) is a place, the bytes that were removed there, the bytes that took their place, and
@@ -210,8 +215,9 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
   them, not the heap's own headers, so many tiny steps take up to 1.8 MiB in memory. When it is
   full, the oldest steps go. An edit that is larger than that works, but neither it nor what came
   before it can be undone. The same goes for an edit without memory for its step. If the text
-  itself has to grow and cannot, the history gives up its memory first. It is always emptied as a
-  whole, because with a gap it would give back a wrong text. A key in a text of 1 MiB takes as long
+  itself has to grow and cannot, or a save finds no memory, the history gives up its memory first
+  (`text_forget`). It is always emptied as a whole, because with a gap it would give back a wrong
+  text. A key in a text of 1 MiB takes as long
   as without a history, also when that is full: about 3 ms at the start of the text, in the same
   QEMU, without the repaint.
 - **What counts as saved.** Every edit gives the text a new number, and undo and redo bring the
@@ -233,14 +239,30 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
   file was read or renamed, so a write of another thread in the middle of that is not missed. If
   something else is in it, it asks before it overwrites it. A file that is there already under a
   new name gets a question too. The answer counts only for what was in the file when it was
-  asked; after another change it asks again. If the file is gone, it is written again without a
+  asked; after another change it asks again. If the file is gone, Save writes it again without a
   question.
+- **The only copy.** A text whose file is gone counts as not saved, also without a change.
+  `text_file_gone` looks for the file. The editor calls it once a second if `vfs_changes` has moved
+  since, and always before it closes the window, opens another file, gives up changes, or answers
+  `halt`. A key looks for nothing: it only reads what the last look has found. In a FAT32 folder
+  with 200 long names a look took less than 1 ms, in the same QEMU.
+
+  | What happened to the file | Does it count as gone? |
+  | --- | --- |
+  | It was deleted, renamed or moved, or a folder above it was | Yes. The editor does not follow it to its new name |
+  | A folder has its name now | Yes. Saving fails with the reason, and "Save as" remains |
+  | It was gone, and there is a file with its name again | Only if something else is in it than was in the file of the text. The question says that it is another file, and Save asks before it overwrites it. It is read only if it has the same size |
+  | Somebody has changed it, and it was never gone when the editor looked | No. Save asks before it overwrites it |
+  | The look once a second fails, for example because the disk gives an error | Nobody knows, so the last answer stays. The next look is after the next change in the tree, because each try on a disk that has failed can take seconds |
+  | The look before the window closes, before another file opens or for `halt` fails | Yes, for that one question, which says that the file cannot be read |
 - **Changes that are not saved.** Closing the window and opening another file ask first, with Save,
   Don't save and Cancel. What waits for the answer (`then`) goes on only once the text is saved or
-  given up; if saving fails, it does not. A new text that is empty again is not asked about,
-  nor is a text without changes whose file was removed meanwhile: it counts as saved. The shell's
-  `halt` and `reboot` name the text instead of going on (`editor_unsaved`,
-  [Leaving](shell.md#leaving)).
+  given up; if saving fails, it does not. If the file is gone, the question says so, because Don't
+  save then gives up the whole text. If that happened only after the question, Don't save asks once
+  more.
+  A new text that is empty again is not asked about, nor is an empty text without changes whose
+  file is gone. The shell's `halt` and `reboot` name the text instead of going on
+  (`editor_unsaved`, [Leaving](shell.md#leaving)).
 - **Opening the same file again** (`vfs_same`) only raises the window, so nothing is lost. If the
   file has changed on the disk, and the text has not, it is loaded again.
 - **Not there yet.** Search, and copying between apps: what was copied stays in the editor, also

@@ -117,8 +117,9 @@ the thread waits until that has returned. In `main` itself it is a plain call.
 - **Mistakes show.** Every change of the desktop ends in `wm_invalidate`, which panics in any other
   thread and names it.
 - **Who asks.** The shell runs the commands that change the desktop this way, and `halt` and
-  `reboot`: those with `MAIN` in its [table](shell.md#shell). `cp -r` and `mv` ask for the start of
-  [`vfs_keep`](filesystem.md#in-use-moved-removed), so that it does not come in the middle of a save.
+  `reboot`: those with `MAIN` in its [table](shell.md#shell). `cp -r`, `mv` and `rm -r` ask for the
+  start of [`vfs_keep`](filesystem.md#in-use-moved-removed), so that it does not come in the
+  middle of a save.
 
 ## Locks
 

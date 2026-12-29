@@ -50,7 +50,7 @@ vfs_close(fd);
 | `vfs_stat`, `vfs_mkdir`, `vfs_unlink`, `vfs_rmdir`, `vfs_rename` | Files and directories by path |
 | `vfs_same`, `vfs_is_inside`, `vfs_has_mount` | How paths relate: the same file, a directory in another one, a mount point at or below a directory |
 | `vfs_changes` | A number that changes with the tree: is a listing still right? |
-| `vfs_keep`, `vfs_let_go` | For a while, only one thread can change a file or a directory with everything in it |
+| `vfs_keep`, `vfs_keep_new`, `vfs_let_go` | For a while, only one thread can change a file or a directory with everything in it, or a new one from the start |
 | `vfs_mount`, `vfs_unmount` | File systems |
 | `vfs_sync` | Has the disks write out their own caches |
 | `vfs_stop` | The same before the machine is switched off, and keeps every other thread from beginning another change |
@@ -182,13 +182,19 @@ only absolute paths.
 
 **A command that takes many calls** for one tree, such as `cp -r`, would go wrong if the tree
 changed in between: it could miss a file, and `mv` to another file system, which copies and then
-removes, could remove a file that came after the copy. So `cp -r` and `mv` begin with
-`vfs_keep`. Until they call `vfs_let_go`, every other thread can still read there, but to change
-something is `VFS_ERR_KEPT`, "a command is still using it". That also goes for a directory
-above, because another one could get its path then. It does not go for a file that is open for
-writing already, which is why the shell has `main` [make the call](threads.md#requests-to-main):
-between two events nothing is being saved there. One thing can be kept at a time, which is
-enough for one shell.
+removes, could remove a file that came after the copy. `rm -r` could go on in another directory, if
+that one got the path of the first. So `cp -r`, `mv` and `rm -r` begin with `vfs_keep`. Until
+they call `vfs_let_go`, every other thread can still read there, but to change something is
+`VFS_ERR_KEPT`, "a command is still using it". That also goes for a directory above, because
+another one could get its path then. It does not go for a file that is open for writing already,
+which is why the shell has `main` [make the call](threads.md#requests-to-main): between two
+events nothing is being saved there.
+
+The copy needs the same. A user who sees the original and the unfinished copy next to each other
+may delete from the copy, and then `mv` would remove the only whole one. `vfs_keep_new` makes the
+file or directory and keeps it in one step, so there is no moment in between. It stays kept when
+`vfs_rename` gives it its final name, until `mv` has removed the source. One thread at a time can
+keep two things, which is enough for one shell.
 
 **When memory runs out,** nothing is left half done. `vfs_open` takes the descriptor and its
 memory before it creates or empties a file. A file system makes every allocation before it
@@ -298,14 +304,15 @@ Initial files: the archive is damaged at byte 6656: wrong checksum
 Initial files: 3 unpacked, 1 left out, the rest not read
 ```
 
-**Memory.** Until the archive is unpacked, its files are in memory twice. A small file also
-takes a whole block of 4 KiB in the RAM file system. The files must not take what the desktop
-needs: `gui_heap_bytes`, the 3 MiB back buffer and 16 KiB more. The shell's thread has its stack
-already. The archive's own frames count towards that, because they come back in the end.
-`initrd_unpack` holds as many other frames as are missing while it unpacks, and frees them
-again. So wherever the desktop starts without an archive, it starts with any archive too, apart
-from the last 16 KiB of RAM above its limit, which is near 4.7 MiB. With less memory, and in
-text mode, nothing is held, and the files may have it all.
+**Memory.** Until the archive is unpacked, its files are in memory twice. A small file also takes
+a whole block of 4 KiB in the RAM file system. The files must not take what the desktop needs:
+`gui_heap_bytes`, the 3 MiB back buffer and 16 KiB more. The archive's own frames count towards
+that, because they come back in the end. `initrd_unpack` keeps as many other frames free as are
+missing while it unpacks (`pmm_keep_free`), and no thread gets one of those. The shell's thread
+needs none: it has its stack already, and takes no memory before the first command. So wherever
+the desktop starts without an archive, it starts with any archive too, apart from the last 16 KiB
+of RAM above its limit, which is near 4.7 MiB. With less memory, and in text mode, nothing is
+kept, and the files may have it all.
 
 ## Tests
 
@@ -357,4 +364,9 @@ text mode, nothing is held, and the files may have it all.
   intact, byte by byte. It also copies, moves and removes 300 directories inside each other,
   which would overflow the 16 KiB stack if the commands were recursive. And it runs `cp -r` and
   `mv` 20 times while another thread adds files to the source and moves a directory out of it
-  and back, with a turn after every step: both must work, and no file may be lost.
+  and back, with a turn after every step: both must work, and no file may be lost. While `rm -r`
+  runs, another thread tries to put another directory in the place of the one that goes. That
+  must be refused, and the other directory must stay whole. While `cp` and `mv` make a copy of a
+  file or a directory, in memory and on the "disk", another thread tries to add something to it, to
+  delete from it, to rename the directory that it is in, and to delete from the finished copy while
+  the source is still there. Every attempt must be refused, from the moment the copy is made.

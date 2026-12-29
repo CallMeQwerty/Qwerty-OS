@@ -85,6 +85,9 @@ the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` 
 - **`pmm_alloc_frame()`** marks the lowest free frame used and returns its address. It scans
   `used` 32 frames at a time, starting at a word below which no frame is free. It returns 0
   when memory runs out (frame 0 is always reserved) and does not clear the frame.
+- **`pmm_keep_free(n)`** makes `pmm_alloc_frame` return 0 while no more than `n` frames are free,
+  until `pmm_keep_free(0)`. The [initial files](filesystem.md#initial-files) are unpacked with
+  it, so that they leave enough for the desktop.
 - **`pmm_free_frame(addr)`** refuses an address that is not 4 KiB aligned, a reserved frame or
   one that is not RAM, and a frame that is already free: it prints
   `pmm_free_frame: <address> is <reason>`, returns -1 and leaves the bitmaps as they were.
@@ -114,9 +117,8 @@ the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` 
   kernel panics.
 
 Any thread may allocate and free: a [mutex](threads.md#locks) protects the bitmaps. Interrupt
-handlers must not. Paging identity-maps the kernel, so `kernel_start` and `kernel_end` are
-physical addresses too; when the kernel moves to `0xC0000000` in v0.5.0, the allocator has to
-subtract that offset from them.
+handlers must not. `kernel_start` and `kernel_end` are virtual addresses, so the allocator turns
+them into physical ones ([Paging](#paging)).
 
 ## Paging
 
@@ -238,28 +240,18 @@ text mode with the shell; `-m 5M` is enough for the desktop.
   pointer, reports `read`. Such a fault has `EIP` at the address in `CR2`, or just below it
   when the instruction starts on the page before.
 
-**The identity map and the move to the higher half.** When the kernel moves to `0xC0000000`
-in v0.5.0 (#64), the identity map goes, and more code than paging assumes it:
+**Physical addresses and pointers.** `kernel/phys.h` has the only two functions that turn one
+into the other for RAM, the kernel image and the VGA memory: `phys_to_virt(phys)` and
+`virt_to_phys(pointer)`. The page tables, the frames of the page frame allocator and what the
+boot loader left in memory go through them: the Multiboot information, the memory map, the
+modules and the strings. The distance between the two, `KERNEL_OFFSET`, is 0 today. When the
+kernel moves to `0xC0000000` in v0.5.0 (#64), it changes, and two things change with it:
 
-- In `vmm.c`, two helpers: `table_at`, which turns a page table's physical address into a
-  pointer, and `kernel_phys`, which turns a pointer into the kernel image into a physical
-  address. They are the only places in `vmm.c` that assume it.
-- The page frame allocator reads the Multiboot information, the memory map, the module
-  list and the strings through their physical addresses, and takes `kernel_start` and
-  `kernel_end` as physical addresses.
-- `kernel/memory.c` walks the Multiboot memory map in place.
-- The console writes to the VGA text buffer at `0xB8000`, and `vga_font_load` reads the
-  font at `0xA0000`.
-- The shell (`about`) and the System window read the command line and the boot loader name
-  through their physical addresses.
+- Once user space takes the lower 3 GiB, the kernel's 1 GiB cannot map all of RAM, so a frame
+  that `pmm_alloc_frame` hands out may have no kernel address. Page tables must then come from
+  the RAM that is mapped.
 - The kernel heap takes the free window above the RAM map. After the move it needs a fixed
   range in the kernel's part of the address space instead.
-
-`kernel_phys` can then subtract the offset, but `table_at` cannot simply add it. Once user
-space takes the lower 3 GiB, the kernel's 1 GiB cannot map all of RAM, so a page table that
-`pmm_alloc_frame` hands out may have no kernel address. The move needs another way to reach
-page tables, such as a page directory entry that points at the page directory itself, or a
-slot where one page table at a time is mapped while it is changed.
 
 ## Kernel heap
 
@@ -376,13 +368,13 @@ space above RAM ([Paging](#paging)).
   It prints its counts and `heaptest: passed`, or what failed. 20,000 calls write and check
   about 60 MiB and take about a second under QEMU without KVM.
 - **Out of memory.** `heaptest oom` runs the heap out of memory. A `kmalloc` larger than the
-  free RAM must return `NULL` and give back every frame it mapped, apart from the page tables it
-  took (at most one per 4 MiB); a second try, with the page tables in place, must give back
-  every frame. A `krealloc` that large must return `NULL` and leave its block as it was. Then
-  64 KiB blocks fill the heap until `kmalloc` returns `NULL`, and freeing them must leave the
-  thread's share as it was, the heap's size too (trimmed before and after, as in the stress
-  test), and the free frames down by at most the page tables. It is meant for a small `-m`,
-  where frames run out before the window: the smoke test runs it with `-m 16M`.
+  free RAM and what is free in the heap together must return `NULL` and give back every frame it
+  mapped, apart from the page tables it took (at most one per 4 MiB); a second try, with the page
+  tables in place, must give back every frame. A `krealloc` that large must return `NULL` and
+  leave its block as it was. Then 64 KiB blocks fill the heap until `kmalloc` returns `NULL`, and
+  freeing them must leave the thread's share as it was, the heap's size too (trimmed before and
+  after, as in the stress test), and the free frames down by at most the page tables. It is meant
+  for a small `-m`, where frames run out before the window: the smoke test runs it with `-m 16M`.
 
 - **Failing on purpose.** After `heap_fail_after(n)` the heap hands out `n` more blocks and then
   none, until `heap_fail_after(-1)`. Only the thread that called it is affected. The [file

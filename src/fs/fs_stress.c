@@ -199,8 +199,10 @@ static const struct thread other;               /* never runs, but keeps files *
 static int check_kept(void)
 {
     struct vfs_stat st;
-    char dir[48], file[48], sub[48], beside[48], above[48], new[48];
+    char dir[48], file[48], sub[48], beside[48], above[48], new[48], copy[48], in_copy[48];
     ksnprintf(above, sizeof(above), "%s/above", base);
+    ksnprintf(copy, sizeof(copy), "%s/copy", above);
+    ksnprintf(in_copy, sizeof(in_copy), "%s/in", copy);
     ksnprintf(dir, sizeof(dir), "%s/dir", above);
     ksnprintf(sub, sizeof(sub), "%s/sub", dir);
     ksnprintf(file, sizeof(file), "%s/file", sub);
@@ -217,7 +219,7 @@ static int check_kept(void)
 
     /* A directory: what is in it at any depth, itself, and the way to it. */
     EXPECT(0, vfs_keep(dir, &other));
-    EXPECT(VFS_ERR_KEPT, vfs_keep(beside, &other));
+    EXPECT(VFS_ERR_KEPT, vfs_keep(beside, thread_current()));   /* one thread at a time */
     EXPECT(VFS_ERR_KEPT, vfs_open(new, VFS_WRITE | VFS_CREATE));
     EXPECT(VFS_ERR_KEPT, vfs_open(new, VFS_READ | VFS_CREATE));
     EXPECT(VFS_ERR_KEPT, vfs_open(file, VFS_WRITE));
@@ -232,6 +234,7 @@ static int check_kept(void)
     EXPECT(VFS_ERR_KEPT, vfs_rename(dir, in_base("/new")));
     EXPECT(VFS_ERR_KEPT, vfs_rename(above, in_base("/new")));
     EXPECT(VFS_ERR_KEPT, vfs_rmdir(dir));
+    EXPECT(VFS_ERR_KEPT, vfs_rmdir(above));     /* so tree_remove does not even begin */
     EXPECT(1, (fd = vfs_open(file, VFS_READ)) >= 0);
     EXPECT(0, vfs_close(fd));
     EXPECT(1, (fd = vfs_open(beside, VFS_WRITE | VFS_TRUNCATE)) >= 0);
@@ -249,6 +252,32 @@ static int check_kept(void)
     EXPECT(0, vfs_mkdir(new));
     EXPECT(0, vfs_rmdir(new));
     vfs_let_go(&other);
+
+    /* Something new, which is kept from the start, and next to it what was there. */
+    EXPECT(0, vfs_keep(dir, &other));
+    EXPECT(VFS_ERR_EXISTS, vfs_keep_new(beside, VFS_FILE, &other));
+    EXPECT(VFS_ERR_KEPT, vfs_keep_new(copy, VFS_DIR, thread_current()));
+    EXPECT(VFS_ERR_NOT_FOUND, vfs_stat(copy, &st));
+    EXPECT(0, vfs_keep_new(copy, VFS_DIR, &other));
+    EXPECT(VFS_ERR_KEPT, vfs_keep(beside, &other));     /* there is no third place */
+    EXPECT(VFS_ERR_KEPT, vfs_mkdir(in_copy));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(beside, in_copy));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(copy, in_base("/new")));
+    EXPECT(VFS_ERR_KEPT, vfs_rmdir(copy));
+    EXPECT(VFS_ERR_KEPT, vfs_unlink(file));
+    vfs_let_go(&other);                         /* of both */
+    EXPECT(0, vfs_mkdir(in_copy));
+    EXPECT(0, vfs_rmdir(in_copy));
+    EXPECT(0, vfs_rmdir(copy));
+    EXPECT(0, vfs_keep_new(copy, VFS_FILE, &other));
+    EXPECT(VFS_ERR_KEPT, vfs_open(copy, VFS_WRITE));
+    EXPECT(VFS_ERR_KEPT, vfs_unlink(copy));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(copy, new));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(above, in_base("/new")));
+    EXPECT(0, vfs_mkdir(new));
+    EXPECT(0, vfs_rmdir(new));
+    vfs_let_go(&other);
+    EXPECT(0, vfs_unlink(copy));
 
     /* The one that keeps it can change all of it, and then it is over. */
     EXPECT(0, vfs_keep(dir, thread_current()));
@@ -434,8 +463,8 @@ static int test_limits(void)
     EXPECT(VFS_ERR_NAME, vfs_rename(BASE "/old", BASE "/\x7f"));
     EXPECT(0, vfs_rmdir(BASE "/old"));
 
-    const char *unknown = vfs_error_text(VFS_ERR_DAMAGED - 1);  /* after the last one */
-    for (int error = VFS_ERR_DAMAGED; error < 0; error++)
+    const char *unknown = vfs_error_text(VFS_ERR_KEPT - 1);     /* after the last one */
+    for (int error = VFS_ERR_KEPT; error < 0; error++)
         if (vfs_error_text(error) == unknown)
             FAIL("error %d has no text\n", error);
     return test_mount_table();

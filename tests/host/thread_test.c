@@ -662,6 +662,25 @@ static void test_page_frames(void)
     }
 }
 
+static void take_what_there_is(void *arg)
+{
+    (void)arg;
+    while (pmm_alloc_frame())
+        ;
+}
+
+/* However many threads want frames, those to keep stay free, and no more than those. */
+static void test_kept_frames(void)
+{
+    make_ram();
+    pmm_keep_free(7);
+    run(take_what_there_is, WORKERS);
+    CHECK(pmm_free_frames() == 7, "%u page frames are free, not 7", pmm_free_frames());
+    pmm_keep_free(0);
+    run(take_what_there_is, WORKERS);
+    CHECK(pmm_free_frames() == 0, "%u page frames are still kept", pmm_free_frames());
+}
+
 /* All threads open, use, copy and close the same few handles. */
 #define HANDLES 4                               /* so few that the threads always meet */
 #define THINGS  (WORKERS * ROUNDS)
@@ -1483,6 +1502,7 @@ static const struct {
     { "threads end and leave nothing", test_exit, 10, 0 },
     { "handles for several threads", test_handles, SEEDS, 0 },
     { "page frames for several threads", test_page_frames, SEEDS, 0 },
+    { "page frames that are kept free", test_kept_frames, SEEDS, 0 },
     { "page tables for several threads", test_page_tables, SEEDS, 0 },
     { "device memory for several threads", test_devices, SEEDS, 0 },
     { "disks for several threads", test_disks, 10, 0 },

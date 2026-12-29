@@ -158,9 +158,14 @@ int vfs_has_mount(const char *path);
  * through it in many calls. Until vfs_let_go only the thread owner can change something there, or
  * remove or rename it or a directory above it: for the others that is VFS_ERR_KEPT. Everybody can
  * go on reading. Who has a file open for writing already can go on writing, too.
- * One is kept at a time; VFS_ERR_KEPT if there is one. */
+ * One thread at a time can keep something, and two things at most: what it reads and what it makes
+ * of that. VFS_ERR_KEPT if there is no place left. */
 int vfs_keep(const char *path, const struct thread *owner);
-/* Ends what vfs_keep began for owner, if it did. */
+/* Makes a new file or directory at path, which must not exist, and keeps it from the start: there
+ * is no moment in which another thread could change it. It stays kept under a new name in the same
+ * directory. */
+int vfs_keep_new(const char *path, enum vfs_type type, const struct thread *owner);
+/* Ends what vfs_keep and vfs_keep_new began for owner, if they did. */
 void vfs_let_go(const struct thread *owner);
 
 /* A number that is another one after every call that may have changed the tree: a name, a type, a
