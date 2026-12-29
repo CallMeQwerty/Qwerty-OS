@@ -56,9 +56,11 @@ void vmm_flush_tlb(void);
 
 /* Maps size bytes of device memory at phys, such as a framebuffer, read/write and
  * uncached in 4 MiB pages between VMM_DEVICES_START and VMM_DEVICES_END, and returns the
- * virtual address of phys. Memory that is mapped already keeps its address, and it can be
- * mapped again with a larger size. The mapping stays for good. Returns 0 if there is no
- * room left, or if the range is empty or goes past 4 GiB. */
+ * virtual address of phys. Memory that is mapped already keeps its address. It can be mapped
+ * again with a larger size: if another device was mapped after it, that gives it a new address,
+ * so use the one returned last. The old one stays valid, too, because a mapping stays for good.
+ * Returns 0 if there is no room left, or if the range is empty, goes past 4 GiB or begins below
+ * the end of RAM, where no device is. */
 uintptr_t vmm_map_device(uint32_t phys, uint32_t size);
 
 /* The free window of the address space: from the first 4 MiB boundary above the RAM map up

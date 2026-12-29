@@ -176,6 +176,10 @@ uintptr_t vmm_map_device(uint32_t phys, uint32_t size)
     MUTEX_HOLD(&lock);
     if (size == 0 || size - 1 > UINT32_MAX - phys)
         return 0;
+    /* No device is in RAM. An address there, such as 0, is one that the firmware never set, and
+     * whoever wrote to it would overwrite the kernel or free frames. */
+    if (phys / VMM_PAGE_SIZE < pmm_ram_end_frame())
+        return 0;
     const uint32_t first = phys & PG_LARGE_ADDR, offset = phys - first;
     const uint32_t count = pde_index(phys + (size - 1)) - pde_index(first) + 1;
     uint32_t *pdes = &page_directory[pde_index(VMM_DEVICES_START)];

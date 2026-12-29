@@ -171,17 +171,18 @@ text mode with the shell; `-m 5M` is enough for the desktop.
   4 KiB pages must put them there and not in the window, or the heap would stop growing at them
   without a message. With `-m 3G` the window is `0xC0000000`-`0xFB7FFFFF`, 952 MiB; with
   `-m 3400M` it starts at `0xD4800000`.
-- **Devices.** `vmm_map_device(phys, size)` maps device memory in 4 MiB pages and returns
-  the virtual address to use. The devices have 64 MiB of their own, where the heap never gets.
-  At their physical addresses they could be in its way: PCI devices often sit right above RAM,
+- **Devices.** `vmm_map_device(phys, size)` maps device memory in 4 MiB pages and returns the
+  virtual address to use. The devices have 64 MiB of their own, where the heap never gets. At
+  their physical addresses they could be in its way: PCI devices often sit right above RAM,
   where the heap starts, as VirtualBox's framebuffer does with 3.5 GiB. The area fills from the
   bottom. Memory that is mapped already keeps its address, and the last mapping can grow in
-  place, as the framebuffer does when the resolution goes up; nothing is ever unmapped. When the
-  area is full the function returns 0, and the desktop stays in text mode or in the resolution it
-  has. The pages are uncached: `PCD` is set and `PWT` clear, which with the default PAT means
-  UC-. Reads and writes go straight to the device, but an MTRR can still make the range
-  write-combining, as firmware may do for a framebuffer on real hardware. `vm` marks these ranges
-  `uncached`.
+  place, as the framebuffer does when the resolution goes up; nothing is ever unmapped. When
+  the area is full the function returns 0, and the desktop stays in text mode or in the
+  resolution it has. The same goes for an address below the end of RAM, such as the 0 of a
+  device that the firmware gave none: what is written there would overwrite the kernel. The
+  pages are uncached: `PCD` is set and `PWT` clear, which with the default PAT means UC-. Reads
+  and writes go straight to the device, but an MTRR can still make the range write-combining,
+  as firmware may do for a framebuffer on real hardware. `vm` marks these ranges `uncached`.
 - **Self-test.** `vmm_self_test()` runs right after `vmm_init`. In the highest 4 MiB that
   has nothing mapped, it maps a frame at a second address and checks that both addresses
   reach the same memory, that `vmm_translate` finds it, and that the first page, unaligned

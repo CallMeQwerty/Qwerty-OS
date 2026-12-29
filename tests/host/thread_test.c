@@ -701,11 +701,21 @@ static void map_own_device(void *arg)
 static void test_devices(void)
 {
     const uint32_t room = VMM_DEVICES_END - VMM_DEVICES_START;
+    const uint32_t ram_end = RAM_START + RAM_FRAMES * PMM_FRAME_SIZE;
+    make_ram();
     run(map_own_device, WORKERS);
 
     /* Memory in the middle of a page, and a part of what is mapped. */
     uintptr_t first = map_device(0xE0000000u, 4 * MIB);
     CHECK(map_device(0xE0012345u, 100) == first + 0x12345, "a part of a device is somewhere else");
+
+    /* 4 MiB that begin in the middle of a page take two pages. */
+    map_device(0xB0200000u, 4 * MIB);
+
+    /* RAM is no device, not even its last byte. What comes right after it can be one. */
+    CHECK(vmm_map_device(0, 4 * MIB) == 0 && vmm_map_device(RAM_START, 4096) == 0 &&
+          vmm_map_device(ram_end - 1, 4096) == 0, "RAM is mapped as a device");
+    map_device(ram_end, 4096);
 
     /* The last device can grow where it is, like the framebuffer with a higher resolution. The
      * others move, and what was there before stays. */
@@ -715,7 +725,7 @@ static void test_devices(void)
     CHECK(map_device(0xE0000000u, 4 * MIB) == first, "a device moved");
 
     /* No more than there is room for, which must change nothing, and then all of it. */
-    const uint32_t left = room - (WORKERS * 4 + 12 + 8) * MIB;
+    const uint32_t left = room - (WORKERS * 4 + 8 + 4 + 12 + 8) * MIB;
     CHECK(vmm_map_device(0xC0000000u, left + 1) == 0, "a device is larger than the room for it");
     CHECK(vmm_map_device(0xC0000000u, 0) == 0, "no bytes of a device are mapped");
     CHECK(vmm_map_device(0xFFFFF000u, 4097) == 0 && vmm_map_device(0xE0000000u, UINT32_MAX) == 0,
@@ -723,6 +733,11 @@ static void test_devices(void)
     map_device(0xC0000000u, left);
     CHECK(vmm_map_device(0xFFFFF000u, 4096) == 0, "there is room for one more device");
     CHECK(map_device(0xE0000000u, 4 * MIB) == first, "a device is gone");
+
+    /* However much the heap grows, it does not get to the devices. */
+    uintptr_t heap_start, heap_end;
+    CHECK(vmm_free_window(&heap_start, &heap_end) == 0 && heap_end == VMM_DEVICES_START,
+          "the heap can grow up to %lx", (unsigned long)heap_end);
 }
 
 /* A disk whose driver would not notice a second caller. */
