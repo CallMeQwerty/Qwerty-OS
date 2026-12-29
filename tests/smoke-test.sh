@@ -288,7 +288,9 @@ unmapped_pages() {
 # The kernel's code and constants must be read-only, up to its first variable. There must be one page
 # that is not mapped, the guard page below the boot stack.
 check_kernel_pages() {
-    kernel_data=$(nm "$KERNEL" | sed -n 's/ [A-Za-z] kernel_data$//p')
+    # The kernel goes by the same symbol. D: it is really where the variables are, and not in front of
+    # the constants, which would leave them writable.
+    kernel_data=$(nm "$KERNEL" | sed -n 's/ D kernel_data$//p')
     check "^  c0001000-c00fffff -> 00001000  4 KiB pages, read/write"
     check "^  c0100000-$(printf '%x' $((0x${kernel_data:-0} - 1))) -> 00100000  4 KiB pages, read-only"
     check "^  c0[0-3][0-9a-f]*000-c03fffff -> 00[0-3][0-9a-f]*000  4 KiB pages, read/write"

@@ -504,11 +504,12 @@ must come from above the direct map first, but those for page tables from inside
 when that is used up. The addresses for programs must stay empty, and so must the guard pages.
 The kernel's entries in the page directory must stay as `vmm_init` made them, because every
 process will have a copy. Among the mistakes that must panic are a page of the kernel's that has
-no page table, a pointer for a physical address behind the direct map or the other way round, and
-a boot loader that puts its data out of the kernel's reach. A boot loader without modules may
-give any address for their list. A module that ends above the direct map must take no memory, and
-nobody may read it (`fs/initrd.c`); one beside it must be unpacked all the same, and one that
-leaves too little for the page tables must be named in the panic.
+no page table, a pointer for a physical address behind the direct map or the other way round, a
+boot loader that puts its data out of the kernel's reach or reports more modules than can be, and
+a machine with too little RAM for the page tables. A boot loader without modules may give any
+address for their list. A module that ends above the direct map must take no memory, and nobody
+may read it (`fs/initrd.c`); one beside it must be unpacked all the same, and one that leaves too
+little for the page tables must be named in the panic.
 
 For the desktop beside a command there are two more. Two threads print while `main` scrolls and
 paints like the Terminal, only the rows that the console names (`kernel/console.c`). In the end
