@@ -82,7 +82,7 @@ TIMEOUT = float(os.environ.get("GUITEST_TIMEOUT", "30"))
 ENDING = 3.0            # how long a QEMU that has closed its monitor may take to end
 LAST_LINES = 10         # how much of its output the error shows if there is no desktop yet
 # How many scenarios run at the same time. They mostly wait, so a CPU has room for two. More
-# than 8 gain little, as the longest scenario alone takes 13 s, and would crowd out whatever
+# than 8 gain little, as the longest scenario alone takes 25 s, and would crowd out whatever
 # else runs on the machine.
 JOBS_PER_CPU = 2
 MAX_JOBS = 8
