@@ -39,6 +39,8 @@ unless they say otherwise.
 
 `gfx_bitmap` draws the set pixels of a 1-bit bitmap in one color, for small icons such as the
 widgets' check mark: each row is `(w + 7) / 8` bytes, the leftmost pixel in the top bit.
+`gfx_pixels` copies a picture of 32-bit pixels, for [windows](window-manager.md#window-manager) that
+show one.
 
 ### Resolution
 

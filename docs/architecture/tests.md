@@ -592,6 +592,12 @@ clicks, second clicks where the first one closed a window or put another button,
 question that is not on the screen yet, that was hidden, or that a new resolution moved. Each test
 runs from several start times, so that the ticks start again from 0 at different places in it.
 
+`tests/host/picture_test.c` runs the window manager and the drawing with windows that show a picture
+and one that draws itself. They are opened, moved, resized, hidden and closed at random, and get new
+pictures and new pixels. After each repaint of the damage, every pixel outside the title bars must
+be the one that a simple model finds: that of the top window there. The sanitizer notices a read
+outside a picture and a picture that is never freed.
+
 `tests/host/text_test.c` runs the parts of the [Text Editor](apps.md#text-editor) that have no
 window, with the VFS and the RAM file system. 60 texts get 1,500 random edits, moves, undos, redos
 and saves each, and after each one the text, the caret, the selection, the lines, the columns,

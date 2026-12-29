@@ -101,6 +101,8 @@ void gfx_text(int x, int y, const char *s, uint32_t fg, uint32_t bg, int opaque)
 /* Draws the set pixels of a w x h 1-bit bitmap in color and leaves the others as they are.
  * Each row is (w + 7) / 8 bytes, its leftmost pixel in the top bit of the first byte. */
 void gfx_bitmap(int x, int y, int w, int h, const uint8_t *bits, uint32_t color);
+/* Copies a picture of w x h pixels to (x, y). Each row starts stride pixels after the one before. */
+void gfx_pixels(int x, int y, int w, int h, const uint32_t *pixels, int stride);
 
 void gfx_present(struct rect r);
 /* Colors of the arrow's outline and fill. Set them before the first gfx_cursor_move(). */

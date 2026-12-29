@@ -153,23 +153,25 @@ programs: sdk
 # Runs on this machine, not in QEMU: printf next to that of this machine, the scheduler with
 # interrupts at random moments, the IDE driver with simulated drives that are slow or stop, the
 # keyboard driver with the scan codes of real keyboards, the mouse and the windows with clicks that
-# a busy desktop gets to late, the console with random output and scrolling, the screen resolution
-# with display adapters that refuse a mode and a heap that runs out, the settings file with a disk
-# that fails, the Text Editor's text with random edits and files that cannot be saved, the reader of
-# programs with damaged files, the FAT32 driver with disks that fail or are switched off, the script
-# that makes the image, the C library for programs next to the one of this machine, and programs
-# whose system calls the test answers.
+# a busy desktop gets to late, windows that show pictures, the console with random output and
+# scrolling, the screen resolution with display adapters that refuse a mode and a heap that runs
+# out, the settings file with a disk that fails, the Text Editor's text with random edits and files
+# that cannot be saved, the reader of programs with damaged files, the FAT32 driver with disks that
+# fail or are switched off, the script that makes the image, the C library for programs next to the
+# one of this machine, and programs whose system calls the test answers.
 ELF_FILES := $(addprefix build/hosttest/elf/,static pie object 64-bit debug)
 hosttest: build/hosttest/printf_test \
     build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyboard_test \
-    build/hosttest/click_test build/hosttest/console_test build/hosttest/display_test \
-    build/hosttest/settings_test build/hosttest/text_test build/hosttest/elf_test $(ELF_FILES) \
-    build/hosttest/fat32.so build/hosttest/libc_test programs hosttest-program
+    build/hosttest/click_test build/hosttest/picture_test build/hosttest/console_test \
+    build/hosttest/display_test build/hosttest/settings_test build/hosttest/text_test \
+    build/hosttest/elf_test $(ELF_FILES) build/hosttest/fat32.so build/hosttest/libc_test programs \
+    hosttest-program
 	build/hosttest/printf_test
 	build/hosttest/thread_test
 	build/hosttest/ata_test
 	build/hosttest/keyboard_test
 	build/hosttest/click_test
+	build/hosttest/picture_test
 	build/hosttest/console_test
 	build/hosttest/display_test
 	build/hosttest/settings_test
@@ -223,6 +225,11 @@ build/hosttest/keyboard_test: tests/host/keyboard_test.c src/drivers/keyboard.c 
 build/hosttest/click_test: tests/host/click_test.c src/drivers/mouse.c src/gui/wm.c \
     src/gui/widget.c src/gui/theme.c src/lib/listeners.c src/lib/printf.c \
     $(wildcard src/*/*.h tests/host/include/*/*/*.h)
+	@mkdir -p $(@D)
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
+
+build/hosttest/picture_test: tests/host/picture_test.c src/gui/wm.c src/gui/gfx.c src/gui/theme.c \
+    src/lib/listeners.c src/lib/printf.c $(wildcard src/*/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 

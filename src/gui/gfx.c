@@ -182,6 +182,17 @@ void gfx_bitmap(int x, int y, int w, int h, const uint8_t *bits, uint32_t color)
     }
 }
 
+void gfx_pixels(int x, int y, int w, int h, const uint32_t *pixels, int stride)
+{
+    x += origin_x;
+    y += origin_y;
+    struct rect r = rect_intersect(rect_make(x, y, w, h), clip);
+    if (rect_empty(r))
+        return;
+    for (int row = r.y; row < r.y + r.h; row++)
+        copy32(&backbuf[row * width + r.x], &pixels[(row - y) * stride + (r.x - x)], (uint32_t)r.w);
+}
+
 /* ---------- mouse cursor (drawn straight onto the screen) ---------- */
 
 #define CURSOR_W 12

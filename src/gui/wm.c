@@ -412,6 +412,15 @@ void wm_set_note(struct window *w, const char *note)
         wm_invalidate(rect_make(f.x, f.y, f.w, theme_current()->title_h));
 }
 
+void wm_set_picture(struct window *w, uint32_t *pixels, int pw, int ph)
+{
+    kfree(w->picture);
+    w->picture = pixels;
+    w->picture_w = pw;
+    w->picture_h = ph;
+    wm_invalidate_content(w, rect_make(0, 0, w->content_w, w->content_h));
+}
+
 /* Focus changes recolor title bars and taskbar buttons, so repaint the window that had
  * the focus (old, or NULL), the one that has it now, and the taskbar. */
 static void focus_changed(struct window *old)
@@ -491,6 +500,7 @@ void wm_destroy(struct window *w)
     else
         newest = w->prev;
     unstack(w);
+    kfree(w->picture);
     kfree(w);
     focus_changed(old == w ? NULL : old);       /* the taskbar changes either way */
 }
@@ -674,12 +684,44 @@ static void draw_button(const struct window *w, enum title_button b, int active)
     }
 }
 
+/* Fills the part of outer that is not in inner. The corner at the top left of inner is in outer. */
+static void fill_around(struct rect outer, struct rect inner, uint32_t color)
+{
+    int right = inner.x + inner.w, bottom = inner.y + inner.h;
+    gfx_fill(outer.x, outer.y, outer.w, inner.y - outer.y, color);
+    gfx_fill(outer.x, inner.y, inner.x - outer.x, inner.h, color);
+    gfx_fill(right, inner.y, outer.x + outer.w - right, inner.h, color);
+    gfx_fill(outer.x, bottom, outer.w, outer.y + outer.h - bottom, color);
+}
+
+/* The content, in the window's own coordinates, clipped to the damage inside it. */
+static void draw_content(struct window *w)
+{
+    const struct theme *t = theme_current();
+    struct rect cr = wm_content_rect(w);
+    struct rect saved = gfx_narrow_clip(cr);
+    if (!rect_empty(gfx_get_clip())) {
+        gfx_set_origin(cr.x, cr.y);
+        if (w->picture) {
+            gfx_pixels(0, 0, w->picture_w, w->picture_h, w->picture, w->picture_w);
+            fill_around(rect_make(0, 0, cr.w, cr.h),
+                        rect_make(0, 0, w->picture_w, w->picture_h), t->surface);
+        } else {
+            gfx_fill(0, 0, cr.w, cr.h, t->surface);
+            if (w->cls->draw)
+                w->cls->draw(w, gfx_get_clip());
+        }
+        gfx_set_origin(0, 0);
+    }
+    gfx_set_clip(saved);
+}
+
 static void draw_window(struct window *w, int active)
 {
     const struct theme *t = theme_current();
     struct rect f = wm_frame_rect(w);
 
-    gfx_fill(f.x, f.y, f.w, f.h, t->frame);
+    fill_around(f, wm_content_rect(w), t->frame);
     gfx_fill(f.x + t->border, f.y + t->border, f.w - 2 * t->border, t->title_h - t->border,
              active ? t->title_active : t->title_inactive);
 
@@ -700,16 +742,7 @@ static void draw_window(struct window *w, int active)
         if (!rect_empty(button_rect(w, (enum title_button)b)))
             draw_button(w, (enum title_button)b, active);
 
-    /* The content, in the window's own coordinates, clipped to the damage inside it. */
-    struct rect cr = wm_content_rect(w);
-    saved = gfx_narrow_clip(cr);
-    if (!rect_empty(gfx_get_clip())) {
-        gfx_fill(cr.x, cr.y, cr.w, cr.h, t->surface);
-        gfx_set_origin(cr.x, cr.y);
-        w->cls->draw(w, gfx_get_clip());
-        gfx_set_origin(0, 0);
-    }
-    gfx_set_clip(saved);
+    draw_content(w);
 }
 
 /* Repaints r: from the top window that covers all of it, which hides everything below,

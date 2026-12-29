@@ -57,7 +57,8 @@ struct window_class {
      * area is filled with the theme's surface color already. A focus change repaints the
      * whole window, so draw may look at wm_focused() == w. It must only paint: no
      * windows created, destroyed, raised, hidden, moved or resized, and no
-     * wm_invalidate, which would repaint the window again on every pass. Required. */
+     * wm_invalidate, which would repaint the window again on every pass. NULL for a window that
+     * only shows a picture (wm_set_picture). */
     void (*draw)(struct window *w, struct rect damage);
     /* The mouse over the content area. Moves come while the pointer is over the content
      * area and the window is the top one there (hover), with WM_MOUSE_LEAVE when that
@@ -100,6 +101,8 @@ struct window {
     const char *title;                          /* not copied: it must outlive the window */
     const char *note;                           /* see wm_set_note */
     void *data;                                 /* the app's, for its callbacks */
+    uint32_t *picture;                          /* see wm_set_picture; NULL: draw paints */
+    int picture_w, picture_h;
 
     /* Read these, but change them only through wm_move, wm_resize, wm_maximize,
      * wm_restore, wm_raise and wm_hide, which repaint what changed. A new screen size
@@ -163,6 +166,13 @@ void wm_hide_closed(struct window *w);
  * the taskbar button, which has no room for it. NULL or an empty string is nothing. It is not
  * copied, so call this again after a change of the text. */
 void wm_set_note(struct window *w, const char *note);
+/* Shows a picture of pw x ph pixels as w's content, instead of calling draw. This is for content
+ * that is drawn elsewhere, such as in a program: w can then be repainted at any time without asking
+ * for it. The pixels are from the heap, one row after the other. w takes them over, and frees them
+ * when it gets another picture and when it is destroyed. The picture is at the content's top left
+ * corner: what is too large is cut off, and beside a smaller one is the surface color. To change
+ * some of it, write to w->picture and call wm_invalidate_content. With NULL, draw paints again. */
+void wm_set_picture(struct window *w, uint32_t *pixels, int pw, int ph);
 
 /* Moves w's frame to (x, y), kept where its title bar can still be grabbed. While w is
  * maximized, the new place is where wm_restore puts it. */

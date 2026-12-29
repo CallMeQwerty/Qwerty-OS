@@ -24,7 +24,8 @@ A window is a `struct window` (`gui/wm.h`) that `wm_create` allocates from the
 [kernel heap](memory.md#kernel-heap) and `wm_destroy` frees. It holds its title, the position of its
 outer frame, the size of its content area, whether it is shown and whether it is maximized
 (with the place to restore), a pointer to the app's own data, and its class: a
-`struct window_class` of callbacks that the window manager calls. Only `draw` is required.
+`struct window_class` of callbacks that the window manager calls. Only `draw` is required, and not
+even that in a window that shows a [picture](#window-manager).
 Right after `wm_create`, an app can set `resizable` (on by default) and the smallest content
 size, `min_w` x `min_h` (`WM_MIN_W` x `WM_MIN_H`, 160x64, by default).
 
@@ -149,11 +150,19 @@ shows `Terminal: cp` while that command runs. The taskbar is the bottom 32 pixel
   the rectangle, the taskbar if it overlaps, and last the open popup if it overlaps; a
   rectangle that the popup covers whole is painted from the popup alone. For each window it
   draws the frame, then
-  narrows the clip to the damage inside the content area, fills it with `surface`, moves the
-  gfx origin to the content area's corner and calls `draw`. Then it presents each rectangle.
+  narrows the clip to the damage inside the content area, moves the gfx origin to the content
+  area's corner, fills the area with `surface` and calls `draw`, or copies the window's picture.
+  Then it presents each rectangle.
   Moving or resizing a window invalidates its old and new frame; a focus change invalidates
   the frames of the window that had the focus and the one that has it now, and the taskbar;
   the hovered and pressed title-bar buttons invalidate only themselves.
+- **Pictures.** `wm_set_picture` gives a window a picture that it shows instead of calling `draw`:
+  pixels from the heap, which the window owns and frees. It is for content that somebody else
+  draws, later a program (#24): when another window moves away, the desktop repaints this one from
+  the picture and asks nobody. The picture can have another size than the content area, until the
+  program has drawn one that fits. It stays at the top left, cut off, or with `surface` beside it.
+  A change of some pixels is a write to `w->picture` and a `wm_invalidate_content`. Both happen
+  between two repaints, so nothing half drawn shows. No app uses it yet.
 - **Desktop background.** `desktop_draw(rect)` in `gui/desktop.c` is the one place that
   paints the background: the [wallpaper](graphics.md#wallpaper) and the version label. The window
   manager calls it in a repaint that no window covers, with the clip set to the damaged
