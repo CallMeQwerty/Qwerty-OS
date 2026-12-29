@@ -340,14 +340,18 @@ int fat_grow_directory(struct fat_volume *v, struct fat_node *dir, uint32_t clus
     while (r == 0 && clusters > 0) {
         uint32_t first, count;
         r = fat_extend(v, 0, clusters, &first, &count);
-        if (r == 0)
-            r = fat_zero(v, fat_cluster_sector(v, first), count * v->cluster_sectors);
+        if (r != 0)
+            break;
+        r = fat_zero(v, fat_cluster_sector(v, first), count * v->cluster_sectors);
         if (r == 0)
             r = fat_flush(v);                   /* what was in there must not become entries */
         if (r == 0)
             r = fat_link(v, dir->last, first);
-        if (r != 0)
+        if (r != 0) {
+            if (!v->read_only)
+                fat_cut(v, 0, first);           /* nothing leads there */
             break;
+        }
         dir->last = first + count - 1;
         dir->clusters += count;
         clusters -= count;

@@ -161,19 +161,21 @@ static int fat32_lookup(struct vnode *dir, const struct vfs_name *name, struct v
     return 0;
 }
 
-/* Takes a cluster for a new directory in dir and fills in "." and "..". */
+/* Takes a cluster for a new directory in dir and fills in "." and "..". If raw then leads to the
+ * cluster, it was taken, also if this fails. */
 static int make_directory(struct fat_volume *v, const struct fat_node *dir, uint8_t *raw)
 {
     uint32_t first, count;
     uint8_t *p;
     int r = fat_extend(v, 0, 1, &first, &count);
-    if (r == 0)
-        r = fat_zero(v, fat_cluster_sector(v, first), v->cluster_sectors);
+    if (r != 0)
+        return r;
+    fat_set_entry_first(raw, first);
+    r = fat_zero(v, fat_cluster_sector(v, first), v->cluster_sectors);
     if (r == 0)
         r = fat_sector(v, fat_cluster_sector(v, first), &p);
     if (r != 0)
         return r;
-    fat_set_entry_first(raw, first);
     memcpy(p, raw, FAT_SLOT);
     memset(p, ' ', FAT_SHORT_SIZE);
     memcpy(p + FAT_SLOT, p, FAT_SLOT);
@@ -218,6 +220,10 @@ static int fat32_create(struct vnode *dir, const struct vfs_name *name, enum vfs
     if (r == 0)
         r = fat_write_entry(v, d, slot, &entry, NULL, &n->sector);
     if (r != 0) {
+        /* The short name comes last, so nothing leads to the cluster of a new directory. */
+        uint32_t first = fat_entry_first(entry.raw);
+        if (first && !v->read_only)
+            fat_cut(v, 0, first);
         kfree(n);
         return r;
     }
