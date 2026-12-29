@@ -139,11 +139,13 @@ iso-test: iso
 # driver with simulated drives that are slow or stop, the keyboard driver with the scan codes of
 # real keyboards, the console with random output and scrolling, the screen resolution with display
 # adapters that refuse a mode and a heap that runs out, the settings file with a disk that fails,
-# the Text Editor's text with random edits and files that cannot be saved, the FAT32 driver with
-# disks that fail or are switched off, and the script that makes the image.
+# the Text Editor's text with random edits and files that cannot be saved, the reader of programs
+# with damaged files, the FAT32 driver with disks that fail or are switched off, and the script that
+# makes the image.
+ELF_FILES := $(addprefix build/hosttest/elf/,static pie object 64-bit)
 hosttest: build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyboard_test \
     build/hosttest/console_test build/hosttest/display_test build/hosttest/settings_test \
-    build/hosttest/text_test build/hosttest/fat32.so
+    build/hosttest/text_test build/hosttest/elf_test $(ELF_FILES) build/hosttest/fat32.so
 	build/hosttest/thread_test
 	build/hosttest/ata_test
 	build/hosttest/keyboard_test
@@ -151,6 +153,7 @@ hosttest: build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyb
 	build/hosttest/display_test
 	build/hosttest/settings_test
 	build/hosttest/text_test
+	build/hosttest/elf_test build/hosttest/elf
 	LD_PRELOAD="$$($(HOSTCC) -print-file-name=libasan.so)" \
 	    ASAN_OPTIONS=detect_leaks=0:detect_odr_violation=0:quarantine_size_mb=16 \
 	    python3 -B tests/host/fat32_test.py build/hosttest/fat32.so
@@ -208,6 +211,19 @@ build/hosttest/settings_test: tests/host/settings_test.c src/gui/settings_file.c
     $(wildcard src/*/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
+
+build/hosttest/elf_test: tests/host/elf_test.c src/kernel/elf.c src/kernel/elf.h src/lib/kstring.h
+	@mkdir -p $(@D)
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
+
+# One program, built in four ways, for that test to read. Nothing runs it.
+build/hosttest/elf/static: ELF_FLAGS := -m32 -static
+build/hosttest/elf/pie: ELF_FLAGS := -m32 -fPIE -static-pie
+build/hosttest/elf/object: ELF_FLAGS := -m32 -c
+build/hosttest/elf/64-bit: ELF_FLAGS := -m64 -static
+$(ELF_FILES): tests/host/elf_program.c
+	@mkdir -p $(@D)
+	$(HOSTCC) -nostdlib $(ELF_FLAGS) -o $@ $<
 
 # The FAT32 driver as a library, which the test in Python loads.
 build/hosttest/fat32.so: tests/host/fat32_lib.c $(wildcard src/fs/fat32/*.c) src/fs/vfs.c \
