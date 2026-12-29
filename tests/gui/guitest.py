@@ -79,6 +79,8 @@ SETTLE = 1.5            # --update: how long the screen must stay the same; >= H
 STEP_SETTLE = 0.3       # the same after a step, for the list of uncompared changes
 GIVE_UP = 3.0           # a check fails once the screen has stayed the same this long
 TIMEOUT = float(os.environ.get("GUITEST_TIMEOUT", "30"))
+ENDING = 3.0            # how long a QEMU that has closed its monitor may take to end
+LAST_LINES = 10         # how much of its output the error shows if there is no desktop yet
 # How many scenarios run at the same time. They mostly wait, so a CPU has room for two. More
 # than 8 gain little, as the longest scenario alone takes 13 s, and would crowd out whatever
 # else runs on the machine.
@@ -167,6 +169,9 @@ class Desktop:
                 subprocess.run(["sh", MAKE_DISK, self.disk, DISK_SIZE], check=True,
                                stdout=subprocess.DEVNULL)
             self._start()
+        except TestError as e:                          # run() prints the output of a Desktop,
+            self.close()                                # and this one does not get that far
+            raise TestError(f"{e}. {self._last_lines()}") from e
         except BaseException:
             self.close()
             raise
@@ -252,9 +257,23 @@ class Desktop:
         with self.lock:
             return self.serial_log.decode("utf-8", "replace").replace("\r", "")
 
-    def _check_running(self, doing):
-        if self.proc.poll() is not None:
-            raise TestError(f"QEMU exited (status {self.proc.returncode}) while {doing}")
+    def _last_lines(self):
+        """What came last over the serial port and from QEMU itself, for an error message."""
+        lines = [line for line in self.log_text().split("\n") if line.strip()]
+        if not lines:
+            return "There was no output."
+        return "\n        ".join(["The last output:", *lines[-LAST_LINES:]])
+
+    def _check_running(self, doing, seconds=0):
+        """Raises an error that says how QEMU ended, if it has, or does so within seconds."""
+        try:
+            status = self.proc.wait(seconds)
+        except subprocess.TimeoutExpired:
+            return
+        self.reader.join(ENDING)                        # until it has read all of the output
+        how = (f"exited with status {status}" if status >= 0 else
+               f"was ended by signal {-status} ({signal.strsignal(-status)})")
+        raise TestError(f"QEMU {how} while {doing}")
 
     def _wait(self, what, condition, seconds=TIMEOUT):
         deadline = time.monotonic() + seconds
@@ -280,9 +299,26 @@ class Desktop:
         sock.settimeout(TIMEOUT)
         self.qmp_sock = sock
         self.qmp_file = sock.makefile("rw", encoding="utf-8", newline="\n")
-        if "QMP" not in json.loads(self.qmp_file.readline() or "{}"):
-            raise TestError("no QMP greeting from QEMU")
+        greeting = self._read_reply("waiting for the greeting of the QEMU monitor")
+        if "QMP" not in greeting:
+            raise TestError(f"the QEMU monitor sent {greeting} instead of a greeting")
         self.qmp("qmp_capabilities")
+
+    def _read_reply(self, doing):
+        """The next message from the QEMU monitor."""
+        try:
+            line = self.qmp_file.readline()
+        except socket.timeout as e:
+            self._check_running(doing)
+            raise TestError(f"no answer from QEMU for {TIMEOUT:.0f} s while {doing}") from e
+        except OSError:                                 # QEMU ended before it took the connection
+            line = ""
+        if not line.endswith("\n"):
+            # The connection is closed, usually because QEMU is ending. That can take a moment.
+            self._check_running(doing, ENDING)
+            raise TestError(f"QEMU closed the connection to its monitor while {doing}, but it "
+                            "still runs")
+        return json.loads(line)
 
     def qmp(self, command, **arguments):
         message = {"execute": command}
@@ -292,18 +328,10 @@ class Desktop:
             self.qmp_file.write(json.dumps(message) + "\n")
             self.qmp_file.flush()
         except OSError as e:
-            self._check_running(f"running {command}")
+            self._check_running(f"running {command}", ENDING)
             raise TestError(f"could not send {command} to QEMU: {e}") from e
         while True:
-            try:
-                line = self.qmp_file.readline()
-            except OSError as e:                        # also the socket's timeout
-                self._check_running(f"running {command}")
-                raise TestError(f"no answer from QEMU to {command}: {e}") from e
-            if not line:
-                self._check_running(f"running {command}")
-                raise TestError(f"the QEMU monitor closed the connection during {command}")
-            reply = json.loads(line)
+            reply = self._read_reply(f"running {command}")
             if "return" in reply:
                 return reply["return"]
             if "error" in reply:

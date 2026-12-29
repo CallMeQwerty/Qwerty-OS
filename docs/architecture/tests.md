@@ -258,7 +258,9 @@ input and compares parts of the screen pixel by pixel with the PNGs in
   `NAME.diff.png` the whole screen. The diff shows it dimmed, with a green line around each
   region, the masks hatched in blue, the changed pixels in magenta and a yellow frame around
   them. The end of the output lists all failures again. When the CI job fails, it uploads these
-  images as an artifact.
+  images as an artifact. If QEMU ends during a scenario, the error has its exit status or the
+  signal that ended it. Before the first prompt, it also has the last 10 lines of the output, in
+  which QEMU's own messages are, too; after it, the runner prints all of the output.
 
 Each scenario in `tests/gui/scenarios.py` boots the kernel once and runs its steps: `click`,
 `double_click` (two clicks about 0.1 seconds apart), `drag`, `press` and `release` (the
