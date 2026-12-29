@@ -668,6 +668,63 @@ static void test_page_tables(void)
           pmm_used_frames() - pmm_reserved_frames(), AREAS);
 }
 
+#define MIB (1024u * 1024)
+
+static void check_leads_to(uintptr_t virt, uint32_t phys)
+{
+    uint32_t found = 0;
+    CHECK(vmm_translate(virt, &found) == 0 && found == phys, "%lx leads to %x, not to %x",
+          (unsigned long)virt, found, phys);
+}
+
+/* Maps size bytes of device memory at phys, and looks at every MiB of it and the last byte. */
+static uintptr_t map_device(uint32_t phys, uint32_t size)
+{
+    uintptr_t virt = vmm_map_device(phys, size);
+    CHECK(virt >= VMM_DEVICES_START && virt + size <= VMM_DEVICES_END,
+          "%u bytes of a device at %x are mapped at %lx", size, phys, (unsigned long)virt);
+    for (uint32_t i = 0; i < size; i += MIB)
+        check_leads_to(virt + i, phys + i);
+    check_leads_to(virt + size - 1, phys + size - 1);
+    return virt;
+}
+
+/* Each thread has a device of its own. */
+static void map_own_device(void *arg)
+{
+    uint32_t phys = 0xE0000000u + (uint32_t)(intptr_t)arg * 16 * MIB;
+    uintptr_t virt = map_device(phys, 4 * MIB);
+    thread_yield();
+    CHECK(map_device(phys, 4 * MIB) == virt, "a device moved");
+}
+
+static void test_devices(void)
+{
+    const uint32_t room = VMM_DEVICES_END - VMM_DEVICES_START;
+    run(map_own_device, WORKERS);
+
+    /* Memory in the middle of a page, and a part of what is mapped. */
+    uintptr_t first = map_device(0xE0000000u, 4 * MIB);
+    CHECK(map_device(0xE0012345u, 100) == first + 0x12345, "a part of a device is somewhere else");
+
+    /* The last device can grow where it is, like the framebuffer with a higher resolution. The
+     * others move, and what was there before stays. */
+    uintptr_t last = map_device(0xD0000000u, 4 * MIB);
+    CHECK(map_device(0xD0000000u, 12 * MIB) == last, "the last device moved when it grew");
+    CHECK(map_device(0xE0000000u, 8 * MIB) != first, "a device grew over the next one");
+    CHECK(map_device(0xE0000000u, 4 * MIB) == first, "a device moved");
+
+    /* No more than there is room for, which must change nothing, and then all of it. */
+    const uint32_t left = room - (WORKERS * 4 + 12 + 8) * MIB;
+    CHECK(vmm_map_device(0xC0000000u, left + 1) == 0, "a device is larger than the room for it");
+    CHECK(vmm_map_device(0xC0000000u, 0) == 0, "no bytes of a device are mapped");
+    CHECK(vmm_map_device(0xFFFFF000u, 4097) == 0 && vmm_map_device(0xE0000000u, UINT32_MAX) == 0,
+          "a device goes past 4 GiB");
+    map_device(0xC0000000u, left);
+    CHECK(vmm_map_device(0xFFFFF000u, 4096) == 0, "there is room for one more device");
+    CHECK(map_device(0xE0000000u, 4 * MIB) == first, "a device is gone");
+}
+
 /* A disk whose driver would not notice a second caller. */
 static int in_driver;
 
@@ -987,6 +1044,7 @@ static const struct {
     { "threads end and leave nothing", test_exit, 10, 0 },
     { "page frames for several threads", test_page_frames, SEEDS, 0 },
     { "page tables for several threads", test_page_tables, SEEDS, 0 },
+    { "device memory for several threads", test_devices, SEEDS, 0 },
     { "disks for several threads", test_disks, 10, 0 },
     { "the clock for several threads", test_clock, 10, 0 },
     { "requests to main", test_requests, SEEDS, 0 },

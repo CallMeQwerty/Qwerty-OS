@@ -13,10 +13,15 @@
  * fault.
  *
  * Virtual addresses are uintptr_t, physical addresses uint32_t. Today they are equal
- * for everything vmm_init() and vmm_map_device() map, but code should not rely on
- * that: the kernel moves to 0xC0000000 in v0.5.0. */
+ * for everything vmm_init() maps, but code should not rely on that: the kernel moves to
+ * 0xC0000000 in v0.5.0. */
 
 #define VMM_PAGE_SIZE 4096u
+
+/* 64 MiB for device memory (vmm_map_device). The heap never gets here, so there is room for a
+ * device however much the heap has grown. */
+#define VMM_DEVICES_START 0xFB800000u
+#define VMM_DEVICES_END   0xFF800000u
 
 /* 4 MiB for the threads' stacks (kernel/kstack.c), right below the last 4 MiB. */
 #define VMM_STACKS_START 0xFF800000u
@@ -50,16 +55,16 @@ int vmm_translate(uintptr_t virt, uint32_t *phys);
 void vmm_flush_tlb(void);
 
 /* Maps size bytes of device memory at phys, such as a framebuffer, read/write and
- * uncached in 4 MiB pages, and returns the virtual address of phys. Returns 0 if the
- * range would overlap something mapped another way. */
+ * uncached in 4 MiB pages between VMM_DEVICES_START and VMM_DEVICES_END, and returns the
+ * virtual address of phys. Memory that is mapped already keeps its address, and it can be
+ * mapped again with a larger size. The mapping stays for good. Returns 0 if there is no
+ * room left, or if the range is empty or goes past 4 GiB. */
 uintptr_t vmm_map_device(uint32_t phys, uint32_t size);
 
-/* The free window of the address space: from the first 4 MiB boundary above the RAM
- * map up to the first device mapping above it, or up to the threads' stacks. The window
- * belongs to the kernel heap, which grows up from its start. It does not see 4 KiB
- * mappings, so anything else that vmm_map()s pages must use the last 4 MiB instead, or
- * the heap would stop growing at them without a word. The end moves down when a device
- * is mapped inside the window, so ask again before mapping more.
+/* The free window of the address space: from the first 4 MiB boundary above the RAM map up
+ * to VMM_DEVICES_START. It belongs to the kernel heap, which grows up from its start.
+ * Anything else that vmm_map()s pages must use the last 4 MiB instead, or the heap would
+ * stop growing at them without a word.
  * Returns 0 and sets [*start, *end), or -1 if the window is empty. */
 int vmm_free_window(uintptr_t *start, uintptr_t *end);
 

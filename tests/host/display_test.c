@@ -449,6 +449,16 @@ static void fail_to_1920(void)
     CHECK(calls == 1, "%d calls of the listener", calls);
 }
 
+/* The desktop then stays in text mode, with the memory as it was. */
+static void test_no_mapping_at_start(void)
+{
+    plug_in(0xB0C5, 16000, 12000, 16 * MIB);
+    cannot_map = 1;
+    CHECK(!display_start(), "the display started");
+    CHECK(gfx_width() == 0 && adapter.switches == 0, "the adapter was switched");
+    CHECK(blocks == 0, "%d blocks are in use", blocks);
+}
+
 static void test_no_memory(void)
 {
     start();
@@ -824,6 +834,7 @@ static const struct {
     { "a mode chosen before the start that is not offered", test_chosen_not_offered },
     { "sizes that are not in the list", test_chosen_nonsense },
     { "no memory at the start", test_no_memory_at_start },
+    { "no room to map the screen at the start", test_no_mapping_at_start },
     { "no memory for a back buffer", test_no_memory },
     { "from 1920x1080 down without memory for a second back buffer", test_way_down },
     { "the same with memory for a small one", test_way_down_some_room },

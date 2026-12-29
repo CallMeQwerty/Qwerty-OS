@@ -31,11 +31,11 @@ system can be tested without a display:
    `mem` reports, with between 512 KiB and 64 MiB of it in use at boot. The heap must report a
    passed self-test at `0xc0000000`. `vm` must report `CR0.PG = 1` and the expected map: the
    first page unmapped, RAM up to `0xc0000000`, the heap's pages from there, nothing up to the
-   framebuffer, the framebuffer's 4 MiB, and above it only the idle thread's stack, with nothing
-   mapped around it. `heaptest` must print `heaptest: passed`. Both `free` outputs must agree
-   with the boot line: the same total, reserved and allocated adding up to used and used and
-   free to the total, in KiB and in MiB, reserved at most 128 KiB below what was in use at boot,
-   free 2 to 16 MiB below what was free then (the desktop's back buffer), and the heap's bytes
+   devices at `0xfb800000`, the framebuffer's 4 MiB, and above it only the idle thread's stack,
+   with nothing mapped around it. `heaptest` must print `heaptest: passed`. Both `free` outputs
+   must agree with the boot line: the same total, reserved and allocated adding up to used and
+   used and free to the total, in KiB and in MiB, reserved at most 128 KiB below what was in use at
+   boot, free 2 to 16 MiB below what was free then (the desktop's back buffer), and the heap's bytes
    in use and free adding up to its mapped size in whole pages, which must fit in the allocated
    memory. `heaptest` must leave the reserved memory exactly as it was, and the heap as it was
    apart from a short free end, less than 64 KiB, that it may trim before it starts: the heap's
@@ -156,7 +156,10 @@ system can be tested without a display:
     page. It must end in the panic `Double fault`, which must not claim a stack overflow.
 30. Boot a twenty-seventh time, and run `crash lock`, which fails in the middle of a `kprintf`. The
     panic must print although the thread holds the console's lock.
-31. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
+31. Boot a twenty-eighth time with RAM up to 3.5 GiB and a display adapter whose framebuffer
+    comes right behind it, at `0xE0000000` (`-m 3583M -device VGA,vgamem_mb=256`), as in VirtualBox.
+    The heap starts at that address, and the desktop must start all the same.
+32. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
     a flush return an error (the first of these disks has a file system, away from the bad
     sector), and a `null-co` disk takes 12 seconds for each read, longer than the
     driver waits. Each must end in the right error, and the other disk on the slow one's channel
@@ -455,11 +458,13 @@ Five threads at once ask `main` for something (`kernel/request.c`), which waits 
 does. Each request must run there, one at a time, and be done when its thread goes on, and it must
 wake `main` at once and not only with the next tick.
 
-Four more parts run code that is only right with its lock, or with interrupts off: several
-threads take and free page frames (`kernel/pmm.c`), map pages where there is no page table yet
-(`kernel/vmm.c`), use two disks whose driver counts its callers (`drivers/block.c`), and read
-the clock (`drivers/rtc.c`). No frame may be handed out twice or get lost, each page must lead
-to its own frame, and the clock must always say the same time.
+Five more parts run code that is only right with its lock, or with interrupts off: several
+threads take and free page frames (`kernel/pmm.c`), map pages where there is no page table yet,
+map device memory (both `kernel/vmm.c`), use two disks whose driver counts its callers
+(`drivers/block.c`), and read the clock (`drivers/rtc.c`). No frame may be handed out twice or get
+lost, each page must lead to its own frame, and the clock must always say the same time. The part
+with the devices also checks where one can grow, and that a full area refuses the next one and
+keeps the others.
 
 The other host tests have a single thread, but the kernel's own mutexes
 (`tests/host/one_thread.c`): a lock taken twice or in the wrong order, or still held at the end,

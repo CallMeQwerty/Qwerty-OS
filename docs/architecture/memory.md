@@ -5,13 +5,12 @@ unless they say otherwise.
 
 ## Memory layout
 
-Paging is on, but it identity-maps RAM and the devices: a pointer's virtual address is its
-physical address, and the GDT segments are flat. The kernel reaches the VGA memory, the
-framebuffer and the boot loader's data through plain pointers. The kernel heap is the one
-exception: its pages sit above RAM, at addresses that are not the frames behind them. The
-addresses that are not mapped fault: the first 4 KiB, the page below the boot stack, the part
-of the window between RAM and the framebuffer that the heap does not use, and everything above
-the framebuffer but the threads' stacks. [Paging](#paging) has the details.
+Paging is on, but it identity-maps RAM: a pointer's virtual address is its physical address, and
+the GDT segments are flat. The kernel reaches the VGA memory and the boot loader's data through
+plain pointers. The kernel heap, the devices and the threads' stacks are the exceptions: they sit
+above RAM, at addresses that are not the physical ones behind them. The addresses that are not
+mapped fault: the first 4 KiB, the page below the boot stack, and above RAM everything that the
+heap, the devices and the stacks do not use. [Paging](#paging) has the details.
 
 | Address | What is there |
 | --- | --- |
@@ -25,7 +24,7 @@ the framebuffer but the threads' stacks. [Paging](#paging) has the details.
 | `kernel_end` | End of the image, `.bss` included; `linker.ld` defines it and `kernel_start` (1 MiB) |
 | end of RAM | With `-m 3G`, `0xBFFE0000`; mapped up to the next 4 MiB boundary, `0xC0000000` |
 | `0xC0000000` with `-m 3G` | The kernel heap: the first 4 MiB boundary above RAM, growing up as it needs pages. The desktop's 3 MiB back buffer is its biggest block |
-| PCI BAR 0 of the display adapter | Linear framebuffer, `0xFD000000` in QEMU; the 4 MiB from there are mapped, uncached. It ends the heap's window |
+| `0xFB800000` | The devices, 64 MiB. The linear framebuffer is the only one so far; its physical address is PCI BAR 0 of the display adapter, `0xFD000000` in QEMU |
 | wherever the boot loader put it | Multiboot information, memory map, command line and boot loader name, read in place. QEMU puts the first two below 1 MiB and the strings in the frame after `kernel_end` |
 
 `linker.ld` aligns every section to 4 KiB and discards `.comment`, `.note` and `.eh_frame`.
@@ -130,17 +129,16 @@ where it can. Virtual addresses are `uintptr_t`, physical addresses `uint32_t`.
 | `0x00000000`-`0x00000FFF` | Not mapped: a null pointer faults | |
 | `0x00001000`-`0x003FFFFF` | The same physical addresses: low memory and the start of the kernel. The page below the boot stack is not mapped | 4 KiB pages in `low_table`, a page table in `.bss` |
 | `0x00400000` to the end of RAM, rounded up to 4 MiB | The same physical addresses: the rest of the kernel and all RAM | 4 MiB pages, one page directory entry each and no page tables |
-| From there up to the framebuffer: the free window | The kernel heap's pages from the bottom up, each backed by any free frame; the rest is not mapped | 4 KiB pages through `vmm_map`, with page tables from `pmm_alloc_frame` |
-| The framebuffer, rounded out to 4 MiB | The same physical addresses | 4 MiB pages, uncached, mapped by `gfx_set_mode` through `vmm_map_device` |
+| From there to `0xFB7FFFFF`: the free window | The kernel heap's pages from the bottom up, each backed by any free frame; the rest is not mapped | 4 KiB pages through `vmm_map`, with page tables from `pmm_alloc_frame` |
+| `0xFB800000`-`0xFF7FFFFF` | Device memory from the bottom up, rounded out to 4 MiB: the framebuffer | 4 MiB pages, uncached, mapped by `gfx_set_mode` through `vmm_map_device` |
 | `0xFF800000`-`0xFFBFFFFF` | The [threads' stacks](threads.md#threads), each 16 KiB with at least 16 KiB below it that are not mapped, backed by any free frames | 4 KiB pages through `vmm_map` |
-| Everything else above the framebuffer | Not mapped | |
+| `0xFFC00000`-`0xFFFFFFFF` | Not mapped | |
 
-With `-m 3G`, RAM is mapped up to `0xC0000000`, the heap from there, and the framebuffer
-from `0xFD000000` to `0xFD3FFFFF`. Everything is mapped read/write, for ring 0 only. RAM
-and the heap are cached as usual; device memory is not. With `-m 4M`, `low_table` maps all
-of RAM and the heap starts at `0x00400000`. Less than 3 MiB of frames is free then, too little
-for the desktop's 3 MiB back buffer, so the kernel stays in text mode with the shell;
-`-m 5M` is enough for the desktop.
+With `-m 3G`, RAM is mapped up to `0xC0000000` and the heap from there. Everything is mapped
+read/write, for ring 0 only. RAM and the heap are cached as usual; device memory is not. With
+`-m 4M`, `low_table` maps all of RAM and the heap starts at `0x00400000`. Less than 3 MiB of
+frames is free then, too little for the desktop's 3 MiB back buffer, so the kernel stays in
+text mode with the shell; `-m 5M` is enough for the desktop.
 
 - **Why all RAM.** Every frame that `pmm_alloc_frame` hands out keeps its own address as
   its virtual address, so the page tables that `vmm_map` takes from it can be written
@@ -168,20 +166,22 @@ for the desktop's 3 MiB back buffer, so the kernel stays in text mode with the s
   caller's job. Both flush their page from the TLB with `invlpg`; `vmm_flush_tlb()` flushes
   it all. `vmm_translate(virt, &phys)` looks an address up.
 - **Free window.** `vmm_free_window(&start, &end)` returns the kernel heap's part of the address
-  space: from the first 4 MiB boundary above the RAM map up to the first device mapping above
-  it, or up to the threads' stacks. Above those, the last 4 MiB stay free for the self-test and
-  for temporary mappings later. Page tables do not end the window, so the heap's own pages do
-  not shrink it, but neither would anyone else's: other code that maps 4 KiB pages must put them
-  in the last 4 MiB, or the heap would stop growing at them without a message. The end moves
-  down when a device is mapped inside the window, so the heap asks again each time it grows.
-  With `-m 3G` and the desktop running, the window is `0xC0000000`-`0xFCFFFFFF`, 976 MiB; with
+  space: from the first 4 MiB boundary above the RAM map up to the devices. The last 4 MiB of the
+  address space stay free for the self-test and for temporary mappings later. Other code that maps
+  4 KiB pages must put them there and not in the window, or the heap would stop growing at them
+  without a message. With `-m 3G` the window is `0xC0000000`-`0xFB7FFFFF`, 952 MiB; with
   `-m 3400M` it starts at `0xD4800000`.
 - **Devices.** `vmm_map_device(phys, size)` maps device memory in 4 MiB pages and returns
-  the virtual address to use. Today that is `phys`; callers use what it returns, so that
-  devices can move when the kernel does. The pages are uncached: `PCD` is set and `PWT`
-  clear, which with the default PAT means UC-. Reads and writes go straight to the device,
-  but an MTRR can still make the range write-combining, as firmware may do for a
-  framebuffer on real hardware. `vm` marks these ranges `uncached`.
+  the virtual address to use. The devices have 64 MiB of their own, where the heap never gets.
+  At their physical addresses they could be in its way: PCI devices often sit right above RAM,
+  where the heap starts, as VirtualBox's framebuffer does with 3.5 GiB. The area fills from the
+  bottom. Memory that is mapped already keeps its address, and the last mapping can grow in
+  place, as the framebuffer does when the resolution goes up; nothing is ever unmapped. When the
+  area is full the function returns 0, and the desktop stays in text mode or in the resolution it
+  has. The pages are uncached: `PCD` is set and `PWT` clear, which with the default PAT means
+  UC-. Reads and writes go straight to the device, but an MTRR can still make the range
+  write-combining, as firmware may do for a framebuffer on real hardware. `vm` marks these ranges
+  `uncached`.
 - **Self-test.** `vmm_self_test()` runs right after `vmm_init`. In the highest 4 MiB that
   has nothing mapped, it maps a frame at a second address and checks that both addresses
   reach the same memory, that `vmm_translate` finds it, and that the first page, unaligned
@@ -202,9 +202,9 @@ for the desktop's 3 MiB back buffer, so the kernel stays in text mode with the s
     c0000000-c0000fff -> 001c4000  4 KiB pages, read/write
     c0001000-c0001fff -> 001c6000  4 KiB pages, read/write
     c0002000-c0300fff -> 001cc000  4 KiB pages, read/write
-    c0301000-fcffffff  not mapped
-    fd000000-fd3fffff -> fd000000  4 MiB pages, read/write, uncached
-    fd400000-ff803fff  not mapped
+    c0301000-fb7fffff  not mapped
+    fb800000-fbbfffff -> fd000000  4 MiB pages, read/write, uncached
+    fbc00000-ff803fff  not mapped
     ff804000-ff804fff -> 001c7000  4 KiB pages, read/write
     ff805000-ff807fff -> 001c9000  4 KiB pages, read/write
     ff808000-ffffffff  not mapped
@@ -279,7 +279,7 @@ space above RAM ([Paging](#paging)).
   rest is 32 bytes or more, it becomes a new free block; otherwise the allocation keeps it.
   The bytes after the ones asked for are filled with the canary `0xCB`. `kmalloc(0)` and
   requests over 1 GiB return `NULL`.
-- **Growing.** When no free block fits, the heap asks `vmm_free_window` for the current end
+- **Growing.** When no free block fits, the heap asks `vmm_free_window` for the end
   of the window, takes frames from `pmm_alloc_frame` and maps them with `vmm_map` at its
   end, at least 64 KiB at a time, or just what it needs when 64 KiB of frames are not to be
   had. A free last block grows; otherwise the new pages become a new free block. If frames
