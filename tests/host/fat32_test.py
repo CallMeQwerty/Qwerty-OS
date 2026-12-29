@@ -97,6 +97,7 @@ class Machine:
         self.lib.vfs_seek.argtypes = [ctypes.c_int, ctypes.c_int64, ctypes.c_int]
         self.lib.vfs_truncate.argtypes = [ctypes.c_int, ctypes.c_uint32]
         self.disk = Disk.in_dll(self.lib, "disk")
+        self.piece = 0
 
     # The disk.
 
@@ -206,10 +207,11 @@ class Machine:
 
     def list(self, path):
         fd = self.open(path, "READ")
-        entry, entries = Dirent(), []
+        self.piece = self.piece % 5 + 1         # entries at once, from 1 to 5
+        piece, entries = (Dirent * self.piece)(), []
         try:
-            while self.call("vfs_readdir", fd, ctypes.byref(entry)):
-                entries.append((entry.name.decode(), bool(entry.type), entry.size))
+            while n := self.call("vfs_readdir", fd, piece, self.piece):
+                entries += [(e.name.decode(), bool(e.type), e.size) for e in piece[:n]]
         finally:
             self.close(fd)
         return entries
@@ -1990,12 +1992,12 @@ def open_files():
     for i in range(60):
         m.write(f"/d/file with a long name {i}", 0, b"%d" % i)
     fd, entry, seen = m.open("/d", "READ"), Dirent(), []
-    while m.call("vfs_readdir", fd, ctypes.byref(entry)):
+    while m.call("vfs_readdir", fd, ctypes.byref(entry), 1):
         seen.append(entry.name.decode())
         m.call("vfs_unlink", "/d/" + entry.name.decode())
     check(len(seen) == len(set(seen)) == 61, "listed", len(seen), "of 61")
     m.call("vfs_rmdir", "/d")
-    check(m.call("vfs_readdir", fd, ctypes.byref(entry)) == 0)
+    check(m.call("vfs_readdir", fd, ctypes.byref(entry), 1) == 0)
     m.close(fd)
     check_image(m.image(), {})
 
@@ -2009,6 +2011,36 @@ def open_files():
     check(m.lib.vfs_unmount(b"/") == 0 and m.lib.heap_allocations() == 0)
     check(len(check_image(m.image()).tree()) == 150)
     return "5 cases"
+
+
+def first_change():
+    """The free clusters are counted at the mount. The first change of a session must not read the
+    whole FAT for that, because every other thread waits for the file systems meanwhile."""
+    m = Machine()
+    b = Builder(100000)
+    b.add(b"FILE    BIN", b"x" * 5000)
+    m.load(b.finish())
+    m.fail()
+    check(m.mount() is None and m.disk.reads > b.fat_sectors // 8, "the FAT was not read")
+    m.disk.reads = 0
+    m.write("/new", 0, b"new" * 500)
+    check(m.disk.reads <= 10, "read", m.disk.reads, "times")
+    check(m.space().free_kib == (100000 - 1 - 10 - 3) // 2 and m.disk.reads <= 10)
+    m.unmount()
+    # It is no reason not to mount the disk if that fails. The change then says it.
+    m.load(b.finish())
+    m.fail("read", 60, 1)
+    check(m.mount() is None and m.disk.reads > 60)
+    try:
+        m.write("/new", 0, b"new" * 500)
+        check(False, "a file was made without the FAT")
+    except Error as e:
+        check(str(e) == "IO", e)
+    m.fail()
+    m.write("/new", 0, b"new" * 500)
+    m.unmount()
+    check_image(m.image(), {"/FILE.BIN": b"x" * 5000, "/new": b"new" * 500})
+    return "100000 clusters"
 
 
 def full_disk():
@@ -2853,6 +2885,7 @@ TESTS = [
     ("disks that are refused", refused_disks),
     ("disks of others", foreign_images),
     ("sessions that only read", only_read),
+    ("the first change of a session", first_change),
     ("attributes and times", attributes),
     ("names", names),
     ("open files", open_files),

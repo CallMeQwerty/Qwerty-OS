@@ -70,6 +70,11 @@ int keyboard_poll(void)
     return -1;
 }
 
+int request_pending(void)
+{
+    return 0;
+}
+
 void input_wait(void)
 {
 }

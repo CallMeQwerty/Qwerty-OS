@@ -342,6 +342,14 @@ space above RAM ([Paging](#paging)).
   in blocks in use (headers and canaries included), the bytes in free blocks and the
   number of blocks in use. The size is always used plus free. The `free` command shows
   them. The heap's pages are allocated frames, so its free bytes are not free RAM.
+- **Each thread's share.** The heap also counts for each thread what it took less what it gave
+  back; `thread_join` adds the count of the thread that ended to that of the caller.
+  `heap_get_stats` returns the caller's share, and how often the other threads used the heap. So
+  a test can tell whether something gave back all its memory, also while the desktop allocates:
+  it compares its share. The size of the heap and the free page frames only say something if no
+  other thread used the heap, so the tests compare them only then. A block that one thread takes
+  and another one frees is missing in the one's share and too much in the other's. That can only
+  happen to a test if a window shows a folder of the test meanwhile.
 - **Self-test.** `heap_self_test()` runs at boot. It starts with `heap_trim()` on the
   empty heap: a short free end after a block in use must shrink to the page that its first
   bytes sit in, a free block that starts on a page after a block in use must go
@@ -353,27 +361,25 @@ space above RAM ([Paging](#paging)).
   block after it and moves a third, checking the contents each time. Finally it frees
   everything and checks that the heap is consistent, back to its counts, and has unmapped
   its free end.
-- **Stress test.** `heaptest [n]` in the shell (`kernel/heap_stress.c`) makes `n` random
-  calls, 20,000 by default, on 128 slots: `kmalloc` or `kzalloc` of 1 B to 64 KiB into an
-  empty slot, or `krealloc` or `kfree` of a full one. Every byte of every block holds a
-  pattern made from the block's seed and the byte's offset; the whole block is checked
-  before it is resized or freed, and the kept part after `krealloc`. `heap_check()` runs
-  every 64 calls. At the end everything is freed, and the heap must be back to its blocks
-  and bytes in use and have unmapped the pages it grew by. Trimmed with `heap_trim()`
-  before the run and after it, the heap must have the same size; without that, a short
-  free end from before the run, such as the one a 32 KiB block allocated at boot leaves,
-  could be unmapped by the run's last `kfree`. It prints its counts and `heaptest: passed`,
-  or what failed. 20,000 calls write and check about 60 MiB and take about a second under
-  QEMU without KVM.
-- **Out of memory.** `heaptest oom` runs the heap out of memory. A `kmalloc` larger than
-  the free RAM must return `NULL` and give back every frame it mapped, apart from the page
-  tables it took (at most one per 4 MiB); a second try, with the page tables in place, must
-  give back every frame. A `krealloc` that large must return `NULL` and leave its block as
-  it was. Then 64 KiB blocks fill the heap until `kmalloc` returns `NULL`, and freeing them
-  must leave the heap's counts as they were, its size too (trimmed before and after, as in
-  the stress test), and the free frames down by at most the page tables. It is meant for a
-  small `-m`, where frames run out before the window:
-  the smoke test runs it with `-m 16M`.
+- **Stress test.** `heaptest [n]` in the shell (`kernel/heap_stress.c`) makes `n` random calls,
+  20,000 by default, on 128 slots: `kmalloc` or `kzalloc` of 1 B to 64 KiB into an empty slot,
+  or `krealloc` or `kfree` of a full one. Every byte of every block holds a pattern made from
+  the block's seed and the byte's offset; the whole block is checked before it is resized or
+  freed, and the kept part after `krealloc`. `heap_check()` runs every 64 calls. At the end
+  everything is freed, and no block or byte may be left of the thread's share, and the heap must
+  have unmapped the pages it grew by. Trimmed with `heap_trim()` before the run and after it,
+  the heap must have the same size; without that, a short free end from before the run, such as
+  the one a 32 KiB block allocated at boot leaves, could be unmapped by the run's last `kfree`.
+  It prints its counts and `heaptest: passed`, or what failed. 20,000 calls write and check
+  about 60 MiB and take about a second under QEMU without KVM.
+- **Out of memory.** `heaptest oom` runs the heap out of memory. A `kmalloc` larger than the
+  free RAM must return `NULL` and give back every frame it mapped, apart from the page tables it
+  took (at most one per 4 MiB); a second try, with the page tables in place, must give back
+  every frame. A `krealloc` that large must return `NULL` and leave its block as it was. Then
+  64 KiB blocks fill the heap until `kmalloc` returns `NULL`, and freeing them must leave the
+  thread's share as it was, the heap's size too (trimmed before and after, as in the stress
+  test), and the free frames down by at most the page tables. It is meant for a small `-m`,
+  where frames run out before the window: the smoke test runs it with `-m 16M`.
 
 - **Failing on purpose.** After `heap_fail_after(n)` the heap hands out `n` more blocks and then
   none, until `heap_fail_after(-1)`. Only the thread that called it is affected. The [file

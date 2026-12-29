@@ -27,7 +27,7 @@ enum thread_state {
 
 #define THREAD_NAME_MAX 16
 
-/* The fields belong to thread.c, and held to mutex.c. */
+/* The fields belong to thread.c, held to mutex.c, and those with heap in their name to heap.c. */
 struct thread {
     char name[THREAD_NAME_MAX];
     enum thread_state state;
@@ -41,6 +41,10 @@ struct thread {
     int timed_out;                              /* the last wait ended because of that */
     uint32_t wake_at;
     struct mutex *held;                         /* the one that it locked last */
+    /* Blocks and bytes that it took from the heap, less those that it gave back, and how often it
+     * did either. Whoever joins it takes them over. */
+    int32_t heap_blocks, heap_bytes;
+    uint32_t heap_changes;
     struct wait_queue joiners;
     struct thread *all_next;
 };
@@ -59,6 +63,8 @@ void thread_join(struct thread *t);
 __attribute__((noreturn)) void thread_exit(void);
 
 struct thread *thread_current(void);
+/* Is the calling thread "main"? */
+int thread_is_main(void);
 
 /* Lets the other threads that are ready run first. */
 void thread_yield(void);

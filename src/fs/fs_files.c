@@ -53,7 +53,7 @@ int fs_list_files(void)
     r = fds[0] = vfs_open("/", VFS_READ);
     path[0] = '\0';
     while (r >= 0 && level >= 0) {
-        r = vfs_readdir(fds[level], &e);
+        r = vfs_readdir(fds[level], &e, 1);
         if (r == 0)
             vfs_close(fds[level--]);
         if (r != 1)

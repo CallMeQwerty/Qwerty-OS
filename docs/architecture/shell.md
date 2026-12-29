@@ -34,17 +34,19 @@ messages appear in the Terminal window. `console_use_vga` switches back.
   back from the end it is, and `console_view_row` copies the cells of one of its rows. New
   output does not move what a view that is scrolled back shows: each new line puts it one line
   further back. If its lines fall out of the kept ones, it stays on the oldest that are left.
-  `console_set_view` scrolls it, and `console_clear` returns it to the end.
+  `console_set_view` and `console_move_view` scroll it, and `console_clear` returns it to the
+  end.
 - **Dirty rows.** Every change widens a range of changed rows of the view; a change below the
   view does not count. The GUI collects the range with `console_take_dirty` and repaints only
   those rows of the Terminal window.
 - **Formatted output.** `kprintf` passes its arguments to `vformat` in `lib/printf.c`, which
   hands each character to an emit function. `ksnprintf` uses the same engine to write into a
   string. Both support `%c %s %d %i %u %x %p %%` with the `0` flag and a width.
-- **Input.** `console_getchar` (text mode only) returns the next key from the keyboard queue
-  or the serial port. While there is none, it turns interrupts off, checks the keyboard queue
-  again and [waits](threads.md#waiting) for input or the next tick (`input_wait`). The serial
-  port has no IRQ, so it is polled 100 times a second.
+- **Input.** `console_getkey` (text mode only) returns the next key from the keyboard queue or
+  the serial port. If there is none, it turns interrupts off, checks the keyboard queue again,
+  [waits](threads.md#waiting) for input or the next tick (`input_wait`), and returns -1, so that
+  the loop in `kernel_main` gets to its other work. The serial port has no IRQ, so it is polled
+  100 times a second.
 - **Flush hook.** `console_flush` calls a hook that the GUI sets to repaint the screen. The
   panic screen and `halt` call it, so their last words reach the screen before the CPU stops.
 
@@ -52,19 +54,22 @@ messages appear in the Terminal window. `console_use_vga` switches back.
 
 `shell/shell.c` is a kernel-mode command interpreter. It does not read input itself:
 `shell_input(c)` takes one character at a time, from the GUI event loop or from
-`console_getchar` in text mode.
+`console_getkey` in text mode.
 
 - **Line editor.** Printable ASCII is appended to a 128-byte line buffer (127 characters)
   and echoed. Backspace deletes, Ctrl+C drops the line, Ctrl+L clears the screen and reprints
   the line, Enter runs it. Other control characters are ignored.
-- **Commands.** A line is split into the command name and the rest, with spaces trimmed.
-  The name is looked up in the static `commands` table of `{ name, help, fn }`, then among
+- **Commands.** A line is split into the command name and the rest, with spaces trimmed. The
+  name is looked up in the static `commands` table of `{ name, help, fn, where }`, then among
   the [file commands](#files-and-directories); an unknown name prints `command not found`.
   `help` prints the table.
 - **Adding a command.** Write `static void cmd_name(const char *args)` and add a row to
-  `commands`. Output goes through `kprintf`. `help` may be longer than the Terminal's 25 rows,
+  `commands`. A command that uses windows, the theme, the screen, the mouse or the settings gets
+  `MAIN` there, and runs as a [request to `main`](threads.md#requests-to-main); the others get
+  `ANY`. Output goes through `kprintf`. `help` may be longer than the Terminal's 25 rows,
   because it can scroll back. The file commands still take one line of it and have `help files`
-  for the rest, so that the list stays easy to read, also in text mode, which cannot scroll back.
+  for the rest, so that the list stays easy to read, also in text mode, which cannot scroll
+  back.
 - **Blocking.** A command runs inside the event loop, in the thread `main`, so the desktop stops
   until it returns: nothing is repainted, the pointer stands still, and the command's output appears
   at the end. Keys typed meanwhile wait in the keyboard's queue of 128 and are handled after
@@ -89,8 +94,10 @@ one.txt is not saved in the Text Editor. Save it, or use "halt now".
 ```
 
 `halt now` and `reboot now` go on in any case. Then both save the
-[settings](apps.md#saved-settings) and flush the disks. Without the desktop there are no windows,
-so nothing is in the way. Closing the QEMU window asks nobody.
+[settings](apps.md#saved-settings), wait until no other thread is in the middle of a change to a
+file, and flush the disks (`vfs_stop`). All of it is one request to `main`, so nothing can
+become unsaved between the question and the end. Without the desktop there are no windows, so
+nothing is in the way. Closing the QEMU window asks nobody.
 
 ### Files and directories
 

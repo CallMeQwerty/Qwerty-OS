@@ -119,11 +119,12 @@ renames and deletes. How it looks and answers is in the
 [design guidelines](../design/README.md#files-window); this is how it works:
 
 - **Listing.** `listing_read` reads the whole folder into two blocks on the heap that grow as
-  needed: an array of entries, and their names one after the other. The one `struct
-  vfs_dirent` it needs is static, because its 264 bytes are much for a 16 KiB stack. A heapsort,
-  which takes no memory and does not recurse, puts folders first and then goes by name,
-  whatever the letter case. The list widget asks for the rows in view with `widget_on_row`, so a
-  size is formatted only when it is drawn.
+  needed: an array of entries, and their names one after the other. It asks the file system for
+  128 entries at a time (`PIECE`), because it can have to [wait](threads.md#locks) for a command
+  each time. The array for them takes 33 KiB and is static. A heapsort, which takes no memory
+  and does not recurse, puts folders first and then goes by name, whatever the letter case. The
+  list widget asks for the rows in view with `widget_on_row`, so a size is formatted only when
+  it is drawn.
 - **Following changes.** The shell can change the same folder at any time, so once a second,
   while the window is visible, it lists the folder again if `vfs_changes`
   ([File systems](filesystem.md#using-files)) has moved. It also does so after each of its own
@@ -223,10 +224,12 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
 - **Changes by somebody else.** The file systems keep no time of the last change, so
   `struct text_print` holds the size and a 64-bit hash of what was loaded or saved last, and
   `vfs_changes` from then. Before it saves, the editor compares: if `vfs_changes` has not moved,
-  nothing in any file has, and otherwise it reads the file again. If something else is in it, it
-  asks before it overwrites it. A file that is there already under a new name gets a question too.
-  The answer counts only for what was in the file when it was asked; after another change it asks
-  again. If the file is gone, it is written again without a question.
+  nothing in any file has, and otherwise it reads the file again. The number is from before the
+  file was read or renamed, so a write of another thread in the middle of that is not missed. If
+  something else is in it, it asks before it overwrites it. A file that is there already under a
+  new name gets a question too. The answer counts only for what was in the file when it was
+  asked; after another change it asks again. If the file is gone, it is written again without a
+  question.
 - **Changes that are not saved.** Closing the window and opening another file ask first, with Save,
   Don't save and Cancel. What waits for the answer (`then`) goes on only once the text is saved or
   given up; if saving fails, it does not. A new text that is empty again is not asked about,
@@ -338,8 +341,8 @@ while Qwerty OS runs, too, but is only read at the start.
 - **When it is saved.** The event loop calls `settings_file_update`, which compares the settings
   with what they were. Half a second (`SETTINGS_FILE_SETTLE`) after the last change it saves, so
   dragging the slider writes once, and closing the QEMU window a second after a change loses
-  nothing. `halt` and `reboot` save at once (`settings_file_save`), and text mode after each
-  command. A start writes nothing, and neither does a change back to what the file says.
+  nothing. `halt` and `reboot` save at once (`settings_file_save`), and so does text mode. A
+  start writes nothing, and neither does a change back to what the file says.
 - **A new resolution** is saved once the user has kept it: what counts is `display_kept`, not the
   mode on the screen. If the session ends during the question, with `halt` or by closing QEMU, the
   next one starts in the old resolution. The other settings are saved during the question, too.

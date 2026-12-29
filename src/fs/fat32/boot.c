@@ -144,7 +144,7 @@ static const char *find_partition(struct fat_volume *v, const uint8_t *p, uint32
 static int read_info(struct fat_volume *v)
 {
     uint8_t *p;
-    v->free = FAT_FREE_UNKNOWN;                 /* counted when it is needed, not believed */
+    v->free = FAT_FREE_UNKNOWN;                 /* counted, not believed */
     v->next_free = FAT_FIRST_CLUSTER;
     if (v->info <= v->start || v->info >= v->record || fat_sector(v, v->info, &p) != 0 ||
         fat_get32(p) != INFO_START || fat_get32(p + 484) != INFO_MIDDLE ||

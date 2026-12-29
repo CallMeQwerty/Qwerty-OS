@@ -74,9 +74,9 @@ static void terminal_key(struct window *w, int c)
 {
     (void)w;
     if (KEY_PLAIN(c) == KEY_PAGE_UP) {
-        console_set_view(console_view() + PAGE);
+        console_move_view(PAGE);
     } else if (KEY_PLAIN(c) == KEY_PAGE_DOWN) {
-        console_set_view(console_view() - PAGE);
+        console_move_view(-PAGE);
     } else {
         console_set_view(0);                    /* what is typed shows at the end */
         shell_input((char)c);

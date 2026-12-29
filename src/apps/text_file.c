@@ -22,9 +22,12 @@ static uint64_t hash_on(uint64_t hash, const char *bytes, uint32_t len)
     return hash;
 }
 
-static struct text_print print_of(const struct text *t)
+/* The print of a file with t's text in it. seen is vfs_changes() from before the file was read or
+ * put in its place: with a later one, a change that another thread made in between would never be
+ * noticed. */
+static struct text_print print_of(const struct text *t, uint32_t seen)
 {
-    return (struct text_print){ t->len, hash_on(HASH_START, t->bytes, t->len), vfs_changes() };
+    return (struct text_print){ t->len, hash_on(HASH_START, t->bytes, t->len), seen };
 }
 
 int text_print_file(const char *path, struct text_print *print)
@@ -98,6 +101,7 @@ int text_load(struct text *t, const char *path, struct text_print *print)
 {
     struct vfs_stat st;
     char *bytes = NULL;
+    uint32_t seen = vfs_changes();
     int fd = vfs_open(path, VFS_READ);
     if (fd < 0)
         return fd;
@@ -116,7 +120,7 @@ int text_load(struct text *t, const char *path, struct text_print *print)
         return r;
     }
     text_take(t, bytes, st.size, st.size + 1);
-    *print = print_of(t);
+    *print = print_of(t, seen);
     return 0;
 }
 
@@ -164,10 +168,11 @@ int text_save(const struct text *t, const char *path, struct text_print *print)
     if (r == 0) {
         r = write_all(fd, t->bytes, t->len);
         vfs_close(fd);
+        uint32_t seen = vfs_changes();
         if (r == 0)
             r = vfs_rename(path_text(&temp), path);
         if (r == 0)
-            *print = print_of(t);
+            *print = print_of(t, seen);
         else
             vfs_unlink(path_text(&temp));
     }

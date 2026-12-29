@@ -490,15 +490,21 @@ int vfs_fstat(int fd, struct vfs_stat *out)
     return 0;
 }
 
-int vfs_readdir(int fd, struct vfs_dirent *out)
+int vfs_readdir(int fd, struct vfs_dirent *out, uint32_t max)
 {
     MUTEX_HOLD(&lock);
+    uint32_t n = 0;
+    int r = 1;
     struct open_file *f = open_file(fd);
     if (!f)
         return VFS_ERR_BAD_FD;
     if (f->node->type != VFS_DIR)
         return VFS_ERR_NOT_DIR;
-    return f->node->fs->ops->readdir(f->node, &f->pos, out);
+    if (max == 0)
+        return VFS_ERR_INVALID;                 /* 0 would say that this is the end */
+    while (n < max && (r = f->node->fs->ops->readdir(f->node, &f->pos, &out[n])) == 1)
+        n++;
+    return n > 0 ? (int)n : r;                  /* the position is still before an error */
 }
 
 /* ---------- the tree ---------- */
@@ -757,9 +763,9 @@ int vfs_unmount(const char *path)
     return 0;
 }
 
-int vfs_sync(void)
+/* The caller holds lock. */
+static int sync_all(void)
 {
-    MUTEX_HOLD(&lock);
     int result = 0;
     for (int i = 0; i < VFS_MOUNT_MAX; i++) {
         struct filesystem *fs = mounts[i].fs;
@@ -768,4 +774,16 @@ int vfs_sync(void)
             result = r;
     }
     return result;
+}
+
+int vfs_sync(void)
+{
+    MUTEX_HOLD(&lock);
+    return sync_all();
+}
+
+int vfs_stop(void)
+{
+    mutex_lock(&lock);                          /* for good */
+    return sync_all();
 }

@@ -62,7 +62,8 @@ struct fs_ops {
     int (*rename)(struct vnode *node, struct vnode *from_dir, struct vnode *to_dir,
                   const struct vfs_name *name, struct vnode *replaced);
     /* Fills in the entry at *pos and moves *pos past it. Returns 1, or 0 at the end. *pos is 0
-     * at the start; its other values are the file system's. No "." and "..". */
+     * at the start; its other values are the file system's. After an error it is where it was. No
+     * "." and "..". */
     int (*readdir)(struct vnode *dir, uint64_t *pos, struct vfs_dirent *out);
 
     /* Reads len bytes at offset, all of them before node->size. Returns len, or an error if any

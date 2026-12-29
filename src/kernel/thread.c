@@ -295,6 +295,9 @@ void thread_join(struct thread *t)
         before = before->all_next;
     before->all_next = t->all_next;
     irq_restore(flags);
+    current->heap_blocks += t->heap_blocks;
+    current->heap_bytes += t->heap_bytes;
+    current->heap_changes += t->heap_changes;
     kstack_free(t->stack);
     kfree(t);
 }
@@ -302,6 +305,11 @@ void thread_join(struct thread *t)
 struct thread *thread_current(void)
 {
     return current;
+}
+
+int thread_is_main(void)
+{
+    return current == &main_thread;
 }
 
 /* ---------- what is known about them ---------- */

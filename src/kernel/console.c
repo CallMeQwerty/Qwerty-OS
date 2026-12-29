@@ -5,6 +5,7 @@
 #include "drivers/serial.h"
 #include "drivers/vga.h"
 #include "kernel/mutex.h"
+#include "kernel/request.h"
 #include "lib/printf.h"
 
 #include <stdarg.h>
@@ -218,20 +219,19 @@ void console_write(const char *s)
         put(*s++);
 }
 
-char console_getchar(void)
+int console_getkey(void)
 {
-    for (;;) {
-        int c = keyboard_poll();
-        if (c < 0)
-            c = serial_getkey();
-        if (c >= 0)
-            return (char)c;
+    int c = keyboard_poll();
+    if (c < 0)
+        c = serial_getkey();
+    if (c >= 0)
+        return (char)c;
 
-        uint32_t flags = irq_save();
-        if (!keyboard_pending())
-            input_wait();                   /* a tick at most, to poll the serial port */
-        irq_restore(flags);
-    }
+    uint32_t flags = irq_save();
+    if (!keyboard_pending() && !request_pending())
+        input_wait();                       /* a tick at most, to poll the serial port */
+    irq_restore(flags);
+    return -1;
 }
 
 void console_use_memory(void)
@@ -267,14 +267,26 @@ int console_view(void)
     return view;
 }
 
-void console_set_view(int back)
+/* The caller holds grid. */
+static void set_view(int back)
 {
-    MUTEX_HOLD(&grid);
     back = back < 0 ? 0 : back > kept ? kept : back;
     if (back == view)
         return;
     view = back;
     mark_all_dirty();
+}
+
+void console_set_view(int back)
+{
+    MUTEX_HOLD(&grid);
+    set_view(back);
+}
+
+void console_move_view(int lines)
+{
+    MUTEX_HOLD(&grid);                      /* what is printed also moves it */
+    set_view(view + lines);
 }
 
 void console_view_row(int r, uint16_t cells[CONSOLE_COLS])

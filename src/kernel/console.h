@@ -26,9 +26,10 @@ void console_clear(void);
 void console_set_color(uint8_t fg, uint8_t bg);
 void console_putchar(char c);
 void console_write(const char *s);
-/* Waits until a key arrives from the PS/2 keyboard or the serial port. Only for the thread that
- * reads the input: see drivers/input.h. */
-char console_getchar(void);
+/* The next key from the PS/2 keyboard or the serial port. If there is none, it waits, but not for
+ * longer than a tick or until `main` has something else to do, and returns -1. Only for `main`:
+ * see drivers/input.h. */
+int  console_getkey(void);
 
 /* Formatted output to the console; lib/printf.h lists the formats. */
 void kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -44,6 +45,7 @@ void console_use_vga(void);                 /* back to the VGA text screen */
 int  console_kept(void);                    /* how many lines are kept now */
 int  console_view(void);                    /* how many lines back the view is, 0 at the end */
 void console_set_view(int back);            /* as far back as there are lines, or to the end */
+void console_move_view(int lines);          /* further back by that many, or forward if negative */
 /* Copies the cells of one row of the view, and says where the cursor is in it. The cursor's row is
  * CONSOLE_ROWS or more while the cursor is below the view. What another thread prints between two
  * of these calls is in the next console_take_dirty. */

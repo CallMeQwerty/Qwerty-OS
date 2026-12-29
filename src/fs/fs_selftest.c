@@ -104,7 +104,7 @@ static const char *test_listing(void)
     int seen = 0, r;
     int fd = vfs_open("/dir", VFS_READ);
     CHECK(fd >= 0 && vfs_read(fd, &e, 1) == VFS_ERR_IS_DIR, "a directory did not open");
-    while ((r = vfs_readdir(fd, &e)) == 1) {
+    while ((r = vfs_readdir(fd, &e, 1)) == 1) {
         int bit = strcmp(e.name, "file") == 0 && e.type == VFS_FILE && e.size == 5002 ? 1
                   : strcmp(e.name, "sub") == 0 && e.type == VFS_DIR                   ? 2
                                                                                       : 0;
@@ -235,7 +235,7 @@ static const char *test_changes(void)
           "a removed file was no change");
     CHECK(vfs_mkdir("/seen") == 0 && changed(&seen), "a new directory was no change");
     CHECK(vfs_rmdir("/seen") == 0 && changed(&seen), "a removed directory was no change");
-    CHECK((fd = vfs_open("/dir", VFS_READ)) >= 0 && vfs_readdir(fd, &e) == 1 &&
+    CHECK((fd = vfs_open("/dir", VFS_READ)) >= 0 && vfs_readdir(fd, &e, 1) == 1 &&
               vfs_close(fd) == 0 && vfs_stat("/dir/file", &st) == 0 && !changed(&seen),
           "a listing was a change");
     return NULL;

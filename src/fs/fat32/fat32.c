@@ -404,6 +404,9 @@ struct filesystem *fat32_open(struct block_device *dev, const char **why)
         return NULL;
     }
     fat_finish_rename(v);
+    /* Now, before anything else uses the file systems: it reads the whole FAT, and the first change
+     * would keep everybody waiting for that. If it fails, the first change tries again. */
+    fat_count_free(v);
     return &v->fs;
 }
 
