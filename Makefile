@@ -158,10 +158,18 @@ hosttest: build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyb
 
 # Its headers in tests/host/threads, with interrupts that really come, go before those of the other
 # tests. AddressSanitizer does not know threads that switch stacks, so this test does without.
-build/hosttest/thread_test: tests/host/thread_test.c src/kernel/thread.c src/kernel/mutex.c \
-    $(wildcard src/kernel/*.h src/drivers/*.h src/arch/x86/*.h tests/host/threads/*/*/*.h)
+THREADHDR := $(wildcard src/*/*.h src/arch/x86/*.h tests/host/include/*/*/*.h \
+                        tests/host/threads/*/*/*.h)
+build/hosttest/thread_test: tests/host/thread_test.c build/hosttest/thread_kernel.o $(THREADHDR)
+	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -o $@ $(filter %.c %.o,$^)
+
+# The kernel's code in it calls a function of the test at every branch, where an interrupt can come.
+# -O0 keeps small functions, which count as branches too.
+build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kernel/pmm.c \
+    src/kernel/vmm.c src/drivers/block.c src/drivers/rtc.c $(THREADHDR)
 	@mkdir -p $(@D)
-	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -o $@ $(filter %.c,$^)
+	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 \
+	    -fsanitize-coverage=trace-pc -r -o $@ $(filter %.c,$^)
 
 build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/block.c \
     $(HOSTLOCKS) $(wildcard src/drivers/*.h src/kernel/*.h tests/host/include/*/*/*.h)

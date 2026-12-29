@@ -18,43 +18,41 @@ system can be tested without a display:
 2. Type commands into the serial port through a FIFO, and wait for the `> ` prompt before
    each one. The kernel clears the UART FIFO when it sets up COM1, so nothing is typed before
    the first prompt.
-3. Run `help`, `echo`, `mem`, `vm`, `free`, `heaptest`, `free` again, `fstest`,
-   `fstest shell`, `threadtest`, `threads`, a [session with files](#sessions), `help files`, `uptime`, a bad `color`,
-   switches of the theme and the accent, a bad `theme` and `accent`, a switch of the
+3. Run `help`, `echo`, `mem`, `vm`, `free`, `heaptest`, `free` again, `fstest`, `fstest shell`,
+   `threadtest`, `threads`, a [session with files](#sessions), `help files`, `uptime`, a bad
+   `color`, switches of the theme and the accent, a bad `theme` and `accent`, a switch of the
    wallpaper, a bad `wallpaper`, `clock 12`, `clock 24` and a bad `clock`, `mouse 8`, a bad
    `mouse` and `mouse 5`, `widgets`, `disks`, an unknown command, a bad `halt` and `reboot`, and
    `halt`, and wait for QEMU to power off.
-4. Check the serial log for the version, the init and graphics messages, each command's
-   output, about 3 GiB of usable RAM below 4 GiB and none above (the test expects
-   `-m 3G`) and the memory map entry at 1 MiB, and that there was no kernel panic. The
-   `Page frames:` line must report a passed allocator self-test and a frame total within
-   1 MiB below the usable RAM that `mem` reports, with between 512 KiB and 64 MiB of it in
-   use at boot. The heap must report a passed self-test at `0xc0000000`. `vm` must report
-   `CR0.PG = 1` and the expected map: the first page unmapped, RAM up to `0xc0000000`, the
-   heap's pages from there, nothing up to the framebuffer, the framebuffer's 4 MiB, and
-   above it only the idle thread's stack, with nothing mapped around it. `heaptest` must print `heaptest: passed`. Both `free` outputs must
-   agree with the boot line: the same total, reserved and allocated adding up to used and
-   used and free to the total, in KiB and in MiB, reserved at most 128 KiB below what was
-   in use at boot, free 2 to 16 MiB below what was free then (the desktop's back buffer),
-   and the heap's bytes in use and free adding up to its mapped size in whole pages, which
-   must fit in the allocated memory. `heaptest` must leave the reserved memory exactly as
-   it was, and the heap as it was apart from a short free end, less than 64 KiB, that it
-   may trim before it starts: the heap's size must be the one the run started from (A in
-   `heaptest: heap grew from A KiB to B KiB`), its bytes in use and allocations as before,
-   and its free bytes lower by just what was trimmed. It may keep allocated frames only as
-   page tables, one for each 4 MiB span the heap grew into (the heap starts on a 4 MiB
-   boundary), and free must drop by just as much, after the trimmed pages came back.
-   `wallpaper`, `clock` and `mouse` must not say that the desktop is missing. `disks` must find
-   none: QEMU's CD-ROM drive is not a disk. `clock` must
-   print the time from the RTC in the new format: an hour from 1 to 12 with AM or PM, then
-   an hour from 00 to 23 without. `fstest` and `fstest shell` must print `fstest: passed`,
-   and the `cat` of a binary file in `fstest shell` must print `?` for its control characters.
-   Its `cp` to a disk that fails for good must say that an unfinished copy may be left,
-   and its `mv` in a directory that is gone must say so.
-   `threadtest` must print `threadtest: passed`, and the line of each of its threads must come
-   whole. `threads` must list `main` and `idle`, and none of the threads of `threadtest`.
-   The kernel boots without an archive, so `fstest files` must find `/` empty, and there must be
-   no message about it.
+4. Check the serial log for the version, the init and graphics messages, each command's output,
+   about 3 GiB of usable RAM below 4 GiB and none above (the test expects `-m 3G`) and the
+   memory map entry at 1 MiB, and that there was no kernel panic. The `Page frames:` line must
+   report a passed allocator self-test and a frame total within 1 MiB below the usable RAM that
+   `mem` reports, with between 512 KiB and 64 MiB of it in use at boot. The heap must report a
+   passed self-test at `0xc0000000`. `vm` must report `CR0.PG = 1` and the expected map: the
+   first page unmapped, RAM up to `0xc0000000`, the heap's pages from there, nothing up to the
+   framebuffer, the framebuffer's 4 MiB, and above it only the idle thread's stack, with nothing
+   mapped around it. `heaptest` must print `heaptest: passed`. Both `free` outputs must agree
+   with the boot line: the same total, reserved and allocated adding up to used and used and
+   free to the total, in KiB and in MiB, reserved at most 128 KiB below what was in use at boot,
+   free 2 to 16 MiB below what was free then (the desktop's back buffer), and the heap's bytes
+   in use and free adding up to its mapped size in whole pages, which must fit in the allocated
+   memory. `heaptest` must leave the reserved memory exactly as it was, and the heap as it was
+   apart from a short free end, less than 64 KiB, that it may trim before it starts: the heap's
+   size must be the one the run started from (A in `heaptest: heap grew from A KiB to B KiB`),
+   its bytes in use and allocations as before, and its free bytes lower by just what was
+   trimmed. It may keep allocated frames only as page tables, one for each 4 MiB span the heap
+   grew into (the heap starts on a 4 MiB boundary), and free must drop by just as much, after
+   the trimmed pages came back. `wallpaper`, `clock` and `mouse` must not say that the desktop
+   is missing. `disks` must find none: QEMU's CD-ROM drive is not a disk. `clock` must print the
+   time from the RTC in the new format: an hour from 1 to 12 with AM or PM, then an hour from 00
+   to 23 without. `fstest` and `fstest shell` must print `fstest: passed`, and the `cat` of a
+   binary file in `fstest shell` must print `?` for its control characters. Its `cp` to a disk
+   that fails for good must say that an unfinished copy may be left, and its `mv` in a directory
+   that is gone must say so. `threadtest` must print `threadtest: passed`, and the line of each
+   of its threads must come whole. `threads` must list `main` and `idle`, and none of the
+   threads of `threadtest`. The kernel boots without an archive, so `fstest files` must find `/`
+   empty, and there must be no message about it.
 5. Boot a second time with a 64 KiB Multiboot module of zeros (`-initrd`). The allocator's
    self-test must pass with it, and the free frames must drop by the module's 16 frames (up to 2
    more for its list entry and command line). The kernel must say that the module is not an
@@ -150,8 +148,8 @@ system can be tested without a display:
     leave the file alone until the directory is gone. Then `halt` must save every change, keep the
     other lines and the file's name, and leave a volume without errors.
 27. Boot a twenty-fourth time, and run `crash stack`. It must end in the panic `Stack overflow`
-    with the name of the thread, and with `CR2` right below its stack. Without the [task for double faults](boot.md#double-faults-and-the-task-state-segments)
-    the PC would reset.
+    with the name of the thread, and with `CR2` right below its stack. Without the [task for
+    double faults](boot.md#double-faults-and-the-task-state-segments) the PC would reset.
 28. Boot a twenty-fifth time, and run `crash full`, an invalid instruction with 900 bytes of stack
     left. That must be the only panic, not followed by a stack overflow.
 29. Boot a twenty-sixth time, and run `crash lost`, a push with a stack pointer into the first
@@ -440,16 +438,24 @@ hardware.
 ### Threads
 
 `tests/host/thread_test.c` runs `kernel/thread.c` and `kernel/mutex.c` with contexts of the C
-library in the place of the kernel's stacks. Interrupts come at random wherever the kernel turns
-them on: a tick, or a device that wakes a thread. That is far more often than in QEMU, and in
-another order with each of the 60 random seeds. An interrupt that wakes a thread must also end the
-turn of a busy one at once. Threads count under two mutexes, one inside the
-other, pass things on through wait queues, wait for the device, sleep while the ticks start again
-from 0, and start and end. No switch may happen with interrupts on, no interrupt while they are
-off, and no thread may free the stack that it runs on. If every thread waits for 100,000 ticks, a
-wake-up was lost. Then the test makes each mistake that must panic, such as locks in the wrong
-order, and compares the message. AddressSanitizer does not know threads that change stacks, so
-this test runs with the other sanitizer only.
+library in the place of the kernel's stacks. Interrupts come at random: a tick, or a device that
+wakes a thread. GCC calls a function of the test at every branch of the kernel's code
+(`-fsanitize-coverage=trace-pc`), and there one can come if the kernel has them on. That is far
+more often than in QEMU, and in another order with each of the 60 random seeds. An interrupt
+that wakes a thread must also end the turn of a busy one at once. Threads count under two
+mutexes, one inside the other, pass things on through wait queues, wait for the device, sleep
+while the ticks start again from 0, and start and end. One wake-up for all must wake each of
+three threads that wait, once. No switch may happen with interrupts on, no interrupt while they
+are off, and no thread may free the stack that it runs on. If every thread waits for 100,000
+ticks, a wake-up was lost. Then the test makes each mistake that must panic, such as locks in
+the wrong order, and compares the message. AddressSanitizer does not know threads that change
+stacks, so this test runs with the other sanitizer only.
+
+Four more parts run code that is only right with its lock, or with interrupts off: several
+threads take and free page frames (`kernel/pmm.c`), map pages where there is no page table yet
+(`kernel/vmm.c`), use two disks whose driver counts its callers (`drivers/block.c`), and read
+the clock (`drivers/rtc.c`). No frame may be handed out twice or get lost, each page must lead
+to its own frame, and the clock must always say the same time.
 
 The other host tests have a single thread, but the kernel's own mutexes
 (`tests/host/one_thread.c`): a lock taken twice or in the wrong order, or still held at the end,
@@ -457,15 +463,16 @@ fails the test.
 
 ### IDE disks
 
-`tests/host/ata_test.c` runs `drivers/ata.c` and `drivers/block.c`
-with a simulated IDE channel and two drives that have a clock of their own, so a drive can take
-a minute to answer without anyone waiting for it. The drives are slow at boot, slow to come back
-from a reset, idle but not ready for a command yet, still have data from before the boot, stop
-for good or are unplugged, and have sectors that cannot be read or written, reported in the middle
-of a transfer with and without the offer to go on. In every case a call that returns 0 must have
-done its work on the right drive, a disk must be registered with its own name and size, and every
-call and the search at boot must end in time. Each test runs 40 times with other random numbers,
-always the same 40. A failed check prints the seed and the line.
+`tests/host/ata_test.c` runs `drivers/ata.c` and `drivers/block.c` with a simulated IDE channel
+and two drives that have a clock of their own, so a drive can take a minute to answer without
+anyone waiting for it. The drives are slow at boot, slow to come back from a reset, idle but not
+ready for a command yet, still have data from before the boot, stop for good or are unplugged,
+and have sectors that cannot be read or written, reported in the middle of a transfer with and
+without the offer to go on. In every case a call that returns 0 must have done its work on the
+right drive, a disk must be registered with its own name and size, and every call and the search
+at boot must end in time. Nobody may look at the status within 2 ms of a reset. Each test runs
+40 times with other random numbers, always the same 40. A failed check prints the seed and the
+line.
 
 ### Console
 

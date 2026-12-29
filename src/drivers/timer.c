@@ -34,5 +34,6 @@ uint32_t timer_ticks(void)
 void timer_sleep_ms(uint32_t ms)
 {
     const uint32_t ms_per_tick = 1000 / TIMER_HZ;
-    thread_sleep(ms / ms_per_tick + (ms % ms_per_tick != 0));      /* round up, no overflow */
+    if (ms > 0)                                 /* rounded up, and the first can come at once */
+        thread_sleep(ms / ms_per_tick + (ms % ms_per_tick != 0) + 1);
 }

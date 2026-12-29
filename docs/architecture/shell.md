@@ -31,10 +31,10 @@ messages appear in the Terminal window. `console_use_vga` switches back.
   ring, so the desktop can scroll back to the boot messages too. `console_clear` forgets the
   kept lines.
 - **View.** The Terminal shows 25 lines in a row, the view: `console_view` says how many lines
-  back from the end it is, and `console_view_row` copies the cells of one of its rows. New output does not
-  move what a view that is scrolled back shows: each new line puts it one line further back. If
-  its lines fall out of the kept ones, it stays on the oldest that are left. `console_set_view`
-  scrolls it, and `console_clear` returns it to the end.
+  back from the end it is, and `console_view_row` copies the cells of one of its rows. New
+  output does not move what a view that is scrolled back shows: each new line puts it one line
+  further back. If its lines fall out of the kept ones, it stays on the oldest that are left.
+  `console_set_view` scrolls it, and `console_clear` returns it to the end.
 - **Dirty rows.** Every change widens a range of changed rows of the view; a change below the
   view does not count. The GUI collects the range with `console_take_dirty` and repaints only
   those rows of the Terminal window.
@@ -72,9 +72,10 @@ messages appear in the Terminal window. `console_use_vga` switches back.
   the commands.
 
 Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `threads`,
-`heaptest`, `threadtest`, `fstest`, `color`, `theme`, `accent`, `wallpaper`, `clock`, `mouse`, `widgets`, `sleep`,
-`disks`, `disktest`, `crash`, `reboot`, `halt`, and for files `ls`, `cd`, `pwd`, `cat`, `touch`,
-`mkdir`, `rm`, `cp` and `mv`. The [README](../../README.md#shell) describes each one.
+`heaptest`, `threadtest`, `fstest`, `color`, `theme`, `accent`, `wallpaper`, `clock`, `mouse`,
+`widgets`, `sleep`, `disks`, `disktest`, `crash`, `reboot`, `halt`, and for files `ls`, `cd`,
+`pwd`, `cat`, `touch`, `mkdir`, `rm`, `cp` and `mv`. The [README](../../README.md#shell)
+describes each one.
 
 ### Leaving
 

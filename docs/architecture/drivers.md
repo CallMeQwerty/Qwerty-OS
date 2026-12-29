@@ -20,10 +20,10 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
 | 8259 PIC | `arch/x86/pic.c` | `0x20`/`0x21` master, `0xA0`/`0xA1` slave | |
 | Reboot and power-off | `arch/x86/power.c` | `0x64` 8042 status and command; `0x604` and `0xB004` ACPI PM1a control | |
 
-- **PIT.** Channel 0 in mode 3 with divisor `1193182 / 100`, so IRQ 0 fires 100 times a
-  second, increments `ticks` and lets the [scheduler](threads.md#scheduler) end the current
-  thread's turn. `timer_sleep_ms` rounds up to whole 10 ms ticks and lets other threads run
-  meanwhile.
+- **PIT.** Channel 0 in mode 3 with divisor `1193182 / 100`, so IRQ 0 fires 100 times a second,
+  increments `ticks` and lets the [scheduler](threads.md#scheduler) end the current thread's
+  turn. `timer_sleep_ms` lets other threads run and never ends too early: it rounds up to whole
+  10 ms ticks and waits for one more, because the first can come at once.
 - **Keyboard.** Scan code set 1, US layout. Tracks Shift, Ctrl and Caps Lock; Ctrl plus a
   letter arrives as 1-26. Keys that are not characters arrive as codes above `0x7F`, which
   the shell ignores as it ignores every non-ASCII byte: the arrows (`KEY_UP`, `KEY_DOWN`,
@@ -138,8 +138,9 @@ Every function returns 0 or a negative code:
 - **One at a time.** Any thread may call. A [mutex](threads.md#locks) for all disks keeps the
   calls apart, because two drives on a channel share its registers.
 - **Long transfers.** Other threads have their turns during a call, but one that needs a disk
-  waits for the end of it. A call moves at most 128 sectors, 64 KiB, which is the largest cluster of FAT32 and takes about
-  5 ms in QEMU without KVM (13 to 17 MB/s). Code that moves more calls again for each piece.
+  waits for the end of it. A call moves at most 128 sectors, 64 KiB, which is the largest
+  cluster of FAT32 and takes about 5 ms in QEMU without KVM (13 to 17 MB/s). Code that moves
+  more calls again for each piece.
 - **Interrupts stay on** during a transfer, so the clock runs, and keys and mouse movements
   wait in their queues. The drive waits for the CPU between any two words, so an interrupt
   cannot make it lose data. With interrupts off a call is refused: the time limits would
@@ -165,9 +166,10 @@ what it found. Without a disk everything else works as before.
   So a dead disk holds up the desktop once, for up to 50 seconds, and not on every call.
 - **Two drives share a cable** and its registers, and a drive that is busy may miss which of
   them is selected. A command could then reach the wrong drive. So the driver selects the drive
-  again when nothing is busy, and gives a command only to a drive that reports ready. Whenever
-  a wait runs into its limit, also at boot, it resets the channel, so that a late answer to one
-  command is never taken for that to the next.
+  again when nothing is busy, and gives a command only to a drive that reports ready. Whenever a
+  wait runs into its limit, also at boot, it resets the channel, so that a late answer to one
+  command is never taken for that to the next. After a reset it leaves the drives alone for
+  2 ms, as ATA asks.
 - **Slow disks at boot.** A disk that answers IDENTIFY has up to 10 seconds to become ready. One
   that does not is left out. If that was the master, the driver waits up to 10 seconds for it to
   come back from the reset before it asks the slave, which cannot be reached until then. So a dead

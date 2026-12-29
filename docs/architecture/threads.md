@@ -33,18 +33,18 @@ stack of its own. The code from `kernel_main` on, with the desktop and the shell
 | waiting | Waits in a wait queue, or until a tick, or for whichever comes first |
 | ended | Is over. `thread_join` gives its memory back |
 
-- **Start and end.** `thread_create(name, entry, arg)` starts a thread that runs `entry(arg)`. It
-  ends when that returns, or with `thread_exit`. Whoever started it must call `thread_join`, which
-  waits for the end and gives back the stack and the `struct thread`: a thread cannot free the
-  stack that it runs on.
-- **Stacks.** A stack has 16 KiB, like the boot stack, which is `main`'s. The others are in 4 MiB
-  of address space of their own, from `0xFF800000`. Each takes 32 KiB there, of which the lower
-  half is never mapped, so there can be 128. A stack that grows too far hits that guard, and the
-  [task for double faults](boot.md#double-faults-and-the-task-state-segments) stops the kernel with
-  a panic that names the thread. `crash stack` shows it. New stacks are all zeros, which is how
-  `threads` can tell how much of one was used. The deepest command measured, `cp -r` to a FAT32
-  disk, takes less than 5 KiB. A panic needs none of it: it has a
-  [stack of its own](boot.md#the-panic-stack).
+- **Start and end.** `thread_create(name, entry, arg)` starts a thread that runs `entry(arg)`.
+  It ends when that returns, or with `thread_exit`. One other thread, usually the one that
+  started it, must call `thread_join` once. That waits for the end and gives back the stack and
+  the `struct thread`: a thread cannot free the stack that it runs on.
+- **Stacks.** A stack has 16 KiB, like the boot stack, which is `main`'s. The others are in
+  4 MiB of address space of their own, from `0xFF800000`. Each takes 32 KiB there, of which the
+  lower half is never mapped, so there can be 128. A stack that grows too far hits that guard,
+  and the [task for double faults](boot.md#double-faults-and-the-task-state-segments) stops the
+  kernel with a panic that names the thread. `crash stack` shows it. New stacks are all zeros,
+  which is how `threads` can tell how much of one was used. The deepest command measured,
+  `cp -r` to a FAT32 disk, takes less than 5 KiB. A panic needs none of it: it has a [stack of
+  its own](boot.md#the-panic-stack).
 - **`thread_init`** runs after the heap's self-test, before interrupts are on. It only makes
   `idle`: the code that is running already is `main`.
 
@@ -108,13 +108,14 @@ one until the block that it stands in is left, so a `return` cannot forget it.
   it every time, in every build, not only when somebody has to wait: a mistake panics the first
   time the code runs.
 - **What panics.** Locking in the wrong order, or a mutex that the thread already has; both
-  locks and the thread are named. So do locking in an interrupt handler, waiting for a mutex with
-  interrupts off, unlocking one that is not the last one locked, and ending or calling
-  `thread_join` with one held.
-- **In a panic** `mutex_lock` and `mutex_unlock` do nothing. Interrupts are off for good then and
-  only the panic runs, so it prints and paints whatever is locked, and by whom. What it finds can
-  be half changed; a fault because of that is a [nested panic](boot.md#interrupt-path). `crash
-  lock` shows a panic in the middle of a `kprintf`.
+  locks and the thread are named. So do locking in an interrupt handler, waiting for a mutex
+  with interrupts off, unlocking one that is not the last one locked, and ending or calling
+  `thread_join` with one held. A thread that joins itself panics too, because it would wait for
+  ever.
+- **In a panic** `mutex_lock` and `mutex_unlock` do nothing. Interrupts are off for good then
+  and only the panic runs, so it prints and paints whatever is locked, and by whom. What it
+  finds can be half changed; a fault because of that is a [nested
+  panic](boot.md#interrupt-path). `crash lock` shows a panic in the middle of a `kprintf`.
 
 In the order in which they may be locked:
 
@@ -129,10 +130,10 @@ In the order in which they may be locked:
 | `console output` | `kernel/console.c` | The serial port's output, and that a `kprintf` is not mixed with another |
 | `console grid` | `kernel/console.c` | The console's lines, cursor, color and view |
 
-The two for the console are apart because the serial port is slow. A `kprintf` holds `console
-output` until the last character is sent, and `console grid` only while it puts one character into
-the grid. The desktop paints the Terminal with `console grid` alone, so it never waits for the
-serial port.
+The two for the console are apart because the serial port is slow. A `kprintf` holds
+`console output` until the last character is sent, and `console grid` only while it puts one
+character into the grid. The desktop paints the Terminal with `console grid` alone, so it never
+waits for the serial port.
 
 How long the desktop waits for a lock that a command in another thread holds, measured in QEMU
 without KVM, with a disk of 256 MiB:
@@ -176,13 +177,19 @@ that is out of date by then, and nothing worse.
   compute without ever waiting while they compare every register, and write, read, rename and
   remove files with blocks from the heap. Then 100 threads start and end. The turns of a thread
   among busy ones must come in time. Two more parts run with `mutex_yield_always`, which ends a
-  thread's turn at every unlock: large blocks, for which the heap maps and unmaps pages, and a line
-  from each thread. Both take many locks one after the other, so the other threads are in the middle
-  of them every time, and a missing lock around them shows at once. At the end the heap and the page
-  frames must be what they were. It prints `threadtest: passed`, or what failed. A lost wake-up
-  shows as a test that does not end. Whether the lines are whole is for the smoke test to see.
+  thread's turn at every unlock: large blocks, for which the heap maps and unmaps pages, and a
+  line from each thread. Both take many locks one after the other, so the other threads are in
+  the middle of them every time, and a missing lock around them shows at once. At the end the
+  heap and the page frames must be what they were. It prints `threadtest: passed`, or what
+  failed. A lost wake-up shows as a test that does not end. Whether the lines are whole is for
+  the smoke test to see. The threads of a part begin together, once all of them exist. If there
+  is no memory for one of them, the others end without doing anything, and the test is over; it
+  also tries that out.
 - **The [host test](tests.md#threads)** runs `thread.c` and `mutex.c` with interrupts at random
-  places, and makes every mistake that must panic.
+  places, and makes every mistake that must panic. The page frames, the page tables, the disks
+  and the clock are in it too: a missing lock there is open for a few instructions only, which a
+  tick in QEMU hardly ever hits. Nothing tests the lock of the console grid yet: it matters once
+  the desktop paints while another thread prints.
 
 ## Later
 

@@ -10,7 +10,7 @@
 
 void     timer_init(void);
 uint32_t timer_ticks(void);
-/* The calling thread waits, and others run. */
+/* The calling thread waits at least that long and up to two ticks more, and others run. */
 void     timer_sleep_ms(uint32_t ms);
 
 #endif

@@ -1,23 +1,33 @@
-/* Runs the scheduler and the mutexes, src/kernel/thread.c and mutex.c, on the host. The threads
- * are contexts of the C library, and interrupts come at random wherever the kernel turns them on,
- * which is far more often than in QEMU, and in another order with every seed.
+/* Runs the scheduler and the mutexes, src/kernel/thread.c and mutex.c, on the host, and with them
+ * code that several threads use: the page frames, the page tables, the disks and the clock. The
+ * threads are contexts of the C library. Interrupts come at random, at any branch in the kernel's
+ * code while it has them on. That is far more often than in QEMU, in places that a tick hardly ever
+ * finds there, and in another order with every seed.
  *
  * Each test runs in a process of its own, because the scheduler has no way to start over. */
 #include "arch/x86/boot.h"
 #include "arch/x86/context.h"
 #include "arch/x86/cpu.h"
+#include "arch/x86/io.h"
+#include "arch/x86/tss.h"
+#include "drivers/block.h"
+#include "drivers/rtc.h"
 #include "drivers/timer.h"
+#include "kernel/console.h"
 #include "kernel/heap.h"
 #include "kernel/kstack.h"
 #include "kernel/mutex.h"
 #include "kernel/panic.h"
+#include "kernel/pmm.h"
 #include "kernel/thread.h"
+#include "kernel/vmm.h"
 
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <ucontext.h>
 #include <unistd.h>
@@ -87,6 +97,14 @@ static void anything(void)
 {
     if (!quiet && rnd(8) == 0)
         interrupt(device && rnd(2));
+}
+
+/* The compiler puts a call to this at every branch and at the start of every function of the
+ * kernel's code: see the Makefile. */
+void __sanitizer_cov_trace_pc(void)
+{
+    if (interrupts_on)
+        anything();
 }
 
 int irq_enabled(void)
@@ -393,6 +411,43 @@ static void test_yield_always(void)
     thread_join(t);
 }
 
+/* One wake-up is for all threads that wait, and for each of them once, although it can wait again
+ * before the last one is woken. */
+#define WAITERS 3
+
+static int waiting, woken[WAITERS];
+
+static void wait_again(void *arg)
+{
+    uint32_t flags = irq_save();
+    for (int i = 0; i < ROUNDS; i++) {
+        waiting++;
+        thread_wait(&arrival);
+        woken[(intptr_t)arg]++;
+    }
+    waiting++;
+    irq_restore(flags);
+}
+
+static void test_wake_all(void)
+{
+    struct thread *t[WAITERS];
+    for (int i = 0; i < WAITERS; i++)
+        t[i] = thread_create("waiter", wait_again, (void *)(intptr_t)i);
+    for (int round = 0; round <= ROUNDS; round++) {
+        for (int tries = 0; waiting < WAITERS; tries++) {
+            CHECK(tries < 1000, "%d of %d threads were woken", waiting, WAITERS);
+            thread_yield();
+        }
+        for (int i = 0; i < WAITERS; i++)
+            CHECK(woken[i] == round, "%d wake-ups woke thread %d %d times", round, i, woken[i]);
+        waiting = 0;
+        thread_wake_all(&arrival);
+    }
+    for (int i = 0; i < WAITERS; i++)
+        thread_join(t[i]);
+}
+
 static struct wait_queue room, items;
 static int stored, put_in, taken_out;
 
@@ -462,7 +517,8 @@ static void test_limits(void)
             if (limit != (uint32_t)after)       /* both at once can go either way */
                 CHECK(r == (limit < (uint32_t)after ? -1 : 0), "%d, limit %u, woken after %d", r,
                       limit, after);
-            CHECK(passed == (limit < (uint32_t)after ? limit : (uint32_t)after), "%u ticks", passed);
+            CHECK(passed == (limit < (uint32_t)after ? limit : (uint32_t)after), "%u ticks",
+                  passed);
             CHECK(!arrival.first && !arrival.last, "a thread is still in the queue");
             thread_join(t);
         }
@@ -510,6 +566,192 @@ static void test_exit(void)
     thread_join(t);
 }
 
+/* ---------- the locks of other code ---------- */
+
+/* A machine with this much RAM, from 1 MiB on. It is there for real, for the page tables. */
+#define RAM_START  0x100000u
+#define RAM_FRAMES (WORKERS * 32u)
+
+const char kernel_start[1], kernel_end[1];      /* far above that */
+
+void kprintf(const char *fmt, ...)
+{
+    CHECK(0, "the kernel printed: %s", fmt);
+}
+
+void tss_set_page_directory(uint32_t phys)
+{
+    (void)phys;
+}
+
+static void make_ram(void)
+{
+    static const struct multiboot_info info = { .flags = MB_INFO_MEMORY,
+                                                .mem_upper = RAM_FRAMES * PMM_FRAME_SIZE / 1024 };
+    void *start = (void *)(uintptr_t)RAM_START;
+    CHECK(mmap(start, RAM_FRAMES * PMM_FRAME_SIZE, PROT_READ | PROT_WRITE,
+               MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) == start,
+          "this process has something else at 1 MiB");
+    pmm_init(&info);
+    CHECK(pmm_free_frames() == RAM_FRAMES, "%u page frames", pmm_free_frames());
+}
+
+static int frame_taken[RAM_FRAMES];
+
+static void take_frame(void)
+{
+    uint32_t frame = pmm_alloc_frame();
+    CHECK(frame, "no page frame, with %u free", pmm_free_frames());
+    CHECK(!frame_taken[(frame - RAM_START) / PMM_FRAME_SIZE]++, "two threads got the page frame %x",
+          frame);
+}
+
+static void take_frames(void *arg)
+{
+    (void)arg;
+    for (unsigned i = 0; i < RAM_FRAMES / WORKERS; i++)
+        take_frame();
+}
+
+/* Each thread frees a frame in another word of the bitmap, where nothing else is free, so each
+ * changes where the next search has to begin. */
+static void give_a_frame(void *arg)
+{
+    uint32_t i = (uint32_t)(intptr_t)arg * 32;
+    frame_taken[i] = 0;
+    CHECK(pmm_free_frame(RAM_START + i * PMM_FRAME_SIZE) == 0, "a page frame could not be freed");
+}
+
+static void take_a_frame(void *arg)
+{
+    (void)arg;
+    take_frame();
+}
+
+static void test_page_frames(void)
+{
+    make_ram();
+    run(take_frames, WORKERS);
+    for (int i = 0; i < 20; i++) {
+        CHECK(pmm_free_frames() == 0, "%u page frames are free", pmm_free_frames());
+        run(give_a_frame, WORKERS);
+        run(take_a_frame, WORKERS);
+    }
+}
+
+/* All threads map a page in the same 4 MiB, where there is no page table yet, and go on with the
+ * next 4 MiB. */
+#define AREAS     50
+#define AREA_SIZE 0x400000u
+
+static void map_pages(void *arg)
+{
+    uint32_t number = (uint32_t)(intptr_t)arg;
+    for (uint32_t i = 0; i < AREAS; i++) {
+        uintptr_t page = 0x40000000u + i * AREA_SIZE + number * VMM_PAGE_SIZE;
+        uint32_t frame = 0x10000000u + (i * WORKERS + number) * PMM_FRAME_SIZE, found = 0;
+        CHECK(vmm_map(page, frame, VMM_WRITE) == 0, "a page could not be mapped");
+        thread_yield();
+        CHECK(vmm_translate(page, &found) == 0 && found == frame, "a page is mapped to %x, not %x",
+              found, frame);
+        CHECK(vmm_unmap(page) == 0, "a page could not be unmapped");
+    }
+}
+
+static void test_page_tables(void)
+{
+    make_ram();
+    run(map_pages, WORKERS);
+    CHECK(pmm_used_frames() - pmm_reserved_frames() == AREAS, "%u page tables for %u areas",
+          pmm_used_frames() - pmm_reserved_frames(), AREAS);
+}
+
+/* A disk whose driver would not notice a second caller. */
+static int in_driver;
+
+static int use_driver(struct block_device *dev)
+{
+    (void)dev;
+    CHECK(++in_driver == 1, "two threads are in a disk driver");
+    thread_yield();
+    in_driver--;
+    return 0;
+}
+
+static int disk_read(struct block_device *dev, uint32_t sector, uint32_t count, void *buf)
+{
+    memset(buf, (int)sector, count * BLOCK_SECTOR_SIZE);
+    return use_driver(dev);
+}
+
+static int disk_write(struct block_device *dev, uint32_t sector, uint32_t count, const void *buf)
+{
+    (void)sector;
+    (void)count;
+    (void)buf;
+    return use_driver(dev);
+}
+
+static void use_disk(void *arg)
+{
+    static uint8_t sector[BLOCK_SECTOR_SIZE];
+    struct block_device *disk = block_get((unsigned)(intptr_t)arg % 2);
+    for (int i = 0; i < ROUNDS; i++) {
+        unsigned what = rnd(3);
+        int error = what == 0   ? block_read(disk, 1, 1, sector)
+                    : what == 1 ? block_write(disk, 1, 1, sector)
+                                : block_flush(disk);
+        CHECK(!error, "%s", block_error_text(error));
+    }
+}
+
+static void test_disks(void)
+{
+    static const struct block_ops ops = { .read = disk_read, .write = disk_write,
+                                          .flush = use_driver };
+    static struct block_device disks[2] = { { .ops = &ops, .sectors = 8 },
+                                            { .ops = &ops, .sectors = 8 } };
+    block_register(&disks[0]);
+    block_register(&disks[1]);
+    run(use_disk, WORKERS);
+}
+
+/* The clock has one port for the number of a register and one for what is in it. */
+static uint8_t clock_register;
+
+void outb(uint16_t port, uint8_t val)
+{
+    if (port == 0x70)
+        clock_register = val;
+    __sanitizer_cov_trace_pc();
+}
+
+uint8_t inb(uint16_t port)
+{
+    static const uint8_t cmos[] = { [0] = 50, [2] = 40, [4] = 20, [7] = 30, [8] = 11, [9] = 26,
+                                    [0x0A] = 0, [0x0B] = 0x06 };
+    CHECK(port == 0x71 && clock_register < sizeof(cmos), "port %x, register %x", port,
+          clock_register);
+    return cmos[clock_register];
+}
+
+static void read_the_clock(void *arg)
+{
+    (void)arg;
+    for (int i = 0; i < 100; i++) {
+        struct rtc_date_time t;
+        rtc_now(&t);
+        CHECK(t.year == 2026 && t.month == 11 && t.day == 30 && t.hour == 20 && t.minute == 40 &&
+              t.second == 50, "the clock says %d-%d-%d %d:%d:%d", t.year, t.month, t.day, t.hour,
+              t.minute, t.second);
+    }
+}
+
+static void test_clock(void)
+{
+    run(read_the_clock, WORKERS);
+}
+
 /* ---------- mistakes that must panic ---------- */
 
 static void test_wrong_order(void)
@@ -535,12 +777,19 @@ static void hold_and_sleep(void *arg)
     thread_sleep(5);
 }
 
+/* When this returns, another thread holds outer and sleeps. */
+static void let_another_hold(void)
+{
+    quiet = 1;                                  /* or it could be over already */
+    thread_create("holder", hold_and_sleep, NULL);
+    thread_sleep(2);
+}
+
 static void test_unlocked_by_another(void)
 {
     expected = "A thread unlocked a lock that is not its last one\n"
                "\"main\" unlocked \"outer\" and holds \"none\".";
-    thread_create("holder", hold_and_sleep, NULL);
-    thread_sleep(2);
+    let_another_hold();
     mutex_unlock(&outer);
 }
 
@@ -574,6 +823,18 @@ static void test_join_with_lock(void)
     thread_join(t);
 }
 
+static void join_itself(void *arg)
+{
+    (void)arg;
+    thread_join(thread_current());
+}
+
+static void test_join_itself(void)
+{
+    expected = "A thread waits for its own end\n\"worker\" joins itself.";
+    run(join_itself, 1);
+}
+
 static void locking_handler(void)
 {
     mutex_lock(&outer);
@@ -591,8 +852,7 @@ static void test_lock_in_handler(void)
 static void test_lock_with_interrupts_off(void)
 {
     expected = "A thread waits for a lock with interrupts off\n\"main\" asked for \"outer\".";
-    thread_create("holder", hold_and_sleep, NULL);
-    thread_sleep(2);
+    let_another_hold();
     irq_disable();
     mutex_lock(&outer);
 }
@@ -606,8 +866,7 @@ static void test_wait_with_interrupts_on(void)
 /* Once the kernel panics, a mutex lets the panic through, whoever holds it, and stays as it is. */
 static void test_panic_with_locks(void)
 {
-    thread_create("holder", hold_and_sleep, NULL);
-    thread_sleep(2);
+    let_another_hold();
     CHECK(outer.owner && outer.owner != thread_current(), "nobody holds it");
     mutex_lock(&inner);
     irq_disable();
@@ -630,17 +889,23 @@ static const struct {
     { "a device wakes a thread every time", test_device, SEEDS, 0 },
     { "a device ends the turn of a busy thread", test_device_ends_turn, 1, 0 },
     { "a turn that ends at each unlock, for tests", test_yield_always, 1, 0 },
+    { "one wake-up for all that wait", test_wake_all, SEEDS, 0 },
     { "wait and wake between threads", test_wait_and_wake, SEEDS, 0 },
     { "sleep, never too short", test_sleep, SEEDS, 0 },
     { "a wait with a limit", test_limits, 1, 0 },
     { "one tick each, in turn", test_turns, 1, 0 },
     { "threads end and leave nothing", test_exit, 10, 0 },
+    { "page frames for several threads", test_page_frames, SEEDS, 0 },
+    { "page tables for several threads", test_page_tables, SEEDS, 0 },
+    { "disks for several threads", test_disks, 10, 0 },
+    { "the clock for several threads", test_clock, 10, 0 },
     { "panic: locks in the wrong order", test_wrong_order, 1, 1 },
     { "panic: a lock taken twice", test_locked_twice, 1, 1 },
     { "panic: a lock that another holds unlocked", test_unlocked_by_another, 1, 1 },
     { "panic: locks unlocked in the wrong order", test_unlocked_in_wrong_order, 1, 1 },
     { "panic: a thread ends with a lock", test_exit_with_lock, 1, 1 },
     { "panic: a join with a lock", test_join_with_lock, 1, 1 },
+    { "panic: a thread joins itself", test_join_itself, 1, 1 },
     { "panic: a lock in an interrupt handler", test_lock_in_handler, 1, 1 },
     { "panic: waiting for a lock with interrupts off", test_lock_with_interrupts_off, 1, 1 },
     { "panic: waiting with interrupts on", test_wait_with_interrupts_on, 1, 1 },

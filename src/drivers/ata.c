@@ -163,7 +163,7 @@ static void reset(const struct channel *c)
     outb(c->control, CONTROL_NIEN | CONTROL_SRST);
     timer_sleep_ms(1);                          /* 5 us are enough */
     outb(c->control, CONTROL_NIEN);
-    timer_sleep_ms(10);                         /* 2 ms before the first look at the status */
+    timer_sleep_ms(2);                          /* before the first look at the status */
 
     for (int i = 0; i < 4; i++)
         if (drives[i].channel == c && !drives[i].gone)

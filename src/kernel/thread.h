@@ -50,7 +50,7 @@ struct thread {
 void thread_init(void);
 
 /* Starts a thread that runs entry(arg) and ends when that returns. The name is copied, and cut
- * after 15 characters. Returns NULL without memory. Whoever starts a thread must also join it. */
+ * after 15 characters. Returns NULL without memory. One other thread must join it, once. */
 struct thread *thread_create(const char *name, void (*entry)(void *arg), void *arg);
 /* Waits until t has ended, and gives back its memory; t is gone then. The caller must not hold a
  * mutex, because t could need it to end. */
@@ -62,7 +62,7 @@ struct thread *thread_current(void);
 
 /* Lets the other threads that are ready run first. */
 void thread_yield(void);
-/* Waits for a number of ticks. The first one can come at once. */
+/* Waits for a number of ticks, less than 2^31. The first one can come at once. */
 void thread_sleep(uint32_t ticks);
 
 /* Waiting for something that another thread or an interrupt handler does:
@@ -76,7 +76,8 @@ void thread_sleep(uint32_t ticks);
  * interrupts must be off, or the wake-up could come in between and be lost: thread_wait panics if
  * they are on. While the thread waits, the others run with interrupts on. */
 void thread_wait(struct wait_queue *q);
-/* The same for at most that many ticks. Returns 0 if it was woken, or -1 after that time. */
+/* The same for at most that many ticks, less than 2^31. Returns 0 if it was woken, or -1 after that
+ * time. */
 int thread_wait_ticks(struct wait_queue *q, uint32_t ticks);
 
 /* Make threads that wait in q ready, from any thread or interrupt handler. A handler that woke one

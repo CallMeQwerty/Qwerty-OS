@@ -282,6 +282,8 @@ void thread_exit(void)
 
 void thread_join(struct thread *t)
 {
+    if (t == current)
+        panic("A thread waits for its own end\n\"%s\" joins itself.", t->name);
     if (current->held)
         panic("A thread waits for another with a lock\n\"%s\" holds the lock \"%s\" and joins "
               "\"%s\".", current->name, current->held->name, t->name);
@@ -310,7 +312,7 @@ int thread_stack_overflowed(uintptr_t addr)
     return addr < current->stack && addr >= current->stack - KSTACK_GUARD;
 }
 
-/* Stacks start as zeros and grow down, so the lowest byte that is not zero shows how far one got. */
+/* Stacks start as zeros and grow down: the lowest byte that is not zero shows how far one got. */
 static uint32_t stack_used(const struct thread *t)
 {
     const uint32_t *word = (const uint32_t *)t->stack, *end = (const uint32_t *)t->stack_end;

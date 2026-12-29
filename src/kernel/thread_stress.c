@@ -16,7 +16,7 @@
 /* The test behind the shell's threadtest command. Each part starts a few threads that would get
  * in each other's way without the scheduler's and the mutexes' help, and joins them. They write
  * down the first thing that went wrong and go on, so that all of them end. A lost wake-up shows
- * as a test that does not end. */
+ * as a test that does not end. Without memory for a thread the test is over. */
 
 #define WORKERS     4u
 #define DIRECTORY   "/threadtest"
@@ -35,6 +35,7 @@ static void expect(int ok, const char *what)
 
 struct worker {
     struct thread *thread;
+    void (*entry)(void *arg);
     uint32_t number;                            /* 0, 1, 2 ... */
     uint32_t rounds;
     uint32_t rng;
@@ -50,21 +51,54 @@ static uint32_t random(struct worker *w)
     return w->rng = x;
 }
 
-/* Runs entry in count threads and waits until all have ended. */
-static void run(void (*entry)(void *arg), uint32_t count, uint32_t rounds)
+/* The threads of a part need each other, so none begins before all of them exist. */
+static struct wait_queue gate;
+static enum { CLOSED, OPEN, CALLED_OFF } gate_state;
+
+static void begin(void *arg)
+{
+    struct worker *w = arg;
+    uint32_t flags = irq_save();
+    while (gate_state == CLOSED)
+        thread_wait(&gate);
+    irq_restore(flags);
+    if (gate_state == OPEN)
+        w->entry(w);
+}
+
+/* Runs entry in count threads and waits until all have ended. Returns 0 if there was no memory for
+ * one of them: then none ran entry. */
+static int run_together(void (*entry)(void *arg), uint32_t count, uint32_t rounds)
 {
     static struct worker workers[WORKERS];
-    for (uint32_t i = 0; i < count; i++) {
-        struct worker *w = &workers[i];
+    uint32_t made = 0;
+    gate_state = CLOSED;
+    for (; made < count; made++) {
+        struct worker *w = &workers[made];
         char name[THREAD_NAME_MAX];
-        ksnprintf(name, sizeof(name), "test %u", i);
-        *w = (struct worker){ .number = i, .rounds = rounds, .rng = 0x51574552u + i };
-        w->thread = thread_create(name, entry, w);
-        expect(w->thread != NULL, "no memory for a thread");
+        ksnprintf(name, sizeof(name), "test %u", made);
+        *w = (struct worker){ .entry = entry, .number = made, .rounds = rounds,
+                              .rng = 0x51574552u + made };
+        w->thread = thread_create(name, begin, w);
+        if (!w->thread)
+            break;
     }
-    for (uint32_t i = 0; i < count; i++)
-        if (workers[i].thread)
-            thread_join(workers[i].thread);
+    thread_yield();                             /* all wait at the gate now */
+    gate_state = made == count ? OPEN : CALLED_OFF;
+    thread_wake_all(&gate);
+    for (uint32_t i = 0; i < made; i++)
+        thread_join(workers[i].thread);
+    return made == count;
+}
+
+static int over;                                /* no memory for a thread */
+
+static void run(void (*entry)(void *arg), uint32_t count, uint32_t rounds)
+{
+    if (!over && !run_together(entry, count, rounds)) {
+        over = 1;
+        expect(0, "no memory for a thread");
+    }
 }
 
 /* ---------- a mutex ---------- */
@@ -142,6 +176,9 @@ static void sleep(void *arg)
         thread_sleep(ticks);
         expect(timer_ticks() - start >= ticks, "a thread woke up too early");
     }
+    uint32_t start = timer_ticks();             /* the first tick can come at once */
+    timer_sleep_ms(1000 / TIMER_HZ);
+    expect(timer_ticks() - start >= 2, "timer_sleep_ms can end too early");
     if (w->number == 0)
         thread_wake_all(&somebody);
 }
@@ -153,8 +190,9 @@ static void wait_with_limit(void *arg)
         sleep(arg);                             /* and wakes the other */
         return;
     }
-    uint32_t flags = irq_save(), start = timer_ticks();
+    uint32_t flags = irq_save();
     expect(thread_wait_ticks(&somebody, 60 * TIMER_HZ) == 0, "a wake-up did not end a wait");
+    uint32_t start = timer_ticks();
     expect(thread_wait_ticks(&nobody, 3) == -1, "a wait did not end at its limit");
     expect(timer_ticks() - start >= 3, "a wait ended before its limit");
     irq_restore(flags);
@@ -277,6 +315,15 @@ static void end_at_once(void *arg)
     (void)arg;
 }
 
+/* Without memory for the last thread, which receives, one that sends would wait for ever. */
+static void run_out_of_memory(uint32_t rounds)
+{
+    heap_fail_after(WORKERS - 1);               /* a thread takes one block */
+    int ran = run_together(pass_on, WORKERS, rounds);
+    heap_fail_after(-1);
+    expect(!ran, "a thread started without memory");
+}
+
 int thread_stress_test(uint32_t rounds)
 {
     struct heap_stats before, after;
@@ -285,13 +332,16 @@ int thread_stress_test(uint32_t rounds)
     heap_get_stats(&before);
     uint32_t frames = pmm_free_frames();
     failure = NULL;
+    over = 0;
 
     counter = 0;
     run(count, WORKERS, rounds);
     expect(counter == WORKERS * rounds, "a lock did not keep the threads apart");
-    kprintf("threadtest: %u threads counted to %u\n", WORKERS, counter);
+    if (!over)
+        kprintf("threadtest: %u threads counted to %u\n", WORKERS, counter);
 
     sent = received = 0;
+    run_out_of_memory(rounds);
     run(pass_on, WORKERS, rounds);
     expect(sent == received && filled == 0, "something was lost on the way to another thread");
     run(sleep, WORKERS, 0);

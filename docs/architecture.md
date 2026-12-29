@@ -5,10 +5,10 @@ how interrupts reach the drivers, and how the console, the graphics code, the wi
 and the shell fit together. File paths are relative to `src/` unless they say otherwise.
 
 Qwerty OS is a single 32-bit kernel image. Everything runs in ring 0 on one CPU, in threads that
-share the kernel's memory; there are no processes yet. Physical memory is tracked in 4 KiB frames, paging identity-maps RAM with the
-first page left out, so a null pointer faults, and the kernel heap lives in the free address
-space above RAM. The
-[roadmap](../ROADMAP.md) adds the rest; this guide will change with it.
+share the kernel's memory; there are no processes yet. Physical memory is tracked in 4 KiB
+frames, paging identity-maps RAM with the first page left out, so a null pointer faults, and the
+kernel heap lives in the free address space above RAM. The [roadmap](../ROADMAP.md) adds the
+rest; this guide will change with it.
 
 ## Parts
 
@@ -57,14 +57,13 @@ console and the heap, then `fs/`, then `gui/` and `shell/`, then `apps/` on top,
 `kernel_main` starting everything. There are four back edges. The exception handler in
 `arch/x86/idt.c` stops the kernel through `panic_regs` in `kernel/panic.c`. Threads and locks,
 `kernel/thread` and `kernel/mutex`, are for everybody: the interrupt handler lets the scheduler
-switch, and drivers wait and lock. `gui/gui.c`
-registers the apps and opens their first windows at boot, and calls `terminal_sync` from the
-event loop, and `terminal_window` and `terminal_show_end` from the panic hook; the rest of
-`gui/`, the start menu included, knows the apps only through the registry. The shell's `widgets`
-command opens the Widgets window through `apps/widgets`. The shell's `theme` and `accent` commands use
-`gui/theme`, which depends only on `lib/`, its `wallpaper` command uses `gui/wallpaper`,
-which draws through `gfx` but in text mode only records the choice, its `clock` command
-`gui/clock` and its `mouse` command the mouse driver. `halt` and `reboot` ask `gui/wm` whether a
-window holds unsaved text. Everything that uses files includes `fs/vfs.h`; `fs/filesystem.h` is for
-file systems only. Headers are included by their path from `src/`, for example
-`#include "drivers/pci.h"`.
+switch, and drivers wait and lock. `gui/gui.c` registers the apps and opens their first windows
+at boot, and calls `terminal_sync` from the event loop, and `terminal_window` and
+`terminal_show_end` from the panic hook; the rest of `gui/`, the start menu included, knows the
+apps only through the registry. The shell's `widgets` command opens the Widgets window through
+`apps/widgets`. The shell's `theme` and `accent` commands use `gui/theme`, which depends only on
+`lib/`, its `wallpaper` command uses `gui/wallpaper`, which draws through `gfx` but in text mode
+only records the choice, its `clock` command `gui/clock` and its `mouse` command the mouse
+driver. `halt` and `reboot` ask `gui/wm` whether a window holds unsaved text. Everything that
+uses files includes `fs/vfs.h`; `fs/filesystem.h` is for file systems only. Headers are included
+by their path from `src/`, for example `#include "drivers/pci.h"`.
