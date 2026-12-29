@@ -3,6 +3,7 @@
 #include "arch/x86/idt.h"
 #include "arch/x86/pic.h"
 #include "drivers/ata.h"
+#include "drivers/input.h"
 #include "drivers/keyboard.h"
 #include "drivers/mouse.h"
 #include "drivers/timer.h"
@@ -23,11 +24,30 @@
 #include "kernel/request.h"
 #include "kernel/thread.h"
 #include "kernel/vmm.h"
+#include "shell/input.h"
 #include "shell/shell.h"
 
 #include <stdint.h>
 
 void kernel_main(uint32_t magic, uint32_t info);
+
+/* What `main` does without the desktop: gui_run has the same loop with more in it. */
+static __attribute__((noreturn)) void run_text_mode(void)
+{
+    for (;;) {
+        int c;
+        while ((c = keyboard_poll()) >= 0)
+            shell_input((char)c);
+        shell_input_serial();
+        request_serve();
+        settings_file_update(0);                /* at once: there is no desktop to keep smooth */
+
+        uint32_t flags = irq_save();
+        if (!keyboard_pending() && !request_pending())
+            input_wait();                       /* a tick at most, to poll the serial port */
+        irq_restore(flags);
+    }
+}
 
 /* boot.asm passes what the boot loader left in the registers. info is the physical address of the
  * Multiboot information. */
@@ -87,7 +107,8 @@ void kernel_main(uint32_t magic, uint32_t info)
     struct heap_stats heap;
     heap_get_stats(&heap);
     kprintf("Kernel heap at %p, self-test passed.\n", (void *)heap.start);
-    initrd_unpack(mbi, gui_heap_bytes());       /* prints only if something is wrong */
+    shell_start();                              /* before the files take the memory */
+    initrd_unpack(mbi, gui_heap_bytes());       /* prints only errors */
     storage_init();                             /* last, so no initial file lands on a disk */
     settings_file_load();                       /* before anything of the desktop shows */
 
@@ -96,13 +117,7 @@ void kernel_main(uint32_t magic, uint32_t info)
     else
         kprintf("Display adapter found, but setting up graphics failed (framebuffer\n"
                 "mapping, back buffer or mode switch). Staying in text mode.\n");
-    shell_init(mbi);
+    shell_greet(mbi);
     settings_file_watch();
-    for (;;) {
-        int c = console_getkey();
-        if (c >= 0)
-            shell_input((char)c);
-        request_serve();
-        settings_file_update(0);                /* at once: there is no desktop to keep smooth */
-    }
+    run_text_mode();
 }

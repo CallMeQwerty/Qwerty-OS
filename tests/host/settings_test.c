@@ -24,6 +24,7 @@
 #include "gui/wm.h"
 #include "kernel/heap.h"
 #include "kernel/panic.h"
+#include "kernel/thread.h"
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -997,6 +998,28 @@ static void test_next_change(void)
     check_file("theme=dark\nclock=12\n");
 }
 
+/* "cp -r /disk" in the shell's thread: it is saved as soon as that is over, without another
+ * change. */
+static void test_disk_in_use(void)
+{
+    static const struct thread shell;
+    plug_in();
+    put_file("theme=light\n");
+    start();
+    CHECK(vfs_keep("/disk", &shell) == 0, "cannot keep the disk");
+    theme_set_mode(THEME_DARK);
+    settle();
+    CHECK(settings_file_error(), "it was saved while the disk was in use");
+    CHECK(strcmp(settings_file_error(), NEW_PATH ": a command is still using it") == 0,
+          "it says: %s", settings_file_error());
+    run(5 * TIMER_HZ);
+    CHECK(settings_file_error(), "it was saved while the disk was in use");
+    vfs_let_go(&shell);
+    run(TIMER_HZ);
+    CHECK(!settings_file_error(), "%s", settings_file_error());
+    check_file("theme=dark\n");
+}
+
 /* A disk with room for some of the bytes. */
 static void test_full(void)
 {
@@ -1564,6 +1587,7 @@ static const struct {
     { "when it is saved", test_when },
     { "every call to the disk and every allocation fails", test_failures },
     { "after a failure, the next change saves everything", test_next_change },
+    { "a command uses the disk", test_disk_in_use },
     { "a full disk", test_full },
     { "a file that cannot be read is never replaced", test_cannot_read },
     { "the name for the new file is taken", test_new_file_there },

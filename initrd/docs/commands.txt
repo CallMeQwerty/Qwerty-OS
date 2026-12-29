@@ -7,6 +7,12 @@ Page Up scrolls back to what has gone past the top, up to 1,000 lines, and
 Page Down goes on again. You can also drag the bar that shows at the right.
 The next key that you type goes back to the end.
 
+A command can take a while. The title bar says which one still runs, and
+you can use the desktop meanwhile. What you type then waits until it is
+over. Ctrl+C throws away what waits, but it cannot stop the command yet.
+What "cp -r", "mv" and "rm -r" work on cannot be changed until they are over,
+and neither can the unfinished copy, copy0.tmp.
+
 1. Getting around
 
   help              list every command

@@ -31,10 +31,6 @@
 
 #define ESC 0x1B
 
-/* Entries to read at once. For each piece the desktop may have to wait for a step of a command that
- * uses the disk, so there must not be many pieces. */
-#define PIECE 128
-
 static struct window *window;
 static struct widget_panel panel;
 
@@ -144,8 +140,9 @@ static void listing_free(struct listing *l)
     memset(l, 0, sizeof(*l));
 }
 
-static int listing_add(struct listing *l, const struct vfs_dirent *e)
+static int listing_add(const struct vfs_dirent *e, void *arg)
 {
+    struct listing *l = arg;
     uint32_t len = strlen(e->name) + 1;
     struct entry *entries = reserve(l->entries, &l->room, l->count + 1, sizeof(*entries));
     if (!entries)
@@ -201,25 +198,23 @@ static void listing_sort(struct listing *l)
 /* Reads the folder at path into *l. After an error, *l is empty. */
 static int listing_read(struct listing *l, const char *path)
 {
-    static struct vfs_dirent piece[PIECE];      /* not on the stack: it is large */
     memset(l, 0, sizeof(*l));
-    int r, fd = vfs_open(path, VFS_READ);
-    if (fd < 0)
-        return fd;
-    while ((r = vfs_readdir(fd, piece, PIECE)) > 0) {
-        int n = r;
-        r = 0;
-        for (int i = 0; i < n && r == 0; i++)
-            r = listing_add(l, &piece[i]);
-        if (r != 0)
-            break;
-    }
-    vfs_close(fd);
+    int r = tree_list(path, listing_add, l);
     if (r != 0)
         listing_free(l);
     else
         listing_sort(l);
     return r;
+}
+
+/* Do both have the same entries? Only the sizes can differ. */
+static int same_entries(const struct listing *a, const struct listing *b)
+{
+    int same = a->count == b->count;
+    for (uint32_t i = 0; same && i < a->count; i++)
+        same = a->entries[i].type == b->entries[i].type &&
+               strcmp(a->names + a->entries[i].name, b->names + b->entries[i].name) == 0;
+    return same;
 }
 
 /* The item called name, or else the first with that name in other letter case, as in a path
@@ -243,15 +238,20 @@ static void show_path(void)
 }
 
 /* Shows a listing of the folder and takes it over, with the entry called name chosen, or else
- * the one at item fallback. */
-static void show_listing(struct listing *l, const char *name, int fallback)
+ * the one at item fallback. With same it is the same folder with the same entries, and what the
+ * user does in the list goes on: a double click would get lost with new items. */
+static void show_listing(struct listing *l, const char *name, int fallback, int same)
 {
     static char chosen[VFS_NAME_MAX + 1];       /* name can be in the listing that goes */
     if (name)
         memcpy(chosen, name, strlen(name) + 1);
     listing_free(&shown);
     shown = *l;
-    widget_set_items(&list, NULL, (int)shown.count, find_item(name ? chosen : NULL, fallback));
+    int item = find_item(name ? chosen : NULL, fallback);
+    if (same && item == list.value)
+        widget_repaint(&list);
+    else
+        widget_set_items(&list, NULL, (int)shown.count, item);
     widget_set_enabled(&up, mode == BROWSE && folder.len > 1);
     widget_set_enabled(&rename, mode == BROWSE && shown.count > 0);
     widget_set_enabled(&delete, mode == BROWSE && shown.count > 0);
@@ -275,7 +275,7 @@ static int go_to(struct path *p, const char *name)
     old = 0;
     message = NULL;
     show_path();
-    show_listing(&l, name, 0);
+    show_listing(&l, name, 0, 0);
     widget_set_value(&list, list.value);        /* scrolls it into view */
     widget_focus(&list);
     return 0;
@@ -316,7 +316,8 @@ static void refresh(const char *name)
         message = NULL;
     old = r == VFS_ERR_NO_MEMORY;               /* a disk that failed can take seconds each time */
     if (r == 0 || climbed)
-        show_listing(&l, climbed ? NULL : name, climbed ? 0 : list.value);
+        show_listing(&l, climbed ? NULL : name, climbed ? 0 : list.value,
+                     !climbed && same_entries(&l, &shown));
     if (r != 0) {
         say_error(path_text(&folder), r);
         about_list = 1;
@@ -432,12 +433,13 @@ static void path_typed(struct widget *wd, void *user)
 /* ---------- questions ---------- */
 
 /* What the question is about: the entry's name, which can leave the list while it is asked, and
- * for DELETE what there is to delete, and vfs_changes() before that was looked at. */
+ * for DELETE what there is to delete, and vfs_changes() before that was looked at. target_print is
+ * tree_count's for a folder, and the size of a file. */
 static char target[VFS_NAME_MAX + 1];
 static uint32_t target_seen;
 static enum vfs_type target_type;
 static int target_counted;                      /* 0: no memory to count what is in it */
-static uint32_t target_items;
+static uint32_t target_items, target_print;
 /* The name field's text. */
 static char name_buf[VFS_NAME_MAX + 1];
 
@@ -594,9 +596,10 @@ static int look_at_target(struct path *p)
         return r;
     target_type = st.type;
     target_items = 0;
+    target_print = st.size;
     target_counted = 1;
     if (st.type == VFS_DIR) {
-        r = tree_count(path_text(p), &target_items);
+        r = tree_count(path_text(p), &target_items, &target_print);
         target_counted = r == 0;
         /* Without the memory to count it can still be deleted, which gives some back. */
         if (r == VFS_ERR_NO_MEMORY)
@@ -710,12 +713,28 @@ static void name_given(void)
         end_question();
 }
 
-/* Deletes the target, but only what the question was about: if anything in the tree changed
- * since then, it asks again. */
+/* Is the target not what the question was about any more? A command that writes somewhere else all
+ * the time does not count. */
+static int target_changed(void)
+{
+    enum vfs_type type = target_type;
+    uint32_t print = target_print;
+    struct path p;
+    if (vfs_changes() == target_seen)
+        return 0;
+    int counted = target_counted, r = path_of(&p, target);
+    if (r == 0)
+        r = look_at_target(&p);
+    path_free(&p);
+    return r != 0 || !counted || !target_counted || target_type != type || target_print != print;
+}
+
+/* Deletes the target, but only what the question was about: if that changed since then, it asks
+ * again. */
 static void delete_target(void)
 {
     struct path p;
-    if (vfs_changes() != target_seen) {
+    if (target_changed()) {
         if (ask_about_target())
             say(target, "files have changed since, look again");
         else

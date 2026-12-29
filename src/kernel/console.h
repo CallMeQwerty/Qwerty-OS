@@ -26,10 +26,6 @@ void console_clear(void);
 void console_set_color(uint8_t fg, uint8_t bg);
 void console_putchar(char c);
 void console_write(const char *s);
-/* The next key from the PS/2 keyboard or the serial port. If there is none, it waits, but not for
- * longer than a tick or until `main` has something else to do, and returns -1. Only for `main`:
- * see drivers/input.h. */
-int  console_getkey(void);
 
 /* Formatted output to the console; lib/printf.h lists the formats. */
 void kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

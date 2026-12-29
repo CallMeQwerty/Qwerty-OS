@@ -5,9 +5,10 @@
 
 #define SHELL_LINE_MAX 128                      /* bytes in a line, with a NUL at its end */
 
-/* Prints the greeting and the first prompt. */
-void shell_init(const struct multiboot_info *mbi);
-/* Feeds one key (from the keyboard, serial port or GUI terminal) to the line editor. */
-void shell_input(char c);
+/* Starts the thread of the shell, which waits for its first key. It gets them through
+ * shell/input.h. Comes before anything that can fill the memory: a shell can make room again. */
+void shell_start(void);
+/* Prints the greeting and the first prompt, or that there was no memory for the shell. */
+void shell_greet(const struct multiboot_info *mbi);
 
 #endif

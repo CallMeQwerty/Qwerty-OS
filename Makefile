@@ -74,8 +74,8 @@ SCENARIOS :=
 # How many scenarios run at the same time, e.g. JOBS=2 make guitest; from the CPUs when empty.
 JOBS ?=
 
-.PHONY: all disk run run-term iso run-iso iso-test test hosttest guitest guitest-update \
-        guitest-kernel release-test clean
+.PHONY: all disk run run-term iso run-iso iso-test test hosttest hosttest-program guitest \
+        guitest-update guitest-kernel release-test sdk programs clean
 
 all: $(KERNEL) $(INITRD)
 
@@ -135,15 +135,28 @@ test: $(KERNEL) $(INITRD)
 iso-test: iso
 	QEMU=$(QEMU) QEMUFLAGS="$(QEMUFLAGS)" sh tests/smoke-test.sh --iso build/qwerty-os.iso
 
+# If the environment has a CFLAGS, make would hand on the kernel's, and program.mk would take it.
+unexport CFLAGS
+
+# The C library for programs, with all that it takes to build one, in a folder that can be copied to
+# anywhere: build/sdk. sdk/Makefile has the rules.
+sdk:
+	@$(MAKE) --no-print-directory -C sdk SDK=../build/sdk OBJ=../build/sdk-obj
+
+# The programs, in build/programs: so far the template, and nothing in Qwerty OS can start it yet.
+programs: sdk
+	@$(MAKE) --no-print-directory -C build/sdk/template SDK=.. BUILD=../../programs
+
 # Runs on this machine, not in QEMU: the scheduler with interrupts at random moments, the IDE
 # driver with simulated drives that are slow or stop, the keyboard driver with the scan codes of
 # real keyboards, the console with random output and scrolling, the screen resolution with display
 # adapters that refuse a mode and a heap that runs out, the settings file with a disk that fails,
 # the Text Editor's text with random edits and files that cannot be saved, the FAT32 driver with
-# disks that fail or are switched off, and the script that makes the image.
+# disks that fail or are switched off, the script that makes the image, and programs whose
+# system calls the test answers.
 hosttest: build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyboard_test \
     build/hosttest/console_test build/hosttest/display_test build/hosttest/settings_test \
-    build/hosttest/text_test build/hosttest/fat32.so
+    build/hosttest/text_test build/hosttest/fat32.so programs hosttest-program
 	build/hosttest/thread_test
 	build/hosttest/ata_test
 	build/hosttest/keyboard_test
@@ -155,6 +168,9 @@ hosttest: build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyb
 	    ASAN_OPTIONS=detect_leaks=0:detect_odr_violation=0:quarantine_size_mb=16 \
 	    python3 -B tests/host/fat32_test.py build/hosttest/fat32.so
 	sh tests/host/make_disk_test.sh
+	$(HOSTCC) $(HOSTCFLAGS) -fsyntax-only include/qwerty/abi.h
+	python3 -B tests/host/program_test.py build/sdk build/programs/hello \
+	    build/hosttest/program/calls
 
 # Its headers in tests/host/threads, with interrupts that really come, go before those of the other
 # tests. AddressSanitizer does not know threads that switch stacks, so this test does without.
@@ -164,16 +180,17 @@ build/hosttest/thread_test: tests/host/thread_test.c build/hosttest/thread_kerne
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -fno-pie -no-pie -o $@ \
 	    $(filter %.c %.o,$^)
 
-# The kernel's code in it calls a function of the test at every branch, where an interrupt can come.
-# -O0 keeps small functions, which count as branches too. The test puts the kernel's image at
-# 0xC0080000, further from the code than other memory models and position-independent code reach.
+# The kernel's code in it calls a function of the test at every branch and before every access to
+# memory, where an interrupt can come. The second kind of call is meant for ThreadSanitizer, whose
+# place the test takes. -O0 keeps small functions and all accesses. The test puts the kernel's image
+# at 0xC0080000, further from the code than other memory models and position-independent code reach.
 build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kernel/request.c \
-    src/kernel/pmm.c src/kernel/vmm.c src/kernel/bootinfo.c src/drivers/block.c \
-    src/drivers/input.c src/drivers/rtc.c src/fs/initrd.c \
-    $(THREADHDR)
+    src/kernel/pmm.c src/kernel/vmm.c src/kernel/bootinfo.c src/kernel/console.c \
+    src/drivers/block.c src/drivers/input.c src/drivers/rtc.c src/fs/initrd.c src/shell/input.c \
+    src/lib/printf.c $(THREADHDR)
 	@mkdir -p $(@D)
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 -fno-pie -mcmodel=large \
-	    -fsanitize-coverage=trace-pc -r -o $@ $(filter %.c,$^)
+	    -fsanitize-coverage=trace-pc -fsanitize=thread -r -o $@ $(filter %.c,$^)
 
 build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/block.c \
     $(HOSTLOCKS) $(wildcard src/drivers/*.h src/kernel/*.h tests/host/include/*/*/*.h)
@@ -192,7 +209,8 @@ build/hosttest/console_test: tests/host/console_test.c src/kernel/console.c src/
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
 build/hosttest/text_test: tests/host/text_test.c src/apps/text.c src/apps/text_file.c \
-    src/fs/vfs.c src/fs/ramfs.c src/fs/path.c $(HOSTLOCKS) src/apps/text.h src/apps/text_file.h \
+    src/fs/vfs.c src/fs/ramfs.c src/fs/path.c src/fs/tree.c $(HOSTLOCKS) src/apps/text.h \
+    src/apps/text_file.h \
     $(wildcard src/fs/*.h src/kernel/*.h src/lib/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
@@ -216,6 +234,10 @@ build/hosttest/fat32.so: tests/host/fat32_lib.c $(wildcard src/fs/fat32/*.c) src
     $(wildcard src/*/*.h src/fs/fat32/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -shared -fPIC -Wl,-Bsymbolic -o $@ $(filter %.c,$^)
+
+hosttest-program: sdk
+	@$(MAKE) --no-print-directory -C tests/host/program SDK=../../../build/sdk \
+	    BUILD=../../../build/hosttest/program
 
 # Boots headless, drives the desktop with the mouse and keyboard and compares screenshots
 # with tests/gui/reference/. guitest-update writes the screenshots as the new references.

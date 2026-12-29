@@ -1,0 +1,95 @@
+# Programs and the SDK
+
+Part of the [architecture guide](../architecture.md). File paths are relative to the root of the
+repository here.
+
+Qwerty OS cannot run programs yet: that comes with
+[processes](https://github.com/CallMeQwerty/Qwerty-OS/issues/21). What there is already is all that
+it takes to build one: the interface between the kernel and the programs, a C library, a linker
+script and build rules. `make sdk` puts them together in `build/sdk`, and `make programs` builds the
+template with it, `build/programs/hello`.
+
+> **Never start such a program on Linux.** It is an ELF file that Linux would run, but the numbers
+> of the system calls mean something else there: 15 is `mkdir` in Qwerty OS and `chmod` in Linux.
+> The [host tests](tests.md#programs) run programs in a way that keeps their calls from Linux. As a
+> last net, a program asks at its start whether it is on Linux, and ends with status 126 if it is.
+
+| Path | Contents |
+| --- | --- |
+| `include/qwerty/abi.h` | The interface: numbers and arguments of the system calls, errors, flags, structs and limits. The only header for both the kernel and the programs |
+| `sdk/include/` | The headers of the C library, and `qwerty/sys.h`, the system calls as C functions |
+| `sdk/lib/` | The C library, and `crt0.asm`, where a program starts |
+| `sdk/program.ld`, `sdk/flags.mk`, `sdk/program.mk` | The linker script, the compiler's flags and the rules for a program's Makefile |
+| `sdk/template/` | A program to start from |
+
+## System calls
+
+A program puts the number of a call into `eax` and its arguments into `ebx`, `ecx`, `edx`, `esi` and
+`edi`, and executes `int 0x80`. The kernel ignores those that the call does not use. The result is
+in `eax` afterwards, and all other registers are as before. A negative result is an error.
+`include/qwerty/abi.h` has the list, and `sdk/include/qwerty/sys.h` says what each call does.
+
+- **The kernel has none of the calls yet.** Until it has one, its number and arguments are a plan,
+  except for the number of `SYS_GETCWD`, which [each program needs](#how-a-program-starts-and-ends)
+  to be 20. A call that the kernel does not know returns `SYS_ERR_BAD_CALL`, so a program can try.
+- **After that nothing changes.** A program keeps the numbers that it was built with. A new call
+  gets the next number, and a struct keeps its layout. So `sys_stat` and `sys_dirent` have 8 bytes
+  left for the time of the last change, which the kernel sets to 0 until it tells it.
+- **Every compiler sees the same structs.** They have fields of a fixed width, and `_Static_assert`
+  checks where each one is, for 32 bits in every program and for 64 bits in the host tests.
+  Only a `uint64_t` that a call writes to can be at an address that is no multiple of 8, because the
+  compiler puts one at a multiple of 4 for the i386.
+- **Errors.** Down from -1 they are those of `src/fs/vfs.h`, with the same words. The ones that only
+  the calls have start at -100, and the reasons why a file cannot be started at -200, so that all of
+  them can grow.
+
+## How a program starts and ends
+
+The kernel puts the arguments and the environment on the stack, as the System V ABI for the i386
+says: `argc`, the pointers of `argv`, a NULL, the pointers of the environment, a NULL. `_start` in
+`sdk/lib/crt0.asm` first makes the call `SYS_GETCWD` with a size of 0, which is always an error in
+Qwerty OS and `getpid` in Linux. Then it clears the direction flag, aligns the stack to 16 bytes and
+calls `__start`, which calls `main` and gives its result to `exit`.
+
+A program lies between 0x00400000 and 0xBFFFF000, with 256 KiB of stack at the end and a free page
+below it, where a stack that grows too large faults. One more page stays free above it, and then the
+[kernel's addresses](memory.md#memory-layout) begin, at 0xC0000000. The code, the constants and the
+variables each start on a page of their own, so the kernel can keep the program from writing to the
+first two. The linker refuses constructors, destructors and `_Thread_local`, which nobody would set
+up or call, and a program that would reach its stack. The compiler refuses a pointer to a nested
+function that uses variables of the outer one, because that needs code on the stack.
+
+## The C library
+
+It has just begun: `errno.h`, `limits.h`, `stdint.h`, and of `string.h` and `stdlib.h` only what the
+start and the end of a program and its errors need. `stdarg.h`, `stddef.h` and `stdbool.h` are the
+compiler's own.
+
+- **Two kinds of functions.** Those of the C standard set `errno`, whose values are the `SYS_ERR_`
+  codes without the minus. The `sys_` functions of `qwerty/sys.h` are the plain system calls: they
+  return the negative code and leave `errno` alone.
+- **Shared with the kernel.** `memcpy`, `strlen` and their like are `src/lib/kstring.c`, compiled a
+  second time for the library. What the kernel does not need is in `sdk/lib/`.
+- **Names.** A program may use every name that the C standard leaves to it. So the library's own
+  names start with `__` or `sys_`; `parse_uint` of `kstring.c` gets the two underscores when it is
+  compiled. A test looks at the list.
+- **No floating point.** The kernel does not save the registers of the FPU and of SSE for each
+  program yet ([#160](https://github.com/CallMeQwerty/Qwerty-OS/issues/160)), so it will end a
+  program that uses them. `-mgeneral-regs-only` keeps the compiler from it, and a program that
+  calculates with `double` does not link.
+
+## Building a program
+
+`build/sdk` needs nothing else from the repository, so it can be copied to anywhere. Its path must
+have no space, because `make` cannot include a file from there then. A program needs `gcc`, `ld` and
+`make`, and a Makefile with two settings:
+
+```make
+SDK  ?= /path/to/sdk
+NAME := hello
+
+include $(SDK)/program.mk
+```
+
+It compiles every `.c` file in its folder to `build/hello`. `SRC` names the files instead, `BUILD`
+another folder, and `CFLAGS` more flags for the compiler. To start, copy `template/` out of the SDK.
