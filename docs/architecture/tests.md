@@ -5,7 +5,7 @@ unless they say otherwise.
 
 There are three suites: the smoke test (`make test`) checks the shell's output over the serial
 port, the [GUI tests](#gui-tests) (`make guitest`) check what is on the screen, and the
-[host tests](#host-tests) (`make hosttest`) run kernel code without the kernel.
+[host tests](#host-tests) (`make hosttest`) run kernel code, and programs, without the kernel.
 
 ## Smoke test
 
@@ -31,20 +31,21 @@ system can be tested without a display:
    `mem` reports, with between 512 KiB and 64 MiB of it in use at boot. The heap must report a
    passed self-test at `0xd0000000`. `vm` must report `CR0.PG = 1` and the expected map:
    nothing up to `0xc0000000` and in the page after it, the first 256 MiB of RAM without the
-   boot stack's guard page, the heap's pages from `0xd0000000` with frames from above those 256
-   MiB, nothing up to the devices at `0xfe800000`, the framebuffer's 3 MiB, and above it only
-   the stacks of the threads `idle` and `shell`, with nothing mapped around them. `heaptest`
-   must print `heaptest: passed`. Both `free` outputs must agree with the boot line: the same
-   total, reserved and allocated adding up to used and used and free to the total, in KiB and
-   in MiB, reserved 768 to 896 KiB below what was in use at boot (the kernel's page tables take
-   768), free 2 to 16 MiB below what was free then (the desktop's back buffer), and the heap's
-   bytes in use and free adding up to its mapped size in whole pages, which must fit in the
-   allocated memory. `heaptest` must leave the reserved memory exactly as it was, and the heap
-   as it was apart from a short free end, less than 64 KiB, that it may trim before it starts:
-   the heap's size must be the one the run started from (A in `heaptest: heap grew from A KiB
-   to B KiB`), its bytes in use and allocations as before, and its free bytes lower by just
-   what was trimmed. It may keep no frame, not even for a page table. `wallpaper`, `clock` and
-   `mouse` must not say that the desktop is missing. `disks` must find none: QEMU's CD-ROM
+   boot stack's guard page and with the kernel's code and constants read-only, exactly up to
+   the first variable (`nm` finds it), the heap's pages from `0xd0000000` with frames from
+   above those 256 MiB, nothing up to the devices at `0xfe800000`, the framebuffer's 3 MiB, and
+   above it only the stacks of the threads `idle` and `shell`, with nothing mapped around them.
+   `heaptest` must print `heaptest: passed`. Both `free` outputs must agree with the boot line:
+   the same total, reserved and allocated adding up to used and used and free to the total, in
+   KiB and in MiB, reserved 768 to 896 KiB below what was in use at boot (the kernel's page
+   tables take 768), free 2 to 16 MiB below what was free then (the desktop's back buffer), and
+   the heap's bytes in use and free adding up to its mapped size in whole pages, which must fit
+   in the allocated memory. `heaptest` must leave the reserved memory exactly as it was, and
+   the heap as it was apart from a short free end, less than 64 KiB, that it may trim before it
+   starts: the heap's size must be the one the run started from (A in `heaptest: heap grew from
+   A KiB to B KiB`), its bytes in use and allocations as before, and its free bytes lower by
+   just what was trimmed. It may keep no frame, not even for a page table. `wallpaper`, `clock`
+   and `mouse` must not say that the desktop is missing. `disks` must find none: QEMU's CD-ROM
    drive is not a disk. `clock` must print the time from the RTC in the new format: an hour
    from 1 to 12 with AM or PM, then an hour from 00 to 23 without. `fstest` and `fstest shell`
    must print `fstest: passed`, and the `cat` of a binary file in `fstest shell` must print `?`
@@ -168,7 +169,9 @@ system can be tested without a display:
     files must be there.
 35. Boot a thirty-second time with an archive that ends exactly at 256 MiB, so that no memory is
     left below for page tables. The panic must say how much the modules take.
-36. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
+36. Boot a thirty-third time, and run `crash code`, which writes to a function of the kernel's.
+    It must end in the page-fault panic, as a protection violation.
+37. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
     a flush return an error (the first of these disks has a file system, away from the bad
     sector), and a `null-co` disk takes 12 seconds for each read, longer than the
     driver waits. Each must end in the right error, and the other disk on the slow one's channel
@@ -263,7 +266,9 @@ input and compares parts of the screen pixel by pixel with the PNGs in
   `NAME.diff.png` the whole screen. The diff shows it dimmed, with a green line around each
   region, the masks hatched in blue, the changed pixels in magenta and a yellow frame around
   them. The end of the output lists all failures again. When the CI job fails, it uploads these
-  images as an artifact.
+  images as an artifact. If QEMU ends during a scenario, the error has its exit status or the
+  signal that ended it. Before the first prompt, it also has the last 10 lines of the output, in
+  which QEMU's own messages are, too; after it, the runner prints all of the output.
 
 Each scenario in `tests/gui/scenarios.py` boots the kernel once and runs its steps: `click`,
 `double_click` (two clicks about 0.1 seconds apart), `drag`, `press` and `release` (the
@@ -509,11 +514,11 @@ tables from inside it, and none when that is used up. The addresses for programs
 empty, and so must the guard pages. The kernel's entries in the page directory must stay as
 `vmm_init` made them, because every process will have a copy. Among the mistakes that must panic
 are a page of the kernel's that has no page table, a pointer for a physical address behind the
-direct map or the other way round, and a boot loader that puts its data out of the kernel's
-reach. A boot loader without modules may give any address for their list. A module that ends
-above the direct map must take no memory, and nobody may read it (`fs/initrd.c`); one beside it
-must be unpacked all the same, and one that leaves too little for the page tables must be named
-in the panic.
+direct map or the other way round, a boot loader that puts its data out of the kernel's reach or
+reports more modules than can be, and a machine with too little RAM for the page tables. A boot
+loader without modules may give any address for their list. A module that ends above the direct
+map must take no memory, and nobody may read it (`fs/initrd.c`); one beside it must be unpacked
+all the same, and one that leaves too little for the page tables must be named in the panic.
 
 For the desktop beside a command there are two more. Two threads print while `main` scrolls and
 paints like the Terminal, only the rows that the console names (`kernel/console.c`). In the end
@@ -526,6 +531,17 @@ once. Ctrl+C must empty the queue during a command, and only then.
 The other host tests have a single thread, but the kernel's own mutexes
 (`tests/host/one_thread.c`): a lock taken twice or in the wrong order, or still held at the end,
 fails the test.
+
+### printf
+
+`tests/host/printf_test.c` gives the engine in `lib/printf.c` and the `snprintf` of the machine 2.5
+million random formats and values, chosen so that they are often at a limit, and buffers that can be
+too small. The text, the result and what is behind the buffer must be the same. A string ends where
+its memory ends, also without a NUL if the precision ends it earlier, so the sanitizer notices a
+read behind it. What C leaves open, such as `%p` and a string that is NULL, has to be as the kernel
+has always printed it. Behind a conversion that the engine does not have, such as `%f`, the next
+ones must still get their own arguments. The last test has widths and texts that are too long for an
+int.
 
 ### IDE disks
 
@@ -684,3 +700,31 @@ the mark that lets the kernel format it. An image that exists must stay as it is
 one of zeros too, and the scripts must not read it: one has 1 TiB, in a sparse file. The mark must
 be the same in the kernel and in both scripts. `run-windows.ps1` runs in PowerShell, without its
 QEMU; if there is no `pwsh`, the test says that it skips it. CI has it.
+
+### Programs
+
+`tests/host/program_test.py` runs real programs, the template and `tests/host/program/`, which makes
+every system call once. The test plays the kernel: it puts the arguments on the stack, looks at the
+registers and the memory of each call, and answers. Linux must never see one of these calls, because
+the numbers mean something else to it. Three things keep them apart, and the test fails if one of
+them is not to be had. It never runs a program without them, and not as root.
+
+- `PTRACE_SYSEMU` stops the program at each `int 0x80` and does not carry it out.
+- Below that, a filter (`seccomp`) ends the program at every 32-bit call that gets through. The
+  first test makes one, number 1, which only ends a program in Linux too, and expects the filter.
+- `PTRACE_O_EXITKILL` ends the program together with the test, which has a minute.
+
+The program starts with a stack that is not aligned, wrong registers and the direction flag set,
+none of which may matter to it. When the answer to its first call is that of Linux, it must end at
+once. The test also looks at the files: the addresses, the segments and their rights, no instruction
+of the FPU, MMX or SSE, and no name in the library that belongs to the programs. The error codes,
+their texts and the other numbers of the [system calls](programs.md#system-calls) must be those of
+`fs/vfs.h` and `fs/vfs.c`, and the reasons why a file cannot be started those of `kernel/elf.h` and
+`kernel/elf.c`, once the kernel has them.
+
+After a change in `qwerty/abi.h`, `make` must compile the library and the programs again. Last,
+the test copies `build/sdk` to another folder and builds the template there, and tries some programs
+that must not link.
+
+The header of the system calls is also compiled for 64 bits, where the compiler aligns some fields
+in another way: its own checks must find the same structs there.

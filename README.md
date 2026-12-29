@@ -137,7 +137,7 @@ try it outside QEMU.
 | `sleep <ms>` | Wait, at most 60 seconds |
 | `disks` | List the disks with their model and size, and the space on the one at `/disk` |
 | `disktest <disk>` | Check that a disk can be read, and how fast; `write <n>` and `check <n>` after it work only on [test disks](docs/architecture/shell.md#disk-commands) |
-| `crash [null\|low\|heap\|stack\|full\|lost\|lock]` | Show the panic screen: divide by zero, with `null` read address 0, with `low` read a low address that is not mapped, with `heap` free a block twice, with `stack` use up a thread's stack, with `full` fail when the stack is almost used up, with `lost` use a stack pointer that leads nowhere, or with `lock` fail while a lock is held |
+| `crash [null\|low\|code\|heap\|stack\|full\|lost\|lock]` | Show the panic screen: divide by zero, with `null` read address 0, with `low` read a low address that is not mapped, with `code` write to the kernel's own code, with `heap` free a block twice, with `stack` use up a thread's stack, with `full` fail when the stack is almost used up, with `lost` use a stack pointer that leads nowhere, or with `lock` fail while a lock is held |
 | `reboot [now]` | Restart the machine. While a window holds unsaved text, only say which; with `now`, restart in any case |
 | `halt [now]` | Power off (QEMU and Bochs) or stop the CPU, with the same rule |
 
@@ -218,13 +218,15 @@ troubleshooting.
 | `src/apps/` | The apps, each with its window: Terminal, Files, Text Editor, System, Welcome, Widgets and Settings |
 | `src/shell/` | Line editor, the built-in commands and the disk test |
 | `src/lib/` | Freestanding helpers: string functions, the `printf` engine and lists of change listeners |
+| `include/qwerty/` | The interface between the kernel and programs: system calls, errors and structs |
+| `sdk/` | What it takes to build a program: the C library, the linker script, the build rules and a template. Qwerty OS cannot run programs yet |
 | `initrd/` | The files that are in `/` when Qwerty OS starts |
 | `tests/` | The smoke test behind `make test`, the GUI tests and their reference screenshots behind `make guitest`, and the host tests behind `make hosttest` |
 | `tools/` | The release tool, which opens the release pull requests and tags the releases, and its tests; and the script that makes the disk image |
 | `docs/` | Documentation and images |
 | `.github/` | CI and release workflows, issue and pull request templates |
 | `.githooks/` | Commit message check for Conventional Commits |
-| `Makefile` | Build, run, test and ISO targets |
+| `Makefile` | Build, run, test, SDK and ISO targets |
 | `linker.ld` | Kernel memory layout: loaded at 1 MiB, running at `0xC0100000` |
 | `run-windows.ps1` | Starts the kernel in QEMU for Windows |
 | `version.txt` | Current version, compiled into the kernel |
@@ -263,10 +265,10 @@ Later milestones add networking and an HTTPS web browser, on the way to v1.0.0. 
   Bochs. The kernel also looks for VirtualBox's adapter, but only QEMU is tested. Without
   one, Qwerty OS stays in 80x25 text mode with the shell. Most real PCs have no such adapter;
   booting real hardware is planned for v1.0.0.
-- **Little protection.** Everything runs in ring 0. Paging catches null pointers and stray
-  pointers to where nothing is mapped, but all that is mapped, the kernel's code included, is
-  writable, so a bug anywhere can take the whole system down. Do not use it for anything that
-  matters.
+- **Little protection.** Everything runs in ring 0. Paging catches null pointers, stray
+  pointers to where nothing is mapped and writes to the kernel's code and constants, but
+  everything else that is mapped is writable, so a bug anywhere can take the whole system
+  down. Do not use it for anything that matters.
 - **Pentium Pro or newer.** The kernel is built for i686 and its paging uses 4 MiB pages, so
   a Pentium or older CPU cannot run it.
 - **One of everything.** One CPU core, one screen, a US keyboard layout, and only PS/2 input:

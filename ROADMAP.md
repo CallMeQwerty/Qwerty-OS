@@ -153,6 +153,7 @@ release of its own. Its first three items make every later change faster to test
 - [#23] User-space C library and SDK
 - [#24] Window server API for programs
 - [#64] Move the kernel to the higher half
+- [#76] Read-only kernel code and constants
 - [#155] Stop a running command with Ctrl+C
 - [#160] Save the FPU state of each thread
 
@@ -309,6 +310,7 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [#65]: https://github.com/CallMeQwerty/Qwerty-OS/issues/65
 [#66]: https://github.com/CallMeQwerty/Qwerty-OS/issues/66
 [#67]: https://github.com/CallMeQwerty/Qwerty-OS/issues/67
+[#76]: https://github.com/CallMeQwerty/Qwerty-OS/issues/76
 [#78]: https://github.com/CallMeQwerty/Qwerty-OS/issues/78
 [#79]: https://github.com/CallMeQwerty/Qwerty-OS/issues/79
 [#81]: https://github.com/CallMeQwerty/Qwerty-OS/issues/81

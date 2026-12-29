@@ -285,9 +285,14 @@ unmapped_pages() {
     sed -n 's/^  \(c0[0-3][0-9a-f][0-9a-f]\)000-\1fff  not mapped.*/\1/p' "$LOG" | sort -u
 }
 
-# There must be one, the guard page below the boot stack.
-check_stack_guard() {
-    check "^  c0001000-c0[0-3][0-9a-f]*fff -> 00001000  4 KiB pages, read/write"
+# The kernel's code and constants must be read-only, up to its first variable. There must be one page
+# that is not mapped, the guard page below the boot stack.
+check_kernel_pages() {
+    # The kernel goes by the same symbol. D: it is really where the variables are, and not in front of
+    # the constants, which would leave them writable.
+    kernel_data=$(nm "$KERNEL" | sed -n 's/ D kernel_data$//p')
+    check "^  c0001000-c00fffff -> 00001000  4 KiB pages, read/write"
+    check "^  c0100000-$(printf '%x' $((0x${kernel_data:-0} - 1))) -> 00100000  4 KiB pages, read-only"
     check "^  c0[0-3][0-9a-f]*000-c03fffff -> 00[0-3][0-9a-f]*000  4 KiB pages, read/write"
     if [ "$(unmapped_pages | wc -l)" -eq 1 ]; then
         echo "ok    page 0x$(unmapped_pages)000 is not mapped, the boot stack's guard"
@@ -951,7 +956,7 @@ check "^Kernel heap at 0xd0000000, self-test passed\."
 # again after the paging self-test, which borrows them.
 check "^Paging: on (CR0.PG = 1, CR4.PSE = 1)"
 check "^  00000000-c0000fff  not mapped"
-check_stack_guard
+check_kernel_pages
 check "^  c0400000-cfffffff -> 00400000  4 MiB pages, read/write"
 check "^  d0000000-d0[0-9a-f]* -> 10[0-9a-f]*  4 KiB pages, read/write"
 check "^  d0[0-9a-f]*-fe7fffff  not mapped"
@@ -1238,7 +1243,7 @@ stop_qemu
 check "^Kernel heap at 0xd0000000, self-test passed\."
 check "^Display adapter found, but setting up graphics failed"
 check "Staying in text mode\."
-check_stack_guard
+check_kernel_pages
 check "^  c0400000-cfffffff  not mapped"
 check "^  d0000000-d00[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
 check "^heaptest: all freed, heap as before"
@@ -1828,6 +1833,18 @@ check "KERNEL PANIC: No RAM left below 256 MiB for the kernel's page tables\. \*
 check "^Boot modules, such as the initial files, take 26[0-9]* KiB of it\."
 [ "$boot_failed" -eq 0 ] || dump_log "thirty-second boot"
 rm "$WORK/huge.tar"
+
+# Thirty-third boot: 'crash code' writes to a function of the kernel's.
+boot code
+wait_for_shell &&
+    type_line 'crash code' &&
+    wait_until "the panic screen" null_read_done
+stop_qemu
+
+check "KERNEL PANIC: Page fault (exception 14) \*\*\*"
+check "^Address 0xc01[0-9a-f]*: protection violation, write, kernel mode"
+check "^System halted\. Thread: shell"
+[ "$boot_failed" -eq 0 ] || dump_log "thirty-third boot"
 
 # The boot with the bad disks, which ran beside the others.
 wait "$BAD_DISKS_PID" || failed=1
