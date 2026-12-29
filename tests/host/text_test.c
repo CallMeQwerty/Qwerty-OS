@@ -1146,7 +1146,7 @@ static void check_noticed(const struct text *t, struct text_print *print)
     CHECK(text_file_differs("/dir/in", print) == !file_is("/dir/in", t->bytes, t->len));
 }
 
-/* Another thread removes the file while it is loaded, saved or looked for, at each place in turn. */
+/* Another thread removes the file while it is loaded, saved or looked for, at every place. */
 static void test_gone_meanwhile(void)
 {
     struct text t;
