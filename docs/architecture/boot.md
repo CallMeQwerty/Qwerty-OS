@@ -8,7 +8,7 @@ unless they say otherwise.
 ```mermaid
 flowchart TD
     loader["Boot loader: GRUB or qemu -kernel"] -->|"finds the Multiboot header, loads the ELF at 1 MiB"| start["_start in arch/x86/boot.asm"]
-    start -->|"sets up the stack, passes magic and info address"| main["kernel_main in kernel/kernel.c"]
+    start -->|"maps the kernel at 0xC0000000, paging on, sets up the stack, passes magic and info address"| main["kernel_main in kernel/kernel.c"]
     main --> console["console_init: COM1, clear the VGA text screen"]
     console --> magic{"Multiboot magic correct?"}
     magic -->|no| stop["Print an error and halt"]
@@ -16,10 +16,10 @@ flowchart TD
     cpu --> pmm["pmm_init: frame bitmaps from the memory map"]
     pmm --> selftest{"pmm_self_test passed?"}
     selftest -->|no| pmmstop["Panic: print why and halt"]
-    selftest -->|yes| vmm["vmm_init: identity-map RAM, paging on"]
+    selftest -->|yes| vmm["vmm_init: the kernel's page tables"]
     vmm --> vmmtest{"vmm_self_test passed?"}
     vmmtest -->|no| vmmstop["Panic: print why and halt"]
-    vmmtest -->|yes| heap["heap_init: the heap's place above RAM"]
+    vmmtest -->|yes| heap["heap_init: the heap's place"]
     heap --> heaptest{"heap_self_test passed?"}
     heaptest -->|no| heapstop["Panic: print why and halt"]
     heaptest -->|yes| threads["thread_init: the idle thread"]
@@ -42,30 +42,37 @@ flowchart TD
 1. **Multiboot header.** `arch/x86/boot.asm` puts a Multiboot v1 header in the `.multiboot`
    section: magic `0x1BADB002`, flags `ALIGN | MEMINFO` (page-aligned modules, and memory
    information in the boot info), and the checksum. `linker.ld` (in the repository root)
-   places that section first in `.text`, so it lands within the first 8 KiB of the file
+   places that section first in `.boot`, so it lands within the first 8 KiB of the file
    where the boot loader looks for it.
 2. **Boot loader.** GRUB or QEMU's `-kernel` loader reads the ELF program headers, loads the
    kernel at 1 MiB and jumps to `_start` in 32-bit protected mode with paging off, `EAX` set
    to `0x2BADB002` and `EBX` pointing to the Multiboot information structure. If it was told
    to, it also loads the archive with the initial files, as a module on a page boundary.
-3. **`_start`.** Points `ESP` at the top of a 16 KiB stack in `.bss`, which starts and ends on
-   a page boundary and has a [guard page](memory.md#paging) below it, pushes `EBX` and `EAX`
-   and calls `kernel_main(magic, info)`. If `kernel_main` ever returns, `_start` halts with
-   interrupts off.
+3. **`_start`.** The kernel is linked to run at `0xC0000000` above the place where it is
+   loaded, so first of all paging has to be on. `_start` is linked at its physical address,
+   in the section `.boot`, and uses physical addresses only. It fills in the kernel's page
+   directory: the first 4 MiB of RAM in 4 KiB pages, and the rest of the [direct
+   map](memory.md#paging), 256 MiB, in 4 MiB pages, whether there is RAM or not, because the
+   boot loader's data can be anywhere in it. The first 4 MiB are mapped at address 0 as
+   well, for the instructions between turning paging on and the jump to `high_start`, which
+   is at `0xC0101000`. There that second mapping goes away. `high_start` points `ESP` at the
+   top of a 16 KiB stack in `.bss`, which starts and ends on a page boundary and has a
+   [guard page](memory.md#paging) below it, and calls `kernel_main(magic, info)`. If
+   `kernel_main` ever returns, it halts with interrupts off.
 4. **`kernel_main`** (`kernel/kernel.c`) brings the system up in this order:
 
    | Call | What it does |
    | --- | --- |
    | `console_init()` | Sets up COM1 and clears the VGA text screen, so every later message is visible on both |
-   | magic check | Without the Multiboot magic, prints an error in white on red and halts. With it, `bootinfo_save(mbi)` keeps the boot loader's name for the System window |
+   | magic check | Without the Multiboot magic, prints an error in white on red and halts. With it, `bootinfo_init(info)` checks that the kernel can reach [what the boot loader left](memory.md#paging), and keeps the boot loader's name for the System window |
    | `gdt_init()` | Loads the flat GDT with the task state segments and reloads every segment register and the task register |
    | `pic_init()` | Moves IRQ 0-15 to vectors 32-47 and masks them all |
    | `idt_init()` | Points vectors 0-47 at the assembly stubs, except the double fault's, and loads the IDT |
    | `pmm_init(mbi)` | Builds the page frame bitmaps from the memory map and reserves low memory, the kernel and the Multiboot data; see [Physical memory](memory.md#physical-memory) |
    | `pmm_self_test()` | Allocates and frees every free frame. It needs every frame free, so it runs before anything else can allocate. If it fails, `panic` prints why and halts |
-   | `vmm_init()` | Builds the page directory, identity-maps RAM without the first page and the boot stack's guard page, and turns paging on; see [Paging](memory.md#paging) |
+   | `vmm_init()` | Takes the first page, the boot stack's guard page and what is above the end of RAM out of the direct map, and makes all of the kernel's page tables; see [Paging](memory.md#paging) |
    | `vmm_self_test()` | Maps, checks and unmaps a test page. If it fails, `panic` prints why and halts |
-   | `heap_init()` | Places the kernel heap at the start of the free window above RAM; see [Kernel heap](memory.md#kernel-heap). Nothing is mapped until something allocates |
+   | `heap_init()` | Places the kernel heap at the start of its part of the address space; see [Kernel heap](memory.md#kernel-heap). Nothing is mapped until something allocates |
    | `heap_self_test()` | Allocates, resizes and frees a few blocks and checks that damage is detected. If it fails, `panic` prints why and halts |
    | `thread_init()` | Makes the idle thread. The code that runs is the thread `main` from now on; see [Threads and locks](threads.md) |
    | `fs_self_test()` | Mounts, uses and unmounts file systems of its own; see [File systems](filesystem.md#tests). If it fails, `panic` prints why and halts |

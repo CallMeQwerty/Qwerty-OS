@@ -329,8 +329,8 @@ static struct block *grow(uint32_t size)
     uint32_t have = last && last->magic == BLOCK_FREE ? last->size : 0;
     uint32_t need = align_up(size - have, PAGE);
     uintptr_t window_start, window_end;
-    if (vmm_free_window(&window_start, &window_end) != 0 || heap_end >= window_end ||
-        need > window_end - heap_end)
+    vmm_heap_window(&window_start, &window_end);
+    if (need > window_end - heap_end)
         return NULL;
     uint32_t bytes = need < GROW_MIN && GROW_MIN <= window_end - heap_end ? GROW_MIN : need;
     if (map_pages(heap_end, bytes) != 0) {
@@ -382,8 +382,7 @@ static void trim(void)
 void heap_init(void)
 {
     uintptr_t start, end;
-    if (vmm_free_window(&start, &end) != 0)
-        panic("No free address space above RAM for the kernel heap");
+    vmm_heap_window(&start, &end);
     heap_start = heap_end = start;
 }
 

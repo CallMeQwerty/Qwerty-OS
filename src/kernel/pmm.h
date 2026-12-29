@@ -21,12 +21,18 @@
  * allocates. */
 void pmm_init(const struct multiboot_info *mbi);
 
-/* Marks the lowest free frame used and returns its address, or 0 if no frame is
- * free. The frame's contents are whatever was there before. */
+/* Marks a free frame used and returns its address, or 0 if no frame is free. The frame's contents
+ * are whatever was there before. It comes from above the direct map (kernel/phys.h) as long as
+ * there is one, so the caller has to map it. */
 uint32_t pmm_alloc_frame(void);
 
-/* From now on pmm_alloc_frame() leaves this many frames free, for something that needs them
- * later: it returns 0 when no more than these are left. pmm_keep_free(0) ends that. */
+/* The same for a frame inside the direct map, so that phys_to_virt() reaches it: for page tables
+ * and page directories, and for whatever else cannot be mapped first. Returns 0 if none of those
+ * is free, also when there are others. */
+uint32_t pmm_alloc_low_frame(void);
+
+/* From now on these two leave this many frames free, for something that needs them later: they
+ * return 0 when no more than these are left. pmm_keep_free(0) ends that. */
 void pmm_keep_free(uint32_t frames);
 
 /* Gives back a frame from pmm_alloc_frame(). Returns 0, or -1 if addr is not an

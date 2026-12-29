@@ -5,41 +5,48 @@
 
 /* Virtual memory: 32-bit x86 paging with one page directory, the kernel's.
  *
- * vmm_init() identity-maps all usable RAM below 4 GiB (the virtual address is the
- * physical address), except the first 4 KiB page, which stays unmapped so that a
- * null pointer faults, and the guard page below the boot stack; vmm_map() refuses to
- * map the first one. Devices get mapped with
- * vmm_map_device(). Everything else is not present, and an access there is a page
- * fault.
+ * The kernel has the addresses from KERNEL_OFFSET (0xC0000000) on. Below it nothing is mapped, so
+ * a null pointer faults, and so does a physical address that is used as a pointer. First comes the
+ * direct map of RAM (kernel/phys.h), without the first 4 KiB page and the guard page below the boot
+ * stack, and then the parts below. All page tables for them are there from the start: the kernel's
+ * entries in the page directory never change again. An access to anything that is not mapped is a
+ * page fault.
  *
- * Virtual addresses are uintptr_t, physical addresses uint32_t. Today they are equal
- * for everything vmm_init() maps, but code should not rely on that: the kernel moves to
- * 0xC0000000 in v0.5.0. */
+ * Virtual addresses are uintptr_t, physical addresses uint32_t. */
 
 #define VMM_PAGE_SIZE 4096u
 
-/* 64 MiB for device memory (vmm_map_device). The heap never gets here, so there is room for a
- * device however much the heap has grown. */
-#define VMM_DEVICES_START 0xFB800000u
+/* 744 MiB for the kernel heap (vmm_heap_window), right above the direct map. */
+#define VMM_HEAP_START 0xD0000000u
+#define VMM_HEAP_END   0xFE800000u
+
+/* 16 MiB for device memory (vmm_map_device). The heap never gets here, so there is room for a
+ * device however much the heap has grown. It must hold the largest framebuffer twice, 8 MiB each
+ * with 1920x1080: once another device is mapped after it, a higher resolution gives it a new place.
+ * A driver that needs more gets 0 from vmm_map_device(). Then make the area larger: lower
+ * VMM_DEVICES_START and VMM_HEAP_END. Each 4 MiB cost every machine a page table, 4 KiB. */
+#define VMM_DEVICES_START 0xFE800000u
 #define VMM_DEVICES_END   0xFF800000u
 
-/* 4 MiB for the threads' stacks (kernel/kstack.c), right below the last 4 MiB. */
+/* 4 MiB for the threads' stacks (kernel/kstack.c). */
 #define VMM_STACKS_START 0xFF800000u
 #define VMM_STACKS_END   0xFFC00000u
+
+/* The last 4 MiB, for mappings that are soon gone again, such as the self-test's. */
+#define VMM_TEMP_START 0xFFC00000u
 
 /* Flags for vmm_map(). Without VMM_WRITE the page is read-only, also for the kernel
  * (CR0.WP is on). */
 #define VMM_WRITE (1u << 1)
 
-/* Builds the page directory and turns paging on. Call after pmm_init(): it maps RAM
- * up to pmm_ram_end_frame(). Panics if the CPU has no 4 MiB pages (PSE). */
+/* Completes the page directory that boot.asm turned paging on with. Call after pmm_init(): what
+ * is mapped depends on pmm_ram_end_frame(). Panics if the CPU has no 4 MiB pages (PSE). */
 void vmm_init(void);
 
-/* Maps the 4 KiB page at virt to the frame at phys. Both must be 4 KiB aligned. A
- * page table for virt's 4 MiB comes from pmm_alloc_frame() when there is none yet.
- * Returns 0, or -1 if an address is unaligned, virt is in the first page (the null
- * guard), is mapped already or lies in a 4 MiB page (such as the RAM map), or no
- * frame is left for the page table. */
+/* Maps the 4 KiB page at virt to the frame at phys. Returns 0, or -1 if an address is not 4 KiB
+ * aligned, or if virt is below KERNEL_OFFSET, where programs will be, is mapped already or lies in
+ * a 4 MiB page of the direct map. An address above that but outside the parts named here has no
+ * page table and never gets one: that is a panic. */
 int vmm_map(uintptr_t virt, uint32_t phys, uint32_t flags);
 
 /* Unmaps the 4 KiB page at virt (4 KiB aligned). The frame behind it is the
@@ -55,7 +62,7 @@ int vmm_translate(uintptr_t virt, uint32_t *phys);
 void vmm_flush_tlb(void);
 
 /* Maps size bytes of device memory at phys, such as a framebuffer, read/write and
- * uncached in 4 MiB pages between VMM_DEVICES_START and VMM_DEVICES_END, and returns the
+ * uncached in 4 KiB pages between VMM_DEVICES_START and VMM_DEVICES_END, and returns the
  * virtual address of phys. Memory that is mapped already keeps its address. It can be mapped
  * again with a larger size: if another device was mapped after it, that gives it a new address,
  * so use the one returned last. The old one stays valid, too, because a mapping stays for good.
@@ -63,17 +70,14 @@ void vmm_flush_tlb(void);
  * the end of RAM, where no device is. */
 uintptr_t vmm_map_device(uint32_t phys, uint32_t size);
 
-/* The free window of the address space: from the first 4 MiB boundary above the RAM map up
- * to VMM_DEVICES_START. It belongs to the kernel heap, which grows up from its start.
- * Anything else that vmm_map()s pages must use the last 4 MiB instead, or the heap would
- * stop growing at them without a word.
- * Returns 0 and sets [*start, *end), or -1 if the window is empty. */
-int vmm_free_window(uintptr_t *start, uintptr_t *end);
+/* The kernel heap's part of the address space, [*start, *end). It grows up from the start. The
+ * end is VMM_HEAP_END, or less on a machine with less RAM than that. */
+void vmm_heap_window(uintptr_t *start, uintptr_t *end);
 
 /* Prints whether paging is on and the address space as ranges mapped alike. */
 void vmm_print_map(void);
 
-/* Maps a page at a second address in an empty 4 MiB, checks that both addresses reach
+/* Maps a page at a second address in the last 4 MiB, checks that both addresses reach
  * the same frame, checks the refusals of vmm_map() and vmm_unmap(), and unmaps it
  * again. Leaves the address space and the frame counts as they were. Returns NULL if
  * every check passed, else a description of the first one that failed. */

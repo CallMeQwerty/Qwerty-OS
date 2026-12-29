@@ -66,7 +66,6 @@ static inline __attribute__((noreturn)) void halt_forever(void)
 
 /* ---------- control registers and the TLB ---------- */
 
-#define CR0_WP  (1u << 16)                      /* ring 0 honors read-only pages too */
 #define CR0_PG  (1u << 31)                      /* paging on */
 #define CR4_PSE (1u << 4)                       /* 4 MiB pages in the page directory */
 
@@ -77,11 +76,6 @@ static inline uint32_t read_cr0(void)
     uint32_t v;
     __asm__ volatile ("mov %%cr0, %0" : "=r"(v));
     return v;
-}
-
-static inline void write_cr0(uint32_t v)
-{
-    __asm__ volatile ("mov %0, %%cr0" : : "r"(v) : "memory");
 }
 
 /* The linear address of the last page fault. */
@@ -110,11 +104,6 @@ static inline uint32_t read_cr4(void)
     uint32_t v;
     __asm__ volatile ("mov %%cr4, %0" : "=r"(v));
     return v;
-}
-
-static inline void write_cr4(uint32_t v)
-{
-    __asm__ volatile ("mov %0, %%cr4" : : "r"(v) : "memory");
 }
 
 /* Drops the TLB entry for the page that holds addr. */

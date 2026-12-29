@@ -28,7 +28,11 @@ static uint32_t total_frames;                   /* frames of usable RAM */
 static uint32_t used_frames;                    /* of those: reserved or allocated */
 static uint32_t reserved_frames;                /* of those: reserved at boot */
 static uint32_t ram_end_frame;                  /* one past the highest frame of RAM */
-static uint32_t search_word;                    /* no free frame in the words below it */
+/* RAM in two parts: phys_to_virt() reaches only the low one. */
+static struct part {
+    uint32_t search;                            /* no free frame in the words below it */
+    uint32_t end;                               /* both count words of the bitmaps */
+} low, high;
 static uint32_t kept_frames;                    /* pmm_keep_free() */
 static int modules_apart;                       /* the modules share no frame with anything */
 
@@ -160,7 +164,8 @@ void pmm_init(const struct multiboot_info *mbi)
     used_frames = 0;
     reserved_frames = 0;
     ram_end_frame = 0;
-    search_word = 0;
+    low = (struct part){ 0, DIRECT_MAP_SIZE / PMM_FRAME_SIZE / 32 };
+    high = (struct part){ low.end, BITMAP_WORDS };
     modules_apart = 0;
 
     if (mbi->flags & MB_INFO_MEM_MAP) {
@@ -187,7 +192,7 @@ void pmm_init(const struct multiboot_info *mbi)
         reserve_string(mbi->cmdline);
     if (mbi->flags & MB_INFO_LOADER_NAME)
         reserve_string(mbi->boot_loader_name);
-    if (mbi->flags & MB_INFO_MODS) {
+    if ((mbi->flags & MB_INFO_MODS) && mbi->mods_count) {
         const struct multiboot_module *mods = phys_to_virt(mbi->mods_addr);
         reserve_bytes(mbi->mods_addr, (uint64_t)mbi->mods_count * sizeof(*mods));
         for (uint32_t i = 0; i < mbi->mods_count; i++)
@@ -206,27 +211,48 @@ void pmm_init(const struct multiboot_info *mbi)
     }
 }
 
-/* pmm_alloc_frame without the lock and pmm_keep_free(), for the self-test: it takes every frame
- * of the machine. */
-static uint32_t take_frame(void)
+/* Without the lock and pmm_keep_free(), for the self-test: it takes every frame of the machine. */
+static uint32_t take_frame(struct part *part)
 {
-    for (uint32_t w = search_word; w < BITMAP_WORDS; w++) {
+    for (uint32_t w = part->search; w < part->end; w++) {
         if (used[w] == 0xFFFFFFFFu)
             continue;
         uint32_t frame = w * 32 + (uint32_t)__builtin_ctz(~used[w]);
         set_bit(used, frame);
         used_frames++;
-        search_word = w;
+        part->search = w;
         return frame << FRAME_SHIFT;
     }
-    search_word = BITMAP_WORDS;
+    part->search = part->end;
     return 0;
+}
+
+static struct part *part_of(uint32_t frame)
+{
+    return frame / 32 < low.end ? &low : &high;
+}
+
+/* For a frame that the bitmaps show as free again. */
+static void find_again(uint32_t frame)
+{
+    struct part *part = part_of(frame);
+    if (frame / 32 < part->search)
+        part->search = frame / 32;
 }
 
 uint32_t pmm_alloc_frame(void)
 {
     MUTEX_HOLD(&lock);
-    return pmm_free_frames() > kept_frames ? take_frame() : 0;
+    if (pmm_free_frames() <= kept_frames)
+        return 0;
+    uint32_t addr = take_frame(&high);
+    return addr ? addr : take_frame(&low);
+}
+
+uint32_t pmm_alloc_low_frame(void)
+{
+    MUTEX_HOLD(&lock);
+    return pmm_free_frames() > kept_frames ? take_frame(&low) : 0;
 }
 
 void pmm_keep_free(uint32_t frames)
@@ -259,8 +285,7 @@ static int give_frame(uint32_t addr)
     uint32_t frame = addr >> FRAME_SHIFT;
     clear_bit(used, frame);
     used_frames--;
-    if (frame / 32 < search_word)
-        search_word = frame / 32;
+    find_again(frame);
     return 0;
 }
 
@@ -295,11 +320,10 @@ uint32_t pmm_release_module(uint32_t index)
     for (uint32_t i = 0; i < n; i++) {
         clear_bit(reserved, first + i);
         clear_bit(used, first + i);
+        find_again(first + i);
     }
     reserved_frames -= n;
     used_frames -= n;
-    if (n && first / 32 < search_word)
-        search_word = first / 32;
     return n;
 }
 
@@ -375,7 +399,7 @@ static int boot_data_reserved(void)
            (!(mbi->flags & MB_INFO_MEM_MAP) || bytes_reserved(mbi->mmap_addr, mbi->mmap_length)) &&
            (!(mbi->flags & MB_INFO_CMDLINE) || string_reserved(mbi->cmdline)) &&
            (!(mbi->flags & MB_INFO_LOADER_NAME) || string_reserved(mbi->boot_loader_name)) &&
-           (!(mbi->flags & MB_INFO_MODS) || modules_reserved(mbi));
+           (!(mbi->flags & MB_INFO_MODS) || !mbi->mods_count || modules_reserved(mbi));
 }
 
 const char *pmm_self_test(void)
@@ -389,10 +413,10 @@ const char *pmm_self_test(void)
     if (free_before == 0)
         return "there is no free frame";
 
-    /* Allocate every free frame. They come lowest first, so each address must be
+    /* Allocate every free frame. They come lowest first in both parts, so each address must be
      * above the one before; that also shows that no frame is handed out twice. */
     uint32_t count = 0, first = 0, prev = 0, addr;
-    while ((addr = take_frame()) != 0) {
+    while ((addr = take_frame(&low)) != 0 || (addr = take_frame(&high)) != 0) {
         if (addr % PMM_FRAME_SIZE)
             return "a frame is not 4 KiB aligned";
         if (count > 0 && addr <= prev)
@@ -422,7 +446,7 @@ const char *pmm_self_test(void)
      * are refused. free_error() is what give_frame() checks, without the message.
      * The unaligned address points into an allocated frame, so that only the alignment
      * check can refuse it. */
-    addr = take_frame();
+    addr = take_frame(part_of(first >> FRAME_SHIFT));
     if (addr != first)
         return "the lowest free frame was not handed out again";
     if (!free_error(addr + 1))
