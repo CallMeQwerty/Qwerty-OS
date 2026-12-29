@@ -660,6 +660,11 @@ static void test_rest(void)
     no_memory = 0;
 }
 
+static void remove_real_file(void)
+{
+    unlink(path);
+}
+
 int main(void)
 {
     test_redirected();
@@ -667,9 +672,11 @@ int main(void)
     test_errors();
     test_rest();
     q_remove("file");
+    /* A test that was killed leaves its file behind, and a later one can get the same number. */
     snprintf(path, sizeof(path), "/tmp/stdio_test.%d", (int)getpid());
+    remove_real_file();
+    atexit(remove_real_file);                   /* also after a failed check */
     test_random();
-    unlink(path);
     printf("All tests of stdio passed, with %d calls.\n", calls);
     return 0;
 }
