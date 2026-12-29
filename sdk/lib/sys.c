@@ -53,10 +53,10 @@ int sys_spawn(const char *path, char *const argv[], char *const env[], const int
     return call(SYS_SPAWN, at(path), at(argv), at(env), at(handles));
 }
 
-int sys_wait(int handle, int32_t *status)
+int sys_wait(int handle, int32_t *status, uint32_t milliseconds)
 {
     int32_t ignored;
-    return call(SYS_WAIT, (uint32_t)handle, at(status ? status : &ignored), 0, 0);
+    return call(SYS_WAIT, (uint32_t)handle, at(status ? status : &ignored), milliseconds, 0);
 }
 
 int sys_open(const char *path, int flags)
