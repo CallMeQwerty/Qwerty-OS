@@ -20,7 +20,6 @@
 #include "kernel/memory.h"
 #include "kernel/multiboot.h"
 #include "kernel/panic.h"
-#include "kernel/phys.h"
 #include "kernel/pmm.h"
 #include "kernel/request.h"
 #include "kernel/thread.h"
@@ -61,8 +60,7 @@ void kernel_main(uint32_t magic, uint32_t info)
         kprintf("Not loaded by a Multiboot boot loader (magic %08x). Halting.\n", magic);
         halt_forever();
     }
-    const struct multiboot_info *mbi = phys_to_virt(info);
-    bootinfo_save(mbi);                         /* for the System window */
+    const struct multiboot_info *mbi = bootinfo_init(info);
 
     gdt_init();
     pic_init();                                 /* remap IRQs off the exception vectors */
@@ -71,11 +69,11 @@ void kernel_main(uint32_t magic, uint32_t info)
     const char *pmm_failure = pmm_self_test();  /* needs every frame free: right away */
     if (pmm_failure)                            /* the allocator's state is unknown now */
         panic("Page frame allocator self-test failed\n%s.", pmm_failure);
-    vmm_init();                                 /* paging on: maps RAM up to pmm's end */
+    vmm_init();                                 /* page tables, and no more than pmm's RAM mapped */
     const char *vmm_failure = vmm_self_test();
     if (vmm_failure)
         panic("Paging self-test failed\n%s.", vmm_failure);
-    heap_init();                                /* in the free window above the RAM map */
+    heap_init();
     const char *heap_failure = heap_self_test();
     if (heap_failure)
         panic("Kernel heap self-test failed\n%s.", heap_failure);

@@ -219,9 +219,9 @@ There are no wildcards, redirection or tab completion.
 
 `mem` and `free` show memory from two sides. The System window shows the second.
 
-- **`mem`** is the boot loader's view: lower and upper memory, the usable RAM below 4 GiB,
-  the usable RAM above 4 GiB on a line of its own if there is any (the kernel cannot use it
-  without PAE), and the memory map.
+- **`mem`** is the boot loader's view: lower and upper memory, the usable RAM below 4 GiB, the
+  usable RAM above 4 GiB on a line of its own if there is any (the kernel cannot use it without
+  PAE), where the boot loader put its own data and the modules, and the memory map.
 - **`free`** is the kernel's view, from the page frame allocator: the total, the used
   frames split into those reserved at boot and those allocated since, and the free ones.
   Each is in KiB, which is exact because frames are 4 KiB, and in MiB. The MiB of total,
@@ -239,24 +239,25 @@ Lower memory: 639 KiB
 Upper memory: 3144576 KiB (3070.8 MiB)
 Usable RAM:   3145215 KiB (3071.4 MiB) below 4 GiB
 Above 4 GiB:  1048576 KiB (1024.0 MiB), which the kernel cannot use
+Boot data:    at 0x00009500
 Memory map:
   ...
 > free
 RAM below 4 GiB, in page frames:
   total        3145212 KiB  3071.4 MiB
-  used            4164 KiB     4.0 MiB
-    reserved      1084 KiB     1.0 MiB  at boot
-    allocated     3080 KiB     3.0 MiB  since boot
-  free         3141048 KiB  3067.4 MiB
+  used            5352 KiB     5.2 MiB
+    reserved      1476 KiB     1.4 MiB  at boot
+    allocated     3876 KiB     3.8 MiB  since boot
+  free         3139860 KiB  3066.2 MiB
 Kernel heap (counted in allocated): 3149824 bytes mapped
-  3146208 bytes in use in 5 allocations, 3616 bytes free
+  3146352 bytes in use in 6 allocations, 3472 bytes free
 ```
 
 The allocator's total is 3 KiB lower than the usable RAM of `mem`: QEMU's first usable entry
-ends at 639 KiB, and the allocator counts only the 159 whole frames in it. Both read
-3071.4 MiB. The allocated memory is the heap's 3076 KiB, almost all of it the desktop's
-3 MiB back buffer, and the page table that maps it. The other four allocations are the root
-file system and the desktop's windows.
+ends at 639 KiB, and the allocator counts only the 159 whole frames in it. Both read 3071.4
+MiB. The allocated memory is the heap's 3076 KiB, almost all of it the desktop's 3 MiB back
+buffer, 768 KiB for the [kernel's page tables](memory.md#paging), and the stacks of two threads.
+The other five allocations are the root file system, the desktop's windows and those threads.
 
 ### Disk commands
 

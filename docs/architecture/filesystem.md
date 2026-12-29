@@ -277,6 +277,7 @@ could be unpacked in `/`. The boot messages in the Terminal say what went wrong:
 | Not enough memory for a file | The file is left out. Smaller ones after it may still fit |
 | A wrong checksum, a size past the end of the module, no end mark | Unpacking stops, because the next header cannot be found. The files before it stay |
 | No module is a ustar archive | `/` stays empty |
+| The archive ends above 256 MiB, where the kernel [cannot read it](memory.md#paging) | `/` stays empty, with a message, and the archive's memory is free |
 
 The first five entries that are left out get a line each, and then come the totals: the files
 that are now there, and the entries that were left out.
@@ -293,9 +294,9 @@ a whole block of 4 KiB in the RAM file system. The files must not take what the 
 that, because they come back in the end. `initrd_unpack` keeps as many other frames free as are
 missing while it unpacks (`pmm_keep_free`), and no thread gets one of those. The shell's thread
 needs none: it has its stack already, and takes no memory before the first command. So wherever
-the desktop starts without an archive, it starts with any archive too, apart from the last 16 KiB
-of RAM above its limit, which is near 4.7 MiB. With less memory, and in text mode, nothing is
-kept, and the files may have it all.
+the desktop starts without an archive, it starts with any archive too, apart from the first 16 KiB
+of RAM above the least that it needs, a little more than 5 MiB. With less memory, and in text
+mode, nothing is kept, and the files may have it all.
 
 ## Tests
 
