@@ -310,7 +310,7 @@ speed.
 Some input has to come within half a second to mean what a scenario wants: `double_click`,
 `quick_clicks`, `click_at_switch` and `quickly(..., within=)`. The kernel goes by when it came, so
 only the runner can be too slow for that. It measures its own time, and if a check fails after it
-took too long, the failure says so, because it is none of the kernel's. `make guitest-update` stops
+took too long, the failure says so, because that can be why. `make guitest-update` stops
 then instead of writing a wrong reference. `slow_disk(1)` makes the disk so slow that the desktop is
 busy for two seconds when Files deletes a file, for clicks that have to wait.
 
@@ -589,8 +589,9 @@ again, and that a key has the time when it came.
 time. The desktop can be busy for as long as a test wants, and a repaint can take a while. Clicks at
 exactly half a second and one tick later must count or not as they would on a fast computer: double
 clicks, second clicks where the first one closed a window or put another button, and answers to a
-question that is not on the screen yet, that was hidden, or that a new resolution moved. Each test
-runs from several start times, so that the ticks start again from 0 at different places in it.
+question that is not on the screen yet, that was hidden, that a new resolution moved, or that
+another window or a popup covers until just before. Each test runs from several start times, so
+that the ticks start again from 0 at different places in it.
 
 `tests/host/text_test.c` runs the parts of the [Text Editor](apps.md#text-editor) that have no
 window, with the VFS and the RAM file system. 60 texts get 1,500 random edits, moves, undos, redos

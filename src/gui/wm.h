@@ -230,8 +230,9 @@ void wm_mouse(int x, int y, int buttons, uint32_t tick);
 void wm_ask(struct window *w);
 /* For a WM_MOUSE_DOWN that w gets: can it be the answer to what w asks (wm_ask)? It can if it came
  * later than the time of a double click after the question was on the screen, and after the end of
- * the last press, wherever that was and whether it did anything or not. A new resolution, or
- * showing w again after it was hidden, puts the question on the screen anew. */
+ * the last press, wherever that was and whether it did anything or not. The question can have been
+ * covered, so its time starts anew when w comes to the front or is shown again, when any window or
+ * popup goes, moves or changes its size, and with a new resolution. */
 int wm_press_answers(const struct window *w);
 /* The key that keyboard_poll returned last: goes to the open popup, or else to the focused
  * window's key callback. While it is held down, its repeats go only to what got the press. */

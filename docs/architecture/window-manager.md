@@ -204,9 +204,18 @@ shows `Terminal: cp` while that command runs. The taskbar is the bottom 32 pixel
   the safe one only half a second after the last press, wherever that was and whether it counted or
   not (`press_end`), and half a second after the question was on the screen. `wm_ask` marks the
   window as `fresh`, and the next `wm_compose` notes the time at its end, when everything is
-  presented (`seen`). A window that is shown again, and every window after a change of the
-  resolution, is `fresh` too. `wm_press_answers` compares how long ago the press and the repaint
-  were, not their ticks, because those start again from 0 after 497 days.
+  presented (`seen`). `wm_press_answers` compares how long ago the press and the repaint were, not
+  their ticks, because those start again from 0 after 497 days.
+
+  A question can also be covered and come into view later. A click that was meant for the window
+  above must not answer it then. So these mark windows as `fresh`, too:
+  - whatever takes something away: a window that is hidden or destroyed, or gets another place or
+    size, a popup that closes, and a new resolution. They mark every window (`uncovered`), covered
+    or not. That is simpler than to find out, and costs a user half a second at most;
+  - `wm_raise`, unless the window is in front already;
+  - a press on a window that is not in front, but only after the window had the press. What the
+    press reached could be seen, so it can be the answer. The rest of the window comes into view
+    only then.
 
   Known limit: when a key closes or opens a popup or a window while the button is held, and the
   pointer then moves more than 4 pixels before the release, a press there counts at once.

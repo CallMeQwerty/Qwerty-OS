@@ -634,8 +634,9 @@ The title-bar buttons, the widgets, the taskbar and the start menu have these st
   something else there: it closed or maximized a window, or opened the start menu or an app. Nor
   does a later one that came before the screen showed that.
 - Clicks and keys count by when they came, in that order, not by when the desktop gets to them. So
-  a slow computer or a long repaint changes nothing about what they do. A question counts from when
-  it is on the screen: nobody can answer it before.
+  a slow computer or a long repaint changes nothing about what they do. A question takes
+  every answer but the safe one, such as Cancel, only half a second after it came into view: after
+  it was painted, and after a window or a menu that could cover it went away.
 - Disabled controls ignore hover and press.
 - Hover shows while the pointer is over the control with no button held, and after a
   release over it. It ends when the pointer leaves the control or its window, when the

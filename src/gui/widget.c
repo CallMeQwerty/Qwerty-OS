@@ -880,7 +880,7 @@ void widget_panel_init(struct widget_panel *p, struct window *win)
 {
     p->win = win;
     p->first = p->last = NULL;
-    p->focus = p->hot = p->pressed = p->clicked = NULL;
+    p->focus = p->hot = p->pressed = p->clicked = p->refilled = NULL;
     p->key_focus = NULL;
     p->key_used = 0;
     p->focus_shown = 0;
@@ -953,12 +953,16 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
             return;
         /* The second press of a double click belongs to the widget that got the first one, if
          * one did, and so does one that came before the screen showed what the first one did. If
-         * another is there now, it can still choose in a list, but does nothing else. */
+         * another is there now, it can still choose in a list, but does nothing else. In a list
+         * with items that nobody has seen, it does not even choose. */
         twice = e->clicks == 2 && wd == p->clicked;
+        if (e->unseen && wd && wd == p->refilled)
+            return;
         if ((e->clicks == 2 || e->unseen) && p->clicked && wd != p->clicked &&
             !(wd && wd->kind == WIDGET_LIST))
             return;
         p->clicked = wd;
+        p->refilled = NULL;
         /* A click moves the focus to the widget, or clears it between widgets, and hides
          * the ring. */
         set_focus(p, wd, 0);
@@ -1476,8 +1480,10 @@ void widget_set_items(struct widget *wd, const char *const *items, int count, in
     if (wd->scroll < 0)
         wd->scroll = 0;
     moved_under_pointer(wd);
-    if (wd->panel && wd->panel->clicked == wd)
+    if (wd->panel && wd->panel->clicked == wd) {
         wd->panel->clicked = NULL;
+        wd->panel->refilled = wd;
+    }
     repaint(wd);
 }
 

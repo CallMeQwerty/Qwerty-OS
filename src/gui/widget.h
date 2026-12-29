@@ -137,6 +137,7 @@ struct widget_panel {
     int pressed_part;
     int grab;                                   /* a dragged thumb: pointer y - its top */
     struct widget *clicked;                     /* got the last press, and has the same items */
+    struct widget *refilled;                    /* got it, and has other items now */
     struct widget *safe;                        /* an open question's safe answer, or none */
 };
 

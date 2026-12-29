@@ -415,7 +415,7 @@ class Desktop:
         after it is still good, but one that fails says so, and --update writes no reference."""
         took = time.monotonic() - since
         if took > seconds:
-            self.late = (f"the test itself was too slow, so this says nothing about the kernel: "
+            self.late = (f"the test itself was too slow, which can be why: "
                          f"{what} took {took:.2f} s, and must take less than {seconds} s")
 
     def keys(self, text):
@@ -785,8 +785,6 @@ class Tester:
                     self.log("--- serial output ---")
                     self.log(desktop.log_text().rstrip())
                     self.log("--- end of serial output ---")
-                    if desktop.late and desktop.late not in str(e):
-                        raise TestError(f"{e}; {desktop.late}") from e
                     raise
             listed = [check.name for check in checks_in(self.steps)]
             if self.checked != listed:

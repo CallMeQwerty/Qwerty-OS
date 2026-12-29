@@ -161,8 +161,8 @@ void appearance_open(void)
   now. The second press of a double click belongs to the widget that got the first
   (`clicked`): if another one is there by then, such as the button that took the place of a
   question's, the press does nothing. The same goes for a later press at that place that came
-  before the screen showed the other one (`unseen`). After a first press that missed every widget,
-  the second counts.
+  before the screen showed the other one (`unseen`), or the new items of the same list
+  (`refilled`). After a first press that missed every widget, the second counts.
 - **Questions.** A window whose question appears, or changes while it is open, calls
   `widget_panel_ask` with its safe answer, such as Cancel, so that the question gets an answer
   of its own. The safe answer gets the focus, and takes a press at once. A button that is

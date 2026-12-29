@@ -465,6 +465,14 @@ struct window *wm_create(const struct window_class *cls, const char *title, int 
     return w;
 }
 
+/* A window or a popup goes or has another place, and what is below it comes into view: what the
+ * windows ask must be seen first, as if they asked it now. */
+static void uncovered(void)
+{
+    for (struct window *w = oldest; w; w = w->next)
+        wm_ask(w);
+}
+
 void wm_destroy(struct window *w)
 {
     struct window *old = wm_focused();
@@ -479,8 +487,10 @@ void wm_destroy(struct window *w)
     taskbar_forget(w);
     if (w->cls->destroy)
         w->cls->destroy(w);
-    if (w->visible)
+    if (w->visible) {
         wm_invalidate(wm_frame_rect(w));
+        uncovered();
+    }
 
     if (w->prev)
         w->prev->next = w->next;
@@ -503,16 +513,21 @@ void wm_close(struct window *w)
         wm_destroy(w);
 }
 
-void wm_raise(struct window *w)
+static void bring_to_front(struct window *w)
 {
     struct window *old = wm_focused();
-    if (!w->visible)
-        wm_ask(w);
     unstack(w);
     stack_on_top(w);
     w->visible = 1;
     w->closed = 0;
     focus_changed(old);
+}
+
+void wm_raise(struct window *w)
+{
+    if (w != wm_focused())
+        wm_ask(w);                              /* it was hidden, or others could cover it */
+    bring_to_front(w);
 }
 
 void wm_hide(struct window *w)
@@ -525,6 +540,7 @@ void wm_hide(struct window *w)
         hot_win = NULL;
     w->visible = 0;
     wm_invalidate(wm_frame_rect(w));
+    uncovered();
     focus_changed(old);
     /* Last, as the window may act on them. */
     if (grab.win == w)
@@ -552,8 +568,10 @@ static void set_geometry(struct window *w, int x, int y, int content_w, int cont
     w->y = y;
     w->content_w = content_w;
     w->content_h = content_h;
-    if (w->visible)
+    if (w->visible) {
         wm_invalidate(wm_frame_rect(w));
+        uncovered();
+    }
     if (resized && w->cls->resize)
         w->cls->resize(w);
 }
@@ -1029,8 +1047,9 @@ static void press(int x, int y)
     struct window *w = window_at(x, y);
     if (!w)
         return;
-    if (wm_focused() != w)
-        wm_raise(w);
+    int behind = wm_focused() != w;
+    if (behind)
+        bring_to_front(w);
     enum title_button b = button_at(w, x, y);
     int edges = resize_edges(w, x, y);
     if (b != BUTTON_NONE) {
@@ -1053,6 +1072,10 @@ static void press(int x, int y)
         grab.win = w;
         send_clicks(w, WM_MOUSE_DOWN, x, y, count_clicks(PART_CONTENT));
     }
+    /* What this press reached was on the screen, so it could be an answer. The rest of the window
+     * comes into view only now. The press can have closed the window: w is only compared. */
+    if (behind && wm_focused() == w)
+        wm_ask(w);
 }
 
 /* Drags the grabbed edges to follow the pointer at (x, y), keeping the minimum size and
@@ -1305,8 +1328,10 @@ static void draw_popup(void)
 static struct wm_popup *forget_popup(void)
 {
     struct wm_popup *p = popup;
-    if (p)
+    if (p) {
         wm_invalidate(p->rect);
+        uncovered();
+    }
     popup = NULL;
     popup_hover = 0;
     popup_held = 0;

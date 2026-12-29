@@ -796,6 +796,319 @@ static void test_new_screen(void)
     CHECK(answers == 1, "a later answer did not count");
 }
 
+/* ---------- a question that something covers ---------- */
+
+/* A popup over the question's answer, which closes when the button goes up in it, and one that
+ * ignores the mouse. */
+static void menu_mouse(struct wm_popup *p, const struct wm_mouse_event *e)
+{
+    (void)p;
+    if (e->action == WM_MOUSE_UP)
+        wm_close_popup();
+}
+
+static void menu_draw(struct wm_popup *p, struct rect damage)
+{
+    (void)p, (void)damage;
+}
+
+static struct wm_popup menu = { .rect = { 90, 90, 300, 200 }, .draw = menu_draw,
+                                .mouse = menu_mouse };
+static struct window *cover;
+
+static void click_close_button(void)
+{
+    struct rect r = wm_content_rect(cover);
+    click(r.x + r.w - 10, r.y - 10);
+}
+
+static void click_minimize(void)
+{
+    struct rect r = wm_content_rect(cover);
+    click(r.x + r.w - 50, r.y - 10);
+}
+
+static void drag_away(void)
+{
+    struct rect r = wm_content_rect(cover);
+    aim(r.x + 100, r.y - 10);
+    packet(0, 0, 1);
+    for (int i = 0; i < 4; i++)
+        packet(100, 0, 1);
+    hand_x += 400;
+    packet(0, 0, 0);
+}
+
+static void drag_edge(void)
+{
+    struct rect r = wm_content_rect(cover);
+    aim(r.x, r.y + 100);
+    packet(0, 0, 1);
+    packet(100, 0, 1);
+    hand_x += 100;
+    packet(0, 0, 0);
+}
+
+static void double_click_title(void)
+{
+    struct rect r = wm_content_rect(cover);
+    click(r.x + 100, r.y - 10);
+    click(r.x + 100, r.y - 10);
+}
+
+static void click_beside_menu(void)
+{
+    click(700, 600);
+}
+
+static void click_in_menu(void)
+{
+    click(380, 280);
+}
+
+/* The bottom of the question's window, which the cover leaves free. */
+static void click_free_part(void)
+{
+    click_in(win, BUTTON_X, 190);
+}
+
+static void close_it(void)
+{
+    wm_close(cover);
+}
+
+static void hide_it(void)
+{
+    wm_hide(cover);
+}
+
+static void move_it(void)
+{
+    wm_move(cover, 550, 100);
+}
+
+static void restore_it(void)
+{
+    wm_restore(cover);
+}
+
+static void shrink_it(void)
+{
+    wm_move(cover, 550, 100);
+    wm_resize(cover, 200, 100);
+}
+
+static void raise_question(void)
+{
+    wm_raise(win);
+}
+
+static void close_menu(void)
+{
+    wm_close_popup();
+}
+
+static void cover_all(void)
+{
+    cover = open_window();
+}
+
+static void cover_upper_half(void)
+{
+    cover = open_window();
+    wm_resize(cover, 400, 100);
+}
+
+/* It is at (550, 100), beside the question, once it is restored. */
+static void cover_maximized(void)
+{
+    cover = open_window();
+    wm_move(cover, 550, 100);
+    wm_maximize(cover);
+}
+
+static void cover_menu(void)
+{
+    wm_open_popup(&menu);
+}
+
+static const struct {
+    const char *name;
+    void (*cover)(void);
+    void (*click)(void);                        /* what takes it away, one of these: with the */
+    void (*key)(void);                          /* mouse, or as a key does it */
+} covers[] = {
+    { "a click closes the window above", cover_all, click_close_button, NULL },
+    { "a click minimizes it", cover_all, click_minimize, NULL },
+    { "it is dragged away", cover_all, drag_away, NULL },
+    { "its edge is dragged", cover_all, drag_edge, NULL },
+    { "a double click restores it", cover_maximized, double_click_title, NULL },
+    { "a click beside a menu closes it", cover_menu, click_beside_menu, NULL },
+    { "a click in a menu closes it", cover_menu, click_in_menu, NULL },
+    { "a click raises the question", cover_upper_half, click_free_part, NULL },
+    { "a key closes the window above", cover_all, NULL, close_it },
+    { "a key hides it", cover_all, NULL, hide_it },
+    { "a key moves it", cover_all, NULL, move_it },
+    { "a key restores it", cover_maximized, NULL, restore_it },
+    { "a key makes it smaller", cover_all, NULL, shrink_it },
+    { "a key raises the question", cover_all, NULL, raise_question },
+    { "a key closes a menu", cover_menu, NULL, close_menu },
+};
+
+/* The question was on the screen, and then something covers it for long. When that goes, a click
+ * from before the repaint that shows the question again is not the answer, and neither is one at
+ * most half a second later. */
+static void uncover(int i)
+{
+    open_and_ask();
+    now += 10 * HALF;
+    covers[i].cover();
+    turn();
+    now += 10 * HALF;
+    turn();
+    if (covers[i].click)
+        covers[i].click();
+    else
+        covers[i].key();
+    now += 2 * HALF;
+    click_button();
+    now += 2 * HALF;
+    turn();
+    CHECK(answers == 0, "%s: a click from before the repaint answered", covers[i].name);
+    now += HALF;
+    click_button();
+    turn();
+    CHECK(answers == 0, "%s: an answer half a second after the repaint", covers[i].name);
+    now += HALF + 1;
+    click_button();
+    turn();
+    CHECK(answers == 1, "%s: a later answer did not count", covers[i].name);
+}
+
+static void test_uncovered(void)
+{
+    for (int i = 0; i < (int)(sizeof(covers) / sizeof(covers[0])); i++) {
+        pid_t child = fork();
+        if (child == 0) {
+            uncover(i);
+            fflush(stdout);
+            _exit(0);
+        }
+        int status = 1;
+        waitpid(child, &status, 0);
+        if (status != 0)
+            exit(1);
+    }
+}
+
+/* An answer that can be seen counts, although its window is behind another one. The next press must
+ * wait, because the rest of the window comes into view only now. */
+static void test_answer_behind(void)
+{
+    open_and_ask();
+    now += 10 * HALF;
+    cover = open_window();
+    wm_move(cover, 300, 100);                   /* the safe answer is below it, the other is not */
+    turn();
+    now += 10 * HALF;
+    click_button();
+    now += 10 * HALF;
+    turn();
+    CHECK(answers == 1, "an answer that could be seen did not count");
+}
+
+/* The question is in front. A click beside its answers, or raising its window once more, changes
+ * nothing about how long it has been on the screen. */
+static void test_click_in_front(void)
+{
+    open_and_ask();
+    now += 10 * HALF;
+    click_free_part();
+    wm_raise(win);
+    now += HALF + 1;
+    click_button();
+    now += 10 * HALF;
+    turn();
+    CHECK(answers == 1, "a click in the same window, or raising it, started the time again");
+}
+
+/* A press that does nothing counts as the last one for a question all the same. */
+static void test_ignored_press(void)
+{
+    open_and_ask();
+    now += 10 * HALF;
+    cover = open_window();
+    turn();
+    now += 10 * HALF;
+    click_close_button();
+    turn();
+    now += HALF - 5;
+    click(hand_x, hand_y);                      /* now the question's close button is there */
+    turn();
+    CHECK(windows() == 1, "a quick second click closed the window below");
+    now += 7;
+    click_button();
+    turn();
+    CHECK(answers == 0, "an answer right after a click that did nothing");
+}
+
+/* The button goes up in a menu at another place than where it went down, and that closes the menu.
+ * A click there that came before the screen showed it was for the menu. */
+static void test_release_elsewhere(void)
+{
+    open_window();
+    wm_open_popup(&menu);
+    turn();
+    now += 10 * HALF;
+    aim(150, 150);
+    packet(0, 0, 1);
+    packet(50, 50, 1);
+    packet(0, 0, 0);
+    hand_x += 50;
+    hand_y += 50;
+    now += 2 * HALF;
+    click(200, 200);
+    now += 2 * HALF;
+    turn();
+    CHECK(!wm_current_popup() && presses == 0, "a click for the menu went to the window below it");
+}
+
+/* A double click opens a folder: the list has other items now. Another one at the same place, which
+ * came before the screen showed them, must not open one of those. */
+static struct widget list;
+static int opened;
+static const char *const items[] = { "One", "Two", "Three", "Four" };
+
+static void on_open(struct widget *wd, void *user)
+{
+    (void)user;
+    opened++;
+    widget_set_items(wd, items, 4, 0);
+}
+
+static void test_list_unseen(void)
+{
+    win = wm_create(&question_class, "List", 100, 100, 400, 200, &panel);
+    widget_panel_init(&panel, win);
+    widget_list(&panel, &list, 20, 20, 200, 4, items, 4, 0);
+    widget_on_submit(&list, on_open, NULL);
+    turn();
+    now += 10 * HALF;
+    click_in(win, 60, 50);
+    click_in(win, 60, 50);
+    now += 2 * HALF;
+    click_in(win, 60, 50);
+    click_in(win, 60, 50);
+    now += 2 * HALF;
+    turn();
+    CHECK(opened == 1, "%d items were opened", opened);
+    now++;
+    click_in(win, 60, 50);
+    click_in(win, 60, 50);
+    turn();
+    CHECK(opened == 2, "a double click on the new items did nothing");
+}
+
 static const struct {
     const char *name;
     void (*run)(void);
@@ -829,6 +1142,12 @@ static const struct {
     { "the pointer over the answers", test_hover_is_no_question },
     { "a window that is shown again with its question", test_shown_again },
     { "a new resolution during a question", test_new_screen },
+    { "a question that something covered", test_uncovered },
+    { "an answer in a window behind another one", test_answer_behind },
+    { "a click beside the answers", test_click_in_front },
+    { "an answer after a click that did nothing", test_ignored_press },
+    { "a menu where the button goes up at another place", test_release_elsewhere },
+    { "a double click on items that nobody has seen", test_list_unseen },
 };
 
 /* When each test starts: a normal time, and in the seconds before the ticks start again from 0.
