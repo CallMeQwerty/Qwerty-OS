@@ -143,10 +143,7 @@ int vfs_rmdir(const char *path);
  * then take the old one's place. Anything else at to is VFS_ERR_EXISTS. A directory takes its
  * contents along, mount points included, but cannot be a mount point itself. */
 int vfs_rename(const char *from, const char *to);
-/* The same, but it replaces nothing: a file at to is VFS_ERR_EXISTS, too. Looking with vfs_stat
- * first would not do, because another thread can take the name in between. Where letter case does
- * not matter, to can lead to the file or directory itself, and then only its spelling changes. */
-int vfs_rename_new(const char *from, const char *to);
+/* vfs_rename_onto in fs/file.h does not replace a file that the caller does not know of. */
 
 /* Do both paths lead to the same file or directory? Returns 1 or 0, or an error if one of them
  * leads nowhere. Only the file system can tell: "/a/../b" is "/b", and where letter case does

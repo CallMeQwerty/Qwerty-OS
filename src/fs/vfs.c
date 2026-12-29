@@ -525,6 +525,11 @@ static void fill_stat(const struct vnode *node, struct vfs_stat *out)
     out->size = node->type == VFS_FILE ? node->size : 0;
 }
 
+int file_same(const struct file *a, const struct file *b)
+{
+    return a->node == b->node;                  /* neither changes while the file is open */
+}
+
 void file_stat(const struct file *f, struct vfs_stat *out)
 {
     MUTEX_HOLD(&lock);
@@ -662,10 +667,10 @@ int vfs_rmdir(const char *path)
     return r;
 }
 
-/* vfs_rename of the entry node at from, once both places are known, or without replace
- * vfs_rename_new. */
-static int move_entry(struct vnode *node, const struct place *from, const struct place *to,
-                      int replace)
+/* vfs_rename of the entry node at from, once both places are known. With any it replaces whatever
+ * file is there, otherwise only known, which can be NULL. */
+static int move_entry(struct vnode *node, const struct place *from, const struct place *to, int any,
+                      const struct vnode *known)
 {
     if (no_entry(&to->name))
         return VFS_ERR_EXISTS;                  /* a directory, whichever it is */
@@ -682,7 +687,9 @@ static int move_entry(struct vnode *node, const struct place *from, const struct
     if (r != 0 && r != VFS_ERR_NOT_FOUND)
         return r;
     /* there can be node itself, under a name that its file system finds equal. */
-    if (there && there != node && (!replace || there->type == VFS_DIR || node->type == VFS_DIR))
+    int replaces = there && (any || there == known) && there->type != VFS_DIR &&
+                   node->type != VFS_DIR;
+    if (there && there != node && !replaces)
         r = VFS_ERR_EXISTS;
     else if ((r = may_change(from->dir, node)) == 0 && (r = may_change(to->dir, there)) == 0)
         r = ops->rename(node, from->dir, to->dir, &to->name, there != node ? there : NULL);
@@ -691,7 +698,7 @@ static int move_entry(struct vnode *node, const struct place *from, const struct
     return r;
 }
 
-static int rename_path(const char *from, const char *to, int replace)
+static int rename_path(const char *from, const char *to, int any, const struct vnode *known)
 {
     MUTEX_HOLD(&lock);
     struct place old, new;
@@ -706,7 +713,7 @@ static int rename_path(const char *from, const char *to, int replace)
     if (r == 0) {
         r = mount_on(node) ? VFS_ERR_BUSY : find_place(to, &new);
         if (r == 0) {
-            r = move_entry(node, &old, &new, replace);
+            r = move_entry(node, &old, &new, any, known);
             vfs_put(new.dir);
         }
         vfs_put(node);
@@ -717,12 +724,12 @@ static int rename_path(const char *from, const char *to, int replace)
 
 int vfs_rename(const char *from, const char *to)
 {
-    return rename_path(from, to, 1);
+    return rename_path(from, to, 1, NULL);
 }
 
-int vfs_rename_new(const char *from, const char *to)
+int vfs_rename_onto(const char *from, const char *to, const struct file *known)
 {
-    return rename_path(from, to, 0);
+    return rename_path(from, to, 0, known ? known->node : NULL);
 }
 
 /* Finds the nodes of both paths and holds them. */

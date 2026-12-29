@@ -115,8 +115,8 @@ system can be tested without a display:
     once the archive is gone from memory. It must start. The archive has two names twice: the
     second `twice` must replace the first, and the second `note`, which does not fit, must
     leave the first as it was.
-17. Boot a fourteenth time with the same archive and `-m 4M`, too little for the desktop. All the
-    files must be there in text mode, the second `note` too.
+17. Boot a fourteenth time with the same archive and `-m 4352K`, too little for the desktop. All
+    the files must be there in text mode, the second `note` too.
 18. Boot a fifteenth time with two modules, of which the second is the archive. Its files must be
     there, only the first module's 64 KiB may stay reserved, and `mem` must list both.
 19. Boot a sixteenth time with three disks and a CD. `disks` must list the disks and not the CD

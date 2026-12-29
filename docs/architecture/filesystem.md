@@ -48,7 +48,7 @@ vfs_close(fd);
 | `vfs_read`, `vfs_write`, `vfs_seek`, `vfs_truncate`, `vfs_fstat` | An open file |
 | `vfs_readdir` | The next entries of a directory opened with `VFS_READ`, as many as the caller has room for, each with its name, type and size |
 | `vfs_stat`, `vfs_mkdir`, `vfs_unlink`, `vfs_rmdir`, `vfs_rename` | Files and directories by path |
-| `vfs_rename_new` | `vfs_rename` that never replaces a file. It looks and renames in one step, so no other thread can take the name in between |
+| `vfs_rename_onto` (`fs/file.h`) | `vfs_rename` that replaces only the file that the caller has open, or none. It looks and renames in one step, so no other thread can take the name in between |
 | `vfs_same`, `vfs_is_inside`, `vfs_has_mount` | How paths relate: the same file, a directory in another one, a mount point at or below a directory |
 | `vfs_changes` | A number that changes with the tree: is a listing still right? |
 | `vfs_keep`, `vfs_keep_new`, `vfs_let_go` | For a while, only one thread can change a file or a directory with everything in it, or a new one from the start |
@@ -111,7 +111,7 @@ last name, which the calls then look up, create or remove.
 - `..` is followed, not cut out of the text: in `/a/../b`, `/a` must exist and be a directory.
 - A slash at the end says that the path names a directory. `/notes.txt/` is
   `VFS_ERR_NOT_DIR` if `/notes.txt` is a file.
-- `vfs_rmdir`, `vfs_rename` and `vfs_rename_new` refuse a path whose last name is `.` or `..`.
+- `vfs_rmdir`, `vfs_rename` and `vfs_rename_onto` refuse a path whose last name is `.` or `..`.
 - There is no current directory. The shell keeps its own and puts it in front of relative
   paths.
 - Never compare two paths as text to find out whether they are the same file: `/a/../b` is `/b`,
@@ -176,7 +176,7 @@ only absolute paths.
 | Something that another thread keeps with `vfs_keep` is changed, removed or renamed, or a directory above it is renamed | `VFS_ERR_KEPT` |
 | A directory is moved into itself or below | `VFS_ERR_INTO_ITSELF`. `vfs_rename` walks up from the new place and looks for the directory |
 | Something is moved to another file system | `VFS_ERR_CROSS_FS`: the caller copies and removes |
-| A directory, or anything onto a directory, is moved to a path that exists | `VFS_ERR_EXISTS`. Only a file replaces a file, and with `vfs_rename_new` not even that |
+| A directory, or anything onto a directory, is moved to a path that exists | `VFS_ERR_EXISTS`. Only a file replaces a file, and with `vfs_rename_onto` only the one that the caller has open |
 | The root or a mount point is removed or renamed | `VFS_ERR_BUSY` |
 | A directory above a mount point is renamed | The mounted file system moves along: the mount table points at the vnode, not at a path |
 | A file system with open files, or with another one mounted in it, is unmounted | `VFS_ERR_BUSY`. A file whose descriptor was closed during a call of another thread is open until that call is over |
@@ -374,4 +374,6 @@ mode, nothing is kept, and the files may have it all.
   the source is still there. Every attempt must be refused, from the moment the copy is made. And
   while `cp` and `mv` run, another thread gives a file of its own the target's name, one turn later
   each time, until the command is quicker: that file must never be lost, on the "disk" not even if
-  the name has other capitals.
+  the name has other capitals, and also not if the thread first removes a file or a folder that had
+  the name at the start. `cp` must stop if it cannot look at the target, whichever look fails, and
+  must have closed a file that it replaced before it makes the next copy.

@@ -1,5 +1,6 @@
 #include "apps/files.h"
 #include "drivers/keyboard.h"
+#include "fs/file.h"
 #include "fs/path.h"
 #include "fs/tree.h"
 #include "fs/vfs.h"
@@ -664,7 +665,7 @@ static int rename_target(void)
     if (r == 0) {
         r = path_of_new_name(&to);
         if (r == 0)
-            r = vfs_rename_new(path_text(&from), path_text(&to));
+            r = vfs_rename_onto(path_text(&from), path_text(&to), NULL);
         path_free(&to);
     }
     path_free(&from);

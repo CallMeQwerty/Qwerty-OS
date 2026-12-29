@@ -147,7 +147,8 @@ renames and deletes. How it looks and answers is in the
   takes 1,023 characters and shows the end of a longer path.
 - **Names.** The name for a new folder or for renaming must not have a `/`; every other rule is
   the file system's. `vfs_rename` would replace a file without a word, so the app calls
-  `vfs_rename_new`, which refuses a name that exists, also one that a command has only just made.
+  `vfs_rename_onto` without a file to replace. That refuses a name that exists, also one that a
+  command has only just made.
   There is one exception: on a file system that ignores letter case, the new name can find the
   file itself, and then only its spelling changes.
 - **Deleting.** `tree_count` counts what is in a folder for the question, and `tree_remove`,

@@ -40,4 +40,12 @@ int file_truncate(struct file *f, uint32_t size);
 void file_stat(const struct file *f, struct vfs_stat *out);
 int file_readdir(struct file *f, struct vfs_dirent *out, uint32_t max);
 
+/* Are both the same file or directory, opened twice? */
+int file_same(const struct file *a, const struct file *b);
+/* vfs_rename that replaces only the file that known has open, or with NULL nothing: any other file
+ * at to is VFS_ERR_EXISTS. Looking at to first would not do, because another thread can remove what
+ * is there, or take the name, in between. Where letter case does not matter, to can lead to the
+ * file or directory itself, and then only its spelling changes. */
+int vfs_rename_onto(const char *from, const char *to, const struct file *known);
+
 #endif

@@ -192,12 +192,15 @@ rm: ../papers: is the current directory or contains it
   - Two sources of one command never land on each other. `mv a/x b/x dir` moves the first
     and refuses the second, and `mv a/x dir/x dir` moves neither.
   - Only a file replaces a file. Directories are never replaced or merged.
-  - Only a file that was there when the command began is replaced. `look_at_targets` looks for all
-    of them before anything changes. Where nothing was, `vfs_rename_new` takes the last step, and
-    refuses a file that has got the name since: whoever typed the command did not know of it.
+  - Only a file that was there when the command began is replaced, and not another one that has got
+    its name since: whoever typed the command did not know of it. `look_at_targets` opens those
+    files before anything changes, because an open file shows which one it is, and
+    `vfs_rename_onto` takes the last step: it replaces that file or none. Each is closed as soon as
+    it is replaced, so its space is free for the next copy. If a target cannot be looked at, its
+    source is refused with that error.
 - **Copies are complete or not there.** The copy is made next to the target under a free name,
-  `copy0.tmp` or a higher number, and `vfs_rename` gives it the target's name once every byte is
-  written. From its first moment nobody else can change it or put something into it. If anything
+  `copy0.tmp` or a higher number, and `vfs_rename_onto` gives it the target's name once every byte
+  is written. From its first moment nobody else can change it or put something into it. If anything
   fails, the target is what it was, and the unfinished copy is removed. If that fails too, or the
   copy is not found, `cp` says where to look. When QEMU is closed in the middle, only `copy0.tmp`
   is left. The price is that replacing a file needs room for the old and the new one together.
