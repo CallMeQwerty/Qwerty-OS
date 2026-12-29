@@ -717,8 +717,10 @@ int vfs_rmdir(const char *path)
     return r;
 }
 
-/* vfs_rename of the entry node at from, once both places are known. */
-static int move_entry(struct vnode *node, const struct place *from, const struct place *to)
+/* vfs_rename of the entry node at from, once both places are known, or without replace
+ * vfs_rename_new. */
+static int move_entry(struct vnode *node, const struct place *from, const struct place *to,
+                      int replace)
 {
     if (no_entry(&to->name))
         return VFS_ERR_EXISTS;                  /* a directory, whichever it is */
@@ -735,7 +737,7 @@ static int move_entry(struct vnode *node, const struct place *from, const struct
     if (r != 0 && r != VFS_ERR_NOT_FOUND)
         return r;
     /* there can be node itself, under a name that its file system finds equal. */
-    if (there && there != node && (there->type == VFS_DIR || node->type == VFS_DIR))
+    if (there && there != node && (!replace || there->type == VFS_DIR || node->type == VFS_DIR))
         r = VFS_ERR_EXISTS;
     else if ((r = may_change(from->dir, node)) == 0 && (r = may_change(to->dir, there)) == 0)
         r = ops->rename(node, from->dir, to->dir, &to->name, there != node ? there : NULL);
@@ -744,7 +746,7 @@ static int move_entry(struct vnode *node, const struct place *from, const struct
     return r;
 }
 
-int vfs_rename(const char *from, const char *to)
+static int rename_path(const char *from, const char *to, int replace)
 {
     MUTEX_HOLD(&lock);
     struct place old, new;
@@ -759,13 +761,23 @@ int vfs_rename(const char *from, const char *to)
     if (r == 0) {
         r = mount_on(node) ? VFS_ERR_BUSY : find_place(to, &new);
         if (r == 0) {
-            r = move_entry(node, &old, &new);
+            r = move_entry(node, &old, &new, replace);
             vfs_put(new.dir);
         }
         vfs_put(node);
     }
     vfs_put(old.dir);
     return r;
+}
+
+int vfs_rename(const char *from, const char *to)
+{
+    return rename_path(from, to, 1);
+}
+
+int vfs_rename_new(const char *from, const char *to)
+{
+    return rename_path(from, to, 0);
 }
 
 /* Finds the nodes of both paths and holds them. */

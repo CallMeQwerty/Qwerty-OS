@@ -986,7 +986,7 @@ static int random_rename(struct model *m)
     if (!random_target(m, from, 7) || !random_target(m, to, 2))
         return 0;
     struct entry *e = find(m, from->path), *there = find(m, to->path);
-    int is_dir = e && e->object->type == VFS_DIR, want;
+    int is_dir = e && e->object->type == VFS_DIR, replace = rng() % 2, want;
     if (from->error)
         want = from->error;
     else if (!e)
@@ -1003,7 +1003,7 @@ static int random_rename(struct model *m)
         want = VFS_ERR_CROSS_FS;
     else if (same(to->dir, from->path, PATH_SIZE) || is_below(to->dir, from->path))
         want = VFS_ERR_INTO_ITSELF;
-    else if (there && there != e && (is_dir || there->object->type == VFS_DIR))
+    else if (there && there != e && (!replace || is_dir || there->object->type == VFS_DIR))
         want = VFS_ERR_EXISTS;
     else
         want = 0;
@@ -1013,10 +1013,10 @@ static int random_rename(struct model *m)
         if (m->entries[i].object && is_below(m->entries[i].path, from->path) &&
             strlen(m->entries[i].path) - from_len + to_len >= PATH_SIZE)
             return 0;
-    int got = vfs_rename(from->text, to->text);
+    int got = replace ? vfs_rename(from->text, to->text) : vfs_rename_new(from->text, to->text);
     if (got != want)
         kprintf("fstest: renaming to %s\n", to->text);
-    if (expect(m, "vfs_rename", from, got, want) != 0)
+    if (expect(m, replace ? "vfs_rename" : "vfs_rename_new", from, got, want) != 0)
         return -1;
     if (want || there == e)
         return 0;

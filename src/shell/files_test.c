@@ -741,6 +741,100 @@ static int test_copy_meanwhile(void)
     return 0;
 }
 
+/* A user who gives the file mine the name of a command's target while the command runs, so many turns
+ * after it has begun. result is what the rename returned. */
+static struct {
+    const char *kept;                           /* what mv keeps, or NULL for cp */
+    char copy[24], mine[24];
+    const char *target;
+    int wait, result;
+} taker;
+
+/* Has the command looked at its targets? The first thing that mv does then is to keep its source,
+ * and cp makes its copy. */
+static int has_begun(void)
+{
+    if (!taker.kept)
+        return there(taker.copy);
+    int r = vfs_open(taker.kept, VFS_WRITE);
+    if (r >= 0)
+        vfs_close(r);
+    return r == VFS_ERR_KEPT;
+}
+
+static void take_name(void *arg)
+{
+    (void)arg;
+    while (!__atomic_load_n(&stop_changing, __ATOMIC_RELAXED) && !has_begun())
+        thread_yield();
+    for (int i = 0; i < taker.wait && !__atomic_load_n(&stop_changing, __ATOMIC_RELAXED); i++)
+        thread_yield();
+    taker.result = vfs_rename_new(taker.mine, taker.target);
+}
+
+/* cp and mv replace the files that were there when they began, and no other. One that gets the name
+ * later, at any moment until the command is over, stays: then the command fails, the source is
+ * whole, and the copy goes. */
+static int test_name_taken(void)
+{
+    static const struct {
+        const char *line, *kept, *source, *target;
+    } takes[] = {
+        { "cp f m/new", NULL, "/fstest/f", "/fstest/m/NEW" },
+        { "mv f m/new", "/fstest/f", "/fstest/f", "/fstest/m/New" },
+        { "cp f t/new", NULL, "/fstest/f", "/fstest/t/new" },
+        { "mv f t/new", "/fstest/f", "/fstest/f", "/fstest/t/new" },
+        { "cp -r d m/new", "/fstest/d/f", "/fstest/d/f", "/fstest/m/neW" },
+        { "mv d t/new", "/fstest/d/f", "/fstest/d/f", "/fstest/t/new" },
+        { "cp g f m", NULL, "/fstest/f", "/fstest/m/F" },       /* while it copies g, too */
+        { "mv g f t", "/fstest/g", "/fstest/f", "/fstest/t/f" },
+    };
+    int refused = 0, losses = 0;
+    for (unsigned i = 0; i < sizeof(takes) / sizeof(takes[0]); i++) {
+        const char *line = takes[i].line, *source = takes[i].source;
+        int moving = line[0] == 'm', dir = strcmp(source, "/fstest/d/f") == 0, before = refused;
+        taker.kept = takes[i].kept;
+        taker.target = takes[i].target;
+        ksnprintf(taker.copy, sizeof(taker.copy), "/fstest/%c/copy0.tmp", taker.target[8]);
+        ksnprintf(taker.mine, sizeof(taker.mine), "/fstest/%c/mine", taker.target[8]);
+        /* Later by a turn each time, until the command is quicker. On a busy PC it can be that in
+         * the first round already: then once more. */
+        int late = 0;
+        for (taker.wait = 0; refused == before || !late; ) {
+            WORKS("mkdir d t");
+            CHECK(make("/fstest/f", 1) && make("/fstest/g", 2) && make("/fstest/d/f", 1) &&
+                  make(taker.mine, 3));
+            stop_changing = 0;
+            files_quiet(refused > 0);           /* the smoke test looks for one message */
+            mutex_yield_always(1);
+            struct thread *t = thread_create("user", take_name, NULL);
+            int r = t ? run(line) : 0;
+            __atomic_store_n(&stop_changing, 1, __ATOMIC_RELAXED);
+            mutex_yield_always(0);
+            files_quiet(1);
+            if (t)
+                thread_join(t);
+            late = taker.result != 0;
+            CHECK(r != 0 && !there(taker.copy));
+            if (!late) {
+                CHECK(r == -1 && is(taker.target, 3) && is(source, 1));
+                refused++;
+                CHECK(++taker.wait < 1000);
+            } else {
+                CHECK(++losses < 200);
+                CHECK(taker.result == VFS_ERR_EXISTS && r == 1 && is(taker.mine, 3));
+                CHECK(dir ? count(taker.target) == 1 : is(taker.target, 1));
+                CHECK(there(source) == !moving);
+            }
+            run("rm -r d f g t m/mine m/new m/f m/g");  /* some of them are there */
+            CHECK(count("/fstest/m") == 0 && count("/fstest") == 1);
+        }
+    }
+    kprintf("fstest: cp and mv left another file alone that took a target's name %d times\n",
+            refused);
+    return 0;
+}
+
 /* As soon as rm has begun, moves its directory away and another one to the same path. */
 static void replace_directory(void *arg)
 {
@@ -817,7 +911,8 @@ int files_test(void)
     heap_get_stats(&before);
     if (r != 0 || test_same_file() != 0 || test_failures() != 0 || test_directories() != 0 ||
         test_cwd() != 0 || test_deep(path) != 0 || test_meanwhile() != 0 ||
-        test_copy_meanwhile() != 0 || test_rm_meanwhile() != 0 || test_cat() != 0)
+        test_copy_meanwhile() != 0 || test_name_taken() != 0 || test_rm_meanwhile() != 0 ||
+        test_cat() != 0)
         r = -1;
     heap_get_stats(&after);
     files_quiet(0);

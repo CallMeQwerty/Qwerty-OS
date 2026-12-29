@@ -92,6 +92,7 @@ command, as in `Terminal: cp` (`wm_set_note`), so that it does not look stuck.
 | deletes or replaces a file that the command reads | The command reads the old file [to its end](filesystem.md#in-use-moved-removed) |
 | changes, adds, renames or deletes something in what `cp -r` or `mv` takes, or `rm -r` removes | Files and the Text Editor say "a command is still using it", and nothing changes ([`vfs_keep`](filesystem.md#in-use-moved-removed)). A text stays in the editor, and can be saved once the command is over |
 | does that with the copy that `cp` or `mv` is making, `copy0.tmp` | The same. With `mv` it goes on until the original is gone, also when the copy has its name already. So a copy is complete, and `mv` to another file system removes only what it has copied |
+| gives another file the name that `cp` or `mv` is going to use | That file stays. At its end the command says `already exists`: the source is whole, and the unfinished copy is removed. Only a file that had the name when the command began is replaced |
 | renames or deletes a folder that has one of these in it | The same, and nothing in the folder is deleted |
 | deletes something else in Files | It goes, though the command changes files all the time ([Files](apps.md#files)) |
 
@@ -190,6 +191,9 @@ rm: ../papers: is the current directory or contains it
   - Two sources of one command never land on each other. `mv a/x b/x dir` moves the first
     and refuses the second, and `mv a/x dir/x dir` moves neither.
   - Only a file replaces a file. Directories are never replaced or merged.
+  - Only a file that was there when the command began is replaced. `look_at_targets` looks for all
+    of them before anything changes. Where nothing was, `vfs_rename_new` takes the last step, and
+    refuses a file that has got the name since: whoever typed the command did not know of it.
 - **Copies are complete or not there.** The copy is made next to the target under a free name,
   `copy0.tmp` or a higher number, and `vfs_rename` gives it the target's name once every byte is
   written. From its first moment nobody else can change it or put something into it. If anything
