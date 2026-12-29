@@ -1062,8 +1062,9 @@ It uses the widgets above and no colors of its own.
   "Save" and "Save as" at y = 44, 8 px apart; the text, a [view](#view), at y = 76; and 8 px below
   it the status line.
 - **Path.** "New file" for a text without a file. While there are changes, " (not saved)" follows,
-  until they are saved or undone. A path that is too long is shortened in its middle, never what
-  follows it.
+  until they are saved or undone. It follows also when the file is no longer there, within a second,
+  until the text is saved or the file is back. A path that is too long is shortened in its middle,
+  never what follows it.
 - **Status line.** The caret's line and column, from 1, in `surface-text-muted`. A message takes
   its place in `surface-text` until the next key or press in the text: the file's name, a colon,
   and what happened, as in "notes.txt: saved", "notes.txt: not a text file" or "notes.txt: nothing
@@ -1084,7 +1085,9 @@ It uses the widgets above and no colors of its own.
 - **Questions.** They take the place of the path, with the answers below, and the text stays in
   view, disabled. Cancel has the focus, so Enter cancels, and so does Escape. No answer is primary.
   - Closing the window or opening another file with changes that are not saved: `Save the changes
-    to "notes.txt"?`, or `Save the new file?`, with Save, Don't save and Cancel.
+    to "notes.txt"?`, or `Save the new file?`, with Save, Don't save and Cancel. If the file is
+    gone, also without changes: `"notes.txt" is no longer there. Save it again?`, with the same
+    answers.
   - Saving over a file that something else has changed since it was opened: `"notes.txt" has
     changed on the disk. Overwrite it?`, with Overwrite, Save as and Cancel. If it changes again
     before the answer, the editor asks again, and says so in the status line.
