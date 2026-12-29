@@ -41,7 +41,11 @@ messages appear in the Terminal window. `console_use_vga` switches back.
   those rows of the Terminal window.
 - **Formatted output.** `kprintf` passes its arguments to `vformat` in `lib/printf.c`, which
   hands each character to an emit function. `ksnprintf` uses the same engine to write into a
-  string. Both support `%c %s %d %i %u %x %p %%` with the `0` flag and a width.
+  string. Both know `%c %s %d %i %u %x %X %o %p %%` with the flags, the width and the precision
+  of C, and its sizes for whole numbers. `%f` and `%n` come out as they stand in the format, without
+  their argument, and from a letter that they do not know on, such as the `L` of `%Lf`, so does the
+  rest of the format. A [host test](tests.md#printf) compares the engine with the `printf` of the
+  machine.
 - **Flush hook.** `console_flush` calls a hook that the GUI sets to repaint the screen. The
   panic screen and `halt` call it, so their last words reach the screen before the CPU stops.
 
