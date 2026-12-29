@@ -42,6 +42,7 @@
 #define PATH_SIZE   160
 #define TEXT_SIZE   320                         /* a path as passed, with its detours */
 #define CHECK_EVERY 64
+#define WATCHES     4                           /* directories in the model that stay open */
 
 /* Prints why a test failed and returns -1 from it. */
 #define FAIL(...)                                                                          \
@@ -708,10 +709,22 @@ struct target {
     int error;                                  /* what following text up to its last name gives */
 };
 
+/* A directory that stays open, as the one that the Files app shows, and what was known about it
+ * after the last call: that must be enough to notice every change of it. */
+struct watch {
+    struct file *file;                          /* NULL: free */
+    struct model_object *object;
+    char path[PATH_SIZE];
+    uint32_t moves, changed;                    /* vfs_moves() and file_changes() */
+    uint32_t print;                             /* of its listing */
+};
+
 struct model {
     struct entry entries[ENTRIES];
     struct handle handles[HANDLES];
-    struct target a, b;
+    struct watch watches[WATCHES];
+    struct target a, b;                         /* of this call, or with an empty dir and path */
+    char resized[PATH_SIZE];                    /* the directory of a file with a new size, or "" */
     char other[PATH_SIZE];
     uint8_t buf[FILE_LIMIT], data[FILE_LIMIT];
     uint32_t done, refused;                     /* calls that succeeded, and that had to fail */
@@ -740,6 +753,23 @@ static struct entry *find(struct model *m, const char *path)
         if (m->entries[i].object && same(m->entries[i].path, path, PATH_SIZE))
             return &m->entries[i];
     return NULL;
+}
+
+/* The entry that leads to an object, or NULL if it was removed. */
+static struct entry *entry_of(struct model *m, const struct model_object *o)
+{
+    for (int i = 0; i < ENTRIES; i++)
+        if (m->entries[i].object == o)
+            return &m->entries[i];
+    return NULL;
+}
+
+static char *last_slash(char *path)
+{
+    char *end = path + strlen(path);
+    while (*end != '/')
+        end--;
+    return end;
 }
 
 /* Is path in dir or anywhere below it? */
@@ -860,10 +890,7 @@ static int random_target(struct model *m, struct target *t, uint32_t old)
             n += ksnprintf(t->text + n, sizeof(t->text) - n, "%s.", slash);
         } else if (kind == 1 && below > 0) {
             n += ksnprintf(t->text + n, sizeof(t->text) - n, "%s..", slash);
-            char *end = t->dir + strlen(t->dir);
-            while (*end != '/')
-                end--;
-            *end = '\0';
+            *last_slash(t->dir) = '\0';
             below--;
         } else {
             name = random_child(m, t->dir, rng() % 20 != 0);
@@ -1238,7 +1265,106 @@ static int random_call(struct model *m)
         return random_dup(m, h);
     if (kind < 13)
         return close_handle(h);
-    return random_io(m, h);
+    struct model_object *f = h->opened->object;
+    uint32_t size = f->size;
+    int r = random_io(m, h);
+    const struct entry *e = f->size != size ? entry_of(m, f) : NULL;
+    if (e) {
+        ksnprintf(m->resized, PATH_SIZE, "%s", e->path);
+        *last_slash(m->resized) = '\0';
+    }
+    return r;
+}
+
+/* ---------- open directories ---------- */
+
+/* A number for what the listing of dir shows, in any order. */
+static uint32_t listing_print(struct model *m, const char *dir)
+{
+    uint32_t all = 0;
+    for (int i = 0; i < ENTRIES; i++) {
+        const struct entry *e = &m->entries[i];
+        if (!e->object || !is_child(e->path, dir))
+            continue;
+        uint32_t print = e->object->size * 2 + (e->object->type == VFS_DIR);
+        for (const char *c = e->path + strlen(dir); *c; c++)
+            print = (print ^ (uint8_t)*c) * 0x01000193;
+        all += print * print;
+    }
+    return all;
+}
+
+static void end_watch(struct watch *w)
+{
+    if (w->file) {
+        file_put(w->file);
+        let_go(w->object);
+    }
+    w->file = NULL;
+}
+
+/* Now and then another directory. */
+static int random_watch(struct model *m)
+{
+    struct watch *w = &m->watches[rng() % WATCHES];
+    const struct entry *e = &m->entries[rng() % ENTRIES];
+    if (rng() % 16 || !e->object || e->object->type != VFS_DIR)
+        return 0;
+    end_watch(w);
+    EXPECT(0, file_open(e->path, VFS_READ, &w->file));
+    w->object = e->object;
+    w->object->users++;
+    memcpy(w->path, e->path, PATH_SIZE);
+    w->moves = vfs_moves();
+    w->changed = file_changes(w->file);
+    w->print = listing_print(m, w->path);
+    return 0;
+}
+
+/* After a call: do the numbers of the open directories tell what it changed, and nothing more? */
+static int check_watches(struct model *m)
+{
+    for (struct watch *w = m->watches; w < m->watches + WATCHES; w++) {
+        if (!w->file)
+            continue;
+        const struct entry *e = entry_of(m, w->object), *any = &m->entries[rng() % ENTRIES];
+        uint32_t changed = file_changes(w->file), moves = vfs_moves();
+        int here = e && same(e->path, w->path, PATH_SIZE);
+        if (!here || rng() % 16 == 0) {
+            int r = file_is_at(w->file, w->path);
+            if (here ? r != 1 : r >= 0)
+                FAIL("file_is_at(%s) returned %d\n", w->path, r);
+            if (any->object && file_is_at(w->file, any->path) != (any->object == w->object))
+                FAIL("file_is_at(%s) is wrong for %s\n", any->path, w->path);
+        }
+        if (!here && moves == w->moves && changed == w->changed)
+            FAIL("%s is gone or has another name, and no number tells it\n", w->path);
+        uint32_t print = e ? listing_print(m, e->path) : w->print;
+        if (print != w->print && changed == w->changed)
+            FAIL("%s has changed, but not its number\n", w->path);
+        if (changed != w->changed && !same(w->path, m->a.dir, PATH_SIZE) &&
+            !same(w->path, m->b.dir, PATH_SIZE) && !same(w->path, m->a.path, PATH_SIZE) &&
+            !same(w->path, m->resized, PATH_SIZE))
+            FAIL("the number of %s has changed, but nothing in it\n", w->path);
+        if (!e) {
+            end_watch(w);
+            continue;
+        }
+        memcpy(w->path, e->path, PATH_SIZE);
+        w->moves = moves;
+        w->changed = changed;
+        w->print = print;
+    }
+    return 0;
+}
+
+/* A random call, and then what must be right after each. */
+static int random_step(struct model *m)
+{
+    m->a.dir[0] = m->a.path[0] = m->b.dir[0] = m->resized[0] = '\0';
+    if (random_call(m) != 0 || check_watches(m) != 0)
+        return -1;
+    return random_watch(m);
 }
 
 static int test_random(struct model *m, uint32_t operations)
@@ -1246,13 +1372,15 @@ static int test_random(struct model *m, uint32_t operations)
     if (!on_disk && !add_entry(m, INNER, VFS_DIR))
         FAIL("no memory for the model\n");
     for (uint32_t op = 0; op < operations; op++)
-        if (random_call(m) != 0 || (op % CHECK_EVERY == CHECK_EVERY - 1 && check_all(m) != 0))
+        if (random_step(m) != 0 || (op % CHECK_EVERY == CHECK_EVERY - 1 && check_all(m) != 0))
             FAIL("in random call %u\n", op);
     if (check_all(m) != 0)
         return -1;
     kprintf("fstest: %u random calls: %u done, %u refused as they must be\n", operations, m->done,
             m->refused);
 
+    for (int i = 0; i < WATCHES; i++)
+        end_watch(&m->watches[i]);
     /* Remove everything through the VFS while some files are still open, leaves first. */
     for (int left = 1; left;) {
         left = 0;
@@ -1278,9 +1406,11 @@ static int test_random(struct model *m, uint32_t operations)
     return 0;
 }
 
-/* Only the model; the test's descriptors are clean_up's. */
+/* Only the model and its open directories; the test's descriptors are clean_up's. */
 static void free_model(struct model *m)
 {
+    for (int i = 0; i < WATCHES; i++)
+        end_watch(&m->watches[i]);
     for (int i = 0; i < HANDLES; i++)
         if (m->handles[i].opened && --m->handles[i].opened->handles == 0) {
             let_go(m->handles[i].opened->object);

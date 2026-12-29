@@ -151,7 +151,9 @@ static const char *test_mounts(void)
     CHECK(fs, "ramfs_create returned NULL");
     CHECK(vfs_mount("/dir/file", fs) == VFS_ERR_NOT_DIR && vfs_mount("/", fs) == VFS_ERR_BUSY,
           "a file system was mounted on a file or on the root");
+    uint32_t moves = vfs_moves();
     CHECK(vfs_mount("/dir/sub", fs) == 0, "vfs_mount failed");
+    CHECK(vfs_moves() != moves, "a mount was no move");
     CHECK(make_file("/dir/sub/inner") == 0 && stat_error("/dir/sub/../sub/inner") == 0 &&
               stat_error("/dir/sub/../file") == 0,
           "a path did not cross a mount point both ways");
@@ -170,7 +172,8 @@ static const char *test_mounts(void)
     int fd = vfs_open("/dir/sub/inner", VFS_READ);
     CHECK(fd >= 0 && vfs_unmount("/dir/sub") == VFS_ERR_BUSY && vfs_unmount("/") == VFS_ERR_BUSY,
           "a file system in use was unmounted");
-    CHECK(vfs_close(fd) == 0 && vfs_unmount("/dir/sub") == 0 &&
+    moves = vfs_moves();
+    CHECK(vfs_close(fd) == 0 && vfs_unmount("/dir/sub") == 0 && vfs_moves() != moves &&
               stat_error("/dir/sub/inner") == VFS_ERR_NOT_FOUND &&
               vfs_unmount("/dir/sub") == VFS_ERR_INVALID,
           "vfs_unmount failed");
@@ -217,12 +220,13 @@ static int changed(uint32_t *seen)
     return r;
 }
 
-/* Everything that a listing can show is counted as a change, and looking is not one. */
+/* Everything that a listing can show is counted as a change, and looking is not one. Only a
+ * directory with another name and a mount are moves. */
 static const char *test_changes(void)
 {
     struct vfs_stat st;
     struct vfs_dirent e;
-    uint32_t seen = vfs_changes();
+    uint32_t seen = vfs_changes(), moves = vfs_moves();
     int fd = vfs_open("/dir/seen", VFS_WRITE | VFS_CREATE);
     CHECK(fd >= 0 && changed(&seen), "a new file was no change");
     CHECK(vfs_write(fd, "abc", 3) == 3 && changed(&seen), "a write was no change");
@@ -238,6 +242,12 @@ static const char *test_changes(void)
     CHECK((fd = vfs_open("/dir", VFS_READ)) >= 0 && vfs_readdir(fd, &e, 1) == 1 &&
               vfs_close(fd) == 0 && vfs_stat("/dir/file", &st) == 0 && !changed(&seen),
           "a listing was a change");
+    CHECK(vfs_moves() == moves, "a path to a directory counts as moved, but none was");
+    CHECK(vfs_rename("/dir/sub", "/dir/other") == 0 && vfs_moves() != moves,
+          "a directory with a new name was no move");
+    moves = vfs_moves();
+    CHECK(vfs_rename("/dir/other", "/dir/sub") == 0 && vfs_moves() != moves,
+          "a directory with its old name was no move");
     return NULL;
 }
 

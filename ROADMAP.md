@@ -163,11 +163,12 @@ The milestone starts with a short polish round, without a release of its own:
 - [#140] Undo and redo in the Text Editor
 - [#141] Ask whether to keep a new screen resolution
 
-Three smaller fixes found in reviews are in this milestone too:
+Four smaller fixes found in reviews are in this milestone too:
 
 - [#78] Map devices at their own virtual addresses
 - [#136] FAT32: give back clusters after a failed flush
 - [#148] Text Editor: warn when it holds the only copy of a text
+- [#163] Files: get along with commands that run meanwhile
 
 **Status:** in progress.
 
@@ -179,6 +180,7 @@ Three smaller fixes found in reviews are in this milestone too:
 - [#26] WAV decoder and audio mixer
 - [#27] Audio Player app
 - [#28] System volume control
+- [#176] FAT32: make files in large folders faster
 
 **Status:** planned.
 
@@ -331,3 +333,5 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [#148]: https://github.com/CallMeQwerty/Qwerty-OS/issues/148
 [#155]: https://github.com/CallMeQwerty/Qwerty-OS/issues/155
 [#160]: https://github.com/CallMeQwerty/Qwerty-OS/issues/160
+[#163]: https://github.com/CallMeQwerty/Qwerty-OS/issues/163
+[#176]: https://github.com/CallMeQwerty/Qwerty-OS/issues/176

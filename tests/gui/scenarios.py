@@ -219,6 +219,18 @@ def same_heap():
     return lambda desktop: desktop.same_heap()
 
 
+def remember_free_space():
+    """Notes how many clusters of the disk are free, for same_free_space(). Both come after
+    leave("halt"), and each session must have changed something on the disk: then the driver
+    counts them and writes the number down when it stops."""
+    return lambda desktop: desktop.remember_free_space()
+
+
+def same_free_space():
+    """Fails if more or fewer clusters are free than at remember_free_space()."""
+    return lambda desktop: desktop.same_free_space()
+
+
 def nudge(dx, dy):
     """Moves the mouse by dx, dy PS/2 counts, at another mouse speed than the default: see
     Desktop.nudge."""
@@ -316,6 +328,13 @@ FILES_BUTTON = taskbar_button(FILES)
 FILES_BEHIND = (Region(FILES.x, FILES.y, EDITOR.x - FILES.x, FILES.h), FILES_BUTTON,
                 taskbar_button(EDITOR, [*OPEN_AT_BOOT, FILES]))
 
+# The cache of the FAT32 driver has 32 pieces of 4 KiB. A folder and a file of seven sectors, /seven,
+# fill one, so reading 40 such folders makes it forget all the others. The folder that it has to
+# forget is made after them: next to the root directory, which is always in use, it would stay.
+FORTY_FOLDERS = shell(*[line for i in range(40)
+                        for line in (f"mkdir /disk/b{i}", f"cp seven /disk/b{i}/seven")])
+READ_FORTY_FOLDERS = shell(*[f"ls /disk/b{i}" for i in range(40)])
+
 # In the Terminal, with its content at (32, 64): the text, and the scrollbar over its last column
 # while it is scrolled back.
 TERMINAL_TEXT = Region(32, 64, 632, 400)
@@ -359,6 +378,7 @@ FILES_AT_BOOT = {
     "editor-gone": {"/one.txt": b"The first file\n", "/two.txt": b"The second file\n",
                     "/zero.txt": b""},
     "editor-disk-gone": {"/one.txt": b"The first file\n", "/seven": b"x" * 7 * 512},
+    "files-one-look": {"/one.txt": b"The first file\n", "/seven": b"x" * 7 * 512},
     "editor-resize": {"/long.txt": LONG_TEXT.encode()},
     "editor-halt": {"/one.txt": b"The first file\n"},
     "editor-undo": {"/one.txt": b"The first file\n"},
@@ -1366,6 +1386,59 @@ SCENARIOS = {
         move(*files_row(0)),
         shell("rm -r music", "touch music"),
         check("files-follow-other-type", FILES),
+        # The folder that is shown is removed, and there is another one with its name. Both have to
+        # happen between two looks, which come once a second: so right after a change that shows.
+        shell("mkdir docs"),
+        pause(1.5),
+        double_click(*files_row(0)),
+        shell("touch docs/z"),
+        check("files-follow-added", FILES),
+        shell("rm docs/z"),
+        check("files-follow-emptied", FILES),
+        shell("rm -r docs", "mkdir docs", "touch docs/new"),
+        check("files-follow-made-again", FILES),
+    ],
+    # Files reads its folder again only after a change in it. Here the folder is on a disk that has
+    # failed, and the cache has forgotten it, so reading it would show an error in the window. Before
+    # that, fstest takes all the descriptors that there are, and removes and unmounts what it made,
+    # while Files shows / and then the disk.
+    "files-one-look": [
+        plain_terminal(),
+        FORTY_FOLDERS,
+        shell("mkdir /disk/a", "cp one.txt /disk/a/one.txt"),
+        click(START_BUTTON),
+        click(menu_row(FILES)),
+        serial("fstest", until="fstest: passed\n> "),
+        pause(1.5),                             # Files looks once a second
+        double_click(*files_row(0)),            # disk
+        serial("fstest /disk 200", until="fstest: passed\n> "),
+        pause(1.5),
+        double_click(*files_row(0)),            # a
+        pause(),
+        READ_FORTY_FOLDERS,
+        take_disk_away(),
+        shell("touch x", "mkdir y", "rm -r y"),
+        pause(1.5),
+        check("files-one-look", FILES),
+        serial("ls /disk/a", until="the disk failed"),      # or this proves nothing
+    ],
+    # Files has the folder open that it shows. Removed right before the computer halts, the folder
+    # must give back its space: after that nobody would.
+    "files-halt": [
+        shell("mkdir /disk/a", "rm -r /disk/a"),
+        leave("halt"),
+        remember_free_space(),
+        restart(),
+        shell("mkdir /disk/a"),
+        click(START_BUTTON),
+        click(menu_row(FILES)),
+        double_click(*files_row(0)),            # disk
+        pause(),
+        double_click(*files_row(0)),            # a
+        check("files-halt", FILES),
+        serial("rm -r /disk/a"),
+        leave("halt"),
+        same_free_space(),
     ],
     # The Files window in other sizes: maximized, the smallest with a question in it, and in
     # the dark theme, where the whole screen is repainted.
@@ -1608,14 +1681,11 @@ SCENARIOS = {
     # The disk is taken away. Nothing has changed the tree, but once the cache has forgotten the
     # folder of the file, nobody knows whether it is still there: halt names the text, and the close
     # button and another file ask, although nothing was typed. Save fails, and the text stays. Don't
-    # save closes the window. The cache has 32 pieces of 4 KiB. A folder and a file of seven sectors
-    # fill one, so reading 40 such folders replaces them all. The file's own folder comes after
-    # them: next to the root directory, which is always in use, it would stay.
+    # save closes the window.
     "editor-disk-gone": [
         plain_terminal(),
-        shell(*[line for i in range(40)
-                for line in (f"mkdir /disk/b{i}", f"cp seven /disk/b{i}/seven")],
-              "mkdir /disk/a", "cp one.txt /disk/a/one.txt"),
+        FORTY_FOLDERS,
+        shell("mkdir /disk/a", "cp one.txt /disk/a/one.txt"),
         key("meta_l", "down", "ret"),           # Files
         key("ret", "ret", "ret"),               # disk, a and one.txt, each the first one
         pause(),
@@ -1623,7 +1693,7 @@ SCENARIOS = {
         click(*FILES_UP),                       # to /, which needs no disk
         click(*FILES_UP),
         click(taskbar_button(EDITOR, [*OPEN_AT_BOOT, FILES])),
-        shell(*[f"ls /disk/b{i}" for i in range(40)]),
+        READ_FORTY_FOLDERS,
         take_disk_away(),
         serial("halt", until=UNSAVED.format("one.txt", "halt")),
         check("editor-disk-gone", EDITOR),      # not "(not saved)": it was so when it last looked
@@ -2074,7 +2144,7 @@ MACHINES = {
 
 # The scenarios with a disk. The others have none.
 DISKS = {"busy-files", "busy-terminal", "settings-saved", "resolution-not-saved", "editor-halt",
-         "editor-disk-gone"}
+         "editor-disk-gone", "files-one-look", "files-halt"}
 
 # Options for the disk of single scenarios. With a limit for its speed, a command takes 16 seconds or
 # more on every computer: 32 MiB are written, or 1 MiB is read.

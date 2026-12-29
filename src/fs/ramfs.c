@@ -320,6 +320,11 @@ static void ramfs_destroy(struct filesystem *fs)
     kfree(fs);
 }
 
+static struct vnode *ramfs_directory(struct vnode *file)
+{
+    return file->parent;
+}
+
 static const struct fs_ops ramfs_ops = {
     .lookup = ramfs_lookup,
     .create = ramfs_create_node,
@@ -329,6 +334,7 @@ static const struct fs_ops ramfs_ops = {
     .read = ramfs_read,
     .write = ramfs_write,
     .truncate = ramfs_truncate,
+    .directory = ramfs_directory,
     .release = ramfs_release,
     .destroy = ramfs_destroy,
 };

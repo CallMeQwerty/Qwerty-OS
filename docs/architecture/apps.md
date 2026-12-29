@@ -128,10 +128,15 @@ renames and deletes. How it looks and answers is in the
   and does not recurse, puts folders first and then goes by name, whatever the letter case. The
   list widget asks for the rows in view with `widget_on_row`, so a size is formatted only when
   it is drawn.
-- **Following changes.** The shell can change the same folder at any time, so once a second,
-  while the window is visible, it lists the folder again if `vfs_changes`
-  ([File systems](filesystem.md#using-files)) has moved. It also does so after each of its own
-  actions and when the start menu brings the window back. The chosen entry stays chosen, by its
+- **Following changes.** The shell can change the same folder at any time, so once a second, while
+  the window is visible, the app lists the folder again if something in it has changed, or if its
+  path leads to another one ([File systems](filesystem.md#using-files)). A change anywhere else must
+  not make it read: with 1,500 files in the folder, the whole desktop stood still for up to 0.65
+  seconds, again and again, while `cp -r` wrote to a disk. For that the app keeps the folder open.
+  A folder that is removed while it is open keeps its space on the disk, so the app lets go of it
+  when it shows another one, when a question is open, when the window is hidden or closed, and
+  before `halt` and `reboot`. It also follows changes after each of its own actions and when the
+  start menu brings the window back. The chosen entry stays chosen, by its
   name; if it is gone, the one in its place is. If the names are the same as before, only the
   sizes are painted again: a command that writes somewhere else changes the tree all the time, and
   new items in the list would cancel a double click between its two presses. While a question is

@@ -174,6 +174,16 @@ void vfs_let_go(const struct thread *owner);
  * size or the contents of a file in it, or what is mounted. A window that shows a directory
  * compares it with the number from its last listing, and lists again only if they differ. */
 uint32_t vfs_changes(void);
+/* A number that goes up when a directory is renamed, or a file system mounted or unmounted. While
+ * it stays, a path without ".." can only stop leading to a directory if that one is removed: it
+ * is empty then, so no other path goes through it, and its own number moves (file_changes in
+ * fs/file.h).
+ *
+ * vfs_changes, vfs_moves and file_changes do not wait for the lock of the file systems, which a
+ * call of another thread can hold for long on a disk. That is right because each is one aligned
+ * word, which one CPU reads whole, and because only equal or not equal counts. Read them before
+ * looking at the files, not after: then a change during the look counts for the next one. */
+uint32_t vfs_moves(void);
 
 /* ---------- mounting ---------- */
 

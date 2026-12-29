@@ -24,6 +24,8 @@ struct vnode {
                                                  * removed one. The VFS does not use a file's */
     enum vfs_type type;
     uint32_t size;                              /* of a file; the file system keeps it current */
+    uint32_t changed;                           /* vfs_changes() at the last change of what is in
+                                                 * it, or 0; the VFS keeps it: see file_changes */
     uint32_t holds;                             /* vfs_hold and vfs_put count them */
 };
 
@@ -74,6 +76,9 @@ struct fs_ops {
      * error if it wrote none. */
     int32_t (*write)(struct vnode *node, uint32_t offset, const void *buf, uint32_t len);
     int (*truncate)(struct vnode *node, uint32_t size);
+    /* The directory that a file is in, for a new size shows in its listing. NULL if nobody uses
+     * that directory, or if the file was removed. */
+    struct vnode *(*directory)(struct vnode *file);
 
     /* Nobody holds node any more. If it was removed, its contents go now. An error has nobody
      * to go to: if the device fails here, nothing but the space may be lost. */

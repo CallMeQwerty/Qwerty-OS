@@ -2029,6 +2029,46 @@ def open_files():
     return "5 cases"
 
 
+def open_directories():
+    """A new size of a file is a change in its directory and in no other one. The root, a directory
+    in it and one in that are open meanwhile, as the folder is that the Files app shows."""
+    m = Machine()
+    m.load(Builder(400).finish())
+    check(m.mount() is None)
+    m.lib.file_put.argtypes = m.lib.file_changes.argtypes = [ctypes.c_void_p]
+    m.lib.file_changes.restype = ctypes.c_uint32
+    dirs = "/", "/d", "/d/e"
+    m.call("vfs_mkdir", "/d")
+    m.call("vfs_mkdir", "/d/e")
+    files = [m.open(d + "/f", "WRITE", "CREATE") for d in dirs]
+    opened = [ctypes.c_void_p() for _ in dirs]
+    for d, o in zip(dirs, opened):
+        m.call("file_open", d, FLAGS["READ"], ctypes.byref(o))
+
+    def changed(call, *args):
+        before = [m.lib.file_changes(o) for o in opened]
+        call(*args)
+        return [d for d, o, n in zip(dirs, opened, before) if m.lib.file_changes(o) != n]
+
+    for d, fd in zip(dirs, files):
+        for size, want in (700, [d]), (700, []), (5000, [d]), (10, []):
+            found = changed(m.write_at, fd, 0, b"x" * size)
+            check(found == want, f"{size} bytes in {d}/f changed", found)
+        for size, want in (100, [d]), (100, []), (0, [d]), (9000, [d]):
+            found = changed(m.call, "vfs_truncate", fd, size)
+            check(found == want, f"{d}/f with {size} bytes changed", found)
+    for d, fd in zip(dirs, files):
+        check(changed(m.call, "vfs_unlink", d + "/f") == [d])
+        check(changed(m.write_at, fd, 0, b"y" * 9999) == [], "a removed file changed its directory")
+        m.close(fd)
+    for o in opened:
+        m.lib.file_put(o)
+    m.write("/d/e/f", 0, b"new")                # nobody uses its directory
+    m.unmount()
+    check_image(m.image(), {"/d": None, "/d/e": None, "/d/e/f": b"new"})
+    return f"{len(dirs)} directories"
+
+
 def first_change():
     """The free clusters are counted at the mount. The first change of a session must not read the
     whole FAT for that, because every other thread waits for the file systems meanwhile."""
@@ -3004,6 +3044,7 @@ TESTS = [
     ("attributes and times", attributes),
     ("names", names),
     ("open files", open_files),
+    ("open directories", open_directories),
     ("a full disk", full_disk),
     ("formatting 33 MiB", formatting, 66600),
     ("formatting 128 MiB", formatting, 128 * 2048),

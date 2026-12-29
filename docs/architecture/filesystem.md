@@ -50,7 +50,8 @@ vfs_close(fd);
 | `vfs_stat`, `vfs_mkdir`, `vfs_unlink`, `vfs_rmdir`, `vfs_rename` | Files and directories by path |
 | `vfs_rename_onto` (`fs/file.h`) | `vfs_rename` that replaces only the file that the caller has open, or none. It looks and renames in one step, so no other thread can take the name in between |
 | `vfs_same`, `vfs_is_inside`, `vfs_has_mount` | How paths relate: the same file, a directory in another one, a mount point at or below a directory |
-| `vfs_changes` | A number that changes with the tree: is a listing still right? |
+| `vfs_changes`, `vfs_moves`, `file_changes` (`fs/file.h`) | Numbers that change with the tree, with where paths lead, and with one open file or directory: is a listing still right? |
+| `file_is_at` (`fs/file.h`) | Does a path still lead to the file or directory that the caller has open? |
 | `vfs_keep`, `vfs_keep_new`, `vfs_let_go` | For a while, only one thread can change a file or a directory with everything in it, or a new one from the start |
 | `vfs_mount`, `vfs_unmount` | File systems |
 | `vfs_sync` | Has the disks write out their own caches |
@@ -89,10 +90,15 @@ vfs_close(fd);
   [Text Editor](apps.md#text-editor) saves like this.
 - **Following changes.** Nobody is told when a file changes. `vfs_changes` returns a number that
   is another one after every call that may have changed a name, a type, a size or the contents of
-  a file in the tree, or what is mounted; it can also change without a difference to see. A
-  window that shows a directory takes the number before it lists the directory, compares it
-  later, and lists again only if it is another one, as the [Files app](apps.md#files) does once a
-  second.
+  a file in the tree, or what is mounted; it can also change without a difference to see. While a
+  command writes somewhere, it changes all the time. So a window that shows a directory keeps the
+  directory open and takes two more numbers before it lists it. `file_changes` changes only with
+  that directory: with its entries, their sizes, and when it is removed. `vfs_moves` changes when
+  another directory gets a new name, or something is mounted or unmounted, because then the same
+  path can lead elsewhere; only in that case the window has to ask `file_is_at`. It lists again if
+  one of them says so, as the [Files app](apps.md#files) does once a second. The three numbers are
+  read without the lock, so a window never waits for a command only to learn that nothing has
+  changed.
 - **Sizes.** Sizes are 32-bit, as on FAT32: a file has at most 4 GiB minus one byte.
 - **Threads.** Any thread may call the VFS. One [mutex](threads.md#locks) is held for the whole of
   each call, whichever file system it is for, so a call sees the others as a whole or not at all.
@@ -207,7 +213,8 @@ changes its tree, and removing and truncating need none, so a full one can alway
 hidden until `vfs_unmount`. The mount table has 8 entries. The first is the root, and each of
 the others holds the vnode of the directory it covers. A lookup that ends on a covered
 directory continues at the mounted file system's root, and `..` goes the other way. A
-directory can have one file system on it. `vfs_unmount` frees the file system.
+directory can have one file system on it. `vfs_unmount` frees the file system. It refuses while
+anything in it is open, and that includes the folder that the Files app shows.
 
 `kernel_main` mounts an empty RAM file system at `/`, right after the self-test. If there is no
 memory for it, the kernel panics. After the initial files were unpacked, `storage_init` makes the
@@ -231,6 +238,8 @@ moves into itself. What is left to the file system:
   lost;
 - handing every change to the device before the call returns, and never leaving any of it for
   `release`;
+- finding the directory of an open file (`directory`), because a new size of the file is a change
+  in the listing of that directory;
 - failing without a trace, or, when the device fails halfway, with a usable tree and every
   other file intact.
 
@@ -342,7 +351,9 @@ mode, nothing is kept, and the files may have it all.
   each with a plain copy of the contents. The model says what each call must return, errors
   included, for reads, writes, seeks and truncates through up to 12 descriptors, some of them
   on removed files, and for names and mount points. Every 64 calls, every listing and every
-  byte is compared. The run is the same every time, and takes about a second under QEMU
+  byte is compared. Up to four directories stay open, too, as the one in a Files window does: after
+  each call the numbers for them must tell every change in their listings and every path that leads
+  elsewhere, and nothing else. The run is the same every time, and takes about a second under QEMU
   without KVM. At the end the heap must be as it was.
 - **`fstest /disk [n]`** runs those parts that suit a disk in the directory `/disk/fstest`: 250
   files in one directory, the nested directories, the kept files, 1,000 appends and `n` random

@@ -490,6 +490,26 @@ class Desktop:
         if now != self.heap:
             raise TestError(f"the heap has {now}; it had {self.heap}")
 
+    def free_clusters(self):
+        """The number of free clusters that is written down on the disk, in the FSInfo sector."""
+        with open(self.disk, "rb") as f:
+            while sector := f.read(512):
+                if sector[:4] == b"RRaA" and sector[484:488] == b"rrAa":
+                    free = int.from_bytes(sector[488:492], "little")
+                    if free == 0xFFFFFFFF:
+                        raise TestError("the driver has not written down how much is free")
+                    return free
+        raise TestError("the disk has no FSInfo sector")
+
+    def remember_free_space(self):
+        self.free = self.free_clusters()
+
+    def same_free_space(self):
+        """As many clusters must be free as at remember_free_space()."""
+        now = self.free_clusters()
+        if now != self.free:
+            raise TestError(f"{now} clusters are free; it was {self.free}")
+
     def check(self, name, regions, mode, again):
         self.tester.check(self, View(name, regions, mode), again)
 

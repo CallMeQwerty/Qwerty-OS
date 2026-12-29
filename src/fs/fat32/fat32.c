@@ -326,6 +326,21 @@ static int fat32_truncate(struct vnode *node, uint32_t size)
     return fat_resize_file(to_volume(node->fs), to_node(node), size);
 }
 
+/* A file does not hold its directory, so that can be in use or not. */
+static struct vnode *fat32_directory(struct vnode *file)
+{
+    struct fat_volume *v = to_volume(file->fs);
+    const struct fat_node *n = to_node(file);
+    if (!n->sector)
+        return NULL;
+    if (n->dir == v->root.first)
+        return &v->root.v;
+    for (struct fat_node *d = v->nodes; d; d = d->next)
+        if (d->v.type == VFS_DIR && d->first == n->dir)
+            return &d->v;
+    return NULL;
+}
+
 /* ---------- lifetime ---------- */
 
 /* Frees the node, and then the directories above it that only it kept in use. That is a loop,
@@ -382,6 +397,7 @@ static const struct fs_ops fat32_ops = {
     .read = fat32_read,
     .write = fat32_write,
     .truncate = fat32_truncate,
+    .directory = fat32_directory,
     .release = fat32_release,
     .destroy = fat32_destroy,
     .sync = fat32_sync,

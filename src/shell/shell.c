@@ -1,4 +1,5 @@
 #include "shell/shell.h"
+#include "apps/files.h"
 #include "apps/widgets.h"
 #include "arch/x86/cpu.h"
 #include "arch/x86/power.h"
@@ -526,6 +527,7 @@ static void save_settings(void)
  * the disks already, but a disk may still have them in its own cache. */
 static void stop_disks(void)
 {
+    files_let_go();
     int r = vfs_stop();
     if (r != 0)
         kprintf("A disk may not have saved everything: %s.\n", vfs_error_text(r));

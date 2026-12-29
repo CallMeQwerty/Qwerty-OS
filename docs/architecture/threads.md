@@ -150,7 +150,7 @@ In the order in which they may be locked:
 | Mutex | Where | What it protects |
 | --- | --- | --- |
 | `thread test` | `kernel/thread_stress.c` | Only what `threadtest` counts |
-| `file systems` | `fs/vfs.c` | The tree, the mounts, the open files, and all file systems below them. Every public function holds it from start to end, apart from `vfs_close` and `vfs_dup`: descriptors change with interrupts off, and closing takes the lock only for the end of a file. `file_same` needs no lock, because which file is open never changes |
+| `file systems` | `fs/vfs.c` | The tree, the mounts, the open files, and all file systems below them. Every public function holds it from start to end, apart from `vfs_close` and `vfs_dup`: descriptors change with interrupts off, and closing takes the lock only for the end of a file. `file_same` needs no lock, because which file is open never changes, and `vfs_changes`, `vfs_moves` and `file_changes` only read one number each |
 | `disks` | `drivers/block.c` | The IDE channels and their drives, for one transfer or flush |
 | `kernel heap` | `kernel/heap.c` | All of the heap |
 | `page tables` | `kernel/vmm.c` | The page directory and the page tables |

@@ -36,10 +36,39 @@ void vfs_unlock(void)
 /* Goes up with each call that has a file system change something, whatever becomes of it: one
  * that fails can have done a part of it. */
 static uint32_t changes;
+/* Goes up when a directory is renamed, or a file system mounted or unmounted. */
+static uint32_t moves;
+
+/* These numbers are read without the lock. So changes goes up last: whoever sees the new one sees
+ * the others too, and misses nothing by looking again only after the next change. */
+static void count_change(void)
+{
+    __atomic_store_n(&changes, changes + 1, __ATOMIC_RELEASE);
+}
+
+/* Something changes what is in node: the bytes of a file, or what a directory lists. Also for a
+ * directory that is removed, see vfs_moves. */
+static void changing(struct vnode *node)
+{
+    __atomic_store_n(&node->changed, changes + 1, __ATOMIC_RELAXED);
+    count_change();
+}
+
+/* Paths through a directory, or through a mount point, lead somewhere else. */
+static void moving(void)
+{
+    __atomic_store_n(&moves, moves + 1, __ATOMIC_RELAXED);
+    count_change();
+}
 
 uint32_t vfs_changes(void)
 {
-    return changes;
+    return __atomic_load_n(&changes, __ATOMIC_ACQUIRE);
+}
+
+uint32_t vfs_moves(void)
+{
+    return __atomic_load_n(&moves, __ATOMIC_ACQUIRE);
 }
 
 const char *vfs_error_text(int error)
@@ -390,6 +419,24 @@ static int flags_ok(int flags)
            (!(flags & VFS_EXCLUSIVE) || (flags & VFS_CREATE));
 }
 
+/* A write or truncate is over, before which the file had that size. A new one is a change in the
+ * directory, too. */
+static void size_was(struct vnode *file, uint32_t size)
+{
+    struct vnode *dir = file->size != size ? file->fs->ops->directory(file) : NULL;
+    if (dir)
+        changing(dir);
+}
+
+static int resize(struct vnode *file, uint32_t size)
+{
+    uint32_t before = file->size;
+    changing(file);
+    int r = file->fs->ops->truncate(file, size);
+    size_was(file, before);
+    return r;
+}
+
 /* Finds or makes the file for file_open, and holds it. */
 static int open_node(const char *path, int flags, struct vnode **out)
 {
@@ -405,7 +452,7 @@ static int open_node(const char *path, int flags, struct vnode **out)
         r = may_change(dir, create ? NULL : node);
     vfs_put(dir);
     if (create && r == 0) {
-        changes++;
+        changing(node);
         r = place.slash ? VFS_ERR_IS_DIR : node->fs->ops->create(node, &place.name, VFS_FILE, out);
         vfs_put(node);
         return r;
@@ -416,10 +463,8 @@ static int open_node(const char *path, int flags, struct vnode **out)
         r = check_slash(&place, node);
     if (r == 0 && node->type == VFS_DIR && flags != VFS_READ)
         r = VFS_ERR_IS_DIR;
-    if (r == 0 && (flags & VFS_TRUNCATE)) {
-        changes++;
-        r = node->fs->ops->truncate(node, 0);
-    }
+    if (r == 0 && (flags & VFS_TRUNCATE))
+        r = resize(node, 0);
     if (r != 0) {
         vfs_put(node);
         return r;
@@ -483,8 +528,10 @@ int32_t file_write(struct file *f, const void *buf, uint32_t len)
         len = VFS_SIZE_MAX - pos;
     if (len > INT32_MAX)
         len = INT32_MAX;
-    changes++;
+    uint32_t before = f->node->size;
+    changing(f->node);
     int32_t n = f->node->fs->ops->write(f->node, pos, buf, len);
+    size_was(f->node, before);
     if (n > 0)
         f->pos = pos + (uint32_t)n;
     return n;
@@ -513,10 +560,7 @@ int file_truncate(struct file *f, uint32_t size)
 {
     MUTEX_HOLD(&lock);
     int r = check_access(f, VFS_WRITE);
-    if (r != 0)
-        return r;
-    changes++;
-    return f->node->fs->ops->truncate(f->node, size);
+    return r ? r : resize(f->node, size);
 }
 
 static void fill_stat(const struct vnode *node, struct vfs_stat *out)
@@ -534,6 +578,23 @@ void file_stat(const struct file *f, struct vfs_stat *out)
 {
     MUTEX_HOLD(&lock);
     fill_stat(f->node, out);
+}
+
+uint32_t file_changes(const struct file *f)
+{
+    return __atomic_load_n(&f->node->changed, __ATOMIC_ACQUIRE);
+}
+
+int file_is_at(const struct file *f, const char *path)
+{
+    MUTEX_HOLD(&lock);
+    struct vnode *node;
+    int r = find(path, &node);
+    if (r != 0)
+        return r;
+    r = node == f->node;                        /* one vnode per file, while it is held */
+    vfs_put(node);
+    return r;
 }
 
 int file_readdir(struct file *f, struct vfs_dirent *out, uint32_t max)
@@ -573,7 +634,7 @@ static int make_new(const char *path, enum vfs_type type, struct vnode **out, st
     int r = find_place(path, &place);
     if (r != 0)
         return r;
-    changes++;
+    changing(place.dir);
     const struct fs_ops *ops = place.dir->fs->ops;
     r = no_entry(&place.name) ? 0 : ops->lookup(place.dir, &place.name, &there);
     if (there)
@@ -631,7 +692,7 @@ int vfs_unlink(const char *path)
         return r;
     r = no_entry(&place.name) ? VFS_ERR_IS_DIR : find_entry(&place, &node);
     if (r == 0) {
-        changes++;
+        changing(place.dir);
         r = node->type == VFS_DIR ? VFS_ERR_IS_DIR : may_change(place.dir, node);
         if (r == 0)
             r = node->fs->ops->remove(place.dir, node);
@@ -658,9 +719,11 @@ int vfs_rmdir(const char *path)
             r = VFS_ERR_NOT_DIR;
         else
             r = mount_on(node) ? VFS_ERR_BUSY : may_change(place.dir, node);
-        if (r == 0)
+        if (r == 0) {
+            changing(node);
             r = node->fs->ops->remove(place.dir, node);
-        changes++;
+        }
+        changing(place.dir);
         vfs_put(node);
     }
     vfs_put(place.dir);
@@ -680,7 +743,8 @@ static int move_entry(struct vnode *node, const struct place *from, const struct
         return VFS_ERR_CROSS_FS;
     if (is_inside(to->dir, node))
         return VFS_ERR_INTO_ITSELF;
-    changes++;
+    changing(from->dir);
+    changing(to->dir);
     const struct fs_ops *ops = node->fs->ops;
     struct vnode *there = NULL;
     int r = ops->lookup(to->dir, &to->name, &there);
@@ -691,8 +755,11 @@ static int move_entry(struct vnode *node, const struct place *from, const struct
                    node->type != VFS_DIR;
     if (there && there != node && !replaces)
         r = VFS_ERR_EXISTS;
-    else if ((r = may_change(from->dir, node)) == 0 && (r = may_change(to->dir, there)) == 0)
+    else if ((r = may_change(from->dir, node)) == 0 && (r = may_change(to->dir, there)) == 0) {
+        if (node->type == VFS_DIR)
+            moving();
         r = ops->rename(node, from->dir, to->dir, &to->name, there != node ? there : NULL);
+    }
     if (there)
         vfs_put(there);
     return r;
@@ -817,7 +884,7 @@ int vfs_mount(const char *path, struct filesystem *fs)
     vfs_hold(fs->root);
     m->fs = fs;
     m->covered = covered;                       /* keeps the hold */
-    changes++;
+    moving();
     return 0;
 }
 
@@ -842,7 +909,7 @@ int vfs_unmount(const char *path)
     m->covered = NULL;
     vfs_put(fs->root);
     fs->ops->destroy(fs);
-    changes++;
+    moving();
     return 0;
 }
 

@@ -108,6 +108,18 @@ static struct path folder;                      /* the one that is shown */
 static struct listing shown;
 static uint32_t seen;                           /* vfs_changes() before it was read */
 static int old;                                 /* no memory to read it again: try later */
+
+/* A folder that stays open, so that is_unchanged can tell whether it is still the same. If it is
+ * removed meanwhile, its space on the disk only comes free after let_go. */
+struct held {
+    struct file *file;                          /* NULL: none */
+    uint32_t moves, changed;                    /* vfs_moves() and file_changes() from before its
+                                                 * path was followed and it was read */
+};
+
+/* The folder, from before it was read. None if there was no memory for it, or while the window is
+ * hidden or asks something. */
+static struct held held;
 /* The path field's text. The end of a path that is too long for it. */
 static char path_buf[1024];
 
@@ -259,17 +271,53 @@ static void show_listing(struct listing *l, const char *name, int fallback, int 
     show_status();
 }
 
+static void let_go(struct held *h)
+{
+    if (h->file)
+        file_put(h->file);
+    h->file = NULL;
+}
+
+/* Holds what is at path. It is no harm if that fails: then nothing can be told about it. */
+static struct held hold(const char *path)
+{
+    struct held h = { .moves = vfs_moves() };
+    if (file_open(path, VFS_READ, &h.file) != 0)
+        return h;
+    h.changed = file_changes(h.file);
+    if (file_is_at(h.file, path) != 1)          /* removed before its number was read */
+        let_go(&h);
+    return h;
+}
+
+/* Is the folder at path, which has no "..", still the one in h, and unchanged? Only after a
+ * directory was renamed somewhere does this wait for the command that uses the file systems. */
+static int is_unchanged(struct held *h, const char *path)
+{
+    uint32_t moves = vfs_moves();
+    if (!h->file || file_changes(h->file) != h->changed)
+        return 0;
+    if (moves != h->moves && file_is_at(h->file, path) != 1)
+        return 0;
+    h->moves = moves;
+    return 1;
+}
+
 /* Goes to the folder at p, with the entry called name chosen, or the first one. Takes p over.
  * After an error everything stays as it was. */
 static int go_to(struct path *p, const char *name)
 {
     struct listing l;
     uint32_t now = vfs_changes();
+    struct held h = hold(path_text(p));
     int r = listing_read(&l, path_text(p));
     if (r != 0) {
+        let_go(&h);
         path_free(p);
         return r;
     }
+    let_go(&held);
+    held = h;
     path_free(&folder);
     folder = *p;
     seen = now;
@@ -300,8 +348,12 @@ static void refresh(const char *name)
     struct listing l;
     int climbed = 0, r;
     seen = vfs_changes();
-    while ((r = listing_read(&l, path_text(&folder))) == VFS_ERR_NOT_FOUND ||
-           r == VFS_ERR_NOT_DIR) {
+    for (;;) {
+        let_go(&held);
+        held = hold(path_text(&folder));
+        r = listing_read(&l, path_text(&folder));
+        if (r != VFS_ERR_NOT_FOUND && r != VFS_ERR_NOT_DIR)
+            break;
         if (folder.len == 1)
             break;                              /* no file system: there is always a "/" */
         if (!climbed)
@@ -320,16 +372,21 @@ static void refresh(const char *name)
         show_listing(&l, climbed ? NULL : name, climbed ? 0 : list.value,
                      !climbed && same_entries(&l, &shown));
     if (r != 0) {
+        let_go(&held);                          /* the list does not show what is in it */
         say_error(path_text(&folder), r);
         about_list = 1;
     }
 }
 
-/* Reads the folder again if anything in the tree changed since the last time, or if there was
- * no memory for it then. */
+/* Reads the folder again if it has changed since the last time, if its path leads to another one
+ * now, or if there was no memory for it then. It must not do that for a change anywhere else: a
+ * command can write all the time, and the desktop stands still while a large folder is read. */
 static void follow_changes(void)
 {
-    if (old || vfs_changes() != seen)
+    uint32_t now = vfs_changes();
+    if (!old && (now == seen || is_unchanged(&held, path_text(&folder))))
+        seen = now;
+    else
         refresh(shown.count ? name_at(list.value) : NULL);
 }
 
@@ -805,11 +862,19 @@ static void files_key(struct window *w, int c)
 }
 
 /* The shell and other apps change files too. A question keeps what it is about on the screen,
- * so the list waits for the answer. */
+ * so the list waits for the answer. Nobody may need the folder for long then, and somebody can
+ * remove it. */
 static void files_every_second(struct window *w)
 {
     if (w->visible && mode == BROWSE)
         follow_changes();
+    else
+        let_go(&held);
+}
+
+void files_let_go(void)
+{
+    let_go(&held);
 }
 
 static void files_resize(struct window *w)
@@ -824,6 +889,7 @@ static void files_destroy(struct window *w)
     window = NULL;
     widget_panel_init(&panel, NULL);            /* forget the window and the widgets */
     listing_free(&shown);
+    let_go(&held);
     path_free(&folder);
 }
 

@@ -16,4 +16,8 @@ extern const struct app files_app;
  * of memory. */
 struct window *files_open(void);
 
+/* Closes the folder that Files has open, if any. To be called before the disks stop: if the folder
+ * was just removed, its space on the disk only comes free then. */
+void files_let_go(void);
+
 #endif
