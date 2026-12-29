@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.5.0](https://github.com/CallMeQwerty/Qwerty-OS/compare/v0.4.0...v0.5.0) (2026-12-29)
+
+
+### Features
+
+* **apps:** add undo and redo to the text editor ([#144](https://github.com/CallMeQwerty/Qwerty-OS/issues/144)) ([b9da75f](https://github.com/CallMeQwerty/Qwerty-OS/commit/b9da75fd11d903beb1aedb6f5ddb73baf8e51c920c04825e76035d3e219d8d15)), refs [#140](https://github.com/CallMeQwerty/Qwerty-OS/issues/140)
+* **apps:** scroll back in the terminal ([#147](https://github.com/CallMeQwerty/Qwerty-OS/issues/147)) ([da0d350](https://github.com/CallMeQwerty/Qwerty-OS/commit/da0d350c5cfa045fa7881eea79efeaa678714501cf4922000e6ff4a3822930dd)), refs [#139](https://github.com/CallMeQwerty/Qwerty-OS/issues/139)
+* **apps:** warn when the editor has the only copy of a text ([#159](https://github.com/CallMeQwerty/Qwerty-OS/issues/159)) ([9227ff6](https://github.com/CallMeQwerty/Qwerty-OS/commit/9227ff69a732b38d165034d213acc6dee8734730d3b2fe5037e98afdc090e959)), refs [#148](https://github.com/CallMeQwerty/Qwerty-OS/issues/148)
+* **build:** add an SDK for programs with the system calls ([#166](https://github.com/CallMeQwerty/Qwerty-OS/issues/166)) ([4cffb89](https://github.com/CallMeQwerty/Qwerty-OS/commit/4cffb8959514d854ad20996f0ce22a771b4a657382b90ac027147bdfb6010703)), refs [#23](https://github.com/CallMeQwerty/Qwerty-OS/issues/23)
+* **build:** add malloc to the C library ([#174](https://github.com/CallMeQwerty/Qwerty-OS/issues/174)) ([38e5dc9](https://github.com/CallMeQwerty/Qwerty-OS/commit/38e5dc9143424b7b367fc33786dae1750de613f9d1cd03007b57b16f7ccf8dcd)), refs [#23](https://github.com/CallMeQwerty/Qwerty-OS/issues/23)
+* **build:** add strings, numbers and sorting to the C library ([#170](https://github.com/CallMeQwerty/Qwerty-OS/issues/170)) ([54836d1](https://github.com/CallMeQwerty/Qwerty-OS/commit/54836d1c4341f434800235621a8afa246ac3279a10111a01d573105d3bd0f8aa)), refs [#23](https://github.com/CallMeQwerty/Qwerty-OS/issues/23)
+* **build:** give waiting for another program a time limit ([#173](https://github.com/CallMeQwerty/Qwerty-OS/issues/173)) ([8035efb](https://github.com/CallMeQwerty/Qwerty-OS/commit/8035efbc1fefe525075113ac2abc47a80a98072f4f0fc320590ff4b435304db2)), refs [#23](https://github.com/CallMeQwerty/Qwerty-OS/issues/23) [#21](https://github.com/CallMeQwerty/Qwerty-OS/issues/21)
+* **gui:** ask whether to keep a new screen resolution ([#146](https://github.com/CallMeQwerty/Qwerty-OS/issues/146)) ([820c3ce](https://github.com/CallMeQwerty/Qwerty-OS/commit/820c3ce9c6807f9fc2e01d0878d1a05243203f556eed56b689d1bdb6bee5f79c)), refs [#103](https://github.com/CallMeQwerty/Qwerty-OS/issues/103) [#102](https://github.com/CallMeQwerty/Qwerty-OS/issues/102) [#141](https://github.com/CallMeQwerty/Qwerty-OS/issues/141)
+* **kernel:** add address spaces for programs ([#175](https://github.com/CallMeQwerty/Qwerty-OS/issues/175)) ([d76f8c9](https://github.com/CallMeQwerty/Qwerty-OS/commit/d76f8c9f8a24a2082dc0aadbde89b684778eb638b964a7ce2420c56c93051a2e)), refs [#21](https://github.com/CallMeQwerty/Qwerty-OS/issues/21)
+* **kernel:** make the kernel's code read-only ([#168](https://github.com/CallMeQwerty/Qwerty-OS/issues/168)) ([ad94686](https://github.com/CallMeQwerty/Qwerty-OS/commit/ad9468696e8d783f5ee092c76ce1010fd6fbf0503a8b4771d222a38f794e617d)), refs [#76](https://github.com/CallMeQwerty/Qwerty-OS/issues/76)
+* **kernel:** move the kernel to the higher half ([#165](https://github.com/CallMeQwerty/Qwerty-OS/issues/165)) ([f19dc9d](https://github.com/CallMeQwerty/Qwerty-OS/commit/f19dc9d12c716e7273d601b491502d3ac16f1d7e6e802e11cf9cfba4f4933146)), refs [#64](https://github.com/CallMeQwerty/Qwerty-OS/issues/64)
+* **kernel:** prepare the desktop for commands in another thread ([#154](https://github.com/CallMeQwerty/Qwerty-OS/issues/154)) ([15603f9](https://github.com/CallMeQwerty/Qwerty-OS/commit/15603f9f1b00a88e1ca8d5ae96211f6bcfddaaf5f4ee589d8310ac3fd4cc0472)), refs [#20](https://github.com/CallMeQwerty/Qwerty-OS/issues/20)
+* **kernel:** read the headers of ELF programs ([#164](https://github.com/CallMeQwerty/Qwerty-OS/issues/164)) ([b86ac30](https://github.com/CallMeQwerty/Qwerty-OS/commit/b86ac30cd32bf766cbc6487a187230f930e040372665a7ff06c63dd111963295))
+* **kernel:** run threads with a preemptive scheduler ([#153](https://github.com/CallMeQwerty/Qwerty-OS/issues/153)) ([b48ad4e](https://github.com/CallMeQwerty/Qwerty-OS/commit/b48ad4e59ef91d5c70bb219bc805d560aac1c946c2d4543e47dfd39d7dc8fb0e)), refs [#20](https://github.com/CallMeQwerty/Qwerty-OS/issues/20)
+* **kernel:** stop with a panic when the boot stack overflows ([#151](https://github.com/CallMeQwerty/Qwerty-OS/issues/151)) ([fb51628](https://github.com/CallMeQwerty/Qwerty-OS/commit/fb5162808018772a8d06029c65ff1ab07f31718c264a8011ea52d9c0e29631e0)), refs [#20](https://github.com/CallMeQwerty/Qwerty-OS/issues/20)
+* **kernel:** teach printf the rest of the C formats ([#167](https://github.com/CallMeQwerty/Qwerty-OS/issues/167)) ([518dd1e](https://github.com/CallMeQwerty/Qwerty-OS/commit/518dd1e0c92d49b2040bf39ad05c88d8e30057a28bb225ba8faa1b53f05b9029)), refs [#23](https://github.com/CallMeQwerty/Qwerty-OS/issues/23)
+* **shell:** run commands in a thread of their own ([#158](https://github.com/CallMeQwerty/Qwerty-OS/issues/158)) ([cdd9296](https://github.com/CallMeQwerty/Qwerty-OS/commit/cdd92962237d953220abac027cff65504d6bb1f2491ab6c1869b80a26e75087e)), refs [#20](https://github.com/CallMeQwerty/Qwerty-OS/issues/20)
+
+
+### Bug Fixes
+
+* **fs:** give back clusters after a failed flush ([#156](https://github.com/CallMeQwerty/Qwerty-OS/issues/156)) ([feb7bf0](https://github.com/CallMeQwerty/Qwerty-OS/commit/feb7bf04588f22cf20c52ba82ba6ee1aeb0b04ab9510043b28c45cd2647571c0)), refs [#136](https://github.com/CallMeQwerty/Qwerty-OS/issues/136)
+* **gui:** judge clicks by when they happened ([#177](https://github.com/CallMeQwerty/Qwerty-OS/issues/177)) ([b815bc7](https://github.com/CallMeQwerty/Qwerty-OS/commit/b815bc7be4275d49fab48746b1d14b226b1e7a2b8b6f3f835e28af022f581621))
+* **gui:** keep a question open while clicks go on ([#149](https://github.com/CallMeQwerty/Qwerty-OS/issues/149)) ([f37998e](https://github.com/CallMeQwerty/Qwerty-OS/commit/f37998e4762c2c3fbc64c1395458db348d9664c321051571fe5851446335ef84)), refs [#141](https://github.com/CallMeQwerty/Qwerty-OS/issues/141)
+* **kernel:** map devices at their own virtual addresses ([#157](https://github.com/CallMeQwerty/Qwerty-OS/issues/157)) ([86bb53a](https://github.com/CallMeQwerty/Qwerty-OS/commit/86bb53a315bbcaa36c140e647ccf727837da5965d36e1754ef93eae99923a30b)), refs [#78](https://github.com/CallMeQwerty/Qwerty-OS/issues/78)
+* **shell:** keep a file that took the target's name during a copy ([#172](https://github.com/CallMeQwerty/Qwerty-OS/issues/172)) ([c8fc7a2](https://github.com/CallMeQwerty/Qwerty-OS/commit/c8fc7a23ce722fdf101326eff9223aa3fca27ccced5ab99d70cdd1d47bceaf91)), refs [#20](https://github.com/CallMeQwerty/Qwerty-OS/issues/20)
+
+
+### Documentation
+
+* add a status page and the rule for status updates ([#150](https://github.com/CallMeQwerty/Qwerty-OS/issues/150)) ([7921684](https://github.com/CallMeQwerty/Qwerty-OS/commit/7921684357c02b03900eea254bb1296fdf7ce410e20d7fef66beeb66b7e62ba3))
+* record the decisions after v0.4.0 ([#143](https://github.com/CallMeQwerty/Qwerty-OS/issues/143)) ([07a8a1d](https://github.com/CallMeQwerty/Qwerty-OS/commit/07a8a1db524219f658a527c42aa6b18d10b34abab6759475754ab02a52b5e8ff))
+* refresh the status page after every major change ([#152](https://github.com/CallMeQwerty/Qwerty-OS/issues/152)) ([fa86e8f](https://github.com/CallMeQwerty/Qwerty-OS/commit/fa86e8f644378313c576939ba9fe19add978eb97ea0340efa4a37190f9efe412)), refs [#150](https://github.com/CallMeQwerty/Qwerty-OS/issues/150)
+
+
+### Code Refactoring
+
+* **fs:** give each owner its own handles and directory ([#162](https://github.com/CallMeQwerty/Qwerty-OS/issues/162)) ([6b6d311](https://github.com/CallMeQwerty/Qwerty-OS/commit/6b6d311ef5536d767ff13cc039debd4f5951919666493f81ab523adcb209f6b5))
+* **kernel:** turn physical addresses into pointers in one place ([#161](https://github.com/CallMeQwerty/Qwerty-OS/issues/161)) ([91d010a](https://github.com/CallMeQwerty/Qwerty-OS/commit/91d010afab44e73fe05abd1ed26f7c2145da066044e3938f9c2d53fcf5eb0218)), refs [#64](https://github.com/CallMeQwerty/Qwerty-OS/issues/64)
+
 ## [0.4.0](https://github.com/CallMeQwerty/Qwerty-OS/compare/v0.3.0...v0.4.0) (2026-12-22)
 
 
