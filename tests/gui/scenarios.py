@@ -369,7 +369,7 @@ FILES_AT_BOOT = {
     # So Files can tell the two only by their type.
     "files-delete-replaced": {"/a.txt": b"short", "/b.txt": b"a longer text",
                               "/c75485.txt": bytes(30292)},
-    "busy-terminal": {"/long.txt": terminal_lines(100000)},
+    "busy-terminal": {"/long.txt": terminal_lines(40000)},
     "scrollback": {"/100.txt": terminal_lines(100), "/more.txt": terminal_lines(100, "More"),
                    "/1100.txt": terminal_lines(1100)},
     "scrollback-panic": {"/100.txt": terminal_lines(100)},
@@ -699,8 +699,9 @@ SCENARIOS = {
     # in the end, and nothing is missing. The command is not over before the last two checks,
     # which the title bar shows.
     "busy-terminal": [
+        shell("cp /long.txt /disk/long.txt"),
         plain_terminal(),
-        serial("cat /long.txt"),
+        serial("cat /disk/long.txt"),
         click(TERMINAL.close),
         check("busy-closed", TERMINAL, WELCOME.title_bar, TASKBAR),
         click(START_BUTTON),
@@ -719,9 +720,9 @@ SCENARIOS = {
         check("busy-800-dark", TERMINAL.title_bar, SETTINGS, on=SMALL),
         click(SETTINGS.close),
         key("pgup"),
-        printed("\nLine 40000 "),                # each of them within guitest.TIMEOUT
-        printed("\nLine 70000 "),
-        printed("\nLine 100000 " + "-" * 68 + "\n> "),
+        # On a slow computer it can take longer than guitest.TIMEOUT, which is for each step.
+        *[printed(f"\nLine {number} ") for number in (10000, 20000, 30000)],
+        printed("\nLine 40000 " + "-" * 69 + "\n> "),
         check("busy-scrolled-back", TERMINAL, on=SMALL),
         key("end"),
         check("busy-printed", TERMINAL, on=SMALL),
@@ -2072,12 +2073,14 @@ MACHINES = {
 }
 
 # The scenarios with a disk. The others have none.
-DISKS = {"busy-files", "settings-saved", "resolution-not-saved", "editor-halt", "editor-disk-gone"}
+DISKS = {"busy-files", "busy-terminal", "settings-saved", "resolution-not-saved", "editor-halt",
+         "editor-disk-gone"}
 
-# Options for the disk of single scenarios. With a limit of 2 MiB a second, a copy takes as long on
-# every computer.
+# Options for the disk of single scenarios. With a limit for its speed, a command takes 16 seconds or
+# more on every computer: 32 MiB are written, or 1 MiB is read.
 DRIVES = {
     "busy-files": "throttling.bps-write=2097152",
+    "busy-terminal": "throttling.bps-read=65536",
 }
 
 # The scenarios whose checks need a command that still runs. guitest-update makes no list of what

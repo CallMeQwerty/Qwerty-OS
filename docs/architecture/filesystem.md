@@ -12,11 +12,13 @@ reboot. The first FAT32 disk is mounted at `/disk`, and what is there stays:
 | File | What is in it |
 | --- | --- |
 | `fs/vfs.h` | The API for callers: the shell and the apps |
-| `fs/vfs.c` | Paths, the mount table, open files and descriptors |
+| `fs/vfs.c` | Paths, the mount table and open files |
+| `fs/file.h`, `fs/descriptors.c` | Open files for an owner with a handle table of its own, and the kernel's table with its descriptors |
 | `fs/filesystem.h` | What a file system implements: `struct vnode`, `struct fs_ops`, `struct filesystem` |
 | `fs/ramfs.c` | The RAM file system |
 | `fs/fat32/`, `fs/storage.c` | [FAT32](fat32.md), and mounting a disk at `/disk` |
 | `fs/path.c` | The text of a path, to put together and take apart: `struct path` |
+| `fs/cwd.c` | A current directory, and the paths that begin there |
 | `fs/tree.c` | Listing a directory, removing one with everything in it, and counting what that is |
 | `fs/initrd.c`, `fs/ustar.c` | The initial files: finding the archive at boot, and unpacking it |
 | `fs/fs_selftest.c`, `fs/fs_stress.c`, `fs/fs_files.c` | The self-test at boot, and the `fstest` command |
@@ -144,15 +146,30 @@ flowchart LR
 - **Open file.** What `vfs_open` makes: a held vnode, the flags and the position. Opening a
   file twice gives two, each with its own position. `vfs_dup` makes a second descriptor for
   the same one, so they share the position.
-- **Descriptor table.** 64 pointers to open files. There is one table, the kernel's, and
-  `table` in `fs/vfs.c` points at it. With processes (v0.5.0) each gets its own `struct
-  descriptor_table`, and the pointer follows the running process. The callers do not change.
+- **Descriptors are handles** (`kernel/handles.c`): numbers in a table with 64 places. The table
+  in `fs/descriptors.c` belongs to the kernel, and all of its threads share it. With user mode
+  (#21) each process gets a table of its own, so its numbers mean nothing to anybody else. The
+  functions in `fs/file.h` are for that: `file_open_in` opens a file in a table, `file_get`
+  finds it again, and `file_read` and the others do what the `vfs_` functions do.
+- **What a handle leads to** begins with a `struct object`: its type, and a count of who holds it.
+  An open file is one type, and the console and other processes will be more. Handles in two
+  tables can lead to one object, which is how a new program gets its input and output from the
+  one that starts it. The object goes when the last hold does.
+- **Closing in the middle of a call.** Whoever uses an object holds it. So a thread can close a
+  descriptor while another one reads from it, and the file stays until that is done. The table
+  and the count change with interrupts off, for a few instructions. A lock would have to be held
+  during the whole read, and later during a wait for a key.
+
+**A current directory** also has an owner. It is a `struct path`, and `cwd_resolve` in `fs/cwd.c`
+puts it in front of a path that does not begin with `/`. The shell has one
+([`shell/path.c`](shell.md#files-and-directories)), and each process will. The VFS itself knows
+only absolute paths.
 
 ## In use, moved, removed
 
 | What happens | Result |
 | --- | --- |
-| A file is removed, or replaced by `vfs_rename`, while it is open | Its name goes at once. Its descriptors keep working, and its contents go when the last one is closed |
+| A file is removed, or replaced by `vfs_rename`, while it is open | Its name goes at once. Its descriptors keep working, and its contents go when the last one is closed and no call uses it any more |
 | A file or directory is renamed while it is open | Its descriptors follow it |
 | An empty directory is removed while it is open | It goes. Its descriptors list no more entries, and no path leads into it, so nothing can be added |
 | An entry is added, removed or renamed during a listing | That entry may be listed or not. If it goes and another gets its name, the name may be listed twice. Every other entry is listed once |
@@ -162,7 +179,7 @@ flowchart LR
 | A directory, or anything onto a directory, is moved to a path that exists | `VFS_ERR_EXISTS`. Only a file replaces a file, and with `vfs_rename_new` not even that |
 | The root or a mount point is removed or renamed | `VFS_ERR_BUSY` |
 | A directory above a mount point is renamed | The mounted file system moves along: the mount table points at the vnode, not at a path |
-| A file system with open files, or with another one mounted in it, is unmounted | `VFS_ERR_BUSY` |
+| A file system with open files, or with another one mounted in it, is unmounted | `VFS_ERR_BUSY`. A file whose descriptor was closed during a call of another thread is open until that call is over |
 
 **A command that takes many calls** for one tree, such as `cp -r`, would go wrong if the tree
 changed in between: it could miss a file, and `mv` to another file system, which copies and then
@@ -316,6 +333,7 @@ mode, nothing is kept, and the files may have it all.
   | Nested directories | 100 inside each other, reached from the top, left again with `..`, renamed at the top, and not moved into themselves |
   | Kept files | Every way to change what another thread keeps with `vfs_keep`, which must fail, and what is next to it, which must work |
   | Appends | 4,000 small ones, read back through another descriptor |
+  | Two owners | Each with a handle table and a current directory. The same number leads to another file in each, a shared file stays open for one when the other closes it, and a failed or refused open leaves no handle and no file |
   | Limits | The longest name, the largest file, the memory a cut file keeps, a full descriptor table, a full mount table, paths that name no entry, and a text for each error |
   | No memory | `heap_fail_after(n)` makes the heap fail at the first allocation of a call, then at the second, and so on. After each failure the tree and the heap must be as before; a write must have written just what it counted |
   | Random calls | `n` calls, 20,000 by default, on paths with detours through `.`, `..` and `//` |

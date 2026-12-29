@@ -35,6 +35,9 @@ in `eax` afterwards, and all other registers are as before. A negative result is
 - **After that nothing changes.** A program keeps the numbers that it was built with. A new call
   gets the next number, and a struct keeps its layout. So `sys_stat` and `sys_dirent` have 8 bytes
   left for the time of the last change, which the kernel sets to 0 until it tells it.
+- **Waiting has a limit.** A program has one thread. So that it can do something else while another
+  program runs, `SYS_WAIT` returns at the latest after the time that it is given: at once with 0,
+  and with `SYS_WAIT_FOREVER` only when the other program has ended.
 - **Every compiler sees the same structs.** They have fields of a fixed width, and `_Static_assert`
   checks where each one is, for 32 bits in every program and for 64 bits in the host tests.
   Only a `uint64_t` that a call writes to can be at an address that is no multiple of 8, because the
@@ -59,11 +62,37 @@ first two. The linker refuses constructors, destructors and `_Thread_local`, whi
 up or call, and a program that would reach its stack. The compiler refuses a pointer to a nested
 function that uses variables of the outer one, because that needs code on the stack.
 
+## Which files the kernel starts
+
+`kernel/elf.c` reads the headers of a program and says what to load, or why the file cannot run.
+Nothing calls it yet. It accepts a static program for the i386 that is linked to a fixed address
+(`ET_EXEC`), which is what the SDK makes. Everything else has one of these reasons:
+
+| Error | When |
+| --- | --- |
+| `SYS_ERR_NOT_PROGRAM` | No ELF file, an object file, a core dump, or a file with only what a debugger needs, without the code |
+| `SYS_ERR_PROGRAM_OTHER_CPU` | 64 bits, another byte order or another processor |
+| `SYS_ERR_PROGRAM_DYNAMIC` | A shared library, a program that can lie anywhere (PIE), or one that needs a dynamic linker |
+| `SYS_ERR_PROGRAM_FOREIGN` | A correct file, but the kernel does not load it: outside the addresses above, two segments in one page, one that is writable and executable, more than 8 segments, variables for each thread, or headers beyond the first 4 KiB of the file |
+| `SYS_ERR_PROGRAM_DAMAGED` | It contradicts the format: cut off, wrong counts or sizes, segments that overlap or are not in order, or a start that is not in the code |
+| `SYS_ERR_PROGRAM_TOO_LARGE` | It would reach the free page below its stack |
+
+A rule can get looser later, but not stricter, because a program that runs today has to run in the
+next version too. So some are stricter than the CPU needs:
+
+- **Writable or executable, not both.** Without PAE the CPU runs code in any page. A program that
+  relies on that would stop on the day when writable pages cannot be executed.
+- **One segment for each page.** Then every page has the rights of one segment, and the loader never
+  has to add something to a page.
+- **An executable stack is no reason to refuse a program,** although the kernel makes no promise
+  that code on the stack works. `ld` asks for one too when assembly has no `.note.GNU-stack`, so
+  many programs that never use it would be refused.
+
 ## The C library
 
-It has just begun: `errno.h`, `limits.h`, `stdint.h`, and of `string.h` and `stdlib.h` only what the
-start and the end of a program and its errors need. `stdarg.h`, `stddef.h` and `stdbool.h` are the
-compiler's own.
+It is small and has only what works. In it are `string.h`, `ctype.h`, `errno.h`, `limits.h`,
+`stdint.h` and `stdlib.h`, without `malloc` so far. `stdio.h` is not there yet either. `stdarg.h`,
+`stddef.h` and `stdbool.h` are the compiler's own.
 
 - **Two kinds of functions.** Those of the C standard set `errno`, whose values are the `SYS_ERR_`
   codes without the minus. The `sys_` functions of `qwerty/sys.h` are the plain system calls: they
@@ -72,7 +101,12 @@ compiler's own.
   second time for the library. What the kernel does not need is in `sdk/lib/`.
 - **Names.** A program may use every name that the C standard leaves to it. So the library's own
   names start with `__` or `sys_`; `parse_uint` of `kstring.c` gets the two underscores when it is
-  compiled. A test looks at the list.
+  compiled. The parameters in the headers have them too, because a program could have a macro called
+  `size`. Tests look at both.
+- **What the compiler calls.** It has no instructions for the division of 64-bit numbers and for some
+  of its builtins, such as `__builtin_popcount`, and calls functions of its own library. But the
+  compiler of a 64-bit Linux has none for 32-bit programs, so they are in `sdk/lib/divide.c` and
+  `sdk/lib/bits.c`.
 - **No floating point.** The kernel does not save the registers of the FPU and of SSE for each
   program yet ([#160](https://github.com/CallMeQwerty/Qwerty-OS/issues/160)), so it will end a
   program that uses them. `-mgeneral-regs-only` keeps the compiler from it, and a program that

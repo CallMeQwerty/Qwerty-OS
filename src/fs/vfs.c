@@ -1,5 +1,7 @@
 #include "fs/vfs.h"
+#include "fs/file.h"
 #include "fs/filesystem.h"
+#include "kernel/handles.h"
 #include "kernel/heap.h"
 #include "kernel/mutex.h"
 #include "kernel/panic.h"
@@ -7,24 +9,6 @@
 
 #include <stddef.h>
 #include <stdint.h>
-
-/* An open file. Descriptors point at it, and those that vfs_dup made share it. */
-struct open_file {
-    struct vnode *node;                         /* held */
-    uint32_t descriptors;                       /* how many point here */
-    int flags;                                  /* VFS_READ and so on */
-    uint64_t pos;                               /* in a file, at most VFS_SIZE_MAX; in a
-                                                 * directory, whatever its file system keeps */
-};
-
-struct descriptor_table {
-    struct open_file *file[VFS_OPEN_MAX];       /* NULL: free */
-};
-
-/* The calls below use the table that this points at. It is the kernel's until each process
- * gets its own (v0.5.0). */
-static struct descriptor_table kernel_table;
-static struct descriptor_table *table = &kernel_table;
 
 /* The mount table. The first entry is the root; it alone covers no directory. */
 struct mount {
@@ -34,9 +18,9 @@ struct mount {
 
 static struct mount mounts[VFS_MOUNT_MAX];
 
-/* One for everything: descriptors, mounts, vnodes and the insides of every file system. Each
- * vfs_ function that needs any of it holds it from the first line to the last, so file systems
- * always run with it held, and never have two calls at once. */
+/* One for everything: open files, mounts, vnodes and the insides of every file system. Each vfs_
+ * and file_ function that needs any of it holds it from the first line to the last, so file
+ * systems always run with it held, and never have two calls at once. */
 static struct mutex lock = MUTEX("file systems", MUTEX_VFS);
 
 void vfs_lock(void)
@@ -114,8 +98,17 @@ const char *vfs_error_text(int error)
 
 /* ---------- vnodes and mounts ---------- */
 
+/* Two threads may not count at once, and the last vfs_put has the file system give back what it
+ * has. So a missing lock panics the first time, and not only when two threads meet. */
+static void check_locked(void)
+{
+    if (lock.owner != thread_current())
+        panic("VFS: a file or directory is held or put back without the lock");
+}
+
 struct vnode *vfs_hold(struct vnode *node)
 {
+    check_locked();
     node->holds++;
     node->fs->holds++;
     return node;
@@ -123,6 +116,7 @@ struct vnode *vfs_hold(struct vnode *node)
 
 void vfs_put(struct vnode *node)
 {
+    check_locked();
     if (node->holds == 0)
         panic("VFS: a file or directory was put back more often than it was held");
     node->fs->holds--;
@@ -369,28 +363,23 @@ void vfs_let_go(const struct thread *owner)
 
 /* ---------- open files ---------- */
 
-static struct open_file *open_file(int fd)
+/* Nobody has the file open any more. */
+static void end_file(struct object *o)
 {
-    return fd >= 0 && fd < VFS_OPEN_MAX ? table->file[fd] : NULL;
+    MUTEX_HOLD(&lock);
+    struct file *f = (struct file *)o;
+    vfs_put(f->node);
+    kfree(f);
 }
 
-static int free_descriptor(void)
-{
-    for (int fd = 0; fd < VFS_OPEN_MAX; fd++)
-        if (!table->file[fd])
-            return fd;
-    return VFS_ERR_TOO_MANY_OPEN;
-}
+const struct object_type file_type = { end_file };
 
-/* The file behind fd in *f, if it is a file and open for access: VFS_READ or VFS_WRITE. */
-static int file_for(int fd, int access, struct open_file **f)
+/* Is f a file, and open for access: VFS_READ or VFS_WRITE? Returns 0 or an error. */
+static int check_access(const struct file *f, int access)
 {
-    *f = open_file(fd);
-    if (!*f)
-        return VFS_ERR_BAD_FD;
-    if ((*f)->node->type == VFS_DIR)
+    if (f->node->type == VFS_DIR)
         return VFS_ERR_IS_DIR;
-    return (*f)->flags & access ? 0 : VFS_ERR_ACCESS;
+    return f->flags & access ? 0 : VFS_ERR_ACCESS;
 }
 
 static int flags_ok(int flags)
@@ -401,7 +390,7 @@ static int flags_ok(int flags)
            (!(flags & VFS_EXCLUSIVE) || (flags & VFS_CREATE));
 }
 
-/* Finds or makes the file for vfs_open, and holds it. */
+/* Finds or makes the file for file_open, and holds it. */
 static int open_node(const char *path, int flags, struct vnode **out)
 {
     struct place place;
@@ -439,16 +428,13 @@ static int open_node(const char *path, int flags, struct vnode **out)
     return 0;
 }
 
-int vfs_open(const char *path, int flags)
+int file_open(const char *path, int flags, struct file **out)
 {
     MUTEX_HOLD(&lock);
     if (!flags_ok(flags))
         return VFS_ERR_INVALID;
-    /* The descriptor and its memory first: without them no file is made or emptied. */
-    int fd = free_descriptor();
-    if (fd < 0)
-        return fd;
-    struct open_file *f = kmalloc(sizeof(*f));
+    /* The memory first: without it no file is made or emptied. */
+    struct file *f = kmalloc(sizeof(*f));
     if (!f)
         return VFS_ERR_NO_MEMORY;
     int r = open_node(path, flags, &f->node);
@@ -456,46 +442,17 @@ int vfs_open(const char *path, int flags)
         kfree(f);
         return r;
     }
-    f->descriptors = 1;
+    object_init(&f->object, &file_type);
     f->flags = flags;
     f->pos = 0;
-    table->file[fd] = f;
-    return fd;
-}
-
-int vfs_close(int fd)
-{
-    MUTEX_HOLD(&lock);
-    struct open_file *f = open_file(fd);
-    if (!f)
-        return VFS_ERR_BAD_FD;
-    table->file[fd] = NULL;
-    if (--f->descriptors == 0) {
-        vfs_put(f->node);
-        kfree(f);
-    }
+    *out = f;
     return 0;
 }
 
-int vfs_dup(int fd)
+int32_t file_read(struct file *f, void *buf, uint32_t len)
 {
     MUTEX_HOLD(&lock);
-    struct open_file *f = open_file(fd);
-    if (!f)
-        return VFS_ERR_BAD_FD;
-    int copy = free_descriptor();
-    if (copy < 0)
-        return copy;
-    table->file[copy] = f;
-    f->descriptors++;
-    return copy;
-}
-
-int32_t vfs_read(int fd, void *buf, uint32_t len)
-{
-    MUTEX_HOLD(&lock);
-    struct open_file *f;
-    int r = file_for(fd, VFS_READ, &f);
+    int r = check_access(f, VFS_READ);
     if (r != 0)
         return r;
     if (f->pos >= f->node->size)
@@ -511,11 +468,10 @@ int32_t vfs_read(int fd, void *buf, uint32_t len)
     return n;
 }
 
-int32_t vfs_write(int fd, const void *buf, uint32_t len)
+int32_t file_write(struct file *f, const void *buf, uint32_t len)
 {
     MUTEX_HOLD(&lock);
-    struct open_file *f;
-    int r = file_for(fd, VFS_WRITE, &f);
+    int r = check_access(f, VFS_WRITE);
     if (r != 0)
         return r;
     if (len == 0)
@@ -534,12 +490,9 @@ int32_t vfs_write(int fd, const void *buf, uint32_t len)
     return n;
 }
 
-int64_t vfs_seek(int fd, int64_t offset, enum vfs_whence whence)
+int64_t file_seek(struct file *f, int64_t offset, enum vfs_whence whence)
 {
     MUTEX_HOLD(&lock);
-    struct open_file *f = open_file(fd);
-    if (!f)
-        return VFS_ERR_BAD_FD;
     int64_t base;
     if (whence == VFS_SEEK_START)
         base = 0;
@@ -556,11 +509,10 @@ int64_t vfs_seek(int fd, int64_t offset, enum vfs_whence whence)
     return base + offset;
 }
 
-int vfs_truncate(int fd, uint32_t size)
+int file_truncate(struct file *f, uint32_t size)
 {
     MUTEX_HOLD(&lock);
-    struct open_file *f;
-    int r = file_for(fd, VFS_WRITE, &f);
+    int r = check_access(f, VFS_WRITE);
     if (r != 0)
         return r;
     changes++;
@@ -573,24 +525,17 @@ static void fill_stat(const struct vnode *node, struct vfs_stat *out)
     out->size = node->type == VFS_FILE ? node->size : 0;
 }
 
-int vfs_fstat(int fd, struct vfs_stat *out)
+void file_stat(const struct file *f, struct vfs_stat *out)
 {
     MUTEX_HOLD(&lock);
-    struct open_file *f = open_file(fd);
-    if (!f)
-        return VFS_ERR_BAD_FD;
     fill_stat(f->node, out);
-    return 0;
 }
 
-int vfs_readdir(int fd, struct vfs_dirent *out, uint32_t max)
+int file_readdir(struct file *f, struct vfs_dirent *out, uint32_t max)
 {
     MUTEX_HOLD(&lock);
     uint32_t n = 0;
     int r = 1;
-    struct open_file *f = open_file(fd);
-    if (!f)
-        return VFS_ERR_BAD_FD;
     if (f->node->type != VFS_DIR)
         return VFS_ERR_NOT_DIR;
     if (max == 0)

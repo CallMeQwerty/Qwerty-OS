@@ -272,8 +272,9 @@ def calls_test(calls):
         ("TIME", 0, Out(struct.pack("<Q", 0x123456789ABC), bytes(8))),
         ("DATE", 0, Out(struct.pack("<6i", 2026, 12, 29, 13, 14, 15))),
         ("SPAWN", 40, "/bin/x", ["a", "b"], ["C=d"], Out(b"", struct.pack("<3i", 0, -1, 7))),
-        ("WAIT", 1, 40, Out(struct.pack("<i", 14))),
-        ("WAIT", 0, 41, Out(struct.pack("<i", 5))),
+        ("WAIT", 3, 40, Out(b"", struct.pack("<i", -7)), 0),
+        ("WAIT", 1, 40, Out(struct.pack("<i", 14)), 0xFFFFFFFF),
+        ("WAIT", 0, 41, Out(struct.pack("<i", 5)), 1500),
         ("OPEN", 42, "/file", 7),
         ("READ", 5, 42, Out(b"bytes", b"x" * 10), 10),
         ("SEEK", 0, 42, Out(struct.pack("<q", 6000000000), struct.pack("<q", -5000000000)), 2),
@@ -295,6 +296,16 @@ def calls_test(calls):
     check({step[0] for step in steps} | {"EXIT", "WRITE"} == set(CALLS.values()), "calls missing")
     result = run(calls, ["/bin/calls", "one", "", "with a space"], ["HOME=/disk", "EMPTY="], steps)
     check(result == ("done\nfirst\nlast\n", -3), result)
+
+
+def fault_test(calls):
+    """A division by 0 is an exception of the CPU, also in the library's function for 64 bits."""
+    try:
+        result = run(calls, ["/bin/calls", "divide"], [], [])
+    except AssertionError as e:
+        check("SIGFPE" in str(e), e)
+    else:
+        check(False, "it goes on:", result)
 
 
 class Segment:
@@ -363,6 +374,50 @@ def names_test(sdk):
     check(not more, "names that belong to the programs:", sorted(more))
 
 
+# What a name can be made of in a header without belonging to the program.
+KEYWORDS = set("""auto break case char const continue default do double else enum extern float for
+    goto if inline int long register restrict return short signed sizeof static struct switch
+    typedef union unsigned void volatile while""".split())
+
+
+def headers_test(sdk):
+    """A program can have a macro of its own with every name that a header does not promise. So each
+    header is compiled after a macro for every other word that is in any of them."""
+    def gcc(text, *flags):
+        return subprocess.run(["gcc", "-m32", "-std=c11", "-nostdinc", "-isystem", folder,
+                               "-isystem", own, "-x", "c", *flags, "-"], input=text,
+                              capture_output=True, text=True)
+
+    def plain(text):
+        return set(re.findall(r"\b[a-zA-Z]\w*", text))
+
+    folder = f"{sdk}/include"
+    names = sorted(os.path.relpath(f"{where}/{name}", folder)
+                   for where, _, files in os.walk(folder) for name in files)
+    words = set()
+    for name in names:
+        with open(f"{folder}/{name}", encoding="utf-8") as f:
+            words |= plain(f.read())
+    own = subprocess.run(["gcc", "-print-file-name=include"], capture_output=True, text=True,
+                         check=True).stdout.strip()
+
+    for name in names:
+        include = f"#include <{name}>\n"
+        text = gcc(include, "-E", "-P").stdout
+        while text != (text := re.sub(r"\([^()]*\)", " ", text)):
+            pass                                # without the parameters
+        macros = re.findall(r"#define (\w+)", gcc(include, "-E", "-dM").stdout)
+        promised = plain(text) | set(macros)
+        if not name.startswith("qwerty/"):
+            more = promised & {"offsetof", "ptrdiff_t", "max_align_t"}
+            check(not more, name, "brings along", more)
+        others = words - promised - KEYWORDS
+        check(len(others) > 100, name, "is tested with too few words:", len(others))
+        built = gcc("".join(f"#define {word} 5 +\n" for word in sorted(others)) + include,
+                    "-fsyntax-only")
+        check(built.returncode == 0, name, "uses a name of the program:", built.stderr[:500])
+
+
 def kernel_test():
     """The programs have the numbers and the texts of the kernel."""
     def texts(path, prefix):
@@ -381,9 +436,8 @@ def kernel_test():
             check(ours.get(same) == words[name], name, "is", ours.get(same))
 
     compare("src/fs/vfs", "VFS_", 22, lambda name: name.replace("BAD_FD", "BAD_HANDLE"))
-    if os.path.exists(f"{ROOT}/src/kernel/elf.h"):      # not there before #164
-        compare("src/kernel/elf", "ELF_", 6, lambda name: name if name == "ERR_NOT_PROGRAM"
-                else name.replace("ERR_", "ERR_PROGRAM_"))
+    compare("src/kernel/elf", "ELF_", 6, lambda name: name if name == "ERR_NOT_PROGRAM"
+            else name.replace("ERR_", "ERR_PROGRAM_"))
     codes = {name for name in ABI if name.startswith("ERR_")}
     wrong = codes ^ set(texts("sdk/lib/error.c", "SYS_"))
     check(not wrong, "a code without a text, or the other way round:", wrong)
@@ -470,11 +524,13 @@ def main():
             ("the filter below the tracer", filter_test, hello),
             ("the template", hello_test, hello),
             ("every system call", calls_test, calls),
+            ("a division by 0", fault_test, calls),
             ("the file of the template", elf_test, hello),
             ("the file with every call", elf_test, calls),
             ("no FPU or SSE in the library", instructions_test, f"{sdk}/lib/libc.a"),
             ("no FPU or SSE in a program", instructions_test, calls),
             ("the names in the library", names_test, sdk),
+            ("the names in the headers", headers_test, sdk),
             ("the numbers and texts of the kernel", kernel_test),
             ("what a change reaches", changes_test, sdk, hello),
             ("the SDK in another folder", elsewhere_test, sdk)):

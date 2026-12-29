@@ -332,7 +332,7 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `terminal-close` | `terminal-closed` after the Terminal's close button hides it and its taskbar button goes, `terminal-reopened` after the start menu shows it again |
 | `busy-desktop` | While `sleep` runs: `busy-desktop` after the start menu opened System and Welcome was dragged, with the command's name in the Terminal's title bar and no prompt; `busy-typed` after typing a command, of which nothing shows; `busy-over` after `sleep` ended: the typed command shows and has run |
 | `busy-files` | While `cp -r` writes a folder to a slow disk: `busy-files-kept` after Files deleted a file next to that folder, and then could not delete the folder, because "a command is still using it"; `busy-files-copy` after seven double clicks, which each opened a folder though Files read it again every second, and after it could not delete a file in the unfinished copy, for the same reason; `busy-files-over` after the command's end, when it could delete the folder |
-| `busy-terminal` | While `cat` prints 100,000 lines: `busy-closed` after the Terminal was closed; `busy-reopened` after the start menu opened it again, still with the command's name; `busy-800-dark` after it was minimized and shown again, with the dark theme and 800x600 chosen in Settings meanwhile. Then, after Page Up during the output and the command's end: `busy-scrolled-back`, the oldest lines that are kept, and `busy-printed`, the last ones |
+| `busy-terminal` | While `cat` prints 40,000 lines from a slow disk: `busy-closed` after the Terminal was closed; `busy-reopened` after the start menu opened it again, still with the command's name; `busy-800-dark` after it was minimized and shown again, with the dark theme and 800x600 chosen in Settings meanwhile. Then, after Page Up during the output and the command's end: `busy-scrolled-back`, the oldest lines that are kept, and `busy-printed`, the last ones |
 | `scrollback` | `scrollback-end`, the Terminal after a file of 100 lines, with no scrollbar; `scrollback-page-up` two pages back, after Page Up and Page Down, also with Shift and Ctrl; `scrollback-end` again after Escape, for which the shell prints nothing; `scrollback-text`, the text two pages back, and again after the shell printed 100 other lines and after a click into the text; `scrollback-output`, the scrollbar then, with its thumb shorter and higher; `scrollback-page-down` after Page Down; `scrollback-held-at-end` with the thumb dragged to the end and still held, where the scrollbar stays; `scrollback-dragged` after the same drag went back up; `scrollback-track` after a click on the track above the thumb; `scrollback-let-go` after the thumb was dragged to the end and let go, with no scrollbar; `scrollback-typed` after Page Up and a letter, which goes to the shell and shows the end; `scrollback-first-line` after Page Up ten times: the first line since `clear`; `scrollback-oldest-dark` after 1,100 more lines, which pushed that out: the oldest line that is left, in the dark theme, with the pointer on the thumb; `scrollback-cleared-dark` after `clear`, and again after Page Up, which finds nothing |
 | `scrollback-panic` | `scrollback-panic-held`, the scrollbar with its thumb held; `scrollback-panic`, the panic screen after `crash null` then: the end of the output, without the scrollbar |
 | `start-menu` | `start-hover` and `start-pressed`, the start button under the pointer and held down; `start-menu`, the menu open after the release; `start-menu-hover` with a row under the pointer; `start-menu-closed` after a click on Welcome's close button, which only closes the menu; `start-menu-launched` after Widgets is clicked in the menu, `start-menu-app-closed` after its close button, `start-menu-relaunched` after the menu opens it again, and the pointer goes over its OK button and out of the window |
@@ -493,24 +493,33 @@ does. Each request must run there, one at a time, and be done when its thread go
 wake `main` at once and not only with the next tick. When they never stop asking, `main` must still
 get back to its events after each request.
 
-Five more parts run code that is only right with its lock, or with interrupts off: several
-threads take and free page frames (`kernel/pmm.c`), try to map the same pages, map device memory
-(both `kernel/vmm.c`), use two disks whose driver counts its callers (`drivers/block.c`), and
-read the clock (`drivers/rtc.c`). No frame may be handed out twice or get lost, those that
-`pmm_keep_free` keeps must stay free, each page must go to one thread and lead to its frame, and
-the clock must always say the same time. The part with the devices also checks where one can
-grow, and that a full area refuses the next one and keeps the others. Another part starts paging
-on a machine with 3 GiB: the heap must have all its addresses, up to the devices, and page frames
-must come from above the direct map first, but those for page tables from inside it, and none
-when that is used up. The addresses for programs must stay empty, and so must the guard pages.
-The kernel's entries in the page directory must stay as `vmm_init` made them, because every
-process will have a copy. Among the mistakes that must panic are a page of the kernel's that has
-no page table, a pointer for a physical address behind the direct map or the other way round, a
-boot loader that puts its data out of the kernel's reach or reports more modules than can be, and
-a machine with too little RAM for the page tables. A boot loader without modules may give any
-address for their list. A module that ends above the direct map must take no memory, and nobody
-may read it (`fs/initrd.c`); one beside it must be unpacked all the same, and one that leaves too
-little for the page tables must be named in the panic.
+Six more parts run code that is only right with its lock, or with interrupts off: several threads
+open, use and close the same few handles (`kernel/handles.c`), take and free page frames
+(`kernel/pmm.c`), try to map the same pages, map device memory (both `kernel/vmm.c`), use two
+disks whose driver counts its callers (`drivers/block.c`), and read the clock (`drivers/rtc.c`).
+What a handle leads to must end once, and not while a thread uses it. No frame may be handed out
+twice or get lost, those that `pmm_keep_free` keeps must stay free, each page must go to one
+thread and lead to its frame, and the clock must always say the same time. The part with the
+devices also checks where one can grow, and that a full area refuses the next one and keeps the
+others.
+
+The descriptors (`fs/descriptors.c`) are in it with the real VFS and the RAM file system. Five
+threads read, copy and close the same three, whose files are removed already, so that the last
+hold on one takes its contents along. Memory that is given back is overwritten at once. So a call
+that goes on with a file that another thread has closed, without a hold of its own, reads nonsense
+or crashes. At the end no memory may be missing, and the file system must let itself be unmounted.
+
+Another part starts paging on a machine with 3 GiB: the heap must have all its addresses, up to
+the devices, and page frames must come from above the direct map first, but those for page
+tables from inside it, and none when that is used up. The addresses for programs must stay
+empty, and so must the guard pages. The kernel's entries in the page directory must stay as
+`vmm_init` made them, because every process will have a copy. Among the mistakes that must panic
+are a page of the kernel's that has no page table, a pointer for a physical address behind the
+direct map or the other way round, a boot loader that puts its data out of the kernel's reach or
+reports more modules than can be, and a machine with too little RAM for the page tables. A boot
+loader without modules may give any address for their list. A module that ends above the direct
+map must take no memory, and nobody may read it (`fs/initrd.c`); one beside it must be unpacked
+all the same, and one that leaves too little for the page tables must be named in the panic.
 
 For the desktop beside a command there are two more. Two threads print while `main` scrolls and
 paints like the Terminal, only the rows that the console names (`kernel/console.c`). In the end
@@ -620,6 +629,28 @@ While a command uses the disk nothing is saved, and right after it everything is
 into the file. Then come thousands of files with random lines, whose meaning the test knows, and
 with random bytes.
 
+### ELF files
+
+`tests/host/elf_test.c` gives files to `kernel/elf.c`, which reads the headers of a program and says
+what to load. It has the rules a second time, written in another way and in 64 bits, where no sum
+overflows. Whatever the file, both must agree on whether it can be loaded, and a reason that the
+kernel gives must be true. If it can be loaded, the segments must be those of the file's table, on
+pages of their own and between the lowest and the highest address of a program. The reader gets a
+copy that ends where the file does, so AddressSanitizer sees every step beyond.
+
+- **Files that gcc makes.** `elf_program.c`, linked with `gcc -m32 -static -nostdlib`, is loaded into
+  a model of the memory, where its code, its constant, its variable and its zeros must be in the
+  right place with the right rights. It is also cut off after each byte. The same program as one
+  that can lie anywhere, as an object file, for 64 bits, and with nothing but what a debugger needs
+  must be refused, and the template of the [SDK](programs.md) must be accepted. None of them ever
+  runs.
+- **One thing wrong.** Over 50 files, each with its reason: sums that overflow, headers and
+  segments that the file is too short for, segments that overlap or share a page, that lie in the
+  kernel's half or in the stack, an entry that is not in the code. Files that only just fit must be
+  accepted.
+- **Random changes.** A million files with up to four changed fields, whose values are often close to
+  a limit or taken from another field. Each reason, and no reason, must come up often enough.
+
 ### FAT32
 
 `tests/host/fat32_test.py` loads the [FAT32 driver](fat32.md) and the VFS as a library
@@ -695,6 +726,11 @@ QEMU; if there is no `pwsh`, the test says that it skips it. CI has it.
 
 ### Programs
 
+`tests/host/libc_test.c` compares the [C library for programs](programs.md#the-c-library) with the
+one of the machine. Both get the same random strings and numbers, chosen so that they are often
+alike or at a limit, and have to give the same results. Each string ends where its memory ends, so
+the sanitizer notices a read behind it. `tests/host/libc_names.h` gives our functions other names.
+
 `tests/host/program_test.py` runs real programs, the template and `tests/host/program/`, which makes
 every system call once. The test plays the kernel: it puts the arguments on the stack, looks at the
 registers and the memory of each call, and answers. Linux must never see one of these calls, because
@@ -709,10 +745,10 @@ them is not to be had. It never runs a program without them, and not as root.
 The program starts with a stack that is not aligned, wrong registers and the direction flag set,
 none of which may matter to it. When the answer to its first call is that of Linux, it must end at
 once. The test also looks at the files: the addresses, the segments and their rights, no instruction
-of the FPU, MMX or SSE, and no name in the library that belongs to the programs. The error codes,
-their texts and the other numbers of the [system calls](programs.md#system-calls) must be those of
-`fs/vfs.h` and `fs/vfs.c`, and the reasons why a file cannot be started those of `kernel/elf.h` and
-`kernel/elf.c`, once the kernel has them.
+of the FPU, MMX or SSE, and no name in the library or its headers that belongs to the programs. The
+error codes, their texts and the other numbers of the [system calls](programs.md#system-calls) must
+be those of `fs/vfs.h` and `fs/vfs.c`, and the reasons why a file cannot be started those of
+`kernel/elf.h` and `kernel/elf.c`.
 
 After a change in `qwerty/abi.h`, `make` must compile the library and the programs again. Last,
 the test copies `build/sdk` to another folder and builds the template there, and tries some programs

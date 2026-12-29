@@ -1,9 +1,13 @@
 #include "fs/fs_test.h"
+#include "fs/cwd.h"
+#include "fs/file.h"
 #include "fs/filesystem.h"
+#include "fs/path.h"
 #include "fs/ramfs.h"
 #include "fs/storage.h"
 #include "fs/vfs.h"
 #include "kernel/console.h"
+#include "kernel/handles.h"
 #include "kernel/heap.h"
 #include "kernel/pmm.h"
 #include "kernel/thread.h"
@@ -476,6 +480,113 @@ static int32_t write_file(const char *path, const uint8_t *data, uint32_t len)
     return n;
 }
 
+/* Somebody with handles and a current directory of its own, as a process will be. */
+struct owner {
+    struct handle_table handles;
+    struct path cwd;
+};
+
+/* Reads the next byte through a handle of o, which must be want. */
+static int check_next(struct owner *o, int handle, char want)
+{
+    char c = 0;
+    struct file *f = file_get(&o->handles, handle);
+    if (!f)
+        FAIL("handle %d is not open\n", handle);
+    int32_t n = file_read(f, &c, 1);
+    file_put(f);
+    EXPECT(1, n);
+    EXPECT(want, c);
+    return 0;
+}
+
+/* Does path lead to want, for o? */
+static int check_resolved(struct owner *o, const char *path, const char *want)
+{
+    struct path p;
+    int r = cwd_resolve(&o->cwd, &p, path), same = strcmp(path_text(&p), want) == 0;
+    path_free(&p);
+    EXPECT(0, r);
+    EXPECT(1, same);
+    return 0;
+}
+
+static int check_owners(struct owner *a, struct owner *b)
+{
+    struct vfs_stat st;
+    /* The same numbers in both, for different files, and none of them in the kernel's table. */
+    EXPECT(0, vfs_mkdir(BASE "/own"));
+    EXPECT(3, write_file(BASE "/own/f", (const uint8_t *)"abc", 3));
+    EXPECT(3, write_file(BASE "/own/g", (const uint8_t *)"xyz", 3));
+    int before = vfs_open(BASE, VFS_READ);
+    EXPECT(0, vfs_close(before));
+    EXPECT(0, file_open_in(&a->handles, BASE "/own/f", VFS_READ));
+    EXPECT(0, file_open_in(&b->handles, BASE "/own/g", VFS_READ));
+    int after = vfs_open(BASE, VFS_READ);
+    EXPECT(0, vfs_close(after));
+    EXPECT(before, after);
+    if (check_next(a, 0, 'a') != 0 || check_next(b, 0, 'x') != 0)
+        return -1;
+
+    /* b gets what a has open, as a program does from who starts it: they share the position. The
+     * file stays open for b when a closes it, also without a name. */
+    struct object *shared = handle_get(&a->handles, 0, NULL);
+    int handle = handle_reserve(&b->handles);
+    handle_set(&b->handles, handle, shared);
+    EXPECT(1, handle);
+    if (check_next(b, 1, 'b') != 0 || check_next(b, 0, 'y') != 0)
+        return -1;
+    EXPECT(1, file_get(&a->handles, 1) == NULL);
+    EXPECT(0, handle_close(&a->handles, 0));
+    EXPECT(-1, handle_close(&a->handles, 0));
+    EXPECT(0, vfs_unlink(BASE "/own/f"));
+    if (check_next(b, 1, 'c') != 0)
+        return -1;
+
+    /* Without a free handle no file is made. */
+    while (handle_reserve(&a->handles) >= 0)
+        ;
+    EXPECT(VFS_ERR_TOO_MANY_OPEN, file_open_in(&a->handles, BASE "/own/h", VFS_WRITE | VFS_CREATE));
+    EXPECT(VFS_ERR_NOT_FOUND, vfs_stat(BASE "/own/h", &st));
+    /* And without a file no handle is taken. */
+    EXPECT(VFS_ERR_NOT_FOUND, file_open_in(&b->handles, BASE "/own/h", VFS_READ));
+    EXPECT(2, handle_reserve(&b->handles));
+
+    /* The current directories. */
+    EXPECT(0, cwd_change(&a->cwd, BASE "/m/..//own/."));
+    EXPECT(0, path_copy(&b->cwd, &a->cwd));
+    EXPECT(0, cwd_change(&b->cwd, BASE));
+    EXPECT(VFS_ERR_NOT_DIR, cwd_change(&b->cwd, BASE "/own/g"));
+    EXPECT(VFS_ERR_NOT_FOUND, cwd_change(&b->cwd, BASE "/none"));
+    if (check_resolved(a, "g", BASE "/own/g") != 0 || check_resolved(b, "g", BASE "/g") != 0 ||
+        check_resolved(b, "/g", "/g") != 0)
+        return -1;
+
+    /* All that b still has goes at once. */
+    handle_close_all(&b->handles);
+    for (int i = 0; i < HANDLE_MAX; i++)
+        EXPECT(1, handle_get(&b->handles, i, NULL) == NULL);
+    EXPECT(0, vfs_unlink(BASE "/own/g"));
+    EXPECT(0, vfs_rmdir(BASE "/own"));
+    return 0;
+}
+
+static int test_owners(void)
+{
+    struct owner *o = kzalloc(2 * sizeof(*o));
+    if (!o)
+        FAIL("no memory for two owners\n");
+    path_init(&o[0].cwd);
+    path_init(&o[1].cwd);
+    int r = check_owners(&o[0], &o[1]);
+    for (int i = 0; i < 2; i++) {
+        handle_close_all(&o[i].handles);        /* after a failure, too */
+        path_free(&o[i].cwd);
+    }
+    kfree(o);
+    return r;
+}
+
 static int make_directory(void)
 {
     return vfs_mkdir(BASE "/no/new");
@@ -565,7 +676,7 @@ static int test_no_memory(uint8_t *data, uint8_t *buf)
 
 /* ---------- the model ---------- */
 
-struct object {
+struct model_object {
     enum vfs_type type;
     uint32_t size;
     uint8_t *data;                              /* a file: FILE_LIMIT bytes, zero from size on */
@@ -573,12 +684,12 @@ struct object {
 };
 
 struct entry {
-    struct object *object;                      /* NULL: free */
+    struct model_object *object;                /* NULL: free */
     char path[PATH_SIZE];
 };
 
 struct opened {
-    struct object *object;
+    struct model_object *object;
     int flags;
     uint32_t pos;
     uint32_t handles;
@@ -662,7 +773,7 @@ static int in_inner(const char *dir)
     return strcmp(dir, INNER) == 0 || is_below(dir, INNER);
 }
 
-static void let_go(struct object *o)
+static void let_go(struct model_object *o)
 {
     if (--o->users == 0) {
         kfree(o->data);
@@ -681,7 +792,7 @@ static struct entry *add_entry(struct model *m, const char *path, enum vfs_type 
     struct entry *e = m->entries;
     while (e < m->entries + ENTRIES && e->object)
         e++;
-    struct object *o = e < m->entries + ENTRIES ? kzalloc(sizeof(*o)) : NULL;
+    struct model_object *o = e < m->entries + ENTRIES ? kzalloc(sizeof(*o)) : NULL;
     if (o && type == VFS_FILE && !(o->data = kzalloc(FILE_LIMIT))) {
         kfree(o);
         o = NULL;
@@ -701,7 +812,7 @@ static int has_room(struct model *m, enum vfs_type type)
 {
     int all = 0, dirs = 0;
     for (int i = 0; i < ENTRIES; i++) {
-        const struct object *o = m->entries[i].object;
+        const struct model_object *o = m->entries[i].object;
         all += o != NULL;
         dirs += o && o->type == VFS_DIR;
     }
@@ -871,7 +982,7 @@ static int random_dup(struct model *m, struct handle *h)
 static int random_io(struct model *m, struct handle *h)
 {
     struct opened *o = h->opened;
-    struct object *f = o->object;
+    struct model_object *f = o->object;
     uint32_t len = rng() % (rng() % 2 ? 100 : IO_LIMIT);
     struct vfs_stat st;
 
@@ -1199,7 +1310,8 @@ static int run_tests(struct model *m, uint32_t operations)
     if (test_many_files(m->buf, MANY / part) != 0 || test_nested((char *)m->buf) != 0 ||
         test_kept() != 0 || test_appends(m->buf, APPENDS / part) != 0)
         return -1;
-    if (!on_disk && (test_limits() != 0 || test_no_memory(m->data, m->buf) != 0))
+    if (!on_disk && (test_owners() != 0 || test_limits() != 0 ||
+                     test_no_memory(m->data, m->buf) != 0))
         return -1;
     if (test_random(m, operations) != 0)
         return -1;

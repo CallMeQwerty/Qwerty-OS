@@ -9,9 +9,11 @@ QEMU   ?= qemu-system-i386
 # For tests that run on this machine and not in Qwerty OS
 HOSTCC     ?= gcc
 HOSTCFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
-              -fno-sanitize-recover=all -Itests/host/include -Isrc
+              -fno-sanitize-recover=all -Itests/host/include -Isrc -Iinclude
 # For the tests of code with locks: the kernel's mutexes, and a scheduler with one thread.
 HOSTLOCKS  := tests/host/one_thread.c src/kernel/mutex.c
+# For the tests of code that uses files.
+HOSTVFS    := src/fs/vfs.c src/fs/descriptors.c src/kernel/handles.c $(HOSTLOCKS)
 VERSION := $(shell cat version.txt)
 # 3 GiB of RAM; clock in local time for the taskbar
 QEMUFLAGS ?= -m 3G -rtc base=localtime
@@ -33,6 +35,7 @@ DISKFLAGS := -drive $(call quote,$(DRIVE))
 endif
 
 # -Isrc: headers are included by their path from src/, e.g. "drivers/keyboard.h"
+# -Iinclude: "qwerty/abi.h", which the programs include, too
 # -march sets the oldest supported CPU, a Pentium Pro. -mtune=generic keeps the code tuned
 # for current CPUs: -march=i686 alone would also tune for the Pentium Pro.
 # -Wframe-larger-than, -Wvla and -Walloca: a function that takes more than a page of the stack
@@ -43,7 +46,7 @@ CFLAGS := -m32 -march=i686 -mtune=generic -std=gnu11 -O2 -g -Wall -Wextra \
           -fno-stack-protector -fcf-protection=none \
           -fno-asynchronous-unwind-tables -fno-omit-frame-pointer \
           -mno-sse -mno-sse2 -mno-mmx -mno-80387 \
-          -Isrc -DQWERTY_VERSION='"$(VERSION)"'
+          -Isrc -Iinclude -DQWERTY_VERSION='"$(VERSION)"'
 LDFLAGS := -m elf_i386 -T linker.ld -nostdlib -z noexecstack
 ASFLAGS := -f elf32 -g
 
@@ -152,12 +155,15 @@ programs: sdk
 # keyboard driver with the scan codes of real keyboards, the console with random output and
 # scrolling, the screen resolution with display adapters that refuse a mode and a heap that runs
 # out, the settings file with a disk that fails, the Text Editor's text with random edits and files
-# that cannot be saved, the FAT32 driver with disks that fail or are switched off, the script that
-# makes the image, and programs whose system calls the test answers.
+# that cannot be saved, the reader of programs with damaged files, the FAT32 driver with disks that
+# fail or are switched off, the script that makes the image, the C library for programs next to the
+# one of this machine, and programs whose system calls the test answers.
+ELF_FILES := $(addprefix build/hosttest/elf/,static pie object 64-bit debug)
 hosttest: build/hosttest/printf_test \
     build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyboard_test \
     build/hosttest/console_test build/hosttest/display_test build/hosttest/settings_test \
-    build/hosttest/text_test build/hosttest/fat32.so programs hosttest-program
+    build/hosttest/text_test build/hosttest/elf_test $(ELF_FILES) build/hosttest/fat32.so \
+    build/hosttest/libc_test programs hosttest-program
 	build/hosttest/printf_test
 	build/hosttest/thread_test
 	build/hosttest/ata_test
@@ -166,10 +172,12 @@ hosttest: build/hosttest/printf_test \
 	build/hosttest/display_test
 	build/hosttest/settings_test
 	build/hosttest/text_test
+	build/hosttest/elf_test build/hosttest/elf build/programs
 	LD_PRELOAD="$$($(HOSTCC) -print-file-name=libasan.so)" \
 	    ASAN_OPTIONS=detect_leaks=0:detect_odr_violation=0:quarantine_size_mb=16 \
 	    python3 -B tests/host/fat32_test.py build/hosttest/fat32.so
 	sh tests/host/make_disk_test.sh
+	build/hosttest/libc_test
 	$(HOSTCC) $(HOSTCFLAGS) -fsyntax-only include/qwerty/abi.h
 	python3 -B tests/host/program_test.py build/sdk build/programs/hello \
 	    build/hosttest/program/calls
@@ -187,8 +195,9 @@ build/hosttest/thread_test: tests/host/thread_test.c build/hosttest/thread_kerne
 # place the test takes. -O0 keeps small functions and all accesses. The test puts the kernel's image
 # at 0xC0080000, further from the code than other memory models and position-independent code reach.
 build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kernel/request.c \
-    src/kernel/pmm.c src/kernel/vmm.c src/kernel/bootinfo.c src/kernel/console.c \
-    src/drivers/block.c src/drivers/input.c src/drivers/rtc.c src/fs/initrd.c src/shell/input.c \
+    src/kernel/handles.c src/kernel/pmm.c src/kernel/vmm.c src/kernel/bootinfo.c \
+    src/kernel/console.c src/drivers/block.c src/drivers/input.c src/drivers/rtc.c \
+    src/fs/vfs.c src/fs/descriptors.c src/fs/ramfs.c src/fs/initrd.c src/shell/input.c \
     src/lib/printf.c $(THREADHDR)
 	@mkdir -p $(@D)
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 -fno-pie -mcmodel=large \
@@ -216,7 +225,7 @@ build/hosttest/console_test: tests/host/console_test.c src/kernel/console.c src/
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
 build/hosttest/text_test: tests/host/text_test.c src/apps/text.c src/apps/text_file.c \
-    src/fs/vfs.c src/fs/ramfs.c src/fs/path.c src/fs/tree.c $(HOSTLOCKS) src/apps/text.h \
+    $(HOSTVFS) src/fs/ramfs.c src/fs/path.c src/fs/tree.c src/apps/text.h \
     src/apps/text_file.h \
     $(wildcard src/fs/*.h src/kernel/*.h src/lib/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
@@ -230,17 +239,45 @@ build/hosttest/display_test: tests/host/display_test.c src/gui/display.c src/gui
 
 build/hosttest/settings_test: tests/host/settings_test.c src/gui/settings_file.c \
     src/apps/settings.c src/gui/display.c src/gui/theme.c src/gui/wallpaper.c src/gui/clock.c \
-    src/fs/vfs.c src/fs/ramfs.c src/lib/listeners.c src/lib/printf.c $(HOSTLOCKS) \
+    $(HOSTVFS) src/fs/ramfs.c src/lib/listeners.c src/lib/printf.c \
     $(wildcard src/*/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
+build/hosttest/elf_test: tests/host/elf_test.c src/kernel/elf.c src/kernel/elf.h src/lib/kstring.h \
+    include/qwerty/abi.h
+	@mkdir -p $(@D)
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
+
+# One program, built in four ways, for that test to read, and what a debugger gets of the first one.
+# Nothing runs it.
+build/hosttest/elf/static: ELF_FLAGS := -m32 -static
+build/hosttest/elf/pie: ELF_FLAGS := -m32 -fPIE -static-pie
+build/hosttest/elf/object: ELF_FLAGS := -m32 -c
+build/hosttest/elf/64-bit: ELF_FLAGS := -m64 -static
+$(filter-out %/debug,$(ELF_FILES)): tests/host/elf_program.c
+	@mkdir -p $(@D)
+	$(HOSTCC) -nostdlib $(ELF_FLAGS) -o $@ $<
+build/hosttest/elf/debug: build/hosttest/elf/static
+	objcopy --only-keep-debug $< $@
+
 # The FAT32 driver as a library, which the test in Python loads.
-build/hosttest/fat32.so: tests/host/fat32_lib.c $(wildcard src/fs/fat32/*.c) src/fs/vfs.c \
-    src/drivers/block.c src/lib/kstring.c $(HOSTLOCKS) \
+build/hosttest/fat32.so: tests/host/fat32_lib.c $(wildcard src/fs/fat32/*.c) $(HOSTVFS) \
+    src/drivers/block.c src/lib/kstring.c \
     $(wildcard src/*/*.h src/fs/fat32/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -shared -fPIC -Wl,-Bsymbolic -o $@ $(filter %.c,$^)
+
+build/hosttest/libc_test: tests/host/libc_test.c build/hosttest/libc.o
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $^
+
+# The library with its own headers, and with other names than the library of this machine has.
+LIBCHDR := tests/host/libc_names.h $(wildcard sdk/include/*.h sdk/include/*/*.h include/qwerty/*.h)
+build/hosttest/libc.o: $(addprefix sdk/lib/,string.c ctype.c numbers.c sort.c divide.c bits.c \
+    error.c) src/lib/kstring.c src/lib/kstring.h $(LIBCHDR)
+	@mkdir -p $(@D)
+	$(HOSTCC) $(HOSTCFLAGS) -include tests/host/libc_names.h -nostdinc -isystem sdk/include \
+	    -isystem include -isystem $$($(HOSTCC) -print-file-name=include) -r -o $@ $(filter %.c,$^)
 
 hosttest-program: sdk
 	@$(MAKE) --no-print-directory -C tests/host/program SDK=../../../build/sdk \

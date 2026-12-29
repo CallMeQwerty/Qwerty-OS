@@ -2,6 +2,8 @@
  * the numbers of our system calls mean something else, such as chmod.
  *
  * It makes every call once, with arguments that the test knows, and looks at the results. */
+#include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,7 +53,7 @@ static void test_calls(void)
     char buf[16];
     uint64_t now = 0;
     int64_t offset = -5000000000;
-    int32_t status = 0;
+    int32_t status = -7;
     void *address = NULL;
     struct sys_stat st;
     struct sys_date date;
@@ -62,8 +64,9 @@ static void test_calls(void)
     CHECK(sys_date(&date) == 0 && date.year == 2026 && date.month == 12 && date.day == 29 &&
           date.hour == 13 && date.minute == 14 && date.second == 15);
     CHECK(sys_spawn("/bin/x", args, env, (int32_t[3]){ 0, -1, 7 }) == 40);
-    CHECK(sys_wait(40, &status) == SYS_ENDED_FAULT && status == 14);
-    CHECK(sys_wait(41, NULL) == SYS_ENDED_EXIT);
+    CHECK(sys_wait(40, &status, 0) == SYS_ENDED_NOT_YET && status == -7);
+    CHECK(sys_wait(40, &status, SYS_WAIT_FOREVER) == SYS_ENDED_FAULT && status == 14);
+    CHECK(sys_wait(41, NULL, 1500) == SYS_ENDED_EXIT);
     CHECK(sys_open("/file", SYS_OPEN_READ | SYS_OPEN_WRITE | SYS_OPEN_CREATE) == 42);
     memset(buf, 'x', sizeof(buf));
     CHECK(sys_read(42, buf, 10) == 5 && memcmp(buf, "bytesx", 6) == 0);
@@ -86,6 +89,45 @@ static void test_calls(void)
     CHECK(sys_unmap(address, 4096) == 0);
 }
 
+/* What only a 32-bit program shows. The rest of the library has tests in libc_test.c. */
+static void test_library(void)
+{
+    volatile uint64_t a = 0xFEDCBA9876543210u, b = 1000, c = 0x123456789u;
+    volatile int64_t d = -7000000000, e = 3;
+    char *end;
+    CHECK(a / b == 0x413EA68D6E2A08u && a % b == 720);
+    CHECK(a / c == 0xE0000000u && a % c == 0x96543210u);
+    CHECK(d / e == -2333333333 && d % e == -1);
+    CHECK(__builtin_popcountll(a) == 32 && __builtin_popcount((unsigned)c) == 14);
+    CHECK(__builtin_ctzll(a << 30) == 34 && __builtin_ffsll(a << 30) == 35);
+    CHECK(__builtin_clrsbll(d) == 30 && __builtin_clrsb((int)e) == 29);
+    CHECK(sizeof(long) == 4 && LONG_MAX == INT_MAX && ULONG_MAX == UINT32_MAX);
+    CHECK(strtol("-2147483648", &end, 10) == LONG_MIN && errno == 0 && !*end);
+    CHECK(strtol("2147483647", NULL, 10) == LONG_MAX && errno == 0);
+    CHECK(strtol("2147483648", NULL, 10) == LONG_MAX && errno == ERANGE);
+    errno = 0;
+    CHECK(strtol("-2147483649", NULL, 10) == LONG_MIN && errno == ERANGE);
+    errno = 0;
+    CHECK(strtoul("-4294967295", NULL, 10) == 1 && errno == 0);
+    CHECK(strtoul("4294967296", NULL, 10) == ULONG_MAX && errno == ERANGE);
+
+    /* These have 64 bits also here, where a long has 32. */
+    long long (*volatile size)(long long) = llabs;      /* not the compiler's own */
+    errno = 0;
+    CHECK(strtoll("9223372036854775807", NULL, 10) == LLONG_MAX && errno == 0);
+    CHECK(strtoll("-9223372036854775808", NULL, 10) == LLONG_MIN && errno == 0);
+    CHECK(strtoull("18446744073709551615", NULL, 10) == ULLONG_MAX && errno == 0);
+    CHECK(strtoll("9223372036854775808", NULL, 10) == LLONG_MAX && errno == ERANGE);
+    errno = 0;
+    CHECK(strtoll("-9223372036854775809", NULL, 10) == LLONG_MIN && errno == ERANGE);
+    errno = 0;
+    CHECK(strtoull("18446744073709551616", NULL, 10) == ULLONG_MAX && errno == ERANGE);
+    errno = 0;
+    CHECK(atoll("-5000000000") == -5000000000 && size(-5000000000) == 5000000000);
+    lldiv_t parts = lldiv(d, e);
+    CHECK(parts.quot == -2333333333 && parts.rem == -1);
+}
+
 static void last(void)
 {
     /* The compiler counts on a stack that is aligned at each call. In a function that is called so,
@@ -101,8 +143,13 @@ static void first(void)
 
 int main(int argc, char **argv, char **env)
 {
+    if (argc == 2) {
+        volatile uint64_t zero = 0;
+        return (int)(5 / zero);                 /* the kernel has to notice this */
+    }
     test_start(argc, argv, env);
     test_calls();
+    test_library();
     CHECK(atexit(last) == 0 && atexit(first) == 0);
     say("done\n");
     return -3;
