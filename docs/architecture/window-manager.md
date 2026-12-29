@@ -160,9 +160,9 @@ shows `Terminal: cp` while that command runs. The taskbar is the bottom 32 pixel
   area. `desktop_rect()` is the area above the taskbar, where the background shows, where
   windows are kept and what a maximized window fills.
 - **Mouse.** The pointer starts in the middle of the screen; `gui_run` tells the window
-  manager with `wm_set_pointer`. `handle_mouse` in `gui/gui.c` drains the mouse queue, adds
-  the deltas to the pointer position and clamps it to the screen. After every packet it
-  passes the position and the buttons to `wm_mouse`, and at the end it moves the cursor.
+  manager with `wm_set_pointer`. For every packet, `handle_mouse` in `gui/gui.c` adds the
+  deltas to the pointer position, clamps it to the screen and passes the position, the
+  buttons and the tick when the packet came to `wm_mouse`.
   After every packet, and again after a release, the window manager works out which
   title-bar button is under the pointer and which window's content area is: that window
   gets the hover moves and its `WM_MOUSE_LEAVE`. The taskbar gets the same: `taskbar_mouse`
@@ -190,10 +190,32 @@ shows `Terminal: cp` while that command runs. The taskbar is the bottom 32 pixel
   close the first. A double click counts from press to press, so a title bar that was dragged and is
   pressed again does not maximize the window.
 
+  All these times are those of the mouse packets (`mouse_tick`). The desktop can get to a click long
+  after it came, on a slow computer or while an app writes to the disk. If the time of that counted,
+  a quick second click would look like a new one, and two slow clicks like a double click. A click
+  that has to wait can also be meant for what was there before: somebody clicks again because
+  nothing happens. So a press at the place of the last click does nothing either, however late it
+  is, if it came before the end of the repaint that shows what that click did (`click_seen`) and
+  would reach something else. In the same window only the app knows what is there, so the event says
+  that with `unseen`.
+
   For an open question that is not enough: a third quick click comes later than half a second after
   the first, and one at another place counts. So a [question](widgets.md) takes an answer other than
-  the safe one only after half a second without any press. `wm_press_end` says when the button was
-  last down, wherever that was, and whether the press counted or not.
+  the safe one only half a second after the last press, wherever that was and whether it counted or
+  not (`press_end`), and half a second after the question was on the screen. `wm_ask` marks the
+  window as `fresh`, and the next `wm_compose` notes the time at its end, when everything is
+  presented (`seen`). `wm_press_answers` compares how long ago the press and the repaint were, not
+  their ticks, because those start again from 0 after 497 days.
+
+  A question can also be covered and come into view later. A click that was meant for the window
+  above must not answer it then. So these mark windows as `fresh`, too:
+  - whatever takes something away: a window that is hidden or destroyed, or gets another place or
+    size, a popup that closes, and a new resolution. They mark every window (`uncovered`), covered
+    or not. That is simpler than to find out, and costs a user half a second at most;
+  - `wm_raise`, unless the window is in front already;
+  - a press on a window that is not in front, but only after the window had the press. What the
+    press reached could be seen, so it can be the answer. The rest of the window comes into view
+    only then.
 
   Known limit: when a key closes or opens a popup or a window while the button is held, and the
   pointer then moves more than 4 pixels before the release, a press there counts at once.
@@ -206,7 +228,7 @@ shows `Terminal: cp` while that command runs. The taskbar is the bottom 32 pixel
   except for Page Up and Page Down, which [scroll it](apps.md#app-windows).
   The repeats of a key that is held down go only to the popup or window that got its press
   (`key_target`), so Enter held down to open a window does not go on in that window.
-  The one exception is `KEY_START`, the Windows key or Ctrl+Esc: `handle_keys` in `gui.c`
+  The one exception is `KEY_START`, the Windows key or Ctrl+Esc: `handle_key` in `gui.c`
   opens or closes the [start menu](apps.md#app-registry-and-start-menu) with it before
   `wm_key`. Serial input always goes to the shell; that is how `make test` drives it.
 - **Terminal output.** `terminal_sync` turns the console's dirty rows into damage inside the
@@ -230,8 +252,7 @@ The event loop in `gui_run` never returns:
 
 ```c
 for (;;) {
-    handle_mouse();
-    handle_keys();
+    handle_input();             /* the mouse and the keyboard, in the order in which it came */
     request_serve();            /* what a command of the shell wants from the desktop */
     display_update();
     settings_file_update(SETTINGS_FILE_SETTLE);
@@ -241,6 +262,10 @@ for (;;) {
     /* interrupts off; if no key, mouse event or request is waiting: input_wait() */
 }
 ```
+
+`handle_input` takes whatever came first of what waits in the queues of the mouse and of the
+keyboard, until both are empty, and moves the cursor at the end. After a long repaint both can have
+some, and a click can be meant for what the key before it brought up.
 
 The loop runs in the thread `main`, and the window manager, the apps and everything that draws
 belong to that thread: they have no locks. When there is no input, the loop

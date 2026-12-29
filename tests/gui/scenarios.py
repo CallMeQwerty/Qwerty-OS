@@ -60,22 +60,33 @@ def click(*where):
     return lambda desktop: desktop.click(*point(where))
 
 
+# The kernel's time for a double click, WM_DOUBLE_CLICK_TICKS, in seconds. It goes by when a click
+# was sent, not by when the desktop gets to it. So only this side can be too slow for it, and then
+# must_have_taken() says so.
+DOUBLE_CLICK = 0.5
+
+
 def double_click(x, y, gap=0):
     """Two clicks at (x, y), about 0.1 s apart: well inside the kernel's half second. With gap, so
     many seconds more."""
     def steps(desktop):
         desktop.click(x, y)
+        start = desktop.pressed
         time.sleep(gap)
         desktop.click(x, y)
+        desktop.must_have_taken(DOUBLE_CLICK, start, "a double click")
     return steps
 
 
-def quickly(*steps):
+def quickly(*steps, within=None):
     """Steps that must come right after each other. guitest-update takes no screenshot between
-    them."""
+    them. within: the seconds that all of them may take."""
     def together(desktop):
+        start = time.monotonic()
         for step in steps:
             step(desktop)
+        if within:
+            desktop.must_have_taken(within, start, "input that comes together")
     return together
 
 
@@ -84,10 +95,23 @@ def quick_clicks(*places):
     last ones come later than the kernel's half second after the first. They are one step, as with
     quickly()."""
     def steps(desktop):
+        before = None
         for x, y in places:
             start = time.monotonic()
             desktop.click(x, y)
+            if before:
+                desktop.must_have_taken(DOUBLE_CLICK, before, "one quick click after another")
+            before = desktop.pressed
             time.sleep(max(0, start + 0.2 - time.monotonic()))
+    return steps
+
+
+def click_at_switch(mode, x, y):
+    """Waits for the resolution, and clicks at (x, y) within half a second after it came."""
+    def steps(desktop):
+        desktop.switched_to(mode)
+        desktop.click(x, y)
+        desktop.must_have_taken(DOUBLE_CLICK, desktop.not_switched, "a click after a new resolution")
     return steps
 
 
@@ -139,10 +163,22 @@ def hold_key(name, repeats=5, meanwhile=None, ctrl=False):
     return lambda desktop: desktop.hold_key(name, repeats, meanwhile, ctrl)
 
 
-def pause(seconds=1.0):
-    """Waits, by default twice as long as a double click takes: a question takes no click right
-    after it appeared. A check takes longer, so none is needed after one."""
-    return lambda desktop: time.sleep(seconds)
+def pause(seconds=None):
+    """Waits so many seconds. Without a number it is for a question, which takes no click before it
+    has been on the screen for half a second: it waits until the screen has stopped changing, which
+    can take a slow computer a while, and then a second. A check waits longer than that, so none is
+    needed after one."""
+    def steps(desktop):
+        if seconds is None:
+            desktop.settled()
+        time.sleep(1.0 if seconds is None else seconds)
+    return steps
+
+
+def slow_disk(writes):
+    """From now on the disk takes only so many writes a second. A file that is deleted in Files takes
+    three: with 1, the desktop does nothing else for two seconds, on every computer."""
+    return lambda desktop: desktop.monitor(f"block_set_io_throttle ide0-hd0 0 0 0 0 0 {writes}")
 
 
 def serial(line, until=None):
@@ -278,6 +314,7 @@ WIDGETS_CANCEL = Region(274, 256, 80, 24)
 # In the Files window, with its content at (254, 156): the way up; below it the buttons, or the
 # answers to a question in their place; and the list, with rows 20 high from y 233.
 FILES_UP = (306, 180)
+FILES_PATH = Region(354, 168, 408, 24)
 FILES_NEW_FOLDER, FILES_RENAME, FILES_DELETE = (318, 212), (418, 212), (506, 212)
 DELETE_YES, DELETE_NO = (306, 212), (394, 212)
 DELETE_LOW = (306, 220)                 # also on it, but not the same place for a double click
@@ -294,6 +331,14 @@ BESIDE_ANSWERS, ON_DESKTOP, ON_TASKBAR = (700, 212), (100, 600), (800, 752)
 def files_row(i):
     """Row i of the Files window's list, from 0."""
     return 500, 243 + 20 * i
+
+
+def open_folder(i, gap=0):
+    """Double-clicks row i in Files, a folder, and waits until the screen shows that folder: its path
+    is another one. The next click on the list may come only then. One that came before was not
+    for what is there now, and does nothing."""
+    return lambda desktop: desktop.until_other(double_click(*files_row(i), gap),
+                                               "Files to show the folder", FILES_PATH, FILES)
 
 
 # In the Text Editor, with its content at (282, 108): the buttons, or the answers to a question in
@@ -363,6 +408,7 @@ FILES_AT_BOOT = {
     "editor-halt": {"/one.txt": b"The first file\n"},
     "editor-undo": {"/one.txt": b"The first file\n"},
     "resolution-maximized": {"/long.txt": LONG_TEXT.encode()},
+    "slow-clicks": {"/notes.txt": b"notes"},
     "busy-files": {"/notes.txt": b"notes", "/docs/1/2/3/4/5/a.txt": b"text",
                    "/docs/large": bytes(32 << 20)},
     # The size of c75485.txt is the number that tree_count finds for an empty folder of that name.
@@ -441,7 +487,7 @@ SCENARIOS = {
         check("second-press-closed", FILES, TASKBAR, again=True),
         quick_clicks(BESIDE_ANSWERS, DELETE_YES),
         key("esc"),
-        quickly(key("delete"), click(*DELETE_YES)),
+        quickly(key("delete"), click(*DELETE_YES), within=DOUBLE_CLICK),
         check("second-press-closed", FILES, TASKBAR, again=True),
         quick_clicks(ON_DESKTOP, DELETE_YES),
         pause(0.6),
@@ -512,6 +558,32 @@ SCENARIOS = {
         drag(440, 174, 480, 204),
         check("second-press-dragged", FILES.moved(80, 60)),
     ],
+    # Clicks and keys that come while the desktop is busy: it deletes a file on a slow disk, and gets
+    # to them two seconds later. They count by when they came, and not for something that was not on
+    # the screen yet. First five quick clicks on Delete, the last of them later than half a second
+    # after the first: New folder, which is there then, gets none. Then Delete is chosen again
+    # meanwhile, and the click on its answer comes 0.8 s later: before the question is there. Last
+    # the same, but with Cancel, which the click does reach, because it came after the key; two
+    # clicks on the title bar, which are too far apart to maximize the window; and the key again,
+    # which asks once more, because it came after Cancel.
+    "slow-clicks": [
+        *[shell(f"cp notes.txt /disk/{name}.txt") for name in "abcd"],
+        click(START_BUTTON),
+        click(menu_row(FILES)),
+        double_click(*files_row(0)),            # disk
+        slow_disk(1),
+        key("delete"),
+        pause(),
+        quickly(quick_clicks(*[DELETE_YES] * 5), within=1.8),
+        check("slow-clicks", FILES),            # b.txt is selected, and nothing is asked
+        key("delete"),
+        pause(),
+        quickly(click(*DELETE_YES), key("delete"), pause(0.8), click(*DELETE_YES), within=1.8),
+        check("slow-clicks-question", FILES),   # it asks about c.txt
+        quickly(click(*DELETE_YES), key("delete"), click(*DELETE_NO), click(*FILES.title_bar.center),
+                pause(0.7), click(*FILES.title_bar.center), key("delete"), within=1.8),
+        check("slow-clicks-order", FILES),      # it asks about d.txt
+    ],
     # The same with the start menu: it stays open after a double click on the start button, and
     # the Terminal, launched with one, whose minimize button comes up under the pointer.
     "second-press-menu": [
@@ -559,14 +631,14 @@ SCENARIOS = {
         check("second-press-1024", screen()),   # Files still asks about a.txt
         key("home"),                            # 800x600
         switched_to(SMALL),
-        pause(0.6),                             # the question takes no click before that
+        pause(),                                # the question takes no click before that
         *held_click(306, 421),                  # it switches while the button is held
         click(306, 421),
         went_back(DEFAULT),
         check("second-press-1024", screen(), again=True),
         key("home"),                            # 800x600
         switched_to(SMALL),
-        pause(0.6),
+        pause(),
         press(300, 421),
         went_back(DEFAULT),
         move(306, 421),                         # after the switch, with the button still down
@@ -575,9 +647,13 @@ SCENARIOS = {
         check("second-press-1024", screen(), again=True),
         key("home"),                            # 800x600
         switched_to(SMALL),
-        pause(0.6),
+        pause(),
         quick_clicks(*[(306, 421)] * 5),
-        went_back(DEFAULT),                     # the last ones raise Files, which still asks
+        went_back(DEFAULT),
+        # Files still asks. The last clicks raise it, but not on a computer that is too slow to show
+        # it before they come, so that a click on its title bar does.
+        click(400, 353),
+        move(306, 421),
         check("second-press-raised", FILES.moved(0, 209).on_screen(), TASKBAR),
     ],
     # Resizing from a corner and from an edge, and the minimum size.
@@ -665,7 +741,8 @@ SCENARIOS = {
     # can be deleted, though files change all the time. What it copies cannot, nor can a file in the
     # unfinished copy, though that one is complete already, and Files says why. On the way there
     # each double click has to open a folder: Files reads the folder again every second, and a
-    # double click in which it does that must not get lost. The Terminal's title bar shows that the
+    # double click in which it does that must not get lost. The next one waits until the folder is
+    # on the screen, or it would do nothing. The Terminal's title bar shows that the
     # command still runs. When it is over, its source can be deleted.
     "busy-files": [
         plain_terminal(),
@@ -680,7 +757,7 @@ SCENARIOS = {
         pause(),
         click(*DELETE_YES),
         check("busy-files-kept", TERMINAL.title_bar, FILES),
-        *[double_click(*files_row(0), 0.2)] * 7,    # disk/copy0.tmp/1/2/3/4/5
+        *[open_folder(0, 0.2)] * 7,             # disk/copy0.tmp/1/2/3/4/5
         click(*files_row(0)),                   # a.txt
         click(*FILES_DELETE),
         pause(),
@@ -1198,7 +1275,7 @@ SCENARIOS = {
         click(*FILES_UP),
         check("files-up", FILES),
         # A double click, with another folder in the list at its second press, only selects
-        double_click(*files_row(0)),            # docs
+        open_folder(0),                         # docs
         click(*files_row(0)),                   # old, in docs
         pause(0.1),
         key("backspace"),
@@ -1826,7 +1903,7 @@ SCENARIOS = {
         click(*PAGE_DISPLAY),
         click(*MODE_800),
         switched_to(SMALL),
-        pause(0.6),
+        pause(),
         click(*KEEP),
         move(*MODE_800),
         check("resolution-800-maximized", screen(on=SMALL), on=SMALL),
@@ -1916,7 +1993,7 @@ SCENARIOS = {
         move(400, 560),
         check("resolution-not-asked", screen(), again=True),
         move(KEEP[0] + 44, KEEP[1] + 78),
-        quickly(key("home"), switched_to(SMALL), click(KEEP[0] + 44, KEEP[1] + 78)),
+        quickly(key("home"), click_at_switch(SMALL, KEEP[0] + 44, KEEP[1] + 78)),
         check("resolution-question", screen(SETTINGS_ASKING.moved(44, 78), on=SMALL), on=SMALL),
         click(KEEP[0] + 44, KEEP[1] + 78),
         check("resolution-kept", SETTINGS.moved(44, 78), on=SMALL),
@@ -1935,7 +2012,7 @@ SCENARIOS = {
         *OPEN_DISPLAY_PAGE,
         click(*MODE_1280),
         switched_to(MIDDLE),
-        pause(0.6),
+        pause(),
         click(*KEEP),
         drag(500, 256, 902, 256),               # Settings to (666, 244)
         move(MODE_1024[0] + 402, MODE_1024[1]),
@@ -1946,7 +2023,7 @@ SCENARIOS = {
         click(KEEP[0] + 268, KEEP[1]),
         click(MODE_1280[0] + 268, MODE_1280[1]),
         switched_to(MIDDLE),
-        pause(0.6),
+        pause(),
         click(KEEP[0] + 402, KEEP[1]),
         move(MODE_1024[0] + 402, MODE_1024[1]),
         check("resolution-1280", screen(on=MIDDLE), on=MIDDLE, again=True),
@@ -2073,8 +2150,8 @@ MACHINES = {
 }
 
 # The scenarios with a disk. The others have none.
-DISKS = {"busy-files", "busy-terminal", "settings-saved", "resolution-not-saved", "editor-halt",
-         "editor-disk-gone"}
+DISKS = {"slow-clicks", "busy-files", "busy-terminal", "settings-saved", "resolution-not-saved",
+         "editor-halt", "editor-disk-gone"}
 
 # Options for the disk of single scenarios. With a limit for its speed, a command takes 16 seconds or
 # more on every computer: 32 MiB are written, or 1 MiB is read.

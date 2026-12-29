@@ -3,9 +3,12 @@
 
 /* PS/2 mouse on the controller's aux port, IRQ 12. */
 
+#include <stdint.h>
+
 struct mouse_event {
     int dx, dy;                         /* screen direction: +y is down */
     int buttons;                        /* bit 0 left, bit 1 right, bit 2 middle */
+    uint32_t tick;                      /* when it came, which can be long before mouse_poll */
 };
 
 /* Call with interrupts disabled: it talks to the PS/2 controller by polling. */
@@ -13,6 +16,8 @@ void mouse_init(void);
 /* Takes the next event, with its movement scaled by the speed. */
 int  mouse_poll(struct mouse_event *e);
 int  mouse_pending(void);
+/* When the next event came. Only while one is pending. */
+uint32_t mouse_next_tick(void);
 
 /* The pointer speed: mouse_poll scales every movement by speed / MOUSE_SPEED_DEFAULT, so
  * the default moves one pixel per count, 1 a fifth of that and 10 twice as far. What a

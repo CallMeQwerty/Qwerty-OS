@@ -45,6 +45,9 @@ struct wm_mouse_event {
     /* WM_MOUSE_DOWN: 2 for the second press of a double click, else 1. A third press counts
      * as 1 again. Every other action, the taskbar and popups: 0. */
     int clicks;
+    /* WM_MOUSE_DOWN: 1 if the click before was at the same place, and the screen did not show yet
+     * what it did when this press came: so it was meant for what was there before. */
+    int unseen;
 };
 
 /* The callbacks run inside the event loop, one at a time. */
@@ -115,6 +118,10 @@ struct window {
     int home_w, home_h;
     int sized_w, sized_h;
     uint32_t number;                            /* no other window ever has the same */
+    /* The window manager's own, for wm_press_answers: whether the content waits for the repaint
+     * that shows it, and the tick after that repaint. */
+    int fresh;
+    uint32_t seen;
 
     /* Set these right after wm_create, which makes a window resizable down to
      * WM_MIN_W x WM_MIN_H. A window that is not resizable has no maximize button. */
@@ -206,19 +213,27 @@ void wm_compose(void);
 /* Where the pointer starts, in screen coordinates, before the first wm_mouse. */
 void wm_set_pointer(int x, int y);
 /* Takes the pointer position, in screen coordinates, and the buttons (bit 0 left) after
- * each mouse packet. A left-button press raises the window under the pointer. By where
- * it lands, it then presses a title-bar button, which acts when the button goes up over
- * it; starts a resize on an edge or a corner; starts a drag on the title bar, or
- * maximizes or restores the window if it is the second click of a double click there;
- * or goes to the window's mouse callback. The taskbar gets the mouse the way a window's
+ * each mouse packet, and the tick when it came: times between clicks are those between their
+ * packets, however late the desktop gets to them. A left-button press raises the window
+ * under the pointer. By where it lands, it then presses a title-bar button, which acts when
+ * the button goes up over it; starts a resize on an edge or a corner; starts a drag on the
+ * title bar, or maximizes or restores the window if it is the second click of a double click
+ * there; or goes to the window's mouse callback. The taskbar gets the mouse the way a window's
  * content area does (taskbar_mouse). While a popup is open, it takes the mouse (see
  * struct wm_popup). A press as soon after a click as the second one of a double click does
  * nothing at all if the click put something else there: another window, the desktop, the taskbar
- * or a popup, or another part of a window that has moved. */
-void wm_mouse(int x, int y, int buttons);
-/* The tick when the left button was last down, wherever on the screen that was, and whether the
- * press did anything or not. During a WM_MOUSE_DOWN it is the end of the press before. */
-uint32_t wm_press_end(void);
+ * or a popup, or another part of a window that has moved. So does a later one that came before the
+ * screen showed that. */
+void wm_mouse(int x, int y, int buttons, uint32_t tick);
+/* The content of w asks something from now on, and nobody can have read it before the next
+ * wm_compose is over. */
+void wm_ask(struct window *w);
+/* For a WM_MOUSE_DOWN that w gets: can it be the answer to what w asks (wm_ask)? It can if it came
+ * later than the time of a double click after the question was on the screen, and after the end of
+ * the last press, wherever that was and whether it did anything or not. The question can have been
+ * covered, so its time starts anew when w comes to the front or is shown again, when any window or
+ * popup goes, moves or changes its size, and with a new resolution. */
+int wm_press_answers(const struct window *w);
 /* The key that keyboard_poll returned last: goes to the open popup, or else to the focused
  * window's key callback. While it is held down, its repeats go only to what got the press. */
 void wm_key(int c);

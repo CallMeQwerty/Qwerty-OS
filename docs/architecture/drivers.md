@@ -64,8 +64,11 @@ Each driver is a `.c`/`.h` pair in `drivers/` (the PIC and the power code are in
 - **Input queues.** The keyboard fills a 128-entry ring of characters and key codes,
   the mouse a 64-entry ring of events. Each has one producer and one consumer: the IRQ
   handler only moves `head`, the reader only moves `tail`, so neither needs a lock. When a
-  queue is full, new input is dropped. After each key or event the handler calls `input_arrived`
-  (`drivers/input.c`), which wakes the thread that waits for input.
+  queue is full, new input is dropped. Each key and event has the tick when it came, because the
+  desktop can be busy for a while before it reads them (`tick` in `struct mouse_event`;
+  `mouse_next_tick` and `keyboard_next_tick` say which queue is first). After each key or event
+  the handler calls `input_arrived` (`drivers/input.c`), which wakes the thread that waits for
+  input.
 - **RTC.** Waits for the update-in-progress flag to clear and reads seconds, minutes and
   hours until two reads in a row agree. Converts from BCD and from 12-hour format when
   status register B says so. `rtc_now` also reads the date, for the times of files on a disk, and

@@ -2,6 +2,7 @@
 #include "arch/x86/idt.h"
 #include "arch/x86/io.h"
 #include "drivers/input.h"
+#include "drivers/timer.h"
 #include "lib/listeners.h"
 
 #include <stdint.h>
@@ -14,6 +15,7 @@
 
 #define QUEUE_SIZE 64
 static volatile int q_dx[QUEUE_SIZE], q_dy[QUEUE_SIZE], q_btn[QUEUE_SIZE];
+static volatile uint32_t q_tick[QUEUE_SIZE];
 static volatile unsigned head, tail;
 
 /* The pointer speed and what scaling left over. mouse_poll and mouse_set_speed use them,
@@ -76,6 +78,7 @@ static void mouse_irq(struct regs *r)
     q_dx[head]  = dx;
     q_dy[head]  = -dy;                          /* mouse +y is up, screen +y is down */
     q_btn[head] = packet[0] & 0x07;
+    q_tick[head] = timer_ticks();
     head = next;
     input_arrived();
 }
@@ -121,6 +124,7 @@ int mouse_poll(struct mouse_event *e)
     e->dx = scale(q_dx[tail], &rest_x);
     e->dy = scale(q_dy[tail], &rest_y);
     e->buttons = q_btn[tail];
+    e->tick = q_tick[tail];
     tail = (tail + 1) % QUEUE_SIZE;
     return 1;
 }
@@ -154,4 +158,9 @@ void mouse_remove_listener(void (*fn)(void))
 int mouse_pending(void)
 {
     return head != tail;
+}
+
+uint32_t mouse_next_tick(void)
+{
+    return q_tick[tail];
 }

@@ -46,6 +46,7 @@ _Static_assert(sizeof(keymap_shift) - 1 == 0x3A, "shift keymap must cover scan c
 #define BUF_SIZE 128
 static volatile uint16_t buf[BUF_SIZE];
 static volatile char repeats[BUF_SIZE];         /* 1: that key repeats, it was held down */
+static volatile uint32_t came[BUF_SIZE];        /* and the tick when it did */
 static volatile unsigned head, tail;            /* head: write (IRQ), tail: read */
 
 /* A keyboard waits at most 1 second before it repeats a key, and less from then on. A press that
@@ -69,6 +70,7 @@ static void push(int c)
     if (next != tail) {                         /* drop keys when full */
         buf[head] = (uint16_t)c;
         repeats[head] = (char)repeating;
+        came[head] = timer_ticks();
         head = next;
         input_arrived();
     }
@@ -212,4 +214,9 @@ int keyboard_repeated(void)
 int keyboard_pending(void)
 {
     return head != tail;
+}
+
+uint32_t keyboard_next_tick(void)
+{
+    return came[tail];
 }

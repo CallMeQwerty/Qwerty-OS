@@ -3,6 +3,8 @@
 
 /* PS/2 keyboard on IRQ 1, scan code set 1, US layout. */
 
+#include <stdint.h>
+
 void keyboard_init(void);
 /* Keys that are not characters arrive as these codes. They are above 0x7F, outside ASCII,
  * so code that takes only text, such as the shell, ignores them. */
@@ -34,5 +36,7 @@ int  keyboard_poll(void);
  * not from a new press? */
 int  keyboard_repeated(void);
 int  keyboard_pending(void);
+/* The tick when the next key came. Only while one is pending. */
+uint32_t keyboard_next_tick(void);
 
 #endif
