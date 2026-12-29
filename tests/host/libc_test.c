@@ -59,6 +59,8 @@ uint64_t q_udivdi3(uint64_t, uint64_t);
 uint64_t q_umoddi3(uint64_t, uint64_t);
 int64_t q_divdi3(int64_t, int64_t);
 int64_t q_moddi3(int64_t, int64_t);
+int q_popcountsi2(uint32_t), q_popcountdi2(uint64_t), q_ctzdi2(uint64_t), q_ffsdi2(uint64_t);
+int q_clrsbsi2(int32_t), q_clrsbdi2(int64_t);
 extern int q_errno;
 
 #define CHECK(ok, ...) do { \
@@ -69,6 +71,15 @@ extern int q_errno;
             exit(1); \
         } \
     } while (0)
+
+/* The sorting once more, with a size that ends at 65535, to reach arrays that fill all memory. */
+#define size_t  uint16_t
+#define qsort   qsort_16
+#define bsearch bsearch_16
+#include "../../sdk/lib/sort.c"
+#undef size_t
+#undef qsort
+#undef bsearch
 
 /* Always the same numbers, so that a failure comes again. */
 static uint32_t random_state = 1;
@@ -106,6 +117,8 @@ static void test_compare(void)
         char *a = text("abAB\xE1", 8), *b = text("abAB\xE1", 3);
         size_t n = rnd() % 10, both = strlen(a) < strlen(b) ? strlen(a) : strlen(b);
         int c = "abAB\xE1z"[rnd() % 7];         /* or the NUL */
+        if (rnd() % 2)
+            c = (unsigned char)c;
         CHECK(q_strlen(a) == strlen(a), "'%s'", a);
         CHECK(q_strnlen(a, n) == strnlen(a, n), "'%s' %zu", a, n);
         CHECK(sign(q_strcmp(a, b)) == sign(strcmp(a, b)), "'%s' '%s'", a, b);
@@ -186,6 +199,20 @@ static void test_copy(void)
     }
 }
 
+/* A source without a NUL, of exactly the length that the function may read. */
+static void test_copy_bare(void)
+{
+    for (size_t n = 0; n < 40; n++) {
+        char *source = malloc(n ? n : 1), ours[60] = "ab", theirs[60] = "ab";
+        memset(source, 'x', n ? n : 1);
+        CHECK(q_strncat(ours, source, n) == ours && strlen(ours) == n + 2, "%zu", n);
+        CHECK(memcmp(ours, strncat(theirs, source, n), sizeof(ours)) == 0, "%zu", n);
+        CHECK(q_strncpy(ours, source, n) == ours, "%zu", n);
+        CHECK(memcmp(ours, memcpy(theirs, source, n), sizeof(ours)) == 0, "%zu", n);
+        free(source);
+    }
+}
+
 static void test_strtok(void)
 {
     for (int i = 0; i < 50000; i++) {
@@ -258,10 +285,11 @@ static void test_numbers(void)
             CHECK(q_atoi(s) == atoi(s) && q_atol(s) == atol(s) && q_atoll(s) == atoll(s), "%s", s);
         free(s);
     }
-    q_errno = 0;
-    CHECK(q_strtol("1", NULL, 1) == 0 && q_errno == 12, "base 1");
-    q_errno = 0;
-    CHECK(q_strtoul("1", NULL, 37) == 0 && q_errno == 12, "base 37");
+    static const int wrong[] = { 1, 37, -1, -10, INT_MIN, INT_MAX };
+    for (size_t i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
+        q_errno = 0;
+        CHECK(q_strtol("1", NULL, wrong[i]) == 0 && q_errno == 12, "base %d", wrong[i]);
+    }
 }
 
 /* Numbers of any length in bits, and often close to a power of 2. */
@@ -293,6 +321,23 @@ static void test_division(void)
     CHECK(ll.quot == -2 && ll.rem == -1000000000, "lldiv");
     CHECK(q_abs(-5) == 5 && q_abs(5) == 5 && q_labs(-5) == 5 && q_llabs(-5000000000) == 5000000000,
           "abs");
+}
+
+/* What gcc calls for its builtins. __builtin_ctzll knows no answer for 0. */
+static void test_bits(void)
+{
+    for (int i = 0; i < 200000; i++) {
+        uint64_t n = i ? number() : 0;
+        uint32_t low = (uint32_t)n;
+        CHECK(q_popcountsi2(low) == __builtin_popcount(low), "%#x", low);
+        CHECK(q_popcountdi2(n) == __builtin_popcountll(n), "%#lx", n);
+        CHECK(!n || q_ctzdi2(n) == __builtin_ctzll(n), "%#lx", n);
+        CHECK(q_ffsdi2(n) == __builtin_ffsll((int64_t)n), "%#lx", n);
+        for (int minus = 0; minus < 2; minus++, n = ~n, low = ~low) {
+            CHECK(q_clrsbsi2((int32_t)low) == __builtin_clrsb((int32_t)low), "%#x", low);
+            CHECK(q_clrsbdi2((int64_t)n) == __builtin_clrsbll((int64_t)n), "%#lx", n);
+        }
+    }
 }
 
 static size_t compared;
@@ -342,6 +387,17 @@ static void test_sort(void)
         for (int i = 1; i < MANY; i++)
             CHECK(many[i - 1] <= many[i], "kind %d", kind);
     }
+    for (unsigned count = 32766; count < 65536; count += count < 32771 ? 1 : 4681) {
+        for (unsigned i = 0; i < count; i++)
+            many[i] = (unsigned char)rnd();
+        compared = 0;
+        qsort_16(many, (uint16_t)count, 1, by_number);
+        CHECK(compared < 2200000, "%zu comparisons for %u elements", compared, count);
+        for (unsigned i = 1; i < count; i++)
+            CHECK(many[i - 1] <= many[i], "%u of %u elements", i, count);
+        unsigned char *last = bsearch_16(&many[count - 1], many, (uint16_t)count, 1, by_number);
+        CHECK(last && *last == many[count - 1], "the last of %u elements", count);
+    }
     free(many);
 }
 
@@ -385,10 +441,12 @@ int main(void)
 {
     test_compare();
     test_copy();
+    test_copy_bare();
     test_strtok();
     test_ctype();
     test_numbers();
     test_division();
+    test_bits();
     test_sort();
     test_random();
     test_errors();

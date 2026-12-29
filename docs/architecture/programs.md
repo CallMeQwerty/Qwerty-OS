@@ -72,9 +72,12 @@ It is small and has only what works. In it are `string.h`, `ctype.h`, `errno.h`,
   second time for the library. What the kernel does not need is in `sdk/lib/`.
 - **Names.** A program may use every name that the C standard leaves to it. So the library's own
   names start with `__` or `sys_`; `parse_uint` of `kstring.c` gets the two underscores when it is
-  compiled. A test looks at the list.
-- **Division of 64-bit numbers.** The compiler calls a function for it that is in its own library,
-  but the compiler of a 64-bit Linux has none for 32-bit programs. `sdk/lib/divide.c` has them.
+  compiled. The parameters in the headers have them too, because a program could have a macro called
+  `size`. Tests look at both.
+- **What the compiler calls.** It has no instructions for the division of 64-bit numbers and for some
+  of its builtins, such as `__builtin_popcount`, and calls functions of its own library. But the
+  compiler of a 64-bit Linux has none for 32-bit programs, so they are in `sdk/lib/divide.c` and
+  `sdk/lib/bits.c`.
 - **No floating point.** The kernel does not save the registers of the FPU and of SSE for each
   program yet ([#160](https://github.com/CallMeQwerty/Qwerty-OS/issues/160)), so it will end a
   program that uses them. `-mgeneral-regs-only` keeps the compiler from it, and a program that

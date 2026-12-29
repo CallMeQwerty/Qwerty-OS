@@ -240,8 +240,8 @@ build/hosttest/libc_test: tests/host/libc_test.c build/hosttest/libc.o
 
 # The library with its own headers, and with other names than the library of this machine has.
 LIBCHDR := tests/host/libc_names.h $(wildcard sdk/include/*.h sdk/include/*/*.h include/qwerty/*.h)
-build/hosttest/libc.o: $(addprefix sdk/lib/,string.c ctype.c numbers.c sort.c divide.c error.c) \
-    src/lib/kstring.c src/lib/kstring.h $(LIBCHDR)
+build/hosttest/libc.o: $(addprefix sdk/lib/,string.c ctype.c numbers.c sort.c divide.c bits.c \
+    error.c) src/lib/kstring.c src/lib/kstring.h $(LIBCHDR)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -include tests/host/libc_names.h -nostdinc -isystem sdk/include \
 	    -isystem include -isystem $$($(HOSTCC) -print-file-name=include) -r -o $@ $(filter %.c,$^)

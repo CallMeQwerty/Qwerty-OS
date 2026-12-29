@@ -297,6 +297,16 @@ def calls_test(calls):
     check(result == ("done\nfirst\nlast\n", -3), result)
 
 
+def fault_test(calls):
+    """A division by 0 is an exception of the CPU, also in the library's function for 64 bits."""
+    try:
+        result = run(calls, ["/bin/calls", "divide"], [], [])
+    except AssertionError as e:
+        check("SIGFPE" in str(e), e)
+    else:
+        check(False, "it goes on:", result)
+
+
 class Segment:
     def __init__(self, fields):
         self.kind, self.offset, self.address, _, self.in_file, self.size, self.flags, _ = fields
@@ -361,6 +371,50 @@ def names_test(sdk):
     check(declared <= defined, "missing:", sorted(declared - defined))
     more = {name for name in defined - declared if not name.startswith("__")} - {"errno"}
     check(not more, "names that belong to the programs:", sorted(more))
+
+
+# What a name can be made of in a header without belonging to the program.
+KEYWORDS = set("""auto break case char const continue default do double else enum extern float for
+    goto if inline int long register restrict return short signed sizeof static struct switch
+    typedef union unsigned void volatile while""".split())
+
+
+def headers_test(sdk):
+    """A program can have a macro of its own with every name that a header does not promise. So each
+    header is compiled after a macro for every other word that is in any of them."""
+    def gcc(text, *flags):
+        return subprocess.run(["gcc", "-m32", "-std=c11", "-nostdinc", "-isystem", folder,
+                               "-isystem", own, "-x", "c", *flags, "-"], input=text,
+                              capture_output=True, text=True)
+
+    def plain(text):
+        return set(re.findall(r"\b[a-zA-Z]\w*", text))
+
+    folder = f"{sdk}/include"
+    names = sorted(os.path.relpath(f"{where}/{name}", folder)
+                   for where, _, files in os.walk(folder) for name in files)
+    words = set()
+    for name in names:
+        with open(f"{folder}/{name}", encoding="utf-8") as f:
+            words |= plain(f.read())
+    own = subprocess.run(["gcc", "-print-file-name=include"], capture_output=True, text=True,
+                         check=True).stdout.strip()
+
+    for name in names:
+        include = f"#include <{name}>\n"
+        text = gcc(include, "-E", "-P").stdout
+        while text != (text := re.sub(r"\([^()]*\)", " ", text)):
+            pass                                # without the parameters
+        macros = re.findall(r"#define (\w+)", gcc(include, "-E", "-dM").stdout)
+        promised = plain(text) | set(macros)
+        if not name.startswith("qwerty/"):
+            more = promised & {"offsetof", "ptrdiff_t", "max_align_t"}
+            check(not more, name, "brings along", more)
+        others = words - promised - KEYWORDS
+        check(len(others) > 100, name, "is tested with too few words:", len(others))
+        built = gcc("".join(f"#define {word} 5 +\n" for word in sorted(others)) + include,
+                    "-fsyntax-only")
+        check(built.returncode == 0, name, "uses a name of the program:", built.stderr[:500])
 
 
 def kernel_test():
@@ -470,11 +524,13 @@ def main():
             ("the filter below the tracer", filter_test, hello),
             ("the template", hello_test, hello),
             ("every system call", calls_test, calls),
+            ("a division by 0", fault_test, calls),
             ("the file of the template", elf_test, hello),
             ("the file with every call", elf_test, calls),
             ("no FPU or SSE in the library", instructions_test, f"{sdk}/lib/libc.a"),
             ("no FPU or SSE in a program", instructions_test, calls),
             ("the names in the library", names_test, sdk),
+            ("the names in the headers", headers_test, sdk),
             ("the numbers and texts of the kernel", kernel_test),
             ("what a change reaches", changes_test, sdk, hello),
             ("the SDK in another folder", elsewhere_test, sdk)):

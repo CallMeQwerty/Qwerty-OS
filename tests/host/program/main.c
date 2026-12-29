@@ -97,12 +97,34 @@ static void test_library(void)
     CHECK(a / b == 0x413EA68D6E2A08u && a % b == 720);
     CHECK(a / c == 0xE0000000u && a % c == 0x96543210u);
     CHECK(d / e == -2333333333 && d % e == -1);
+    CHECK(__builtin_popcountll(a) == 32 && __builtin_popcount((unsigned)c) == 14);
+    CHECK(__builtin_ctzll(a << 30) == 34 && __builtin_ffsll(a << 30) == 35);
+    CHECK(__builtin_clrsbll(d) == 30 && __builtin_clrsb((int)e) == 29);
     CHECK(sizeof(long) == 4 && LONG_MAX == INT_MAX && ULONG_MAX == UINT32_MAX);
     CHECK(strtol("-2147483648", &end, 10) == LONG_MIN && errno == 0 && !*end);
+    CHECK(strtol("2147483647", NULL, 10) == LONG_MAX && errno == 0);
     CHECK(strtol("2147483648", NULL, 10) == LONG_MAX && errno == ERANGE);
+    errno = 0;
+    CHECK(strtol("-2147483649", NULL, 10) == LONG_MIN && errno == ERANGE);
     errno = 0;
     CHECK(strtoul("-4294967295", NULL, 10) == 1 && errno == 0);
     CHECK(strtoul("4294967296", NULL, 10) == ULONG_MAX && errno == ERANGE);
+
+    /* These have 64 bits also here, where a long has 32. */
+    long long (*volatile size)(long long) = llabs;      /* not the compiler's own */
+    errno = 0;
+    CHECK(strtoll("9223372036854775807", NULL, 10) == LLONG_MAX && errno == 0);
+    CHECK(strtoll("-9223372036854775808", NULL, 10) == LLONG_MIN && errno == 0);
+    CHECK(strtoull("18446744073709551615", NULL, 10) == ULLONG_MAX && errno == 0);
+    CHECK(strtoll("9223372036854775808", NULL, 10) == LLONG_MAX && errno == ERANGE);
+    errno = 0;
+    CHECK(strtoll("-9223372036854775809", NULL, 10) == LLONG_MIN && errno == ERANGE);
+    errno = 0;
+    CHECK(strtoull("18446744073709551616", NULL, 10) == ULLONG_MAX && errno == ERANGE);
+    errno = 0;
+    CHECK(atoll("-5000000000") == -5000000000 && size(-5000000000) == 5000000000);
+    lldiv_t parts = lldiv(d, e);
+    CHECK(parts.quot == -2333333333 && parts.rem == -1);
 }
 
 static void last(void)
@@ -120,6 +142,10 @@ static void first(void)
 
 int main(int argc, char **argv, char **env)
 {
+    if (argc == 2) {
+        volatile uint64_t zero = 0;
+        return (int)(5 / zero);                 /* the kernel has to notice this */
+    }
     test_start(argc, argv, env);
     test_calls();
     test_library();

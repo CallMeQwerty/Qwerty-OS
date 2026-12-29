@@ -14,7 +14,8 @@ static void swap(char *a, char *b, size_t size)
 /* Lets element i sink until none of the two below it is larger. */
 static void sink(char *base, size_t i, size_t count, size_t size, compare_fn compare)
 {
-    for (size_t child; (child = 2 * i + 1) < count; i = child) {
+    for (size_t child; i < count / 2; i = child) {
+        child = 2 * i + 1;
         if (child + 1 < count && compare(base + child * size, base + (child + 1) * size) < 0)
             child++;
         if (compare(base + i * size, base + child * size) >= 0)

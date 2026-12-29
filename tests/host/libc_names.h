@@ -62,3 +62,9 @@
 #define __umoddi3    q_umoddi3
 #define __divdi3     q_divdi3
 #define __moddi3     q_moddi3
+#define __popcountsi2 q_popcountsi2
+#define __popcountdi2 q_popcountdi2
+#define __ctzdi2     q_ctzdi2
+#define __ffsdi2     q_ffsdi2
+#define __clrsbsi2   q_clrsbsi2
+#define __clrsbdi2   q_clrsbdi2
