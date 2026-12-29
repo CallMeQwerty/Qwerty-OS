@@ -73,6 +73,10 @@ class Dirent(ctypes.Structure):
     _fields_ = [("type", ctypes.c_int), ("size", ctypes.c_uint32), ("name", ctypes.c_char * 256)]
 
 
+class Stat(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("size", ctypes.c_uint32)]
+
+
 class Space(ctypes.Structure):
     _fields_ = [("kib", ctypes.c_uint32), ("free_kib", ctypes.c_uint32),
                 ("read_only", ctypes.c_char_p)]
@@ -179,6 +183,11 @@ class Machine:
             self.call("vfs_write", fd, data, len(data))
         finally:
             self.close(fd)
+
+    def size(self, fd):
+        stat = Stat()
+        self.call("vfs_fstat", fd, ctypes.byref(stat))
+        return stat.size
 
     def truncate(self, path, size):
         fd = self.open(path, "WRITE")
@@ -1941,8 +1950,13 @@ def open_files():
     m.call("vfs_unlink", "/removed")
     m.write("/other", 0, b"o" * 5000)
     check(m.read_fd(fd, len(data)) == data, "a removed file lost its contents")
+    m.fail()                                    # counts from here
     m.write_at(fd, len(data), b"more")
     check(m.read_fd(fd, 1 << 20) == data + b"more")
+    m.write_at(fd, len(data) + 4, data)
+    m.call("vfs_truncate", fd, 3 * len(data))
+    check(m.disk.flushes == 0, "a flush for a file without an entry")
+    check(m.read_fd(fd, 1 << 20) == (data + b"more" + data).ljust(3 * len(data), b"\0"))
     check(Volume(m.image()).tree() == {"/other": b"o" * 5000})
     m.close(fd)
     check_image(m.image(), {"/other": b"o" * 5000})     # its clusters are free again
@@ -2468,35 +2482,39 @@ class History:
         return n
 
 
+LONG_PATH = "/OLD/a long name that is in two sectors.txt"
+
+
+def two_kinds(in_pieces):
+    """A disk with some files. Either the clusters of a file follow each other, and the free ones
+    begin right before the end of a sector of the FAT, or each cluster is in another sector of the
+    FAT than the one before."""
+    b = Builder(600, junk=True)
+    b.order = iter([c for row in zip(range(130, 160), range(3, 33), range(390, 420),
+                                     range(260, 290)) for c in row] if in_pieces
+                   else range(111, 600))
+    b.add(b"FILE    TXT", bytes(range(1, 252)) * 12)
+    b.add(b"SMALL   TXT", b"small" * 60)
+    b.add(b"EMPTY   TXT")
+    # The long name of this one starts in the sector before that of its short name.
+    b.add_directory(b"OLD        ",
+                    b"".join(short_slot(b"FILL%04d   " % i) for i in range(12)) +
+                    long_slots(LONG_PATH[5:], b"ALONGN~1TXT") +
+                    short_slot(b"ALONGN~1TXT", b.chain(b"old" * 400), 1200))
+    b.add(b"OTHER   TXT", b"other" * 200)
+    # Another system can leave a cluster to a file without contents.
+    b.slots[None] += short_slot(b"ZERO    TXT", b.chain(b"zero"), 0)
+    free = next(b.order)
+    image = b.finish()
+    image[1004:1008] = free.to_bytes(4, "little")   # where FSInfo says to look for one
+    return image
+
+
 def changed_files():
     """A power cut while a file is written, cut or removed, also if one of the flushes fails, each
-    of them in turn. In one disk the clusters of a file follow each other, and the free ones begin
-    right before the end of a sector of the FAT. In the other one each cluster is in another sector
-    of the FAT than the one before."""
+    of them in turn."""
     m, second, rng = Machine(), Machine(), random.Random(6)
-    long = "/OLD/a long name that is in two sectors.txt"
     n = failed = 0
-
-    def disk(pieces):
-        b = Builder(600, junk=True)
-        b.order = iter([c for row in zip(range(130, 160), range(3, 33), range(390, 420),
-                                         range(260, 290)) for c in row] if pieces
-                       else range(111, 600))
-        b.add(b"FILE    TXT", bytes(range(1, 252)) * 12)
-        b.add(b"SMALL   TXT", b"small" * 60)
-        b.add(b"EMPTY   TXT")
-        # The long name of this one starts in the sector before that of its short name.
-        b.add_directory(b"OLD        ",
-                        b"".join(short_slot(b"FILL%04d   " % i) for i in range(12)) +
-                        long_slots(long[5:], b"ALONGN~1TXT") +
-                        short_slot(b"ALONGN~1TXT", b.chain(b"old" * 400), 1200))
-        b.add(b"OTHER   TXT", b"other" * 200)
-        # Another system can leave a cluster to a file without contents.
-        b.slots[None] += short_slot(b"ZERO    TXT", b.chain(b"zero"), 0)
-        free = next(b.order)
-        image = b.finish()
-        image[1004:1008] = free.to_bytes(4, "little")   # where FSInfo says to look for one
-        return image
 
     def in_turn(*calls):
         for call in calls:
@@ -2525,9 +2543,9 @@ def changed_files():
         "shorter in the last cluster": lambda: m.truncate("/FILE.TXT", 2900),
         "to nothing": lambda: m.truncate("/FILE.TXT", 0),
         "removed": lambda: m.call("vfs_unlink", "/FILE.TXT"),
-        "removed, with a long name": lambda: m.call("vfs_unlink", long),
+        "removed, with a long name": lambda: m.call("vfs_unlink", LONG_PATH),
         "removed, empty and with a long name": lambda: in_turn(
-            lambda: m.truncate(long, 0), lambda: m.call("vfs_unlink", long)),
+            lambda: m.truncate(LONG_PATH, 0), lambda: m.call("vfs_unlink", LONG_PATH)),
         "straight over it": lambda: in_turn(
             lambda: m.truncate("/FILE.TXT", 0), lambda: m.write("/FILE.TXT", 0, new)),
         "piece by piece": lambda: pieces("/new.txt", 4),
@@ -2538,7 +2556,7 @@ def changed_files():
             lambda: m.call("vfs_unlink", "/FILE.TXT"), lambda: m.write("/new.txt", 0, new)),
     }
     for in_pieces, (what, change) in itertools.product((False, True), changes.items()):
-        image = disk(in_pieces)
+        image = two_kinds(in_pieces)
         for fail_at in itertools.count(-1):     # -1: none fails
             m.load(image)
             check(m.mount() is None)
@@ -2566,6 +2584,93 @@ def changed_files():
                                      f"{f', flush {fail_at} fails' if fail_at >= 0 else ''}: {e}"
                                      ) from None
     return f"{2 * len(changes)} changes, {failed} flushes that fail, {n} power cuts"
+
+
+def failed_changes(kind, every):
+    """The disk fails at each of its calls in turn while an open file is changed, or something new is
+    made. What the driver knows of the file must be what is on the disk. No cluster may be lost, and
+    the change must work once the disk does. Only an error in a FAT or an entry may keep that from
+    happening: the volume is read-only then."""
+    m = Machine()
+    new, name = b"new contents " * 150, "/OLD/a" + " very" * 40 + " long name"
+    changes = {
+        "more at the end": ("/FILE.TXT", lambda fd: m.write_at(fd, 3012, new)),
+        "more in the last cluster": ("/SMALL.TXT", lambda fd: m.write_at(fd, 300, b"new")),
+        "over the end": ("/FILE.TXT", lambda fd: m.write_at(fd, 2500, new)),
+        "behind the end": ("/SMALL.TXT", lambda fd: m.write_at(fd, 1700, new)),
+        "contents for an empty file": ("/EMPTY.TXT", lambda fd: m.write_at(fd, 0, new)),
+        "contents for an empty file with a cluster": (
+            "/ZERO.TXT", lambda fd: m.write_at(fd, 0, new)),
+        "longer": ("/FILE.TXT", lambda fd: m.call("vfs_truncate", fd, 6000)),
+        "shorter": ("/FILE.TXT", lambda fd: m.call("vfs_truncate", fd, 700)),
+        "to nothing": ("/FILE.TXT", lambda fd: m.call("vfs_truncate", fd, 0)),
+        "a new directory": ("/new", lambda _: m.call("vfs_mkdir", "/new")),
+        "a new directory with a long name": (name, lambda _: m.call("vfs_mkdir", name)),
+    }
+    failed = refused = 0
+
+    def lost(volume):
+        return [text for text in volume.leftovers if "lost" in text]
+
+    def run(image, path, change, at):
+        """Returns how many calls the change made, whether it worked at once, and what is there in
+        the end: the tree, and how many clusters are free once path is removed. That is None if
+        the volume is read-only."""
+        m.load(image)
+        check(m.mount() is None)
+        is_new = path not in Volume(image).tree()
+        fd = None if is_new else m.open(path, "READ", "WRITE")
+        m.fail(kind, at, every)
+        try:
+            done = change(fd) in (0, len(new), 3)   # not a write that got only halfway
+        except Error:
+            done = False
+        calls = getattr(m.disk, kind + "s" if kind != "flush" else "flushes")
+        m.fail()
+        volume = check_image(m.image(), clean=False)
+        if fd is not None:
+            data = volume.tree()[path]
+            check(m.size(fd) == len(data), "the driver says", m.size(fd), "bytes, not", len(data))
+            check(m.read_fd(fd, 1 << 20) == data, "the driver has other contents")
+        end = None
+        if not m.read_only():
+            check(not lost(volume), *lost(volume))
+            if not done:
+                change(fd)
+            volume = check_image(m.image(), clean=False)
+            check(not lost(volume), "the second time:", *lost(volume))
+            tree = volume.tree()
+            if fd is not None:
+                m.close(fd)
+            m.call("vfs_rmdir" if is_new else "vfs_unlink", path)
+            volume = check_image(m.image(), clean=False)
+            check(m.space().free_kib == volume.free // 2, "the free clusters are not counted right")
+            end = tree, volume.free
+        else:
+            check(kind != "write" or calls == at + 1, "it wrote to a volume that is read-only")
+            if fd is not None:
+                m.close(fd)
+        m.unmount()
+        return calls, done, end
+
+    for in_pieces, (what, (path, change)) in itertools.product((False, True), changes.items()):
+        image = two_kinds(in_pieces)
+        _, done, expected = run(image, path, change, -1)
+        check(done and expected, what, "does not work")
+        for at in itertools.count():
+            try:
+                calls, done, end = run(image, path, change, at)
+                if calls <= at:
+                    break
+                if end:
+                    compare(end[0], expected[0])
+                    check(end[1] == expected[1], end[1], "clusters are free, not", expected[1])
+            except (AssertionError, Error) as e:
+                raise AssertionError(f"{what}{', in pieces' if in_pieces else ''}, {kind} {at}: {e}"
+                                     ) from None
+            failed += not done
+            refused += not end
+    return f"{2 * len(changes)} changes, {failed} that fail, {refused} times read-only after it"
 
 
 def random_cuts(seed, steps):
@@ -2869,6 +2974,10 @@ TESTS = [
     ("write errors that stay", device_errors, "write", 1),
     ("flush errors", device_errors, "flush", 0),
     ("flush errors that stay", device_errors, "flush", 1),
+    ("changes that fail, flush", failed_changes, "flush", 0),
+    ("changes that fail, flush and later", failed_changes, "flush", 1),
+    ("changes that fail, write", failed_changes, "write", 0),
+    ("changes that fail, read", failed_changes, "read", 1),
     ("no memory", memory_errors),
     ("damaged disks", damaged, 1, 400),
     ("damaged disks 2", damaged, 2, 400),

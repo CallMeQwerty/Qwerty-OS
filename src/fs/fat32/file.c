@@ -154,6 +154,8 @@ static int grow_chain(struct fat_volume *v, struct fat_node *n, uint32_t least, 
             r = leads ? fat_flush(v) : 0;
             if (r == 0)
                 r = fat_link(v, n->last, first);
+            if (r != 0 && !v->read_only)
+                fat_cut(v, 0, first);           /* nothing leads there */
         }
         if (r < 0)
             return r;                           /* the space may be lost */
@@ -191,7 +193,10 @@ static int shrink_chain(struct fat_volume *v, struct fat_node *n, uint32_t keep)
     }
     n->last = last;
     n->clusters = keep;
-    return fat_cut(v, last, first);
+    r = fat_cut(v, last, first);
+    if (r != 0)
+        n->last = 0;                            /* the chain may be as long as before */
+    return r;
 }
 
 /* Makes the node's entry say its size and, unless that is 0, its first cluster. A removed file
@@ -211,6 +216,13 @@ static int update_entry(struct fat_volume *v, const struct fat_node *n)
     memcpy(raw + ENTRY_ACCESSED, raw + ENTRY_WRITTEN + 2, 2);
     raw[ENTRY_ATTRIBUTES] |= ATTR_ARCHIVE;
     return fat_write_meta(v, n->sector, p);
+}
+
+/* What is in a file that grows must be on the disk before its new size. A removed file has no
+ * entry, so nothing has to wait for it. */
+static int flush_contents(struct fat_volume *v, const struct fat_node *n)
+{
+    return n->sector ? fat_flush(v) : 0;
 }
 
 /* Every change of a file starts with this. */
@@ -237,7 +249,7 @@ int32_t fat_write_file(struct fat_volume *v, struct fat_node *n, uint32_t offset
         int error = 0;
         if (offset + done > size) {
             n->v.size = offset + done;
-            error = fat_flush(v);               /* the size must not get there before the rest */
+            error = flush_contents(v, n);
         }
         if (error == 0)
             error = update_entry(v, n);
@@ -264,7 +276,7 @@ int fat_resize_file(struct fat_volume *v, struct fat_node *n, uint32_t size)
         if (r == 0)
             r = put_bytes(v, n, old, NULL, size - old, old, &done);
         if (r == 0)
-            r = fat_flush(v);
+            r = flush_contents(v, n);
     } else {
         r = fat_check_chain(v, n);
     }

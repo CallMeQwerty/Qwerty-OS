@@ -121,9 +121,15 @@ a cluster.
     the next mount would find both names and remove the old one, the only one that anybody sees;
   - at `halt` and `reboot`, before the last sector of formatting, between the steps of a rename,
     and after the first change of a session has set the count to "unknown".
-- **Without a flush** are writes inside a file, new files without contents, and removing such a
-  file. Nothing relies on them. The flushes cost some time: with QEMU for Windows and an SSD, `cp`
-  of 10 MiB, in 320 writes, takes 1.7 seconds instead of 1.4.
+- **Without a flush** are writes inside a file, new files without contents, removing such a file,
+  and what is added to a file that was removed but is still open. Nothing relies on them. The
+  flushes cost some time: with QEMU for Windows and an SSD, `cp` of 10 MiB, in 320 writes, takes 1.7
+  seconds instead of 1.4.
+- **If a flush fails**, the call fails too, and the clusters that it took for a file or a directory
+  come free again: no entry leads to them yet. If it is the one between the end of a chain that was
+  cut and the clusters behind it, those stay in the chain until the file grows or is removed. So
+  trying again does not use up the disk. Only after a flush for an entry that has let go of
+  something, nobody knows what the disk holds, and the volume becomes read-only.
 - **After a power cut** every file can be opened, and the volume can still be changed. The last
   calls may be lost, back to the last flush. Each file has its size from before or after one of
   them, and everything up to that size is right. It has its full name or is gone. Only a write
