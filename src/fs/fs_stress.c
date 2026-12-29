@@ -6,6 +6,7 @@
 #include "kernel/console.h"
 #include "kernel/heap.h"
 #include "kernel/pmm.h"
+#include "kernel/thread.h"
 #include "kernel/vmm.h"
 #include "lib/kstring.h"
 #include "lib/printf.h"
@@ -188,6 +189,113 @@ static int test_many_files(uint8_t *listed, uint32_t count)
     return 0;
 }
 
+static const struct thread other;               /* never runs, but keeps files */
+
+/* Every way to change what another thread keeps, and what is next to it. */
+static int check_kept(void)
+{
+    struct vfs_stat st;
+    char dir[48], file[48], sub[48], beside[48], above[48], new[48], copy[48], in_copy[48];
+    ksnprintf(above, sizeof(above), "%s/above", base);
+    ksnprintf(copy, sizeof(copy), "%s/copy", above);
+    ksnprintf(in_copy, sizeof(in_copy), "%s/in", copy);
+    ksnprintf(dir, sizeof(dir), "%s/dir", above);
+    ksnprintf(sub, sizeof(sub), "%s/sub", dir);
+    ksnprintf(file, sizeof(file), "%s/file", sub);
+    ksnprintf(beside, sizeof(beside), "%s/beside", above);
+    ksnprintf(new, sizeof(new), "%s/new", sub);
+    int fd = -1;
+    EXPECT(0, vfs_mkdir(above));
+    EXPECT(0, vfs_mkdir(dir));
+    EXPECT(0, vfs_mkdir(sub));
+    EXPECT(1, (fd = vfs_open(file, VFS_WRITE | VFS_CREATE)) >= 0);
+    EXPECT(0, vfs_close(fd));
+    EXPECT(1, (fd = vfs_open(beside, VFS_WRITE | VFS_CREATE)) >= 0);
+    EXPECT(0, vfs_close(fd));
+
+    /* A directory: what is in it at any depth, itself, and the way to it. */
+    EXPECT(0, vfs_keep(dir, &other));
+    EXPECT(VFS_ERR_KEPT, vfs_keep(beside, thread_current()));   /* one thread at a time */
+    EXPECT(VFS_ERR_KEPT, vfs_open(new, VFS_WRITE | VFS_CREATE));
+    EXPECT(VFS_ERR_KEPT, vfs_open(new, VFS_READ | VFS_CREATE));
+    EXPECT(VFS_ERR_KEPT, vfs_open(file, VFS_WRITE));
+    EXPECT(VFS_ERR_KEPT, vfs_open(file, VFS_WRITE | VFS_TRUNCATE));
+    EXPECT(VFS_ERR_KEPT, vfs_mkdir(new));
+    EXPECT(VFS_ERR_KEPT, vfs_unlink(file));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(file, new));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(file, in_base("/new")));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(beside, new));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(beside, file));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(sub, in_base("/new")));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(dir, in_base("/new")));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(above, in_base("/new")));
+    EXPECT(VFS_ERR_KEPT, vfs_rmdir(dir));
+    EXPECT(VFS_ERR_KEPT, vfs_rmdir(above));     /* so tree_remove does not even begin */
+    EXPECT(1, (fd = vfs_open(file, VFS_READ)) >= 0);
+    EXPECT(0, vfs_close(fd));
+    EXPECT(1, (fd = vfs_open(beside, VFS_WRITE | VFS_TRUNCATE)) >= 0);
+    EXPECT(0, vfs_close(fd));
+    vfs_let_go(thread_current());               /* keeps nothing */
+    EXPECT(VFS_ERR_KEPT, vfs_unlink(file));
+    vfs_let_go(&other);
+
+    /* A file, but not the others in its directory. */
+    EXPECT(0, vfs_keep(file, &other));
+    EXPECT(VFS_ERR_KEPT, vfs_unlink(file));
+    EXPECT(VFS_ERR_KEPT, vfs_open(file, VFS_WRITE));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(beside, file));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(sub, in_base("/new")));
+    EXPECT(0, vfs_mkdir(new));
+    EXPECT(0, vfs_rmdir(new));
+    vfs_let_go(&other);
+
+    /* Something new, which is kept from the start, and next to it what was there. */
+    EXPECT(0, vfs_keep(dir, &other));
+    EXPECT(VFS_ERR_EXISTS, vfs_keep_new(beside, VFS_FILE, &other));
+    EXPECT(VFS_ERR_KEPT, vfs_keep_new(copy, VFS_DIR, thread_current()));
+    EXPECT(VFS_ERR_NOT_FOUND, vfs_stat(copy, &st));
+    EXPECT(0, vfs_keep_new(copy, VFS_DIR, &other));
+    EXPECT(VFS_ERR_KEPT, vfs_keep(beside, &other));     /* there is no third place */
+    EXPECT(VFS_ERR_KEPT, vfs_mkdir(in_copy));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(beside, in_copy));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(copy, in_base("/new")));
+    EXPECT(VFS_ERR_KEPT, vfs_rmdir(copy));
+    EXPECT(VFS_ERR_KEPT, vfs_unlink(file));
+    vfs_let_go(&other);                         /* of both */
+    EXPECT(0, vfs_mkdir(in_copy));
+    EXPECT(0, vfs_rmdir(in_copy));
+    EXPECT(0, vfs_rmdir(copy));
+    EXPECT(0, vfs_keep_new(copy, VFS_FILE, &other));
+    EXPECT(VFS_ERR_KEPT, vfs_open(copy, VFS_WRITE));
+    EXPECT(VFS_ERR_KEPT, vfs_unlink(copy));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(copy, new));
+    EXPECT(VFS_ERR_KEPT, vfs_rename(above, in_base("/new")));
+    EXPECT(0, vfs_mkdir(new));
+    EXPECT(0, vfs_rmdir(new));
+    vfs_let_go(&other);
+    EXPECT(0, vfs_unlink(copy));
+
+    /* The one that keeps it can change all of it, and then it is over. */
+    EXPECT(0, vfs_keep(dir, thread_current()));
+    EXPECT(0, vfs_unlink(file));
+    EXPECT(0, vfs_rmdir(sub));
+    EXPECT(0, vfs_rmdir(dir));
+    vfs_let_go(thread_current());
+    EXPECT(0, vfs_unlink(beside));
+    EXPECT(0, vfs_rmdir(above));
+    EXPECT(VFS_ERR_NOT_FOUND, vfs_keep(dir, &other));
+    EXPECT(VFS_ERR_NOT_FOUND, vfs_stat(above, &st));
+    return 0;
+}
+
+static int test_kept(void)
+{
+    int r = check_kept();
+    vfs_let_go(&other);                         /* after a failure, too */
+    vfs_let_go(thread_current());
+    return r;
+}
+
 /* Directories inside each other, reached from the top, back up with "..", and after the top
  * one was renamed. text has room for the longest path. */
 static int test_nested(char *text)
@@ -351,8 +459,8 @@ static int test_limits(void)
     EXPECT(VFS_ERR_NAME, vfs_rename(BASE "/old", BASE "/\x7f"));
     EXPECT(0, vfs_rmdir(BASE "/old"));
 
-    const char *unknown = vfs_error_text(VFS_ERR_DAMAGED - 1);  /* after the last one */
-    for (int error = VFS_ERR_DAMAGED; error < 0; error++)
+    const char *unknown = vfs_error_text(VFS_ERR_KEPT - 1);     /* after the last one */
+    for (int error = VFS_ERR_KEPT; error < 0; error++)
         if (vfs_error_text(error) == unknown)
             FAIL("error %d has no text\n", error);
     return test_mount_table();
@@ -1089,7 +1197,7 @@ static int run_tests(struct model *m, uint32_t operations)
         EXPECT(0, mount_new(INNER));
     heap_get_stats(&before);
     if (test_many_files(m->buf, MANY / part) != 0 || test_nested((char *)m->buf) != 0 ||
-        test_appends(m->buf, APPENDS / part) != 0)
+        test_kept() != 0 || test_appends(m->buf, APPENDS / part) != 0)
         return -1;
     if (!on_disk && (test_limits() != 0 || test_no_memory(m->data, m->buf) != 0))
         return -1;

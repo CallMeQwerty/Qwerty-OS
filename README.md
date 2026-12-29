@@ -126,7 +126,7 @@ try it outside QEMU.
 | `rm [-r] <path>...` | Remove files, or with `-r` also directories and everything in them, for good |
 | `cp [-r] <from>... <to>` | Copy a file to another name, or files into a directory; with `-r` also directories. An existing file is replaced |
 | `mv <from>... <to>` | Rename a file or directory, or move some into a directory, also to another file system. An existing file is replaced |
-| `fstest [/disk\|n\|oom\|files\|shell]` | Stress-test the file systems with n random calls, 20,000 by default, and more, with `/disk` in a directory of its own on the hard disk, or with `oom` fill memory with files; use that with a small `-m`, because the desktop stands still while it runs. With `files`, list every file with its checksum and size, and with `shell`, test the file commands |
+| `fstest [/disk\|n\|oom\|files\|shell]` | Stress-test the file systems with n random calls, 20,000 by default, and more, with `/disk` in a directory of its own on the hard disk, or with `oom` fill memory with files; use that with a small `-m`, because it takes long and nothing else gets memory meanwhile. With `files`, list every file with its checksum and size, and with `shell`, test the file commands |
 | `color <fg> [bg]` | Set the text colors, 0-15 |
 | `theme light\|dark` | Switch the desktop to the light or dark theme |
 | `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |
@@ -147,6 +147,10 @@ with spaces: `cat "to do.txt"`. There are no wildcards yet.
 The theme, accent, wallpaper, clock and mouse commands change what the Settings app
 changes, and an open Settings window follows them. The line editor supports Backspace,
 Ctrl+C to drop the line and Ctrl+L to clear the screen.
+
+You can go on using the desktop while a command runs. The Terminal's title bar names one that takes
+longer. What you type meanwhile runs after it; Ctrl+C throws that away, but does not stop the
+command.
 
 In the Terminal, Page Up and Page Down scroll back to what has gone past the top, and so does
 the scrollbar that shows then. The next key that you type returns to the end.
@@ -269,8 +273,8 @@ Later milestones add networking and an HTTPS web browser, on the way to v1.0.0. 
   a Pentium or older CPU cannot run it.
 - **One of everything.** One CPU core, one screen, a US keyboard layout, and only PS/2 input:
   there is no USB driver.
-- **One thing at a time.** The kernel has threads, but shell commands still run in the desktop's,
-  so a long one such as `sleep` freezes the desktop until it returns.
+- **One command at a time.** The desktop goes on while a command runs, but there is one shell,
+  and nothing can stop a command yet.
 
 ## License
 

@@ -357,7 +357,8 @@ QEMU keeps the virtual clock in UTC unless it gets `-rtc base=localtime`. The de
 sudo apt install grub-pc-bin grub-common xorriso mtools
 ```
 
-### The desktop freezes for a while
+### The Terminal does not answer
 
-A shell command is running. The desktop and the shell share a thread, so the desktop waits until
-the command returns; `sleep` is capped at 60 seconds for this reason.
+A command is still running: the Terminal's title bar has its name, as in `Terminal: cp`. What you
+type shows and runs when the command is over. Ctrl+C throws away what you typed, but a command
+cannot be stopped yet.

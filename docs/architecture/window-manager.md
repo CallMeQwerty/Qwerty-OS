@@ -61,14 +61,14 @@ the mouse. The callbacks run one at a time, inside the event loop, and follow a 
 - `every_second` does not create or destroy windows, and `resize` does not create, destroy
   or resize them.
 
-The frame around the content comes from the theme: `wm_frame_rect` adds the border and the
-title bar to the content size, and `wm_content_rect` and the title-bar buttons are computed
-from the same metrics, so a theme with other sizes lays the windows out correctly. In both
-themes a frame is a 2-pixel border, a 24-pixel title bar (top border included) and the
-content area. The title bar ends in three 16x16 buttons, 4 pixels apart: minimize, maximize
-(restore while maximized) and close. A window that is not resizable has no maximize button.
-The title is clipped 4 pixels before the first button. The taskbar is the bottom 32 pixels
-of the screen.
+The frame around the content comes from the theme: `wm_frame_rect` adds the border and the title
+bar to the content size, and `wm_content_rect` and the title-bar buttons are computed from the
+same metrics, so a theme with other sizes lays the windows out correctly. In both themes a frame
+is a 2-pixel border, a 24-pixel title bar (top border included) and the content area. The title
+bar ends in three 16x16 buttons, 4 pixels apart: minimize, maximize (restore while maximized)
+and close. A window that is not resizable has no maximize button. The title is clipped 4 pixels
+before the first button. A window that is busy can say with what (`wm_set_note`): the Terminal
+shows `Terminal: cp` while that command runs. The taskbar is the bottom 32 pixels of the screen.
 
 ## Window manager
 
@@ -232,10 +232,13 @@ The event loop in `gui_run` never returns:
 for (;;) {
     handle_mouse();
     handle_keys();
+    request_serve();            /* what a command of the shell wants from the desktop */
+    display_update();
+    settings_file_update(SETTINGS_FILE_SETTLE);
     terminal_sync();
     wm_compose();
     /* once a second: second_passed() */
-    /* interrupts off; if no keyboard or mouse input is waiting: input_wait() */
+    /* interrupts off; if no key, mouse event or request is waiting: input_wait() */
 }
 ```
 
@@ -243,6 +246,8 @@ The loop runs in the thread `main`, and the window manager, the apps and everyth
 belong to that thread: they have no locks. When there is no input, the loop
 [waits](threads.md#waiting) for the next key, mouse event or tick, and other threads run. It gets
 at least 100 turns a second that way, which also polls the serial port and updates the clock.
+The commands of the shell run in [another thread](shell.md#while-a-command-runs), so a long one
+does not stop the loop.
 
 Before a panic halts the CPU, the flush hook (`panic_repaint`) forgets any drag, resize,
 pressed title-bar button, hovered window and window's or taskbar's hold on the mouse with
