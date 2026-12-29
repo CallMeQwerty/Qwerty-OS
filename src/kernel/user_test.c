@@ -30,7 +30,8 @@ struct user_program {
 extern const struct user_program user_program_table[], user_program_table_end[];
 extern const char user_programs[], user_programs_end[];
 /* The entries of those that need something from the test. */
-extern const uint32_t user_program_wait, user_program_child, user_program_busy, user_program_alone;
+extern const uint32_t user_program_wait, user_program_child, user_program_busy, user_program_alone,
+    user_program_endless;
 
 #define PATIENCE 40000u                         /* milliseconds until a program counts as stuck */
 
@@ -204,6 +205,7 @@ static void stop(struct process *p, const char *what)
 
 static void stop_some(void)
 {
+    stop(start(user_program_endless, 0, NULL), "go on for ever");
     stop(start(user_program_busy, LONG, NULL), "compute");
     struct process *child = start(user_program_child, LONG, NULL);
     if (!child)

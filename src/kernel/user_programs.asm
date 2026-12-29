@@ -231,6 +231,10 @@ SPECIAL busy
     jb .again
     jmp right
 
+; Never makes a call.
+SPECIAL endless
+    jmp p_endless
+
 ; Several run at once, each with a number of its own at the same address.
 SPECIAL alone
     mov esi, [DATA]
