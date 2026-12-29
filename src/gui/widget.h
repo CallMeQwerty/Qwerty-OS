@@ -138,7 +138,6 @@ struct widget_panel {
     int grab;                                   /* a dragged thumb: pointer y - its top */
     struct widget *clicked;                     /* got the last press, and has the same items */
     struct widget *safe;                        /* an open question's safe answer, or none */
-    uint32_t asked_tick;                        /* when it was asked */
 };
 
 /* ---------- panels ---------- */
@@ -160,10 +159,11 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e);
  * got the press, and Enter and Space act once for each press outside text fields and views. */
 int widget_panel_key(struct widget_panel *p, int c);
 /* For a question that has appeared or changed, so that it gets an answer of its own: a button or
- * an arrow key that is held does nothing more, and a press on anything but safe counts only if the
- * time of a double click has passed since this call, and since the end of the last press, wherever
- * on the screen that was. safe is the answer that changes nothing, such as Cancel; it gets the
- * focus. Call it with NULL when the question is over, and every press counts again. */
+ * an arrow key that is held does nothing more, and a press on anything but safe counts only if it
+ * can be an answer (wm_press_answers): it came later than the time of a double click after the
+ * question was on the screen, and after the last press, wherever that was. safe is the answer that
+ * changes nothing, such as Cancel; it gets the focus. Call it with NULL when the question is over,
+ * and every press counts again. */
 void widget_panel_ask(struct widget_panel *p, struct widget *safe);
 
 /* Window callbacks for a window whose data is its panel. */

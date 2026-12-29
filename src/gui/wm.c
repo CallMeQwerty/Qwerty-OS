@@ -67,8 +67,9 @@ static uint32_t next_number = FIRST_WINDOW;     /* for the next window */
 static struct rect damage[DAMAGE_MAX];
 static int num_damage;
 
-/* The pointer and the buttons after the last mouse packet. */
+/* The pointer and the buttons after the last mouse packet, and the tick when that came. */
 static int mouse_x, mouse_y, mouse_buttons;
+static uint32_t mouse_tick;
 
 static struct {
     enum grab_kind kind;
@@ -103,6 +104,12 @@ static struct spot last_press, last_release;
 static int press_held;
 static enum click_part press_part;
 static uint32_t press_end;                      /* of any press, ignored ones too */
+
+/* Whether what the last click did waits for the repaint that shows it, and the tick after that
+ * repaint; and whether the press in work came before that, at the same place. */
+static int click_fresh;
+static uint32_t click_seen;
+static int press_unseen;
 
 /* The popup or window that got the last key press, and so the only one that gets its repeats. */
 static const void *key_target;
@@ -453,6 +460,7 @@ struct window *wm_create(const struct window_class *cls, const char *title, int 
         oldest = w;
     newest = w;
     stack_on_top(w);
+    wm_ask(w);
     focus_changed(old);
     return w;
 }
@@ -498,6 +506,8 @@ void wm_close(struct window *w)
 void wm_raise(struct window *w)
 {
     struct window *old = wm_focused();
+    if (!w->visible)
+        wm_ask(w);
     unstack(w);
     stack_on_top(w);
     w->visible = 1;
@@ -728,10 +738,8 @@ static void compose_rect(struct rect r, struct window *focus)
         draw_popup();
 }
 
-void wm_compose(void)
+static void repaint(void)
 {
-    if (num_damage == 0)
-        return;
     /* Take the damage first: whatever is invalidated while this pass paints waits for
      * the next one. */
     struct rect todo[DAMAGE_MAX];
@@ -749,6 +757,22 @@ void wm_compose(void)
         gfx_present(todo[i]);
 }
 
+void wm_compose(void)
+{
+    if (num_damage > 0)
+        repaint();
+
+    uint32_t now = timer_ticks();               /* the screen shows everything as it is */
+    if (click_fresh)
+        click_seen = now;
+    click_fresh = 0;
+    for (struct window *w = oldest; w; w = w->next) {
+        if (w->fresh)
+            w->seen = now;                      /* for a hidden one, wm_raise starts anew */
+        w->fresh = 0;
+    }
+}
+
 /* ---------- input ---------- */
 
 /* Passes the pointer at (x, y) on the screen to w's mouse callback, with the clicks of a
@@ -756,7 +780,8 @@ void wm_compose(void)
 static void send_clicks(struct window *w, enum wm_mouse_action action, int x, int y, int clicks)
 {
     struct rect cr = wm_content_rect(w);
-    struct wm_mouse_event e = { action, x - cr.x, y - cr.y, mouse_buttons, clicks };
+    struct wm_mouse_event e = { action, x - cr.x, y - cr.y, mouse_buttons, clicks,
+                                clicks && press_unseen };
     w->cls->mouse(w, &e);
 }
 
@@ -769,7 +794,7 @@ static void send_mouse(struct window *w, enum wm_mouse_action action, int x, int
 /* Passes the pointer at (x, y) on the screen to the taskbar, in screen coordinates. */
 static void send_taskbar(enum wm_mouse_action action, int x, int y)
 {
-    struct wm_mouse_event e = { action, x, y, mouse_buttons, 0 };
+    struct wm_mouse_event e = { action, x, y, mouse_buttons, 0, 0 };
     taskbar_mouse(&e);
 }
 
@@ -862,7 +887,7 @@ static void track_pointer(int x, int y, int moved)
 
 static struct spot spot_at(int x, int y)
 {
-    struct spot s = { ON_DESKTOP, timer_ticks(), x, y, x, y };
+    struct spot s = { ON_DESKTOP, mouse_tick, x, y, x, y };
     struct window *w;
     if (popup) {
         s.target = ON_POPUP;                    /* also outside it: a press closes it */
@@ -897,10 +922,19 @@ static int follows(const struct spot *a, const struct spot *b)
     return b->tick - a->tick <= WM_DOUBLE_CLICK_TICKS && same_place(a, b);
 }
 
-/* Does b follow a, but reach something else? */
+/* Did the mouse packet in work come before the screen showed what the last click did? The ages are
+ * compared, not the ticks, because those wrap around. */
+static int came_before_seen(void)
+{
+    uint32_t now = timer_ticks();
+    return click_fresh || now - mouse_tick >= now - click_seen;
+}
+
+/* Is b a press at the place of a that was meant for what was there then, but reaches something
+ * else? */
 static int replaced(const struct spot *a, const struct spot *b)
 {
-    return follows(a, b) && !same_thing(a, b);
+    return (follows(a, b) || (press_unseen && same_place(a, b))) && !same_thing(a, b);
 }
 
 /* Does the press at (x, y) do anything? Not if it follows a click that put something else there,
@@ -910,6 +944,8 @@ static int press_counts(int x, int y)
 {
     struct spot now = spot_at(x, y);
     press_held = 0;
+    press_unseen = came_before_seen() &&
+                   (same_place(&last_press, &now) || same_place(&last_release, &now));
     if (replaced(&last_press, &now) || replaced(&last_release, &now))
         /* The time does not start again. If it did, somebody who closes windows on top of each
          * other with a click every 0.4 s would only ever close the first. */
@@ -922,9 +958,16 @@ static int press_counts(int x, int y)
     return 1;
 }
 
-uint32_t wm_press_end(void)
+void wm_ask(struct window *w)
 {
-    return press_end;
+    w->fresh = 1;
+}
+
+int wm_press_answers(const struct window *w)
+{
+    uint32_t now = timer_ticks(), age = now - mouse_tick;
+    return !w->fresh && now - w->seen > age + WM_DOUBLE_CLICK_TICKS &&
+           mouse_tick - press_end > WM_DOUBLE_CLICK_TICKS;
 }
 
 /* If the button has gone up at (x, y), notes what the click was meant for: what is there before the
@@ -942,6 +985,7 @@ static void note_release(int x, int y)
         last_release.in_y = last_press.in_y;
     }
     press_held = 0;
+    click_fresh = 1;
 }
 
 /* 2 if the press that press_counts let through, on this part of a window, is the second one of a
@@ -1082,15 +1126,16 @@ void wm_set_pointer(int x, int y)
     mouse_y = y;
 }
 
-void wm_mouse(int x, int y, int buttons)
+void wm_mouse(int x, int y, int buttons, uint32_t tick)
 {
     int was = mouse_buttons;
     int moved = x != mouse_x || y != mouse_y;
     mouse_x = x;
     mouse_y = y;
     mouse_buttons = buttons;
+    mouse_tick = tick;
     if (was & 1)
-        press_end = timer_ticks();
+        press_end = tick;
 
     if (popup) {
         note_release(x, y);
@@ -1131,8 +1176,10 @@ void wm_screen_changed(int x, int y)
     if (grab.kind != GRAB_NONE)
         end_grab(WM_MOUSE_CANCEL);              /* a drag ends where the window is */
     drop_hover();
-    for (struct window *w = oldest; w; w = w->next)
+    for (struct window *w = oldest; w; w = w->next) {
         place(w);
+        wm_ask(w);                              /* what it asks can be at another place now */
+    }
     num_damage = 0;                             /* it may lie outside the screen, and ... */
     wm_invalidate(screen_rect());               /* ... this takes it in */
     track_pointer(x, y, 0);
@@ -1199,7 +1246,7 @@ void wm_every_second(void)
 /* Passes the pointer at (x, y) on the screen to popup p, in its coordinates. */
 static void send_popup(struct wm_popup *p, enum wm_mouse_action action, int x, int y)
 {
-    struct wm_mouse_event e = { action, x - p->rect.x, y - p->rect.y, mouse_buttons, 0 };
+    struct wm_mouse_event e = { action, x - p->rect.x, y - p->rect.y, mouse_buttons, 0, 0 };
     if (p->mouse)
         p->mouse(p, &e);
 }

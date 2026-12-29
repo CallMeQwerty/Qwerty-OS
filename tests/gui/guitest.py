@@ -156,6 +156,7 @@ class Desktop:
         self.tester = tester
         self.lock = threading.Lock()
         self.last_check = None                          # (name, screen) of the last check
+        self.late = None                                # see must_have_taken
         self.shots = []                                 # one at the last check, or at boot, and
                                                         # one after each step since
         self.proc = None
@@ -391,23 +392,31 @@ class Desktop:
         self.pointer = None
 
     def click(self, x, y):
-        self.move(x, y)
-        self.monitor("mouse_button 1")
-        self.monitor("mouse_button 0")
+        self.press(x, y)
+        self.release()
 
     def drag(self, x0, y0, x1, y1):
-        self.move(x0, y0)
-        self.monitor("mouse_button 1")
+        self.press(x0, y0)
         self.move(x1, y1)
-        self.monitor("mouse_button 0")
+        self.release()
 
     def press(self, x, y):
         """Moves to (x, y) and holds the left button down."""
         self.move(x, y)
+        self.pressed = time.monotonic()                 # at the latest, for must_have_taken
         self.monitor("mouse_button 1")
 
     def release(self):
         self.monitor("mouse_button 0")
+
+    def must_have_taken(self, seconds, since, what):
+        """For input that has to come within so many seconds, which end now. If this computer was
+        too slow for that, the kernel was right to take it as something else. A check that matches
+        after it is still good, but one that fails says so, and --update writes no reference."""
+        took = time.monotonic() - since
+        if took > seconds:
+            self.late = (f"the test itself was too slow, so this says nothing about the kernel: "
+                         f"{what} took {took:.2f} s, and must take less than {seconds} s")
 
     def keys(self, text):
         self.sendkeys(key_name(ch) for ch in text)
@@ -461,8 +470,15 @@ class Desktop:
     def switched_to(self, mode, seconds=TIMEOUT):
         """Waits until the screen has this resolution. The pointer is where it was, or at the
         nearest edge."""
-        self._wait(f"the resolution {mode}",
-                   lambda: images.size(self.screenshot()) == (mode.w, mode.h), seconds)
+        self.not_switched = time.monotonic()            # when it still had the old one
+
+        def has_mode():
+            before = time.monotonic()
+            if images.size(self.screenshot()) == (mode.w, mode.h):
+                return True
+            self.not_switched = before
+            return False
+        self._wait(f"the resolution {mode}", has_mode, seconds)
         self.switched = time.monotonic()
         self.mode = mode
         self.changing = [*ALWAYS_CHANGING, *mode.clock.masks]
@@ -548,9 +564,13 @@ class Desktop:
                 raise TestError(f"the screen kept changing for {TIMEOUT:.0f} s")
             time.sleep(POLL)
 
+    def settled(self):
+        """Waits until the screen has stopped changing, and returns a screenshot."""
+        return self.settle(lambda shot: images.masked(shot, self.changing), STEP_SETTLE)
+
     def record(self):
         """Keeps what the screen shows after a step, or at boot."""
-        screen = self.settle(lambda shot: images.masked(shot, self.changing), STEP_SETTLE)
+        screen = self.settled()
         if self.shots and images.size(self.shots[0].screen) != images.size(screen):
             self.shots.clear()                          # another resolution: all has changed
         self.shots.append(Shot(screen, self.pointer))
@@ -644,6 +664,8 @@ class Tester:
     def check(self, desktop, view, again):
         """again: an earlier check has this name, so --update has just written the reference."""
         self.checked.append(view.name)
+        if desktop.late and self.update:
+            raise TestError(f"{view.name}: {desktop.late}")
         reference = images.read_png(view.path) if os.path.exists(view.path) else None
         if self.update and not again:
             self.write_reference(desktop, view, reference)
@@ -729,16 +751,18 @@ class Tester:
             return
         blank = images.Image(view.mode.w, view.mode.h, bytes(view.mode.w * view.mode.h * 3))
         screen, matched = desktop.wait_for(view.compared(view.on(blank, reference)), view)
+        late = f"; {desktop.late}" if desktop.late else ""
+        desktop.late = None
         if matched:
             self.log(f"  ok    {name}")
             self.passed += 1
             return
         if view.wrong_size(screen):
-            self.fail(name, view.wrong_size(screen))
+            self.fail(name, view.wrong_size(screen) + late)
             self.save(name, "screen", screen)
             return
         diff = images.Difference(view.on(screen, reference), screen, view.masks)
-        self.fail(name, self.describe(diff))
+        self.fail(name, self.describe(diff) + late)
         self.log(f"        expected {os.path.relpath(view.path)}")
         self.log(f"        actual   {self.save(name, 'actual', view.crop(screen))}")
         self.log(f"        screen   {self.save(name, 'screen', screen)}")
@@ -757,10 +781,12 @@ class Tester:
                         if (self.listing and not isinstance(step, scenarios.Check) and
                                 desktop.proc.poll() is None):   # not after leave()
                             desktop.record()
-                except TestError:
+                except TestError as e:
                     self.log("--- serial output ---")
                     self.log(desktop.log_text().rstrip())
                     self.log("--- end of serial output ---")
+                    if desktop.late and desktop.late not in str(e):
+                        raise TestError(f"{e}; {desktop.late}") from e
                     raise
             listed = [check.name for check in checks_in(self.steps)]
             if self.checked != listed:

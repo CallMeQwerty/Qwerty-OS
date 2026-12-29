@@ -275,10 +275,11 @@ Each scenario in `tests/gui/scenarios.py` boots the kernel once and runs its ste
 left button held down and let go), `move` (without a button it hovers), `keys` (text,
 through `sendkey`), `key` (keys by their `sendkey` names, such as `tab`, `shift-tab` or
 `left`), `hold_key` (one key held down until it repeats, also with Ctrl or during a click),
-`pause` (a second, or as long as it says), `serial`, `nudge`, and `check("name", region, ...)`,
-which compares the regions with `reference/name.png`. The mouse steps take a region, for its
-middle, or x and y, as in `click(SYSTEM.close)`. `shell(line, ...)` runs commands and waits for
-the last one to end, for files that a scenario needs: the tests boot without the
+`pause` (a second after the screen has stopped changing, or as long as it says), `serial`,
+`nudge`, and `check("name", region, ...)`, which compares the regions with
+`reference/name.png`. The mouse steps take a region, for its middle, or x and y, as in
+`click(SYSTEM.close)`. `shell(line, ...)` runs commands and waits for the last one to end, for
+files that a scenario needs: the tests boot without the
 [initial files](filesystem.md#initial-files), so `/` is empty. The shell cannot write contents, so
 `FILES_AT_BOOT` has the files for the scenarios that need some, and the runner packs them into an
 archive like the one with the initial files. `holds(path, data)` waits until a file has exactly
@@ -306,6 +307,13 @@ compare the bytes and blocks in use that the shell's `free` prints. `MACHINES` g
 other QEMU options, such as less memory, and `DRIVES` options for its disk, such as a limit for its
 speed.
 
+Some input has to come within half a second to mean what a scenario wants: `double_click`,
+`quick_clicks`, `click_at_switch` and `quickly(..., within=)`. The kernel goes by when it came, so
+only the runner can be too slow for that. It measures its own time, and if a check fails after it
+took too long, the failure says so, because it is none of the kernel's. `make guitest-update` stops
+then instead of writing a wrong reference. `slow_disk(1)` makes the disk so slow that the desktop is
+busy for two seconds when Files deletes a file, for clicks that have to wait.
+
 `printed(text)` waits until the serial output has a text, without typing anything: for the end of a
 command that a step before it started. A scenario whose checks need a command that still runs is in
 `RUNNING`: `make guitest-update` makes no list of uncompared changes for it, because that takes so
@@ -323,8 +331,9 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `maximize` | With System open too: `welcome-maximized` and `welcome-unmaximized` after Welcome's maximize and restore buttons; `welcome-maximized-by-double-click` and `welcome-unmaximized-by-double-click` after double clicks on its title bar |
 | `second-press` | Quick second presses that find something else than the first one did: `second-press-closed` after a double click on Settings' close button, over the button that deletes a file in Files, which still asks; again after five clicks there, 0.2 seconds apart, after one there 0.2 seconds after a click beside the answers, after one right after a new question, after one 0.2 seconds after a click on the desktop, on the taskbar and beside the open start menu, and after the click on the close button and one 8 pixels lower; `second-press-elsewhere` after a click there that came later, which deletes the file, and the same two quick clicks again, now over New folder: where no question is open, the second one counts, and Files asks for the name; `second-press-maximized` after a double click on Files' maximize button, which does not select the file that comes up there; `second-press-stack` after three clicks, 0.3 seconds apart, on the close buttons of two maximized windows on top of each other: the first and the third close them |
 | `second-press-held` | Clicks that end later or elsewhere than they started: `second-press-held` after Settings' close button, over the button that deletes a file in Files, was held for 0.6 seconds and pressed again at once: Files still asks; again with a question that came while the button was held at that place; again after the pointer moved 6 pixels while the button was down, with the second press where it was let go or back where it was pressed, and with the editor's Don't save instead of the close button; `second-press-dragged` after Files was dragged by its title bar and at once dragged again from where it was let go: it moves twice, and is not maximized |
+| `slow-clicks` | Clicks and keys that come while Files deletes a file on a slow disk, which takes two seconds: `slow-clicks` after five clicks on Delete, 0.2 seconds apart: New folder, which is there afterwards, gets none of them; `slow-clicks-question` after Delete was pressed on the keyboard meanwhile, and its place clicked 0.8 seconds later, before the question about the next file was on the screen: it still asks; `slow-clicks-order` after the same with a click on Cancel, which comes after the key and counts, two clicks on the title bar 0.7 seconds apart, which do not maximize the window, and the key again: it asks about the last file |
 | `second-press-menu` | `second-press-start` after a double click on the start button: the menu stays open; `second-press-menu` after a double click on its Terminal row, with the Terminal's minimize button coming up there: the Terminal stays open; again with the first click held for 0.6 seconds, and with Esc closing the menu while the button was held |
-| `second-press-resolution` | `second-press-800` after a double click on 800x600 in Settings, where Welcome's taskbar button is afterwards: it does not raise Welcome; `second-press-1024` after a double click on 1024x768, which goes back and moves Settings away from over the button that deletes a file in Files: Files still asks; again with the first click held for 0.6 seconds, and with the pointer moved 6 pixels between the switch and the release; `second-press-raised` after five clicks there, 0.2 seconds apart, instead of two: the last ones raise Files, which still asks |
+| `second-press-resolution` | `second-press-800` after a double click on 800x600 in Settings, where Welcome's taskbar button is afterwards: it does not raise Welcome; `second-press-1024` after a double click on 1024x768, which goes back and moves Settings away from over the button that deletes a file in Files: Files still asks; again with the first click held for 0.6 seconds, and with the pointer moved 6 pixels between the switch and the release; `second-press-raised` after five clicks there, 0.2 seconds apart, instead of two, and one on Files' title bar: Files still asks |
 | `resize` | `system-resized-corner` after dragging System's bottom right corner, `welcome-resized-edge` after dragging Welcome's left edge, `welcome-min-size` after dragging Welcome's corner past the minimum size, `system-min-width-left-edge` after dragging System's left edge past the minimum width, `welcome-left-edge-at-screen-edge` after widening Welcome, dragging it right and its left edge to the screen's right edge, where 60 pixels of its title bar stay |
 | `left-edge` | `welcome-dragged-left-edge` after widening Welcome and dragging its title bar past the screen's left edge, where 60 pixels of title bar stay beside its buttons; `welcome-resized-left-edge` after widening it again and dragging its bottom right corner past that edge, where its right edge stops at the same place |
 | `title-buttons` | `close-hover` with the pointer on the close button of a window without the focus, `minimize-hover` on the focused Terminal's minimize button, `maximize-pressed` while System's maximize button is held down, `maximize-released-elsewhere` after letting go away from it, which does nothing |
@@ -573,8 +582,15 @@ such as a view whose lines fall out of the ones that are kept.
 come out. It has the ones that QEMU does not send: the Shift presses that keyboards add around the
 arrows depending on Num Lock, both keys of a pair held together, bytes of the mouse in between,
 the number pad's digits, and a full queue. It also checks which keys count as repeats of one that
-is held down, also with other keys tapped in between, and that a key whose release got lost works
-again.
+is held down, also with other keys tapped in between, that a key whose release got lost works
+again, and that a key has the time when it came.
+
+`tests/host/click_test.c` runs the mouse driver, the window manager and the widgets with simulated
+time. The desktop can be busy for as long as a test wants, and a repaint can take a while. Clicks at
+exactly half a second and one tick later must count or not as they would on a fast computer: double
+clicks, second clicks where the first one closed a window or put another button, and answers to a
+question that is not on the screen yet, that was hidden, or that a new resolution moved. Each test
+runs from several start times, so that the ticks start again from 0 at different places in it.
 
 `tests/host/text_test.c` runs the parts of the [Text Editor](apps.md#text-editor) that have no
 window, with the VFS and the RAM file system. 60 texts get 1,500 random edits, moves, undos, redos

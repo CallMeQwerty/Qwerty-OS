@@ -1,6 +1,5 @@
 #include "gui/widget.h"
 #include "drivers/keyboard.h"
-#include "drivers/timer.h"
 #include "gui/gfx.h"
 #include "gui/icons.h"
 #include "gui/theme.h"
@@ -935,19 +934,10 @@ void widget_panel_ask(struct widget_panel *p, struct widget *safe)
     p->pressed = NULL;
     p->safe = safe;
     p->key_focus = NULL;                        /* nor does a key that is held go on */
-    p->asked_tick = timer_ticks();
-    if (safe)
+    if (safe) {
+        wm_ask(p->win);
         widget_focus(safe);
-}
-
-/* Is a press on wd now too soon to answer the question of widget_panel_ask, after that or after
- * another press? */
-static int too_soon(const struct widget_panel *p, const struct widget *wd)
-{
-    uint32_t now = timer_ticks();
-    return p->safe && wd != p->safe &&
-           (now - p->asked_tick <= WM_DOUBLE_CLICK_TICKS ||
-            now - wm_press_end() <= WM_DOUBLE_CLICK_TICKS);
+    }
 }
 
 void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
@@ -959,13 +949,14 @@ void widget_panel_mouse(struct widget_panel *p, const struct wm_mouse_event *e)
 
     switch (e->action) {
     case WM_MOUSE_DOWN:
-        if (too_soon(p, wd))
+        if (p->safe && wd != p->safe && !wm_press_answers(p->win))
             return;
         /* The second press of a double click belongs to the widget that got the first one, if
-         * one did. If another is there now, it can still choose in a list, but does nothing
-         * else. */
+         * one did, and so does one that came before the screen showed what the first one did. If
+         * another is there now, it can still choose in a list, but does nothing else. */
         twice = e->clicks == 2 && wd == p->clicked;
-        if (e->clicks == 2 && !twice && p->clicked && !(wd && wd->kind == WIDGET_LIST))
+        if ((e->clicks == 2 || e->unseen) && p->clicked && wd != p->clicked &&
+            !(wd && wd->kind == WIDGET_LIST))
             return;
         p->clicked = wd;
         /* A click moves the focus to the widget, or clears it between widgets, and hides

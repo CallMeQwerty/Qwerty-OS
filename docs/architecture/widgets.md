@@ -160,18 +160,21 @@ void appearance_open(void)
   goes until the next move, because a different item or no thumb is under the pointer
   now. The second press of a double click belongs to the widget that got the first
   (`clicked`): if another one is there by then, such as the button that took the place of a
-  question's, the press does nothing. After a first press that missed every widget, the second
-  counts.
+  question's, the press does nothing. The same goes for a later press at that place that came
+  before the screen showed the other one (`unseen`). After a first press that missed every widget,
+  the second counts.
 - **Questions.** A window whose question appears, or changes while it is open, calls
   `widget_panel_ask` with its safe answer, such as Cancel, so that the question gets an answer
   of its own. The safe answer gets the focus, and takes a press at once. A button that is
-  held loses its press, and a press on anything else counts only if the time of a double click
-  (`WM_DOUBLE_CLICK_TICKS`, half a second) has passed since the question was asked, and since the
-  end of the last press, wherever on the screen that was (`too_soon`). Counting clicks would not do,
-  because a third quick press counts as a first one. The panel does not see every press: one can be
-  on another window, or ignored because the click before it closed the window that was there. So the
-  toolkit asks the [window manager](window-manager.md), with `wm_press_end`. When the question is
-  over, the window calls `widget_panel_ask` with `NULL`, and every press counts again.
+  held loses its press, and a press on anything else counts only if it came later than the time of
+  a double click (`WM_DOUBLE_CLICK_TICKS`, half a second) after the question was on the screen, and
+  after the end of the last press, wherever on the screen that was. Counting clicks would not do,
+  because a third quick press counts as a first one. The panel does not see every press, because one
+  can be on another window, or ignored because the click before it closed the window that was there.
+  Nor does it know when a repaint is over. So it tells the [window manager](window-manager.md) that
+  there is a question, with `wm_ask`, and `wm_press_answers` says whether a press can answer it.
+  When the question is over, the window calls `widget_panel_ask` with `NULL`, and every press counts
+  again.
 - **Hover.** A move without a button, or a release, makes the widget under the pointer
   hovered. `WM_MOUSE_LEAVE`, which the window manager sends when the pointer leaves the
   content area or the window is hidden under it, ends the hover; `WM_MOUSE_CANCEL` ends

@@ -89,36 +89,42 @@ static void start_apps(void)
 static void handle_mouse(void)
 {
     struct mouse_event e;
-    int moved = 0;
-
-    while (mouse_poll(&e)) {
-        if (e.dx || e.dy) {
-            mouse_x += e.dx;
-            mouse_y += e.dy;
-            if (mouse_x < 0) mouse_x = 0;
-            if (mouse_y < 0) mouse_y = 0;
-            if (mouse_x > gfx_width() - 1) mouse_x = gfx_width() - 1;
-            if (mouse_y > gfx_height() - 1) mouse_y = gfx_height() - 1;
-            moved = 1;
-        }
-        wm_mouse(mouse_x, mouse_y, e.buttons);
-    }
-    if (moved)
-        gfx_cursor_move(mouse_x, mouse_y);
+    if (!mouse_poll(&e))
+        return;
+    mouse_x += e.dx;
+    mouse_y += e.dy;
+    if (mouse_x < 0) mouse_x = 0;
+    if (mouse_y < 0) mouse_y = 0;
+    if (mouse_x > gfx_width() - 1) mouse_x = gfx_width() - 1;
+    if (mouse_y > gfx_height() - 1) mouse_y = gfx_height() - 1;
+    wm_mouse(mouse_x, mouse_y, e.buttons, e.tick);
 }
 
-static void handle_keys(void)
+/* The start menu's shortcut works whatever has the focus, and nothing else sees it. The other keys
+ * go to the open popup or the window with the focus; the Terminal passes them to the shell. */
+static void handle_key(void)
 {
-    int c;
-    /* The start menu's shortcut works whatever has the focus, and nothing else sees it. The
-     * other keys go to the open popup or the window with the focus; the Terminal passes them
-     * to the shell. */
-    while ((c = keyboard_poll()) >= 0) {
-        if (c == KEY_START)
-            startmenu_toggle();
+    int c = keyboard_poll();
+    if (c == KEY_START)
+        startmenu_toggle();
+    else if (c >= 0)
+        wm_key(c);
+}
+
+/* Handles what the mouse and the keyboard have sent in the order in which it came, because a click
+ * can be meant for what the key before it does. If the desktop was busy, both have waited. */
+static void handle_input(void)
+{
+    int x = mouse_x, y = mouse_y;
+    while (mouse_pending() || keyboard_pending()) {
+        if (!keyboard_pending() ||
+            (mouse_pending() && (int32_t)(mouse_next_tick() - keyboard_next_tick()) <= 0))
+            handle_mouse();
         else
-            wm_key(c);
+            handle_key();
     }
+    if (mouse_x != x || mouse_y != y)
+        gfx_cursor_move(mouse_x, mouse_y);
     /* Serial input always reaches the shell (that is how the tests drive it). */
     shell_input_serial();
 }
@@ -194,8 +200,7 @@ int gui_run(const struct multiboot_info *mbi)
     settings_file_watch();
     uint32_t last_second = timer_ticks() / TIMER_HZ;
     for (;;) {
-        handle_mouse();
-        handle_keys();
+        handle_input();
         request_serve();
         display_update();                       /* between two events, not inside a callback */
         settings_file_update(SETTINGS_FILE_SETTLE);

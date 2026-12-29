@@ -161,6 +161,21 @@ static int test_full(void)
     return !keyboard_pending() && keyboard_poll() == -1;
 }
 
+/* A key has the time when it came, however late it is polled. */
+static int test_times(void)
+{
+    uint32_t start = now;
+    play(0x1E, 0);
+    now += 7;
+    play(0x9E, 0);
+    play(0x02, 0);
+    play(0x82, 0);
+    now += 1000;
+    int ok = keyboard_next_tick() == start && keyboard_poll() == 'a' &&
+             keyboard_next_tick() == start + 7 && keyboard_poll() == '1';
+    return ok && !keyboard_pending();
+}
+
 /* The mouse shares the port. Its bytes are not keys, also between a prefix and its key. */
 static int test_mouse(void)
 {
@@ -249,6 +264,7 @@ int main(void)
     failed += report("lost releases", test_lost_releases());
     failed += report("a full queue", test_full());
     failed += report("bytes of the mouse", test_mouse());
+    failed += report("the time of a key", test_times());
     if (failed)
         printf("%d keyboard tests failed.\n", failed);
     else

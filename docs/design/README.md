@@ -631,7 +631,11 @@ The title-bar buttons, the widgets, the taskbar and the start menu have these st
   field's caret under the pointer, moves a slider's thumb there, and pages a scrollbar.
   A dragged thumb stays `surface-accent` until the release, wherever the pointer goes.
 - A press within half a second after a click at the same place does nothing if the click put
-  something else there: it closed or maximized a window, or opened the start menu or an app.
+  something else there: it closed or maximized a window, or opened the start menu or an app. Nor
+  does a later one that came before the screen showed that.
+- Clicks and keys count by when they came, in that order, not by when the desktop gets to them. So
+  a slow computer or a long repaint changes nothing about what they do. A question counts from when
+  it is on the screen: nobody can answer it before.
 - Disabled controls ignore hover and press.
 - Hover shows while the pointer is over the control with no button held, and after a
   release over it. It ends when the pointer leaves the control or its window, when the
@@ -969,7 +973,8 @@ Shared rules:
   It names the resolution that was kept last, and the seconds count down. At the end, or with Go
   back, Escape, or when Settings is closed or minimized, that one comes back: nobody has to see
   anything for it. Go back has the focus, and as with Delete in [Files](#files-window), a click on
-  Keep does not count within half a second of another click, or of the question. With the keyboard,
+  Keep does not count within half a second of another click, or of the question's appearance on the
+  screen. With the keyboard,
   Keep is Shift+Tab and Enter. No button is the primary one. The list of resolutions stays on, under
   the same rule for clicks, and choosing another one asks again; the list of pages is disabled until
   the answer. If Settings hangs over an edge of the new desktop, all of it moves in. Only a
@@ -1041,8 +1046,8 @@ or more against the wallpaper inside.
   added, removed, moved or renamed in it, or a file gets another size, before the answer, Delete
   asks again, with the new number and "files have changed since, look again" in the status line.
   A click on Delete counts only if there was no other click, anywhere on the screen, in the half
-  second before it, and the question is that old, too. So quick clicks, however many, cannot
-  answer a question that nobody has read. Cancel always works at once.
+  second before it, and the question was on the screen for that long, too. So quick clicks, however
+  many, cannot answer a question that nobody has read. Cancel always works at once.
 - **Changes from elsewhere.** The list follows changes that the shell makes within a second, but
   not while a question is open. If the folder itself is removed, the window shows the nearest
   folder above that is left, and says so in the status line.
@@ -1093,7 +1098,8 @@ It uses the widgets above and no colors of its own.
     before the answer, the editor asks again, and says so in the status line.
   - Saving under the name of another file: `"notes.txt" exists already. Replace it?`, with Replace
     and Cancel, which goes back to the name.
-  - As in Files, only Cancel counts within half a second of the last click, or of the question.
+  - As in Files, only Cancel counts within half a second of the last click, or of the question's
+    appearance.
 
 It uses the widgets above and no colors of its own.
 
