@@ -8,7 +8,7 @@ unless they say otherwise.
 ```mermaid
 flowchart TD
     loader["Boot loader: GRUB or qemu -kernel"] -->|"finds the Multiboot header, loads the ELF at 1 MiB"| start["_start in arch/x86/boot.asm"]
-    start -->|"sets up the stack, passes magic and info pointer"| main["kernel_main in kernel/kernel.c"]
+    start -->|"sets up the stack, passes magic and info address"| main["kernel_main in kernel/kernel.c"]
     main --> console["console_init: COM1, clear the VGA text screen"]
     console --> magic{"Multiboot magic correct?"}
     magic -->|no| stop["Print an error and halt"]
@@ -50,7 +50,7 @@ flowchart TD
    to, it also loads the archive with the initial files, as a module on a page boundary.
 3. **`_start`.** Points `ESP` at the top of a 16 KiB stack in `.bss`, which starts and ends on
    a page boundary and has a [guard page](memory.md#paging) below it, pushes `EBX` and `EAX`
-   and calls `kernel_main(magic, mbi)`. If `kernel_main` ever returns, `_start` halts with
+   and calls `kernel_main(magic, info)`. If `kernel_main` ever returns, `_start` halts with
    interrupts off.
 4. **`kernel_main`** (`kernel/kernel.c`) brings the system up in this order:
 

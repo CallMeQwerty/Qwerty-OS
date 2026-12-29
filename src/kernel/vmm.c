@@ -5,6 +5,7 @@
 #include "kernel/console.h"
 #include "kernel/mutex.h"
 #include "kernel/panic.h"
+#include "kernel/phys.h"
 #include "kernel/pmm.h"
 #include "lib/kstring.h"
 
@@ -32,18 +33,9 @@ static uint32_t device_pdes;
 /* The functions that read or change the tables hold it. */
 static struct mutex lock = MUTEX("page tables", MUTEX_PAGING);
 
-/* These two are the only places in this file that turn a physical address into a
- * pointer or back. RAM and the kernel image are identity-mapped, so both are casts.
- * After the move to 0xC0000000, kernel_phys subtracts the offset, but table_at needs
- * another way to reach page tables: the kernel's 1 GiB cannot map all of RAM. */
 static uint32_t *table_at(uint32_t phys)
 {
-    return (uint32_t *)(uintptr_t)phys;
-}
-
-static uint32_t kernel_phys(const void *p)
-{
-    return (uint32_t)(uintptr_t)p;
+    return phys_to_virt(phys);
 }
 
 static uint32_t pde_index(uintptr_t virt)
@@ -81,7 +73,7 @@ void vmm_init(void)
     if (pde_index((uintptr_t)boot_stack_guard) != 0)
         panic("The boot stack is not in the first 4 MiB");
     low_table[pte_index((uintptr_t)boot_stack_guard)] = 0;
-    page_directory[0] = kernel_phys(low_table) | PG_PRESENT | PG_WRITE;
+    page_directory[0] = virt_to_phys(low_table) | PG_PRESENT | PG_WRITE;
 
     /* The rest of RAM in 4 MiB pages: the kernel, the frames pmm hands out (page
      * tables, later the heap) and the Multiboot data stay reachable through the same
@@ -92,8 +84,8 @@ void vmm_init(void)
         page_directory[i] = (i * LARGE_PAGE_SIZE) | PG_PRESENT | PG_WRITE | PG_LARGE;
 
     write_cr4(read_cr4() | CR4_PSE);
-    write_cr3(kernel_phys(page_directory));
-    tss_set_page_directory(kernel_phys(page_directory));
+    write_cr3(virt_to_phys(page_directory));
+    tss_set_page_directory(virt_to_phys(page_directory));
     write_cr0(read_cr0() | CR0_PG | CR0_WP);
 }
 
@@ -218,7 +210,7 @@ int vmm_free_window(uintptr_t *start, uintptr_t *end)
 static const char *map_test(uint32_t pde_slot, uint32_t frame)
 {
     const uintptr_t virt = pde_slot * LARGE_PAGE_SIZE + 5 * VMM_PAGE_SIZE;
-    volatile uint32_t *direct = (volatile uint32_t *)table_at(frame);
+    volatile uint32_t *direct = phys_to_virt(frame);
     volatile uint32_t *alias = (volatile uint32_t *)virt;
     uint32_t phys;
 

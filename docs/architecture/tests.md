@@ -461,10 +461,10 @@ wake `main` at once and not only with the next tick.
 Five more parts run code that is only right with its lock, or with interrupts off: several
 threads take and free page frames (`kernel/pmm.c`), map pages where there is no page table yet,
 map device memory (both `kernel/vmm.c`), use two disks whose driver counts its callers
-(`drivers/block.c`), and read the clock (`drivers/rtc.c`). No frame may be handed out twice or get
-lost, each page must lead to its own frame, and the clock must always say the same time. The part
-with the devices also checks where one can grow, and that a full area refuses the next one and
-keeps the others.
+(`drivers/block.c`), and read the clock (`drivers/rtc.c`). No frame may be handed out twice or
+get lost, those that `pmm_keep_free` keeps must stay free, each page must lead to its own frame,
+and the clock must always say the same time. The part with the devices also checks where one can
+grow, and that a full area refuses the next one and keeps the others.
 
 The other host tests have a single thread, but the kernel's own mutexes
 (`tests/host/one_thread.c`): a lock taken twice or in the wrong order, or still held at the end,

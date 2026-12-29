@@ -2,6 +2,7 @@
 #include "kernel/console.h"
 #include "kernel/multiboot.h"
 #include "kernel/mutex.h"
+#include "kernel/phys.h"
 #include "lib/kstring.h"
 
 #include <stddef.h>
@@ -28,6 +29,7 @@ static uint32_t used_frames;                    /* of those: reserved or allocat
 static uint32_t reserved_frames;                /* of those: reserved at boot */
 static uint32_t ram_end_frame;                  /* one past the highest frame of RAM */
 static uint32_t search_word;                    /* no free frame in the words below it */
+static uint32_t kept_frames;                    /* pmm_keep_free() */
 static int modules_apart;                       /* the modules share no frame with anything */
 
 static const struct multiboot_info *boot_info;
@@ -121,7 +123,7 @@ static void reserve_bytes(uint64_t addr, uint64_t len)
 static void reserve_string(uint32_t addr)
 {
     if (addr)
-        reserve_bytes(addr, strlen((const char *)(uintptr_t)addr) + 1);
+        reserve_bytes(addr, strlen(phys_to_virt(addr)) + 1);
 }
 
 /* Available entries make whole frames free; every other type then takes back each
@@ -129,12 +131,12 @@ static void reserve_string(uint32_t addr)
  * reserved memory into RAM, and RAM counted twice is still counted once. */
 static void load_memory_map(const struct multiboot_info *mbi)
 {
-    uintptr_t map_end = mbi->mmap_addr + mbi->mmap_length;
+    uint32_t map_end = mbi->mmap_addr + mbi->mmap_length;
 
     for (int pass = 0; pass < 2; pass++) {
-        uintptr_t p = mbi->mmap_addr;
+        uint32_t p = mbi->mmap_addr;
         while (p < map_end) {
-            const struct multiboot_mmap_entry *e = (const struct multiboot_mmap_entry *)p;
+            const struct multiboot_mmap_entry *e = phys_to_virt(p);
             p += e->size + sizeof(e->size);
             if (e->len == 0)
                 continue;                       /* else rounding outward would claim a frame */
@@ -173,12 +175,12 @@ void pmm_init(const struct multiboot_info *mbi)
     /* Low memory holds the BIOS's data, and the boot loader may have put its own data
      * there; nothing in it is ours to hand out. */
     reserve_bytes(0, LOW_MEMORY);
-    reserve_bytes((uintptr_t)kernel_start, (uintptr_t)kernel_end - (uintptr_t)kernel_start);
+    reserve_bytes(virt_to_phys(kernel_start), (uintptr_t)kernel_end - (uintptr_t)kernel_start);
 
     /* The kernel keeps reading the Multiboot data in place, wherever the boot loader
      * put it: the memory map (mem), the command line and the boot loader's name
      * (about, the System window). */
-    reserve_bytes((uintptr_t)mbi, sizeof(*mbi));
+    reserve_bytes(virt_to_phys(mbi), sizeof(*mbi));
     if (mbi->flags & MB_INFO_MEM_MAP)
         reserve_bytes(mbi->mmap_addr, mbi->mmap_length);
     if (mbi->flags & MB_INFO_CMDLINE)
@@ -186,8 +188,7 @@ void pmm_init(const struct multiboot_info *mbi)
     if (mbi->flags & MB_INFO_LOADER_NAME)
         reserve_string(mbi->boot_loader_name);
     if (mbi->flags & MB_INFO_MODS) {
-        const struct multiboot_module *mods =
-            (const struct multiboot_module *)(uintptr_t)mbi->mods_addr;
+        const struct multiboot_module *mods = phys_to_virt(mbi->mods_addr);
         reserve_bytes(mbi->mods_addr, (uint64_t)mbi->mods_count * sizeof(*mods));
         for (uint32_t i = 0; i < mbi->mods_count; i++)
             reserve_string(mods[i].string);
@@ -205,7 +206,8 @@ void pmm_init(const struct multiboot_info *mbi)
     }
 }
 
-/* pmm_alloc_frame without the lock, for the self-test: it takes every frame of the machine. */
+/* pmm_alloc_frame without the lock and pmm_keep_free(), for the self-test: it takes every frame
+ * of the machine. */
 static uint32_t take_frame(void)
 {
     for (uint32_t w = search_word; w < BITMAP_WORDS; w++) {
@@ -224,7 +226,13 @@ static uint32_t take_frame(void)
 uint32_t pmm_alloc_frame(void)
 {
     MUTEX_HOLD(&lock);
-    return take_frame();
+    return pmm_free_frames() > kept_frames ? take_frame() : 0;
+}
+
+void pmm_keep_free(uint32_t frames)
+{
+    MUTEX_HOLD(&lock);
+    kept_frames = frames;
 }
 
 /* Why addr cannot be freed, or NULL if it can. Changes nothing. */
@@ -267,8 +275,7 @@ static uint32_t module_frames(uint32_t index, uint32_t *first)
 {
     if (!modules_apart || index >= boot_info->mods_count)
         return 0;
-    const struct multiboot_module *m =
-        (const struct multiboot_module *)(uintptr_t)boot_info->mods_addr + index;
+    const struct multiboot_module *mods = phys_to_virt(boot_info->mods_addr), *m = &mods[index];
     *first = frame_down(m->mod_start);
     if (m->mod_end <= m->mod_start || !test_bit(reserved, *first))
         return 0;                               /* empty, or released before */
@@ -338,14 +345,13 @@ static int bytes_reserved(uint64_t start, uint64_t len)
 
 static int string_reserved(uint32_t addr)
 {
-    return !addr || bytes_reserved(addr, strlen((const char *)(uintptr_t)addr) + 1);
+    return !addr || bytes_reserved(addr, strlen(phys_to_virt(addr)) + 1);
 }
 
 /* Are the module list, every module and every module's command line reserved? */
 static int modules_reserved(const struct multiboot_info *mbi)
 {
-    const struct multiboot_module *mods =
-        (const struct multiboot_module *)(uintptr_t)mbi->mods_addr;
+    const struct multiboot_module *mods = phys_to_virt(mbi->mods_addr);
     if (!bytes_reserved(mbi->mods_addr, (uint64_t)mbi->mods_count * sizeof(*mods)))
         return 0;
     for (uint32_t i = 0; i < mbi->mods_count; i++) {
@@ -363,9 +369,9 @@ static int boot_data_reserved(void)
 {
     const struct multiboot_info *mbi = boot_info;
     return bytes_reserved(0, LOW_MEMORY) &&
-           bytes_reserved((uintptr_t)kernel_start,
+           bytes_reserved(virt_to_phys(kernel_start),
                           (uintptr_t)kernel_end - (uintptr_t)kernel_start) &&
-           bytes_reserved((uintptr_t)mbi, sizeof(*mbi)) &&
+           bytes_reserved(virt_to_phys(mbi), sizeof(*mbi)) &&
            (!(mbi->flags & MB_INFO_MEM_MAP) || bytes_reserved(mbi->mmap_addr, mbi->mmap_length)) &&
            (!(mbi->flags & MB_INFO_CMDLINE) || string_reserved(mbi->cmdline)) &&
            (!(mbi->flags & MB_INFO_LOADER_NAME) || string_reserved(mbi->boot_loader_name)) &&
@@ -427,7 +433,7 @@ const char *pmm_self_test(void)
         return "a double free was not caught";
     if (!free_error(0))
         return "a free of frame 0 was not caught";
-    if (!free_error((uint32_t)(uintptr_t)kernel_start))
+    if (!free_error(virt_to_phys(kernel_start)))
         return "a free of a kernel frame was not caught";
     if (!free_error(0xFFFFF000u))                /* the BIOS ROM below 4 GiB */
         return "a free of a frame that is not RAM was not caught";
