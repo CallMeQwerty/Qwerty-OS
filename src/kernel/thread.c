@@ -94,7 +94,6 @@ static void run_next(void)
 static void make_ready(struct thread *t)
 {
     t->state = THREAD_READY;
-    t->timed = 0;
     push(&ready, t);
     if (in_interrupt)
         switch_due = 1;
@@ -120,32 +119,39 @@ void thread_yield(void)
 
 /* ---------- waiting ---------- */
 
-/* Waits in q, or in none, and with a limit until that many ticks have passed. */
-static int wait(struct wait_queue *q, int timed, uint32_t ticks)
+/* Waits in q, or in none, and until that many ticks have passed unless they are THREAD_NO_LIMIT. */
+static enum wait_end wait(struct wait_queue *q, uint32_t ticks, int stoppable)
 {
     struct thread *t = current;
     if (irq_enabled())
         panic("A thread waits with interrupts on\n\"%s\" could miss its wake-up.", t->name);
     if (in_interrupt || t == idle)
         panic("%s cannot wait", in_interrupt ? "An interrupt handler" : "The idle thread");
+    if (stoppable && t->stop)
+        return WAIT_STOPPED;
     t->state = THREAD_WAITING;
-    t->timed = timed;
-    t->timed_out = 0;
+    t->stoppable = stoppable;
+    t->timed = ticks != THREAD_NO_LIMIT;
     t->wake_at = timer_ticks() + ticks;
     if (q)
         push(q, t);
     run_next();
-    return t->timed_out ? -1 : 0;
+    return t->wait_end;
 }
 
 void thread_wait(struct wait_queue *q)
 {
-    wait(q, 0, 0);
+    wait(q, THREAD_NO_LIMIT, 0);
 }
 
-int thread_wait_ticks(struct wait_queue *q, uint32_t ticks)
+enum wait_end thread_wait_ticks(struct wait_queue *q, uint32_t ticks)
 {
-    return wait(q, 1, ticks);
+    return wait(q, ticks, 0);
+}
+
+enum wait_end thread_wait_or_stop(struct wait_queue *q, uint32_t ticks)
+{
+    return wait(q, ticks, 1);
 }
 
 void thread_sleep(uint32_t ticks)
@@ -153,16 +159,24 @@ void thread_sleep(uint32_t ticks)
     if (ticks == 0)
         return;
     uint32_t flags = irq_save();
-    wait(NULL, 1, ticks);
+    wait(NULL, ticks, 0);
     irq_restore(flags);
+}
+
+/* Ends the wait of a thread that is in q, or in no queue. */
+static void end_wait(struct thread *t, enum wait_end how)
+{
+    t->wait_end = how;
+    remove(t);
+    make_ready(t);
 }
 
 struct thread *thread_wake_one(struct wait_queue *q)
 {
     uint32_t flags = irq_save();
-    struct thread *t = pop(q);
+    struct thread *t = q->first;
     if (t)
-        make_ready(t);
+        end_wait(t, WAIT_WOKEN);
     irq_restore(flags);
     return t;
 }
@@ -175,17 +189,33 @@ void thread_wake_all(struct wait_queue *q)
     irq_restore(flags);
 }
 
+void thread_ask_stop(struct thread *t)
+{
+    uint32_t flags = irq_save();
+    t->stop = 1;
+    if (t->state == THREAD_WAITING && t->stoppable)
+        end_wait(t, WAIT_STOPPED);
+    irq_restore(flags);
+}
+
+int thread_stopped(void)
+{
+    return current->stop;
+}
+
+void thread_forget_stop(void)
+{
+    current->stop = 0;
+}
+
 /* ---------- interrupts ---------- */
 
 void thread_tick(void)
 {
     for (struct thread *t = all; t; t = t->all_next) {
         /* The signed difference survives the wraparound of the ticks. */
-        if (t->state == THREAD_WAITING && t->timed && (int32_t)(timer_ticks() - t->wake_at) >= 0) {
-            t->timed_out = 1;
-            remove(t);
-            make_ready(t);
-        }
+        if (t->state == THREAD_WAITING && t->timed && (int32_t)(timer_ticks() - t->wake_at) >= 0)
+            end_wait(t, WAIT_TIME_OVER);
     }
     if (ready.first)
         switch_due = 1;                         /* the current thread has had its turn */

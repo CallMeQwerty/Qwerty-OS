@@ -4,10 +4,19 @@
 #include "drivers/timer.h"
 #include "kernel/heap.h"
 #include "kernel/panic.h"
+#include "kernel/pmm.h"
 #include "lib/kstring.h"
 
 #include <stddef.h>
 #include <stdint.h>
+
+void process_init(void)
+{
+    /* Enough for the desktop to go on, and to change its resolution, while programs have all of the
+     * other memory: 4 MiB, or less if there is little. */
+    const uint32_t some = pmm_free_frames() / 8;
+    pmm_keep_from_programs(some < 1024 ? some : 1024);
+}
 
 static uint32_t count;
 
@@ -45,7 +54,7 @@ struct object process_console = { .type = &console_type, .holds = 1 };
 
 /* ---------- the end ---------- */
 
-/* Its thread has ended, or is about to. */
+/* Its thread has ended, or is about to. Not in that thread. */
 static void give_back(struct process *p)
 {
     thread_join(p->thread);
@@ -56,7 +65,7 @@ static void give_back(struct process *p)
 static void process_unheld(struct object *o)
 {
     struct process *p = (struct process *)o;
-    if (p->thread != thread_current()) {
+    if (p != process_current()) {
         give_back(p);
         return;
     }
@@ -123,6 +132,14 @@ void process_fault(const struct regs *r)
     end(p, SYS_ENDED_FAULT, (int32_t)r->int_no);
 }
 
+void process_end_if_stopped(void)
+{
+    if (!thread_stopped())
+        return;
+    irq_enable();
+    end(process_current(), SYS_ENDED_STOPPED, 0);
+}
+
 /* ---------- the start ---------- */
 
 /* The thread of a process. */
@@ -130,13 +147,16 @@ static void run(void *arg)
 {
     struct process *p = arg;
     struct process_entry entry;
-    p->thread = thread_current();
-    p->thread->process = p;
+    thread_current()->process = p;
     thread_use_space(&p->space);
     p->error = p->load(p->load_arg, &entry);
+    if (p->error == 0 && thread_stopped())
+        p->error = SYS_ERR_STOPPED;
     if (p->error != 0)
         end(p, SYS_ENDED_EXIT, 0);
     set_state(p, PROCESS_RUNNING);
+    irq_disable();
+    process_end_if_stopped();
     user_enter(entry.eip, entry.esp);
 }
 
@@ -146,9 +166,14 @@ static struct process *new_process(const char *name, struct object *const io[3])
     struct process *p = kzalloc(sizeof(*p));
     if (!p)
         return NULL;
+    /* The space first: only that says no when programs have had their part of the memory. */
+    if (space_create(&p->space) != 0) {
+        kfree(p);
+        return NULL;
+    }
     p->buffer = kmalloc(PROCESS_BUFFER);
-    if (!p->buffer || space_create(&p->space) != 0) {
-        kfree(p->buffer);
+    if (!p->buffer) {
+        space_destroy(&p->space);
         kfree(p);
         return NULL;
     }
@@ -185,15 +210,21 @@ int process_start(const char *name, process_load_fn load, void *arg, struct obje
     p->load = load;
     p->load_arg = arg;
     object_hold(&p->object);                    /* by the process itself; the other is *out */
-    if (!thread_create(p->name, run, p)) {
+    p->thread = thread_create(p->name, run, p);
+    if (!p->thread) {
         call_off(p);
         count_down();
         return SYS_ERR_NO_MEMORY;
     }
 
     uint32_t flags = irq_save();
-    while (p->state == PROCESS_LOADING)
-        thread_wait(&p->waiters);
+    int stopped = 0;                            /* then p should stop, too, and say so in p->error */
+    while (p->state == PROCESS_LOADING) {
+        if (stopped)
+            thread_wait(&p->waiters);
+        else if (thread_wait_or_stop(&p->waiters, THREAD_NO_LIMIT) == WAIT_STOPPED)
+            stopped = 1, thread_ask_stop(p->thread);
+    }
     irq_restore(flags);
     const int error = p->error;
     if (error != 0) {
@@ -216,22 +247,38 @@ uint32_t process_count(void)
     return count;
 }
 
-enum sys_ended process_wait(struct process *p, uint32_t milliseconds)
+int process_wait(struct process *p, uint32_t milliseconds)
 {
     const uint32_t ticks = timer_ticks_for(milliseconds), begin = timer_ticks();
-    enum sys_ended ended = SYS_ENDED_NOT_YET;
+    int result = SYS_ENDED_NOT_YET;
     uint32_t flags = irq_save();
-    while (p->state != PROCESS_ENDED) {
+    while (p->state != PROCESS_ENDED && result != SYS_ERR_STOPPED) {
         const uint32_t gone = timer_ticks() - begin;
-        if (milliseconds == SYS_WAIT_FOREVER)
-            thread_wait(&p->waiters);
-        else if (gone < ticks)
-            thread_wait_ticks(&p->waiters, ticks - gone);
-        else
-            break;
+        uint32_t limit = THREAD_NO_LIMIT;
+        if (milliseconds != SYS_WAIT_FOREVER) {
+            if (gone >= ticks)
+                break;
+            limit = ticks - gone;
+        }
+        if (thread_wait_or_stop(&p->waiters, limit) == WAIT_STOPPED)
+            result = SYS_ERR_STOPPED;
     }
     if (p->state == PROCESS_ENDED)
-        ended = p->ended;
+        result = p->ended;
     irq_restore(flags);
-    return ended;
+    return result;
+}
+
+void process_ask_stop(struct process *p)
+{
+    thread_ask_stop(p->thread);
+}
+
+void process_stop(struct process *p)
+{
+    process_ask_stop(p);
+    uint32_t flags = irq_save();
+    while (p->state != PROCESS_ENDED)
+        thread_wait(&p->waiters);
+    irq_restore(flags);
 }

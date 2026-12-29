@@ -17,7 +17,7 @@
 
 int space_create(struct space *s)
 {
-    uint32_t frame = pmm_alloc_low_frame();
+    uint32_t frame = pmm_alloc_program_low_frame();
     if (!frame)
         return -1;
     uint32_t *directory = phys_to_virt(frame);
@@ -109,12 +109,12 @@ static int add_tables(struct space *s, uintptr_t start, uint32_t pages)
         missing += !(directory[i] & PG_PRESENT);
     /* A program can ask for far more than there is. That must not take, and clear, all of the
      * memory first. */
-    if (pages + missing > pmm_free_frames())
+    if (pages + missing > pmm_free_program_frames())
         return -1;
     for (uint32_t i = first; i < end; i++) {
         if (directory[i] & PG_PRESENT)
             continue;
-        uint32_t frame = pmm_alloc_low_frame();
+        uint32_t frame = pmm_alloc_program_low_frame();
         if (!frame)
             return -1;
         memset(phys_to_virt(frame), 0, VMM_PAGE_SIZE);
@@ -150,7 +150,7 @@ int space_map(uintptr_t start, uint32_t pages, uint32_t flags)
         return -1;
     for (uint32_t i = 0; i < pages; i++) {
         const uintptr_t page = start + i * VMM_PAGE_SIZE;
-        const uint32_t frame = pmm_alloc_frame();
+        const uint32_t frame = pmm_alloc_program_frame();
         if (!frame) {                           /* another thread was faster */
             take_away(s, start, i);
             return -1;

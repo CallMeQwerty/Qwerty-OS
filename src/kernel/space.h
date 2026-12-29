@@ -31,7 +31,8 @@ struct space {
     uint32_t threads;
 };
 
-/* An empty space. Returns 0, or -1 without memory. */
+/* An empty space. Returns 0, or -1 without memory. Here and below that is so while there still is
+ * some for the kernel (pmm_keep_from_programs in kernel/pmm.h). */
 int space_create(struct space *s);
 /* Gives back everything that it has. Panics if a thread still uses it. */
 void space_destroy(struct space *s);

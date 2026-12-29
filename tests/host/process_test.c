@@ -43,11 +43,20 @@ static void check_program(void)
 
 void user_enter(uintptr_t eip, uintptr_t esp)
 {
+    irq_enable();
     CHECK(esp == SPACE_END, "a program begins with the stack pointer %lx", (unsigned long)esp);
     check_program();
     ((void (*)(void))eip)();
     CHECK(0, "a program returned");
     abort();
+}
+
+/* What isr_handler does before it goes back to the program. */
+static void go_back(void)
+{
+    irq_disable();
+    process_end_if_stopped();
+    irq_enable();
 }
 
 static int32_t call(uint32_t number, uint32_t ebx, uint32_t ecx, uint32_t edx)
@@ -59,7 +68,9 @@ static int32_t call(uint32_t number, uint32_t ebx, uint32_t ecx, uint32_t edx)
     irq_disable();
     irq_enable();
     const int32_t result = system_call(&r);
+    go_back();
     check_program();
+    CHECK(result != SYS_ERR_STOPPED, "a program sees that it has to stop");
     return result;
 }
 
@@ -91,6 +102,19 @@ static void sleep_and_leave(void)
 {
     CHECK(call(SYS_SLEEP, rnd(40), 0, 0) == 0, "no sleep");
     leave();
+}
+
+/* Until somebody stops it. */
+static void compute(void)
+{
+    for (;;)
+        go_back();                              /* from an interrupt */
+}
+
+static void sleep_long(void)
+{
+    call(SYS_SLEEP, 1u << 30, 0, 0);
+    CHECK(0, "a program slept for twelve days");
 }
 
 static void make_mistake(void)
@@ -145,7 +169,7 @@ static void check_end(struct process *p, enum sys_ended how, int32_t status)
 {
     const uint32_t limit = rnd(3) ? SYS_WAIT_FOREVER : rnd(50);
     enum sys_ended ended;
-    while ((ended = process_wait(p, limit)) == SYS_ENDED_NOT_YET)
+    while ((ended = (enum sys_ended)process_wait(p, limit)) == SYS_ENDED_NOT_YET)
         CHECK(limit != SYS_WAIT_FOREVER, "a wait for ever ended");
     CHECK(ended == how && p->status == status, "ended %d, status %d", ended, p->status);
 }
@@ -187,6 +211,46 @@ static void start_programs(void *arg)
     working--;
 }
 
+/* What Ctrl+C does with the shell's thread, at any time. */
+static void stop_thread(void *arg)
+{
+    thread_sleep(rnd(4));
+    for (int i = rnd(200); i > 0; i--)
+        thread_yield();
+    thread_ask_stop(arg);
+}
+
+static void stop_programs(void *arg)
+{
+    static void (*const programs[])(void) = { compute, sleep_long, wait_for_child };
+    for (int i = 0; i < ROUNDS; i++) {
+        struct plan plan = { programs[rnd(3)], 1, 0 };
+        struct process *child = start(rnd(2) ? sleep_long : compute, 2, NULL), *p = NULL;
+        struct object *const io[3] = { &child->object, &process_console, NULL };
+        struct thread *t = thread_create("stop", stop_thread, thread_current());
+        const int r = process_start("program", load, &plan, io, &p);
+        CHECK(r == 0 ? p != NULL : r == SYS_ERR_STOPPED && !p, "a start that stops: %d", r);
+        if (r == 0) {
+            const int waited = process_wait(p, SYS_WAIT_FOREVER);
+            CHECK(waited == (p->state == PROCESS_ENDED ? SYS_ENDED_STOPPED : SYS_ERR_STOPPED),
+                  "a wait that stops: %d", waited);
+            process_stop(p);
+            CHECK(process_wait(p, 0) == SYS_ENDED_STOPPED && p->status == 0, "ended %d", p->ended);
+            process_stop(p);                    /* once more is no mistake */
+            object_put(&p->object);
+        }
+        thread_join(t);
+        CHECK(thread_stopped(), "nobody asked");
+        CHECK(process_wait(child, 0) == SYS_ENDED_NOT_YET, "a program stopped with another");
+        process_stop(child);
+        object_put(&child->object);
+        thread_forget_stop();
+        CHECK(!thread_stopped(), "still asked");
+    }
+    working--;
+    (void)arg;
+}
+
 /* Most of them end when nobody holds them any more. */
 static void start_and_forget(void *arg)
 {
@@ -223,6 +287,11 @@ static void run_starters(void (*entry)(void *arg), int threads)
 void test_programs(void)
 {
     run_starters(start_programs, WORKERS);
+}
+
+void test_programs_stopped(void)
+{
+    run_starters(stop_programs, WORKERS);
 }
 
 void test_programs_left_alone(void)

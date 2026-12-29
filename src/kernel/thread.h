@@ -27,6 +27,13 @@ enum thread_state {
     THREAD_EXITED,                              /* only thread_join is left to do */
 };
 
+/* What ended a wait. */
+enum wait_end {
+    WAIT_WOKEN = 0,
+    WAIT_TIME_OVER = -1,
+    WAIT_STOPPED = -2,                          /* thread_ask_stop */
+};
+
 #define THREAD_NAME_MAX 16
 
 /* The fields belong to thread.c, held to mutex.c, and those with heap in their name to heap.c. */
@@ -40,8 +47,10 @@ struct thread {
     struct wait_queue *queue;                   /* where it waits; NULL: nowhere */
     struct thread *next;                        /* in that queue */
     int timed;                                  /* it waits until tick wake_at at the latest */
-    int timed_out;                              /* the last wait ended because of that */
     uint32_t wake_at;
+    int stoppable;                              /* thread_ask_stop ends this wait */
+    enum wait_end wait_end;                     /* of the last one */
+    int stop;                                   /* thread_ask_stop was here */
     struct mutex *held;                         /* the one that it locked last */
     struct space *space;                        /* a program's, or NULL */
     struct process *process;                    /* the program that it runs: kernel/process.c */
@@ -92,9 +101,22 @@ void thread_sleep(uint32_t ticks);
  * interrupts must be off, or the wake-up could come in between and be lost: thread_wait panics if
  * they are on. While the thread waits, the others run with interrupts on. */
 void thread_wait(struct wait_queue *q);
-/* The same for at most that many ticks, less than 2^31. Returns 0 if it was woken, or -1 after that
- * time. */
-int thread_wait_ticks(struct wait_queue *q, uint32_t ticks);
+/* The same for at most that many ticks, less than 2^31. Returns WAIT_WOKEN or WAIT_TIME_OVER. */
+enum wait_end thread_wait_ticks(struct wait_queue *q, uint32_t ticks);
+
+/* Nobody ends a thread from outside, because it could hold a lock. thread_ask_stop asks it to stop
+ * what it does: a program ends before its next instruction in ring 3 (kernel/process.c), and code
+ * in the kernel has to look at thread_stopped() between two steps. For any thread or interrupt
+ * handler, but nobody may have joined t. */
+void thread_ask_stop(struct thread *t);
+/* Was the calling thread asked? That stays so until it says that it goes on. */
+int  thread_stopped(void);
+void thread_forget_stop(void);
+/* As thread_wait_ticks, for something that may never come: thread_ask_stop ends the wait, and there
+ * is none if the thread was asked before. Then it returns WAIT_STOPPED. There is no other limit with
+ * THREAD_NO_LIMIT, and q can be NULL to wait for the time only. */
+#define THREAD_NO_LIMIT 0xFFFFFFFFu
+enum wait_end thread_wait_or_stop(struct wait_queue *q, uint32_t ticks);
 
 /* Make threads that wait in q ready, from any thread or interrupt handler. A handler that woke one
  * also ends the turn of the thread that it interrupted. thread_wake_one takes the one that waits

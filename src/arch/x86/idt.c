@@ -127,10 +127,8 @@ static uint32_t old_esp(const struct regs *r)
     return came_from_user(r) ? ((const struct user_regs *)r)->esp : (uint32_t)(uintptr_t)(r + 1);
 }
 
-void isr_handler(struct regs *r)
+static void handle(struct regs *r)
 {
-    if (came_from_user(r))
-        user_check_entry(r);
     if (r->int_no == VECTOR_SYSTEM_CALL) {
         if (!came_from_user(r)) {
             r->esp = old_esp(r);
@@ -171,4 +169,15 @@ void isr_handler(struct regs *r)
     /* This can go on with another thread. The interrupted one returns from here once it has the
      * CPU again. */
     thread_leave_interrupt();
+}
+
+void isr_handler(struct regs *r)
+{
+    if (came_from_user(r))
+        user_check_entry(r);
+    handle(r);
+    if (came_from_user(r)) {
+        irq_disable();                          /* until the program goes on */
+        process_end_if_stopped();
+    }
 }

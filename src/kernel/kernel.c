@@ -111,6 +111,7 @@ void kernel_main(uint32_t magic, uint32_t info)
     struct heap_stats heap;
     heap_get_stats(&heap);
     kprintf("Kernel heap at %p, self-test passed.\n", (void *)heap.start);
+    process_init();
     shell_start();                              /* before the files take the memory */
     initrd_unpack(mbi, gui_heap_bytes());       /* prints only errors */
     storage_init();                             /* last, so no initial file lands on a disk */

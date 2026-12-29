@@ -2,6 +2,7 @@
 #include "drivers/timer.h"
 #include "kernel/console.h"
 #include "kernel/process.h"
+#include "kernel/thread.h"
 #include "kernel/usercopy.h"
 #include "qwerty/abi.h"
 
@@ -10,7 +11,11 @@
 
 /* The system calls. What a program passes can be anything, and its memory can change at any time:
  * copy an argument once, check the copy, and use nothing else. An address goes to kernel/usercopy.h
- * and nowhere else. */
+ * and nowhere else.
+ *
+ * When somebody asks the program to stop, a call that waits for something that may never come, or
+ * that has much to do, returns SYS_ERR_STOPPED early. The program never sees it: isr_handler ends
+ * it instead. */
 
 static uint32_t min(uint32_t a, uint32_t b)
 {
@@ -24,11 +29,11 @@ static int32_t sys_exit(struct process *p, const struct regs *r)
 }
 
 /* Prints len bytes. Returns how many before an address that the program cannot use, or the error if
- * that is the first one. */
+ * that is the first one. Somebody who asks for a stop does not have to wait for all of them. */
 static int32_t print(struct process *p, uintptr_t from, uint32_t len)
 {
     uint32_t done = 0;
-    while (done < len) {
+    while (done < len && !thread_stopped()) {
         const uint32_t n = min(len - done, PROCESS_BUFFER);
         if (copy_in(p->buffer, from + done, n) != 0)
             return done ? (int32_t)done : SYS_ERR_BAD_POINTER;
@@ -52,8 +57,13 @@ static int32_t sys_write(struct process *p, const struct regs *r)
 static int32_t sys_sleep(struct process *p, const struct regs *r)
 {
     (void)p;
-    timer_sleep_ms(r->ebx);
-    return 0;
+    const uint32_t ticks = timer_ticks_for(r->ebx);
+    if (ticks == 0)
+        return 0;
+    uint32_t flags = irq_save();
+    const enum wait_end end = thread_wait_or_stop(NULL, ticks);
+    irq_restore(flags);
+    return end == WAIT_STOPPED ? SYS_ERR_STOPPED : 0;
 }
 
 static int32_t sys_time(struct process *p, const struct regs *r)
@@ -71,7 +81,7 @@ static int32_t sys_wait(struct process *p, const struct regs *r)
     if (!other)
         return SYS_ERR_BAD_HANDLE;
     int32_t result = process_wait(other, r->edx);
-    if (result != SYS_ENDED_NOT_YET) {
+    if (result != SYS_ENDED_NOT_YET && result != SYS_ERR_STOPPED) {
         const int32_t its = other->status;
         if (status && copy_out(status, &its, sizeof(its)) != 0)
             result = SYS_ERR_BAD_POINTER;       /* the handle stays, to ask again */

@@ -562,7 +562,8 @@ static void test_limits(void)
             struct thread *t = thread_create("waker", wake_later, (void *)(intptr_t)after);
             thread_yield();                     /* it sleeps now */
             uint32_t flags = irq_save(), start = ticks;
-            int r = thread_wait_ticks(&arrival, limit);
+            int r = after % 2 ? thread_wait_ticks(&arrival, limit)
+                              : thread_wait_or_stop(&arrival, limit);
             irq_restore(flags);
             uint32_t passed = ticks - start;
             if (limit != (uint32_t)after)       /* both at once can go either way */
@@ -573,6 +574,53 @@ static void test_limits(void)
             CHECK(!arrival.first && !arrival.last, "a thread is still in the queue");
             thread_join(t);
         }
+    }
+}
+
+struct stop_plan {
+    struct thread *who;
+    uint32_t after;
+    int wake;                                   /* just before, in the same tick */
+};
+
+static void stop_later(void *arg)
+{
+    const struct stop_plan *plan = arg;
+    thread_sleep(plan->after);
+    uint32_t flags = irq_save();
+    if (plan->wake)
+        thread_wake_all(&arrival);
+    thread_ask_stop(plan->who);
+    irq_restore(flags);
+}
+
+/* Somebody asks the thread to stop while it waits: in a queue or only for time, with a limit or
+ * without one. A wait that cannot be stopped goes on. */
+static void test_stop(void)
+{
+    quiet = 1;
+    for (int way = 0; way < 5; way++) {
+        struct stop_plan plan = { thread_current(), 3, way == 3 };
+        struct wait_queue *const q = way == 1 ? NULL : &arrival;
+        struct thread *t = thread_create("stop", stop_later, &plan);
+        thread_yield();                         /* it sleeps now */
+        CHECK(!thread_stopped(), "stopped before anybody asked");
+        const uint32_t flags = irq_save(), start = ticks;
+        if (way == 4) {
+            CHECK(thread_wait_ticks(q, 5) == WAIT_TIME_OVER && ticks - start == 5,
+                  "a wait for %u ticks was stopped", ticks - start);
+        } else {
+            const int r = thread_wait_or_stop(q, way == 0 ? THREAD_NO_LIMIT : 5);
+            CHECK(r == (way == 3 ? WAIT_WOKEN : WAIT_STOPPED), "way %d: %d", way, r);
+            CHECK(ticks - start == 3, "%u ticks", ticks - start);
+        }
+        CHECK(thread_stopped(), "nobody asked");
+        CHECK(thread_wait_or_stop(q, 5) == WAIT_STOPPED, "a thread that should stop waits");
+        CHECK(!arrival.first && !arrival.last, "a thread is still in the queue");
+        irq_restore(flags);
+        thread_forget_stop();
+        CHECK(!thread_stopped(), "stopped after it was forgotten");
+        thread_join(t);
     }
 }
 
@@ -1158,7 +1206,7 @@ static void serve(void)
         if (!request_pending() && asking) {
             input_wait();
             /* A tick only comes here when all threads wait, also those that ask. */
-            CHECK(!quiet || !thread_current()->timed_out, "a request did not wake main");
+            CHECK(!quiet || thread_current()->wait_end != WAIT_TIME_OVER, "a request did not wake main");
         }
         irq_restore(flags);
     }
@@ -1497,8 +1545,11 @@ static void test_ctrl_c(void)
     shell_command_starts("a-very-long-name");
     CHECK(shell_running(name, &since) && since >= start && strcmp(name, "a-very-long-nam") == 0,
           "\"%s\" runs", name);
+    CHECK(!thread_stopped(), "the command should stop before Ctrl+C");
     type("ab\3c");
+    CHECK(thread_stopped(), "Ctrl+C does not ask the command to stop");
     shell_command_ended();
+    CHECK(!thread_stopped(), "Ctrl+C is still there after the command");
     expect_keys("\3c");
     CHECK(!shell_running(name, &since), "a command still runs");
     for (int i = 0; i < SHELL_INPUT_MAX + 10; i++)
@@ -1942,6 +1993,7 @@ static const struct {
     { "wait and wake between threads", test_wait_and_wake, SEEDS, 0 },
     { "sleep, never too short", test_sleep, SEEDS, 0 },
     { "a wait with a limit", test_limits, 1, 0 },
+    { "a wait that somebody stops", test_stop, 1, 0 },
     { "one tick each, in turn", test_turns, 1, 0 },
     { "threads end and leave nothing", test_exit, 10, 0 },
     { "handles for several threads", test_handles, SEEDS, 0 },
@@ -1958,12 +2010,14 @@ static const struct {
     { "ranges in an address space", test_space_ranges, 1, 0 },
     { "an address space without memory", test_space_memory, 1, 0 },
     { "an address space while memory runs out", test_space_memory_goes, 1, 0 },
+    { "memory that programs leave to the kernel", test_space_reserve, 1, 0 },
     { "an address space without low memory", test_space_low_memory, 1, 0 },
     { "copies from and to a program", test_copies, 10, 0 },
     { "strings of a program", test_strings, 1, 0 },
     { "mistakes with address spaces that panic", test_space_mistakes, 1, 0 },
     { "programs that start and end", test_programs, SEEDS, 0 },
     { "programs that nobody waits for", test_programs_left_alone, SEEDS, 0 },
+    { "programs that are stopped", test_programs_stopped, SEEDS, 0 },
     { "a program that does not start", test_program_fails_to_start, SEEDS, 0 },
     { "disks for several threads", test_disks, 10, 0 },
     { "the clock for several threads", test_clock, 10, 0 },

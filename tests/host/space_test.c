@@ -319,6 +319,29 @@ void test_space_memory_goes(void)
     }
 }
 
+/* Programs leave some memory to the kernel, with the page tables that stay behind. */
+void test_space_reserve(void)
+{
+    const uint32_t kept = 20;
+    const uintptr_t at = 0x40000000u - 2 * PAGE;
+    struct space none;
+    start_in_space(FRAMES);
+    pmm_keep_from_programs(kept);
+    take_all_but(kept + COST);
+    CHECK(pmm_free_program_frames() == COST, "%u page frames", pmm_free_program_frames());
+    CHECK(space_map(at, 5, VMM_WRITE) == -1 && pmm_free_program_frames() == COST,
+          "a program has more than its part");
+    CHECK(space_map(at, 4, VMM_WRITE) == 0 && pmm_free_frames() == kept, "less than its part");
+    CHECK(space_map(SPACE_START, 1, VMM_WRITE) == -1 && space_create(&none) == -1 &&
+          pmm_free_frames() == kept, "a program has a part of the kernel's memory");
+    CHECK(space_unmap(at, 4) == 0 && space_map(0x60000000u, 3, VMM_WRITE) == 0 &&
+          space_map(0x70000000u, 1, VMM_WRITE) == -1 && pmm_free_frames() == kept,
+          "page tables do not count");
+    for (uint32_t i = 0; i < kept; i++)
+        CHECK(i % 2 ? pmm_alloc_frame() : pmm_alloc_low_frame(), "the kernel gets no page frame");
+    CHECK(pmm_free_frames() == 0 && pmm_free_program_frames() == 0, "page frames from nowhere");
+}
+
 /* Page tables and directories have to be in the direct map. That can be full while there is a lot
  * of other RAM. */
 void test_space_low_memory(void)

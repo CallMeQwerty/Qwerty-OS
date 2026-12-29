@@ -14,12 +14,15 @@ static unsigned first, count;                   /* the oldest key, and how many 
 static struct wait_queue shell;
 static char running[SHELL_NAME_MAX];            /* empty: no command */
 static uint32_t running_since;
+static struct thread *runner;                   /* of the command */
 
 void shell_input(char c)
 {
     uint32_t flags = irq_save();
-    if (c == CTRL_C && running[0])
+    if (c == CTRL_C && running[0]) {
         count = 0;
+        thread_ask_stop(runner);
+    }
     if (count < SHELL_INPUT_MAX) {
         keys[(first + count) % SHELL_INPUT_MAX] = c;
         count++;
@@ -56,12 +59,16 @@ void shell_command_starts(const char *name)
         running[i] = name[i];
     running[i] = '\0';
     running_since = timer_ticks();
+    runner = thread_current();
     irq_restore(flags);
 }
 
 void shell_command_ended(void)
 {
+    uint32_t flags = irq_save();
     running[0] = '\0';
+    thread_forget_stop();                       /* it was for this command */
+    irq_restore(flags);
 }
 
 int shell_running(char name[SHELL_NAME_MAX], uint32_t *since)

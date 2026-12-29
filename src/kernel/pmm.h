@@ -35,7 +35,15 @@ uint32_t pmm_alloc_low_frame(void);
  * return 0 when no more than these are left. pmm_keep_free(0) ends that. */
 void pmm_keep_free(uint32_t frames);
 
-/* Gives back a frame from pmm_alloc_frame(). Returns 0, or -1 if addr is not an
+/* The first two for what programs have, so that they cannot take all of the memory: these return 0
+ * when no more frames are left than pmm_keep_from_programs() said, or none at all before that. */
+uint32_t pmm_alloc_program_frame(void);
+uint32_t pmm_alloc_program_low_frame(void);
+/* How many they could give now. */
+uint32_t pmm_free_program_frames(void);
+void pmm_keep_from_programs(uint32_t frames);
+
+/* Gives back a frame from any of these. Returns 0, or -1 if addr is not an
  * allocated frame (not 4 KiB aligned, reserved, not RAM, or already free); then
  * the bitmap stays as it was and the error is printed. */
 int pmm_free_frame(uint32_t addr);

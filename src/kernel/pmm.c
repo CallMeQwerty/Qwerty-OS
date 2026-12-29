@@ -34,6 +34,7 @@ static struct part {
     uint32_t end;                               /* both count words of the bitmaps */
 } low, high;
 static uint32_t kept_frames;                    /* pmm_keep_free() */
+static uint32_t kept_from_programs;             /* pmm_keep_from_programs() */
 static uint32_t module_frames;                  /* reserved for modules at boot */
 static int modules_apart;                       /* the modules share no frame with anything */
 
@@ -245,19 +246,45 @@ static void find_again(uint32_t frame)
         part->search = frame / 32;
 }
 
-uint32_t pmm_alloc_frame(void)
+/* A frame if more than kept are free, and only from the direct map if low_only is not 0. */
+static uint32_t alloc_frame(uint32_t kept, int low_only)
 {
     MUTEX_HOLD(&lock);
-    if (pmm_free_frames() <= kept_frames)
+    if (pmm_free_frames() <= (kept > kept_frames ? kept : kept_frames))
         return 0;
-    uint32_t addr = take_frame(&high);
+    uint32_t addr = low_only ? 0 : take_frame(&high);
     return addr ? addr : take_frame(&low);
+}
+
+uint32_t pmm_alloc_frame(void)
+{
+    return alloc_frame(0, 0);
 }
 
 uint32_t pmm_alloc_low_frame(void)
 {
-    MUTEX_HOLD(&lock);
-    return pmm_free_frames() > kept_frames ? take_frame(&low) : 0;
+    return alloc_frame(0, 1);
+}
+
+uint32_t pmm_alloc_program_frame(void)
+{
+    return alloc_frame(kept_from_programs, 0);
+}
+
+uint32_t pmm_alloc_program_low_frame(void)
+{
+    return alloc_frame(kept_from_programs, 1);
+}
+
+uint32_t pmm_free_program_frames(void)
+{
+    const uint32_t free = pmm_free_frames();
+    return free > kept_from_programs ? free - kept_from_programs : 0;
+}
+
+void pmm_keep_from_programs(uint32_t frames)
+{
+    kept_from_programs = frames;
 }
 
 void pmm_keep_free(uint32_t frames)
