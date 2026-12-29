@@ -4,6 +4,7 @@
 #include "arch/x86/pic.h"
 #include "kernel/panic.h"
 #include "kernel/thread.h"
+#include "kernel/usercopy.h"
 
 #include <stdint.h>
 
@@ -102,6 +103,12 @@ void exception_panic(const struct regs *r)
 void isr_handler(struct regs *r)
 {
     if (r->int_no < 32) {
+        /* A copy from or to a program that named a bad address goes on, and returns an error. */
+        uintptr_t next = r->int_no == VECTOR_PAGE_FAULT ? usercopy_fault(r->eip, read_cr2()) : 0;
+        if (next) {
+            r->eip = next;
+            return;
+        }
         /* The frame is all that was pushed since. That holds for ring 0 only: coming from ring 3, the
          * CPU also pushes the ESP and SS from there, right after this frame. */
         r->esp = (uintptr_t)(r + 1);

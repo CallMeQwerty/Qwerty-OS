@@ -7,6 +7,7 @@
 #include "kernel/mutex.h"
 #include "kernel/pmm.h"
 #include "kernel/request.h"
+#include "kernel/space.h"
 #include "kernel/thread.h"
 #include "lib/kstring.h"
 #include "lib/printf.h"
@@ -403,6 +404,9 @@ int thread_stress_test(uint32_t rounds)
     answers = 0;
     run(ask_main, WORKERS, rounds);
     expect(answers == WORKERS * rounds, "a request to main was lost");
+
+    const char *space_failure = space_stress_test();
+    expect(!space_failure, space_failure);
 
     int made = vfs_mkdir(DIRECTORY);
     expect(made == 0, "the directory " DIRECTORY " could not be made");

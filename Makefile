@@ -9,7 +9,7 @@ QEMU   ?= qemu-system-i386
 # For tests that run on this machine and not in Qwerty OS
 HOSTCC     ?= gcc
 HOSTCFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
-              -fno-sanitize-recover=all -Itests/host/include -Isrc
+              -fno-sanitize-recover=all -Itests/host/include -Isrc -Iinclude
 # For the tests of code with locks: the kernel's mutexes, and a scheduler with one thread.
 HOSTLOCKS  := tests/host/one_thread.c src/kernel/mutex.c
 # For the tests of code that uses files.
@@ -34,7 +34,8 @@ DRIVE     := file=$(subst $(comma),$(comma)$(comma),$(DISK)),format=raw,if=ide,i
 DISKFLAGS := -drive $(call quote,$(DRIVE))
 endif
 
-# -Isrc: headers are included by their path from src/, e.g. "drivers/keyboard.h"
+# -Isrc: headers are included by their path from src/, e.g. "drivers/keyboard.h". -Iinclude has the
+# one that the kernel shares with the programs, "qwerty/abi.h".
 # -march sets the oldest supported CPU, a Pentium Pro. -mtune=generic keeps the code tuned
 # for current CPUs: -march=i686 alone would also tune for the Pentium Pro.
 # -Wframe-larger-than, -Wvla and -Walloca: a function that takes more than a page of the stack
@@ -45,7 +46,7 @@ CFLAGS := -m32 -march=i686 -mtune=generic -std=gnu11 -O2 -g -Wall -Wextra \
           -fno-stack-protector -fcf-protection=none \
           -fno-asynchronous-unwind-tables -fno-omit-frame-pointer \
           -mno-sse -mno-sse2 -mno-mmx -mno-80387 \
-          -Isrc -DQWERTY_VERSION='"$(VERSION)"'
+          -Isrc -Iinclude -DQWERTY_VERSION='"$(VERSION)"'
 LDFLAGS := -m elf_i386 -T linker.ld -nostdlib -z noexecstack
 ASFLAGS := -f elf32 -g
 
@@ -183,19 +184,21 @@ hosttest: build/hosttest/printf_test \
 # tests. AddressSanitizer does not know threads that switch stacks, so this test does without.
 THREADHDR := $(wildcard src/*/*.h src/arch/x86/*.h tests/host/include/*/*/*.h \
                         tests/host/threads/*/*/*.h)
-build/hosttest/thread_test: tests/host/thread_test.c build/hosttest/thread_kernel.o $(THREADHDR)
-	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -fno-pie -no-pie -o $@ \
-	    $(filter %.c %.o,$^)
+# It lies at 0x70000000, because what is usual, 0x00400000, belongs to the programs of Qwerty OS.
+build/hosttest/thread_test: tests/host/thread_test.c tests/host/space_test.c \
+    tests/host/mmu.c build/hosttest/thread_kernel.o $(wildcard tests/host/*.h) $(THREADHDR)
+	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -fno-pie -no-pie \
+	    -Wl,-Ttext-segment=0x70000000 -o $@ $(filter %.c %.o,$^)
 
 # The kernel's code in it calls a function of the test at every branch and before every access to
 # memory, where an interrupt can come. The second kind of call is meant for ThreadSanitizer, whose
 # place the test takes. -O0 keeps small functions and all accesses. The test puts the kernel's image
 # at 0xC0080000, further from the code than other memory models and position-independent code reach.
 build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kernel/request.c \
-    src/kernel/handles.c src/kernel/pmm.c src/kernel/vmm.c src/kernel/bootinfo.c \
-    src/kernel/console.c src/drivers/block.c src/drivers/input.c src/drivers/rtc.c \
-    src/fs/vfs.c src/fs/descriptors.c src/fs/ramfs.c src/fs/initrd.c src/shell/input.c \
-    src/lib/printf.c $(THREADHDR)
+    src/kernel/handles.c src/kernel/pmm.c src/kernel/vmm.c src/kernel/space.c \
+    src/kernel/usercopy.c src/kernel/bootinfo.c src/kernel/console.c src/drivers/block.c \
+    src/drivers/input.c src/drivers/rtc.c src/fs/vfs.c src/fs/descriptors.c src/fs/ramfs.c \
+    src/fs/initrd.c src/shell/input.c src/lib/printf.c $(THREADHDR)
 	@mkdir -p $(@D)
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 -fno-pie -mcmodel=large \
 	    -fsanitize-coverage=trace-pc -fsanitize=thread -r -o $@ $(filter %.c,$^)

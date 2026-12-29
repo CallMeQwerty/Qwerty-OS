@@ -51,10 +51,11 @@ system can be tested without a display:
    must print `fstest: passed`, and the `cat` of a binary file in `fstest shell` must print `?`
    for its control characters. Its `cp` to a disk that fails for good must say that an
    unfinished copy may be left, and its `mv` in a directory that is gone must say so.
-   `threadtest` must print `threadtest: passed`, and the line of each of its threads must come
-   whole. `threads` must list `main`, `idle` and `shell`, and none of the threads of
-   `threadtest`. The kernel boots without an archive, so `fstest files` must find `/` empty,
-   and there must be no message about it.
+   `threadtest` must print `threadtest: passed`, the line of each of its threads must come
+   whole, and four of them must have used the same addresses with memory of their own.
+   `threads` must list `main`, `idle` and `shell`, and none of the threads of `threadtest`. The
+   kernel boots without an archive, so `fstest files` must find `/` empty, and there must be no
+   message about it.
 5. Boot a second time with a 64 KiB Multiboot module of zeros (`-initrd`). The allocator's
    self-test must pass with it, and the free frames must drop by the module's 16 frames (up to 2
    more for its list entry and command line). The kernel must say that the module is not an
@@ -519,6 +520,17 @@ reports more modules than can be, and a machine with too little RAM for the page
 loader without modules may give any address for their list. A module that ends above the direct
 map must take no memory, and nobody may read it (`fs/initrd.c`); one beside it must be unpacked
 all the same, and one that leaves too little for the page tables must be named in the panic.
+
+The address spaces of programs (`kernel/space.c`, `kernel/usercopy.c`) have their tests in
+`tests/host/space_test.c`, and `tests/host/mmu.c` plays the part of the CPU's paging for them.
+What reads or writes an address of a program gets the page that the page tables in the simulated
+RAM name. A page that was used stays as it was until `invlpg` or a new `CR3`, so a flush that is
+missing shows, also in `vmm_init`. Several threads have different contents at the same addresses,
+take frames that others gave back, and must find zeros in new pages. The memory runs out at every
+step of a mapping, the memory below 256 MiB also alone, and no frame may get lost. Copies and
+strings end right before a page that is missing or read-only, and right before the end of a
+program's addresses. Behind that end the test has real pages, which nothing may read or write.
+Each mistake of the kernel with a space or a copy must panic, in a process of its own.
 
 For the desktop beside a command there are two more. Two threads print while `main` scrolls and
 paints like the Terminal, only the rows that the console names (`kernel/console.c`). In the end

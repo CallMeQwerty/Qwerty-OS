@@ -35,6 +35,8 @@
 #include "kernel/thread.h"
 #include "kernel/vmm.h"
 #include "shell/input.h"
+#include "mmu.h"
+#include "thread_test.h"
 
 #include <malloc.h>
 #include <stdarg.h>
@@ -48,25 +50,12 @@
 #include <unistd.h>
 
 #define SEEDS      60
-#define WORKERS    5
 #define ROUNDS     300
-#define MIB        (1024u * 1024)
 #define HOST_STACK (256 * 1024)                 /* the C library needs more than the kernel */
 
-static unsigned seed;
+unsigned seed;
 
-#define CHECK(ok, ...)                                          \
-    do {                                                        \
-        if (!(ok)) {                                            \
-            printf("      seed %u, line %d: ", seed, __LINE__); \
-            printf(__VA_ARGS__);                                \
-            printf("\n");                                       \
-            fflush(stdout);                                     \
-            _exit(1);                                           \
-        }                                                       \
-    } while (0)
-
-static unsigned rnd(unsigned n)
+unsigned rnd(unsigned n)
 {
     return (unsigned)rand() % n;
 }
@@ -278,7 +267,7 @@ void kstack_free(uintptr_t stack)
 
 /* ---------- panics ---------- */
 
-static const char *expected;                    /* how the panic that has to come begins */
+const char *expected;
 static int panicking;
 
 int panic_active(void)
@@ -302,7 +291,7 @@ void panic(const char *fmt, ...)
 
 /* ---------- tests ---------- */
 
-static void run(void (*entry)(void *arg), int count)
+void run(void (*entry)(void *arg), int count)
 {
     struct thread *t[WORKERS];
     for (int i = 0; i < count; i++) {
@@ -621,26 +610,23 @@ static void test_exit(void)
 
 /* ---------- the locks of other code ---------- */
 
-/* A machine with so many page frames of RAM, from 1 MiB on. The first of them are there for real,
- * for the page tables. */
-#define RAM_START   0x100000u
-#define RAM_FRAMES  (WORKERS * 32u)             /* what most tests need */
-#define REAL_FRAMES 256u
-/* What the boot loader left is below that, where no RAM is free. */
-#define BOOT_DATA   0x90000u
+#define RAM_FRAMES (WORKERS * 32u)              /* what most tests need */
+/* What the boot loader left is below 1 MiB, where no RAM is free. */
+#define BOOT_DATA  0x90000u
 
-/* A kernel image of no bytes, in the direct map like the real one, and the boot stack's guard. */
+/* A kernel image of no bytes, in the direct map like the real one, but with one page to make
+ * read-only, and the boot stack's guard. */
 __asm__(".globl kernel_start, kernel_data, kernel_end, boot_stack_guard\n"
         ".set kernel_start, 0xC0080000\n"
-        ".set kernel_data, 0xC0080000\n"
+        ".set kernel_data, 0xC0081000\n"
         ".set kernel_end, 0xC0080000\n"
         ".set boot_stack_guard, 0xC0081000\n");
 
-static void make_ram(uint32_t frames)
+void make_ram(uint32_t frames)
 {
     struct multiboot_info *info = phys_to_virt(BOOT_DATA);
     CHECK(mmap(info, RAM_START - BOOT_DATA + REAL_FRAMES * PMM_FRAME_SIZE, PROT_READ | PROT_WRITE,
-               MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) == info,
+               MAP_SHARED | MAP_FIXED_NOREPLACE, mmu_ram(), BOOT_DATA) == info,
           "this process has something else at %p", (void *)info);
     info->flags = MB_INFO_MEMORY;
     info->mem_upper = frames * (PMM_FRAME_SIZE / 1024);
@@ -848,7 +834,7 @@ static void test_descriptors(void)
 static void test_much_ram(void)
 {
     uintptr_t start, end;
-    make_ram(3 * 1024 * MIB / PMM_FRAME_SIZE - REAL_FRAMES);
+    make_ram(MUCH_RAM);
     vmm_init();
     const uint32_t tables = pmm_used_frames() - pmm_reserved_frames();
     CHECK(tables == (VMM_DEVICES_END - VMM_HEAP_START) / (4 * MIB) + 2, "%u page tables", tables);
@@ -1784,7 +1770,6 @@ void heap_trim(void)
 }
 
 /* 3 GiB of RAM and two modules, which the caller places. */
-#define MUCH_RAM (3 * 1024 * MIB / PMM_FRAME_SIZE - REAL_FRAMES)
 static struct multiboot_info *make_modules(struct multiboot_module **mods)
 {
     make_ram(MUCH_RAM);
@@ -1957,6 +1942,17 @@ static const struct {
     { "page tables for several threads", test_page_tables, SEEDS, 0 },
     { "device memory for several threads", test_devices, SEEDS, 0 },
     { "addresses and page frames with 3 GiB of RAM", test_much_ram, 1, 0 },
+    { "the simulated paging", test_mmu, 1, 1 },
+    { "a flush after the kernel's page tables changed", test_first_flush, 1, 0 },
+    { "address spaces for several threads", test_spaces, 5, 0 },
+    { "a new CR3 only for another address space", test_space_loads, 3, 0 },
+    { "ranges in an address space", test_space_ranges, 1, 0 },
+    { "an address space without memory", test_space_memory, 1, 0 },
+    { "an address space while memory runs out", test_space_memory_goes, 1, 0 },
+    { "an address space without low memory", test_space_low_memory, 1, 0 },
+    { "copies from and to a program", test_copies, 10, 0 },
+    { "strings of a program", test_strings, 1, 0 },
+    { "mistakes with address spaces that panic", test_space_mistakes, 1, 0 },
     { "disks for several threads", test_disks, 10, 0 },
     { "the clock for several threads", test_clock, 10, 0 },
     { "requests to main", test_requests, SEEDS, 0 },
@@ -2027,6 +2023,9 @@ static int passes(unsigned i)
 int main(void)
 {
     int failed = 0;
+    /* Stacks far above 0xC0000000, where the kernel's are too. After a free, malloc would put them
+     * right behind the program. */
+    mallopt(M_MMAP_THRESHOLD, HOST_STACK / 2);
     for (unsigned i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         int ok = 1;
         for (seed = 1; ok && seed <= (unsigned)tests[i].seeds; seed++)
