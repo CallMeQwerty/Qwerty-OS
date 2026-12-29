@@ -43,8 +43,12 @@ int    fputs(const char *restrict s, FILE *restrict f);
 int    puts(const char *s);
 size_t fwrite(const void *restrict from, size_t size, size_t count, FILE *restrict f);
 
-/* %c %s %d %i %u %x %X %o %p %% with the flags, sizes, width and precision of C. There is no
- * floating point and no %n. */
+/* %c %s %d %i %u %x %X %o %p %% with the flags, sizes, width and precision of C. The compiler also
+ * accepts these without a warning, but they do not work:
+ * - %f and its relatives, and %n: they come out as they stand in the format, and their argument is
+ *   left out.
+ * - %Lf: from there on, all of the format comes out as it stands.
+ * - %ls and %lc: the same as %s and %c, because there are no wide characters. */
 int printf(const char *restrict format, ...);
 int fprintf(FILE *restrict f, const char *restrict format, ...);
 int sprintf(char *restrict to, const char *restrict format, ...);

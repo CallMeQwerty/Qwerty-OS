@@ -91,18 +91,18 @@ next version too. So some are stricter than the CPU needs:
 ## The C library
 
 It is small and has only what works. In it are `string.h`, `ctype.h`, `errno.h`, `limits.h`,
-`stdint.h` and `stdlib.h`. `stdio.h` is not there yet. `stdarg.h`, `stddef.h` and `stdbool.h` are
-the compiler's own.
+`stdint.h`, `stdlib.h` and `stdio.h`. `stdarg.h`, `stddef.h` and `stdbool.h` are the compiler's own.
 
 - **Two kinds of functions.** Those of the C standard set `errno`, whose values are the `SYS_ERR_`
   codes without the minus. The `sys_` functions of `qwerty/sys.h` are the plain system calls: they
   return the negative code and leave `errno` alone.
-- **Shared with the kernel.** `memcpy`, `strlen` and their like are `src/lib/kstring.c`, compiled a
-  second time for the library. What the kernel does not need is in `sdk/lib/`.
+- **Shared with the kernel.** `memcpy`, `strlen` and their like are `src/lib/kstring.c`, and the
+  formats of `printf` are `src/lib/printf.c`, compiled a second time for the library. What the
+  kernel does not need is in `sdk/lib/`.
 - **Names.** A program may use every name that the C standard leaves to it. So the library's own
-  names start with `__` or `sys_`; `parse_uint` of `kstring.c` gets the two underscores when it is
-  compiled. The parameters in the headers have them too, because a program could have a macro called
-  `size`. Tests look at both.
+  names start with `__` or `sys_`; `parse_uint` of `kstring.c` and `vformat` of `printf.c` get the
+  two underscores when they are compiled. The parameters in the headers have them too, because a
+  program could have a macro called `size`. Tests look at both.
 - **What the compiler calls.** It has no instructions for the division of 64-bit numbers and for some
   of its builtins, such as `__builtin_popcount`, and calls functions of its own library. But the
   compiler of a 64-bit Linux has none for 32-bit programs, so they are in `sdk/lib/divide.c` and
@@ -111,10 +111,16 @@ the compiler's own.
   and divides them into blocks. An area without a block in use goes back to the kernel, except for
   one that it keeps. When it notices a mistake of the program, such as a second `free` or a write
   past the end of a block, it says so on the console and ends the program with status 134.
+- **`stdio`** has a buffer of 4 KiB for each file. `stdout` asks the kernel before its first text
+  whether it is the console. If so, the text appears at the end of each line and before the program
+  reads from the console, and otherwise when the buffer is full. `stderr` writes at the end of each
+  call. `exit` writes what is left in the buffers, but does not say if that goes wrong: a program
+  that has to know calls `fclose` or `fflush`. After an error, what was in the buffer is lost.
+  There is no `scanf`, `freopen`, `setvbuf` or `tmpfile`.
 - **No floating point.** The kernel does not save the registers of the FPU and of SSE for each
   program yet ([#160](https://github.com/CallMeQwerty/Qwerty-OS/issues/160)), so it will end a
   program that uses them. `-mgeneral-regs-only` keeps the compiler from it, and a program that
-  calculates with `double` does not link.
+  calculates with `double` does not link. `printf` writes a `%f` as it stands in the format.
 
 ## Building a program
 
