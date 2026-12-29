@@ -272,10 +272,10 @@ Initial files: 3 unpacked, 1 left out, the rest not read
 **Memory.** Until the archive is unpacked, its files are in memory twice. A small file also takes
 a whole block of 4 KiB in the RAM file system. The files must not take what the desktop needs:
 `gui_heap_bytes`, the 3 MiB back buffer and 16 KiB more. The archive's own frames count towards
-that, because they come back in the end. `initrd_unpack` holds as many other frames as are
-missing while it unpacks, and frees them again. So wherever the desktop starts without an archive,
+that, because they come back in the end. `initrd_unpack` keeps as many other frames free as are
+missing while it unpacks (`pmm_keep_free`). So wherever the desktop starts without an archive,
 it starts with any archive too, apart from the last 16 KiB of RAM above its limit, which is near
-4.7 MiB. With less memory, and in text mode, nothing is held, and the files may have it all.
+4.7 MiB. With less memory, and in text mode, nothing is kept, and the files may have it all.
 
 ## Tests
 
