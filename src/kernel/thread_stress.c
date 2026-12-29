@@ -23,6 +23,7 @@
 #define FILE_BYTES  3000u
 #define BUFFER      5u
 #define SHORT_LIVED 100u
+#define LARGE       100000u                     /* bytes, more than the heap keeps free */
 
 static const char *failure;                     /* the first one, or NULL */
 
@@ -238,7 +239,33 @@ static void share(void *arg)
         use_file(w, p);
         kfree(p);
     }
-    /* All at once, so that lines mix if they can. */
+}
+
+/* ---------- other threads at the worst moment ---------- */
+
+/* These two run with mutex_yield_always. The heap has to map pages for each of these blocks and to
+ * unmap them again, and takes the locks of the page tables and the page frames for every page. */
+static void grow_heap(void *arg)
+{
+    struct worker *w = arg;
+    for (uint32_t i = 0; i < 5; i++) {
+        uint32_t size = LARGE + random(w) % LARGE;
+        uint8_t *p = kmalloc(size);
+        expect(p != NULL, "kmalloc returned NULL while other threads used the heap");
+        if (!p)
+            return;
+        for (uint32_t k = 0; k < size; k++)
+            p[k] = pattern(w, k);
+        thread_yield();
+        expect(holds_pattern(w, p, size), "a large block of the heap changed");
+        kfree(p);
+    }
+}
+
+/* The console takes a lock for every character. The smoke test looks if the lines are whole. */
+static void print(void *arg)
+{
+    struct worker *w = arg;
     kprintf("threadtest: thread %u of %u wrote and read %u files, %u bytes each\n", w->number + 1,
             WORKERS, w->rounds, FILE_BYTES);
 }
@@ -277,6 +304,10 @@ int thread_stress_test(uint32_t rounds)
     expect(made == 0, "the directory " DIRECTORY " could not be made");
     if (made == 0) {
         run(share, WORKERS, rounds);
+        mutex_yield_always(1);
+        run(grow_heap, WORKERS, rounds);
+        run(print, WORKERS, rounds);
+        mutex_yield_always(0);
         expect(vfs_rmdir(DIRECTORY) == 0, "the directory " DIRECTORY " is not empty");
     }
 

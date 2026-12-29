@@ -6,6 +6,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+static int yield_always;
+
+void mutex_yield_always(int on)
+{
+    yield_always = on;
+}
+
 void mutex_lock(struct mutex *m)
 {
     if (panic_active())
@@ -44,4 +51,6 @@ void mutex_unlock(struct mutex *m)
     t->held = m->outer;
     m->owner = thread_wake_one(&m->waiters);
     irq_restore(flags);
+    if (yield_always && (flags & EFLAGS_IF))    /* off: the caller counts on being alone */
+        thread_yield();
 }

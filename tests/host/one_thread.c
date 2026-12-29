@@ -28,6 +28,10 @@ void thread_wait(struct wait_queue *q)
     panic("The only thread waits");
 }
 
+void thread_yield(void)
+{
+}
+
 struct thread *thread_wake_one(struct wait_queue *q)
 {
     (void)q;

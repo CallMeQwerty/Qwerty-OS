@@ -175,9 +175,12 @@ that is out of date by then, and nothing worse.
   `thread_yield` in the middle, pass numbers through a small buffer, sleep, wait with a limit,
   compute without ever waiting while they compare every register, and write, read, rename and
   remove files with blocks from the heap. Then 100 threads start and end. The turns of a thread
-  among busy ones must come in time, and at the end the heap and the page frames must be what they
-  were. It prints `threadtest: passed`, or what failed. A lost wake-up shows as a test that does
-  not end.
+  among busy ones must come in time. Two more parts run with `mutex_yield_always`, which ends a
+  thread's turn at every unlock: large blocks, for which the heap maps and unmaps pages, and a line
+  from each thread. Both take many locks one after the other, so the other threads are in the middle
+  of them every time, and a missing lock around them shows at once. At the end the heap and the page
+  frames must be what they were. It prints `threadtest: passed`, or what failed. A lost wake-up
+  shows as a test that does not end. Whether the lines are whole is for the smoke test to see.
 - **The [host test](tests.md#threads)** runs `thread.c` and `mutex.c` with interrupts at random
   places, and makes every mistake that must panic.
 

@@ -40,6 +40,11 @@ struct mutex {
 void mutex_lock(struct mutex *m);
 void mutex_unlock(struct mutex *m);
 
+/* For tests: while it is on, every mutex_unlock also ends the thread's turn. Code that takes one
+ * lock after the other then has other threads in the middle of it each time, and not only when a
+ * tick happens to fall there, so a missing lock around it shows at once. */
+void mutex_yield_always(int on);
+
 static inline struct mutex *mutex_locked(struct mutex *m)
 {
     mutex_lock(m);

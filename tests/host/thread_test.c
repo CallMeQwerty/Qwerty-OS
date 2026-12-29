@@ -334,6 +334,65 @@ static void test_device(void)
     CHECK(bytes_sent == ROUNDS && !bytes_waiting, "a byte was lost");
 }
 
+/* A thread that waits for a device goes on at once, not at the next tick, although another thread
+ * is busy and never gives way. */
+static int reacted;
+
+static void react(void *arg)
+{
+    (void)arg;
+    uint32_t flags = irq_save();
+    while (!bytes_waiting)
+        thread_wait(&arrival);
+    irq_restore(flags);
+    reacted = 1;
+}
+
+static void test_device_ends_turn(void)
+{
+    quiet = 1;
+    device = device_handler;
+    struct thread *t = thread_create("reader", react, NULL);
+    thread_yield();                             /* it waits now, and this thread is the busy one */
+    CHECK(!reacted, "it did not wait");
+    interrupt(1);
+    CHECK(reacted, "the interrupt came, and the busy thread went on");
+    thread_join(t);
+}
+
+/* With mutex_yield_always the turn ends at each unlock, but not with interrupts off. */
+static int others_ran;
+
+static void run_beside(void *arg)
+{
+    (void)arg;
+    for (int i = 0; i < 2; i++) {
+        others_ran++;
+        thread_yield();
+    }
+}
+
+static void test_yield_always(void)
+{
+    quiet = 1;
+    struct thread *t = thread_create("other", run_beside, NULL);
+    mutex_yield_always(1);
+    mutex_lock(&outer);
+    CHECK(others_ran == 0, "a mutex_lock ended the turn");
+    mutex_unlock(&outer);
+    CHECK(others_ran == 1, "the turn did not end at the unlock");
+    irq_disable();
+    mutex_lock(&outer);
+    mutex_unlock(&outer);
+    CHECK(others_ran == 1, "another thread ran although interrupts were off");
+    irq_enable();
+    mutex_yield_always(0);
+    mutex_lock(&outer);
+    mutex_unlock(&outer);
+    CHECK(others_ran == 1, "the turn ended although it is off again");
+    thread_join(t);
+}
+
 static struct wait_queue room, items;
 static int stored, put_in, taken_out;
 
@@ -569,6 +628,8 @@ static const struct {
     { "a mutex keeps threads apart", test_mutex, SEEDS, 0 },
     { "a mutex is handed to the one that waits", test_mutex_is_handed_on, 1, 0 },
     { "a device wakes a thread every time", test_device, SEEDS, 0 },
+    { "a device ends the turn of a busy thread", test_device_ends_turn, 1, 0 },
+    { "a turn that ends at each unlock, for tests", test_yield_always, 1, 0 },
     { "wait and wake between threads", test_wait_and_wake, SEEDS, 0 },
     { "sleep, never too short", test_sleep, SEEDS, 0 },
     { "a wait with a limit", test_limits, 1, 0 },

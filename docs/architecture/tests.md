@@ -442,7 +442,8 @@ hardware.
 `tests/host/thread_test.c` runs `kernel/thread.c` and `kernel/mutex.c` with contexts of the C
 library in the place of the kernel's stacks. Interrupts come at random wherever the kernel turns
 them on: a tick, or a device that wakes a thread. That is far more often than in QEMU, and in
-another order with each of the 60 random seeds. Threads count under two mutexes, one inside the
+another order with each of the 60 random seeds. An interrupt that wakes a thread must also end the
+turn of a busy one at once. Threads count under two mutexes, one inside the
 other, pass things on through wait queues, wait for the device, sleep while the ticks start again
 from 0, and start and end. No switch may happen with interrupts on, no interrupt while they are
 off, and no thread may free the stack that it runs on. If every thread waits for 100,000 ticks, a
