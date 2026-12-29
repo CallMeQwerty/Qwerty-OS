@@ -2,4 +2,8 @@
 # system calls mean something else.
 NAME := calls
 
+# The compiler takes for granted that malloc works and that its memory is no variable of the program.
+# Here both are the question.
+CFLAGS += $(addprefix -fno-builtin-,malloc calloc realloc free)
+
 include $(SDK)/program.mk

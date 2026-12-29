@@ -21,6 +21,15 @@ _Noreturn void abort(void);
 int   atexit(void (*__function)(void));
 char *getenv(const char *__name);
 
+/* The memory is aligned for every type. malloc and realloc do not clear it. malloc(0) gives an
+ * address too, and realloc(p, 0) a smaller block; neither is a free. If there is no memory, they
+ * return NULL, errno is ENOMEM, and realloc leaves the old block as it was. A program that gives
+ * free or realloc a wrong address, or writes past its memory, ends when that is noticed. */
+void *malloc(size_t __size);
+void *calloc(size_t __count, size_t __size);
+void *realloc(void *__p, size_t __size);
+void  free(void *__p);
+
 int                atoi(const char *__s);
 long               atol(const char *__s);
 long long          atoll(const char *__s);
