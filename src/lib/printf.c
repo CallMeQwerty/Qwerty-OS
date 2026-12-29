@@ -4,93 +4,236 @@
 #include <stddef.h>
 #include <stdint.h>
 
-static void emit_uint(format_emit_fn emit, void *ctx, uint32_t v, unsigned base, int width, char pad)
-{
-    static const char digits[] = "0123456789abcdef";
-    char buf[32];
-    int i = 0;
+enum { LEFT = 1, ZEROS = 2, PLUS = 4, SPACE = 8, ALTERNATE = 16 };
 
-    if (width > (int)sizeof(buf))
-        width = sizeof(buf);
-    do {
-        buf[i++] = digits[v % base];
-        v /= base;
-    } while (v);
-    while (i < width)
-        buf[i++] = pad;
-    while (i)
-        emit(buf[--i], ctx);
+static const char lower[] = "0123456789abcdef", upper[] = "0123456789ABCDEF";
+
+/* One conversion, such as %-8.3d, and where its output goes. It has to stay small on the stack: a
+ * panic prints with this too. */
+struct spec {
+    format_emit_fn emit;
+    void *ctx;
+    va_list ap;
+    int flags, width;
+    int precision;                              /* -1: none */
+    size_t size;                                /* of a number, in bytes */
+};
+
+/* ---------- output ---------- */
+
+static void repeat(const struct spec *s, char c, int times)
+{
+    while (times-- > 0)
+        s->emit(c, s->ctx);
 }
 
-static void emit_str(format_emit_fn emit, void *ctx, const char *s)
+static void emit_text(const struct spec *s, const char *text, int len)
 {
-    while (*s)
-        emit(*s++, ctx);
+    while (len-- > 0)
+        s->emit(*text++, s->ctx);
+}
+
+/* The length of the text, or max if that is less. With a max below 0 only the NUL counts. */
+static int length(const char *text, int max)
+{
+    int len = 0;
+    while (len != max && text[len])
+        len++;
+    return len;
+}
+
+/* prefix, zeros and text, with spaces before or after them up to the width. */
+static void emit_field(const struct spec *s, const char *prefix, int zeros, const char *text,
+                       int len)
+{
+    int prefix_len = length(prefix, -1), spaces = s->width - prefix_len - zeros - len;
+    if (!(s->flags & LEFT))
+        repeat(s, ' ', spaces);
+    emit_text(s, prefix, prefix_len);
+    repeat(s, '0', zeros);
+    emit_text(s, text, len);
+    if (s->flags & LEFT)
+        repeat(s, ' ', spaces);
+}
+
+/* Divides *v by a base of at most 16 and returns the rest. It takes 16 bits at a time, because the
+ * i386 has no instruction for 64, and the kernel no function. */
+static unsigned divide(uint64_t *v, unsigned base)
+{
+    uint64_t result = 0;
+    uint32_t rest = 0;
+    for (int shift = 48; shift >= 0; shift -= 16) {
+        uint32_t part = rest << 16 | (uint16_t)(*v >> shift);
+        result |= (uint64_t)(part / base) << shift;
+        rest = part % base;
+    }
+    *v = result;
+    return rest;
+}
+
+/* prefix is a sign, 0x or empty. */
+static void emit_number(const struct spec *s, uint64_t v, unsigned base, const char *digits,
+                        const char *prefix)
+{
+    char buf[22];                               /* 64 bits in base 8 */
+    int at = sizeof(buf);
+    while (v)
+        buf[--at] = digits[divide(&v, base)];
+
+    /* The 0 flag asks for as many digits as fit into the width, but a precision counts more. */
+    int len = (int)sizeof(buf) - at, wanted = s->precision;
+    if (wanted < 0) {
+        wanted = (s->flags & (ZEROS | LEFT)) == ZEROS ? s->width - length(prefix, -1) : 1;
+        if (wanted < 1)
+            wanted = 1;
+    }
+    if (base == 8 && (s->flags & ALTERNATE) && wanted <= len)
+        wanted = len + 1;                       /* # makes a number in base 8 start with a 0 */
+    emit_field(s, prefix, wanted > len ? wanted - len : 0, buf + at, len);
+}
+
+/* ---------- what stands after the % ---------- */
+
+static int parse_flags(const char **fmt)
+{
+    static const char names[] = "-0+ #";        /* in the order of the enum */
+    int flags = 0;
+    for (;; (*fmt)++) {
+        int i = 0;
+        while (names[i] && names[i] != **fmt)
+            i++;
+        if (!names[i])
+            return flags;
+        flags |= 1 << i;
+    }
+}
+
+/* A width or a precision. A * takes it from the arguments. */
+static int parse_number(struct spec *s, const char **fmt)
+{
+    unsigned n = 0;
+    if (**fmt == '*') {
+        (*fmt)++;
+        return va_arg(s->ap, int);
+    }
+    while (**fmt >= '0' && **fmt <= '9')
+        n = n * 10 + (unsigned)(*(*fmt)++ - '0');
+    return (int)n;
+}
+
+static size_t parse_size(const char **fmt)
+{
+    int twice = (*fmt)[0] && (*fmt)[0] == (*fmt)[1];
+    size_t size;
+    switch (**fmt) {
+    case 'h':
+        size = twice ? sizeof(char) : sizeof(short);
+        break;
+    case 'l':
+        size = twice ? sizeof(long long) : sizeof(long);
+        break;
+    case 'j':
+        size = sizeof(uint64_t);
+        break;
+    case 'z':
+    case 't':
+        size = sizeof(size_t);
+        break;
+    default:
+        return sizeof(int);
+    }
+    *fmt += twice ? 2 : 1;
+    return size;
+}
+
+/* The next argument. A char or a short comes as an int, of which only the low bytes count. */
+static uint64_t number_arg(struct spec *s, int is_signed)
+{
+    int unused = 64 - 8 * (int)s->size;
+    uint64_t v = s->size > sizeof(int) ? va_arg(s->ap, uint64_t) : va_arg(s->ap, unsigned);
+    v <<= unused;
+    return is_signed ? (uint64_t)((int64_t)v >> unused) : v >> unused;
+}
+
+static void convert(struct spec *s, char type)
+{
+    const char *text;
+    uint64_t v;
+    char c;
+
+    switch (type) {
+    case 'c':
+        c = (char)va_arg(s->ap, int);
+        emit_field(s, "", 0, &c, 1);
+        break;
+    case 's':
+        text = va_arg(s->ap, const char *);
+        if (!text)
+            text = "(null)";
+        emit_field(s, "", 0, text, length(text, s->precision));
+        break;
+    case 'd':
+    case 'i':
+        v = number_arg(s, 1);
+        if ((int64_t)v < 0)
+            emit_number(s, 0 - v, 10, lower, "-");
+        else
+            emit_number(s, v, 10, lower, s->flags & PLUS ? "+" : s->flags & SPACE ? " " : "");
+        break;
+    case 'u':
+        emit_number(s, number_arg(s, 0), 10, lower, "");
+        break;
+    case 'o':
+        emit_number(s, number_arg(s, 0), 8, lower, "");
+        break;
+    case 'x':
+        v = number_arg(s, 0);
+        emit_number(s, v, 16, lower, v && (s->flags & ALTERNATE) ? "0x" : "");
+        break;
+    case 'X':
+        v = number_arg(s, 0);
+        emit_number(s, v, 16, upper, v && (s->flags & ALTERNATE) ? "0X" : "");
+        break;
+    case 'p':
+        s->precision = 8;
+        emit_number(s, (uintptr_t)va_arg(s->ap, void *), 16, lower, "0x");
+        break;
+    default:
+        s->emit('%', s->ctx);
+        if (type != '%')                        /* not known: it shows as it is */
+            s->emit(type, s->ctx);
+    }
 }
 
 void vformat(format_emit_fn emit, void *ctx, const char *fmt, va_list ap)
 {
-    for (; *fmt; fmt++) {
+    struct spec s = { .emit = emit, .ctx = ctx };
+    va_copy(s.ap, ap);
+    while (*fmt) {
         if (*fmt != '%') {
-            emit(*fmt, ctx);
+            emit(*fmt++, ctx);
             continue;
         }
         fmt++;
-
-        char pad = ' ';
-        int width = 0;
-        if (*fmt == '0') {
-            pad = '0';
+        s.flags = parse_flags(&fmt);
+        s.width = parse_number(&s, &fmt);
+        if (s.width < 0) {
+            s.flags |= LEFT;
+            s.width = -s.width;
+        }
+        s.precision = -1;
+        if (*fmt == '.') {
             fmt++;
+            s.precision = parse_number(&s, &fmt);
         }
-        while (*fmt >= '0' && *fmt <= '9')
-            width = width * 10 + (*fmt++ - '0');
-
-        switch (*fmt) {
-        case 'c':
-            emit((char)va_arg(ap, int), ctx);
-            break;
-        case 's': {
-            const char *s = va_arg(ap, const char *);
-            emit_str(emit, ctx, s ? s : "(null)");
-            break;
-        }
-        case 'd':
-        case 'i': {
-            int n = va_arg(ap, int);
-            uint32_t u = (uint32_t)n;
-            if (n < 0) {
-                emit('-', ctx);
-                u = 0u - u;                 /* safe for INT_MIN */
-                if (width > 0)
-                    width--;
-            }
-            emit_uint(emit, ctx, u, 10, width, pad);
-            break;
-        }
-        case 'u':
-            emit_uint(emit, ctx, va_arg(ap, unsigned), 10, width, pad);
-            break;
-        case 'x':
-            emit_uint(emit, ctx, va_arg(ap, unsigned), 16, width, pad);
-            break;
-        case 'p':
-            emit_str(emit, ctx, "0x");
-            emit_uint(emit, ctx, (uint32_t)(uintptr_t)va_arg(ap, void *), 16, 8, '0');
-            break;
-        case '%':
-            emit('%', ctx);
-            break;
-        case '\0':                          /* lone % at the end */
-            fmt--;
-            break;
-        default:
-            emit('%', ctx);
-            emit(*fmt, ctx);
-            break;
-        }
+        s.size = parse_size(&fmt);
+        if (*fmt)                               /* nothing for a lone % at the end */
+            convert(&s, *fmt++);
     }
+    va_end(s.ap);
 }
+
+/* ---------- strings ---------- */
 
 struct sbuf {
     char *buf;

@@ -4,9 +4,10 @@
 #include <stdarg.h>
 #include <stddef.h>
 
-/* The kernel's printf. Supports %c %s %d %i %u %x %p %% with an optional 0 flag
- * and width (e.g. %08x). The formatter hands each character to an emit function,
- * so one engine serves every destination: the console (kprintf), strings
+/* The kernel's printf. It knows %c %s %d %i %u %x %X %o %p %% as C has them, with the flags - 0 + #
+ * and space, a width, a precision, and hh h l ll j z t. There is no floating point and no %n. %p
+ * always has 8 digits, and a string that is NULL is "(null)". The formatter hands each character to
+ * an emit function, so one engine serves every destination: the console (kprintf), strings
  * (ksnprintf) and whatever comes next. */
 
 typedef void (*format_emit_fn)(char c, void *ctx);

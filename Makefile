@@ -135,15 +135,18 @@ test: $(KERNEL) $(INITRD)
 iso-test: iso
 	QEMU=$(QEMU) QEMUFLAGS="$(QEMUFLAGS)" sh tests/smoke-test.sh --iso build/qwerty-os.iso
 
-# Runs on this machine, not in QEMU: the scheduler with interrupts at random moments, the IDE
-# driver with simulated drives that are slow or stop, the keyboard driver with the scan codes of
-# real keyboards, the console with random output and scrolling, the screen resolution with display
-# adapters that refuse a mode and a heap that runs out, the settings file with a disk that fails,
-# the Text Editor's text with random edits and files that cannot be saved, the FAT32 driver with
-# disks that fail or are switched off, and the script that makes the image.
-hosttest: build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyboard_test \
+# Runs on this machine, not in QEMU: printf next to that of this machine, the scheduler with
+# interrupts at random moments, the IDE driver with simulated drives that are slow or stop, the
+# keyboard driver with the scan codes of real keyboards, the console with random output and
+# scrolling, the screen resolution with display adapters that refuse a mode and a heap that runs
+# out, the settings file with a disk that fails, the Text Editor's text with random edits and files
+# that cannot be saved, the FAT32 driver with disks that fail or are switched off, and the script
+# that makes the image.
+hosttest: build/hosttest/printf_test \
+    build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyboard_test \
     build/hosttest/console_test build/hosttest/display_test build/hosttest/settings_test \
     build/hosttest/text_test build/hosttest/fat32.so
+	build/hosttest/printf_test
 	build/hosttest/thread_test
 	build/hosttest/ata_test
 	build/hosttest/keyboard_test
@@ -173,6 +176,10 @@ build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kerne
 	@mkdir -p $(@D)
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 \
 	    -fsanitize-coverage=trace-pc -r -o $@ $(filter %.c,$^)
+
+build/hosttest/printf_test: tests/host/printf_test.c src/lib/printf.c src/lib/printf.h
+	@mkdir -p $(@D)
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
 build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/block.c \
     $(HOSTLOCKS) $(wildcard src/drivers/*.h src/kernel/*.h tests/host/include/*/*/*.h)

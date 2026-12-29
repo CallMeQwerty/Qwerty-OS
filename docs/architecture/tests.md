@@ -470,6 +470,15 @@ The other host tests have a single thread, but the kernel's own mutexes
 (`tests/host/one_thread.c`): a lock taken twice or in the wrong order, or still held at the end,
 fails the test.
 
+### printf
+
+`tests/host/printf_test.c` gives the engine in `lib/printf.c` and the `snprintf` of the machine 2.5
+million random formats and values, chosen so that they are often at a limit, and buffers that can be
+too small. The text, the result and what is behind the buffer must be the same. A string ends where
+its memory ends, also without a NUL if the precision ends it earlier, so the sanitizer notices a read
+behind it. What C leaves open, such as `%p`, a string that is NULL and a letter that it does not
+know, has to be as the kernel has always printed it.
+
 ### IDE disks
 
 `tests/host/ata_test.c` runs `drivers/ata.c` and `drivers/block.c` with a simulated IDE channel

@@ -41,7 +41,9 @@ messages appear in the Terminal window. `console_use_vga` switches back.
   those rows of the Terminal window.
 - **Formatted output.** `kprintf` passes its arguments to `vformat` in `lib/printf.c`, which
   hands each character to an emit function. `ksnprintf` uses the same engine to write into a
-  string. Both support `%c %s %d %i %u %x %p %%` with the `0` flag and a width.
+  string. Both know `%c %s %d %i %u %x %X %o %p %%` with the flags, the width, the precision and
+  the sizes that C has, but no floating point and no `%n`. A [host test](tests.md#printf) compares
+  the engine with the `printf` of the machine.
 - **Input.** `console_getkey` (text mode only) returns the next key from the keyboard queue or
   the serial port. If there is none, it turns interrupts off, checks the keyboard queue again,
   [waits](threads.md#waiting) for input or the next tick (`input_wait`), and returns -1, so that
