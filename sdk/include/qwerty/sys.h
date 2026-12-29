@@ -13,8 +13,8 @@ _Noreturn void sys_exit(int status);
 /* Returns how many bytes were written. If that is fewer than len, call it again for the rest: it
  * returns the error then, if there is one. */
 int32_t sys_write(int handle, const void *buf, uint32_t len);
-/* Returns how many bytes were read, and 0 only at the end. It can be fewer than len before that:
- * the console gives a line at a time. */
+/* Returns how many bytes were read, and 0 only at the end, or if len is 0. It can be fewer than len
+ * before the end: the console gives a line at a time. */
 int32_t sys_read(int handle, void *buf, uint32_t len);
 /* Never returns early. Counts in steps of 10 milliseconds. */
 int sys_sleep(uint32_t milliseconds);
@@ -43,15 +43,16 @@ int sys_truncate(int handle, uint32_t size);
 int sys_stat(const char *path, struct sys_stat *out);
 int sys_fstat(int handle, struct sys_stat *out);
 /* Reads the next entries of a directory. Returns how many, and 0 only at the end. It can be fewer
- * than max before that. */
+ * than max before that. A max of 0 is SYS_ERR_INVALID. */
 int sys_readdir(int handle, struct sys_dirent *out, uint32_t max);
 
 int sys_mkdir(const char *path);
 int sys_unlink(const char *path);
 int sys_rmdir(const char *path);
 int sys_rename(const char *from, const char *to);
-/* Returns 1 if both paths lead to the same file or directory, and 0 if not. a.txt and A.TXT are one
- * file on a FAT32 disk, so a program that copies has to ask before it empties the target. */
+/* Returns 1 if both paths lead to the same file or directory, 0 if not, and an error if one of them
+ * leads nowhere. a.txt and A.TXT are one file on a FAT32 disk, so a program that copies has to ask
+ * before it empties the target. */
 int sys_same(const char *a, const char *b);
 int sys_chdir(const char *path);
 /* Returns the length of the path, or SYS_ERR_NO_ROOM if it does not fit with its NUL. A buffer of

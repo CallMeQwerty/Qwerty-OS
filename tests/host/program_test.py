@@ -19,6 +19,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 LIMIT = 60
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -415,8 +416,11 @@ def changes_test(sdk, hello):
     template = f"{sdk}/template", "SDK=..", f"BUILD={programs}"
     for sources, *arguments in ((["sys.c", "error.c", "exit.c"], f"{ROOT}/sdk"),
                                 (["main.c"], *template)):
-        make(*arguments)                        # it is built, unless the clock was set back
-        check(make(*arguments, "-q").returncode == 0, "make does not come to an end:", arguments)
+        # It is built already. But if the clock was set back, make goes on until it has caught up.
+        end = time.monotonic() + 3
+        while make(*arguments).returncode or make(*arguments, "-q").returncode:
+            check(time.monotonic() < end, "make does not come to an end:", arguments)
+            time.sleep(0.1)
         plan = make(*arguments, "-n", "-W", header).stdout
         for name in sources:
             check(re.search(rf"-c (\S+/)?{name} ", plan), "abi.h does not reach", name)

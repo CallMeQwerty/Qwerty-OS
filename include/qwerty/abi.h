@@ -11,14 +11,15 @@
  * in this order, and executes int 0x80. The kernel ignores the registers that a call does not use,
  * and always will. The result comes back in eax, and every other register keeps its value. A
  * negative result is one of the SYS_ERR_ codes. What does not fit into 31 bits goes to memory that
- * the program names: a uint64_t, or an address.
+ * the program names: a uint64_t, or an address. The comments below are short: what a call does
+ * exactly, also with a size of 0 or after an error, is at its function in sdk/include/qwerty/sys.h.
  *
  * A program keeps the numbers that it was built with. So what the kernel has never changes again:
  * a new call gets the next number, and a struct keeps its layout.
  *
  * The kernel has none of these calls yet. Until it has one, its number and its arguments are a plan
- * and can still change. A call that the kernel does not know returns SYS_ERR_BAD_CALL, which is how
- * a program finds out. */
+ * and can still change, except for the number 20. A call that the kernel does not know returns
+ * SYS_ERR_BAD_CALL, which is how a program finds out. */
 
 /* Handles are small numbers for what a program has open: a file, the console, another program. */
 enum sys_call {
@@ -43,13 +44,14 @@ enum sys_call {
     SYS_RMDIR = 17,                             /* path of an empty directory */
     SYS_RENAME = 18,                            /* old path, new path */
     SYS_CHDIR = 19,                             /* path */
-    /* buffer, uint32_t size; length without the NUL. With a size of 0 it is always an error: so the
-     * first instructions of a program find out that they are not on Linux. */
+    /* buffer, uint32_t size; length without the NUL. With a size of 0 it is always an error. This
+     * number is final: on Linux it is getpid, which is never an error, so the first instructions of
+     * a program can tell where they are. */
     SYS_GETCWD = 20,
     SYS_MAP = 21,                               /* uint32_t size, void **address */
     SYS_UNMAP = 22,                             /* address, uint32_t size */
     SYS_DATE = 23,                              /* struct sys_date * */
-    SYS_SAME = 24,                              /* two paths; 1 if they are one file, or 0 */
+    SYS_SAME = 24,                              /* two paths; 1 if they lead to one file, or 0 */
 };
 
 enum sys_error {
@@ -86,12 +88,12 @@ enum sys_error {
     SYS_ERR_TOO_MANY = -104,                    /* SYS_SPAWN while too many programs run */
 
     /* Why SYS_SPAWN cannot start a file. */
-    SYS_ERR_NOT_PROGRAM = -110,                 /* no ELF file, or one that nobody can start */
-    SYS_ERR_PROGRAM_OTHER_CPU = -111,
-    SYS_ERR_PROGRAM_DYNAMIC = -112,             /* has to be linked or moved when it starts */
-    SYS_ERR_PROGRAM_FOREIGN = -113,             /* correct, but not laid out for Qwerty OS */
-    SYS_ERR_PROGRAM_DAMAGED = -114,             /* against the format, or cut off */
-    SYS_ERR_PROGRAM_TOO_LARGE = -115,           /* would reach its stack */
+    SYS_ERR_NOT_PROGRAM = -200,                 /* no ELF file, or one that nobody can start */
+    SYS_ERR_PROGRAM_OTHER_CPU = -201,
+    SYS_ERR_PROGRAM_DYNAMIC = -202,             /* has to be linked or moved when it starts */
+    SYS_ERR_PROGRAM_FOREIGN = -203,             /* correct, but not laid out for Qwerty OS */
+    SYS_ERR_PROGRAM_DAMAGED = -204,             /* against the format, or cut off */
+    SYS_ERR_PROGRAM_TOO_LARGE = -205,           /* would reach its stack */
 };
 
 /* The handles that a program finds open: whoever starts it chooses what they are. */

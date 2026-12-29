@@ -26,7 +26,7 @@ extern int errno;
 #define EFAULT       101
 #define EINTR        102
 #define EAGAIN       104
-#define ENOEXEC      110
+#define ENOEXEC      200
 
 /* These never come from a call. */
 #define EDOM         1001
