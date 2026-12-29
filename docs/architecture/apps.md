@@ -119,8 +119,8 @@ renames and deletes. How it looks and answers is in the
 [design guidelines](../design/README.md#files-window); this is how it works:
 
 - **Listing.** `listing_read` reads the whole folder into two blocks on the heap that grow as
-  needed: an array of entries, and their names one after the other. It asks the file system for
-  128 entries at a time (`PIECE`), because it can have to [wait](threads.md#locks) for a command
+  needed: an array of entries, and their names one after the other. `tree_list` asks the file system
+  for 128 entries at a time (`PIECE`), because it can have to [wait](threads.md#locks) for a command
   each time. The array for them takes 33 KiB and is static. A heapsort, which takes no memory
   and does not recurse, puts folders first and then goes by name, whatever the letter case. The
   list widget asks for the rows in view with `widget_on_row`, so a size is formatted only when
@@ -144,16 +144,18 @@ renames and deletes. How it looks and answers is in the
   the file system's. `vfs_rename` would replace a file without a word, so the app looks first,
   and refuses a name that exists. `vfs_same` tells the one exception: on a file system that
   ignores letter case, the new name can find the file itself, and then only its spelling changes.
-- **Deleting.** `tree_count` counts what is in a folder for the question, and `tree_remove`, which
-  the shell's `rm -r` uses too, deletes it. A folder with another file system on it or in it is
-  refused before the question. The app remembers `vfs_changes` from before it counted. If that
-  has moved when the answer comes, whatever changed, it counts and asks again, so what goes is
-  always what the last question was about, and each question needs a press of its own
-  (`widget_panel_ask`, see [Widgets](widgets.md)). `tree_remove` stops at the first thing
-  that does not go, and the status line names that. Neither recurses. Up to a path of 255
-  characters, a file or an empty folder goes without any memory, and a folder with contents
-  needs only what `vfs_open` takes, so files can be deleted when they have filled the memory.
-  Without the memory to count, the question says "and everything in it".
+- **Deleting.** `tree_count` counts what is in a folder for the question, and `tree_remove`,
+  which the shell's `rm -r` uses too, deletes it. A folder with another file system on it or in
+  it is refused before the question. `tree_count` also returns a print of the names, the types
+  and the sizes. If that is another one when the answer comes, the app asks again, so what goes
+  is what the last question was about, and each question needs a press of its own
+  (`widget_panel_ask`, see [Widgets](widgets.md)). What a command writes somewhere else
+  meanwhile does not count, or nothing could be deleted during a long `cp`. `vfs_changes` from
+  before the count saves the second one if nothing changed at all. `tree_remove` stops at the
+  first thing that does not go, and the status line names that. Neither recurses. Up to a path
+  of 255 characters, a file or an empty folder goes without any memory, and a folder with
+  contents needs only what `vfs_open` takes, so files can be deleted when they have filled the
+  memory. Without the memory to count, the question says "and everything in it".
 - **Opening a file** asks `app_for_file`. Without an app, the status line says that no app opens
   this kind of file yet.
 

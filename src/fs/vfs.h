@@ -26,6 +26,8 @@
  * two threads that read from one descriptor each get a part. Interrupt handlers must never call
  * the VFS. */
 
+struct thread;
+
 #define VFS_NAME_MAX  255                       /* bytes in one name of a path, at most */
 #define VFS_SIZE_MAX  0xFFFFFFFFu               /* bytes in one file, at most, as on FAT32 */
 #define VFS_OPEN_MAX  64                        /* descriptors in a table */
@@ -54,6 +56,7 @@ enum vfs_error {
     VFS_ERR_READ_ONLY = -20,                    /* a write to a read-only file or file system */
     VFS_ERR_IO = -21,                           /* the disk failed */
     VFS_ERR_DAMAGED = -22,                      /* what is on the disk makes no sense */
+    VFS_ERR_KEPT = -23,                         /* another thread needs it as it is: vfs_keep */
 };
 
 /* Words for a person, without a capital or a full stop, to put after the path:
@@ -120,8 +123,9 @@ int vfs_fstat(int fd, struct vfs_stat *out);
 /* Reads the next entries of an open directory into out, which has room for max of them, at least
  * one. Returns how many it read, or 0 at the end. "." and ".." are not listed, and the order is the
  * file system's. An entry that is added, removed or renamed during a listing, between two calls,
- * may be in it or not; every other entry is in it once. What a call returns was all there at one
- * moment. An error that comes after some entries is returned by the next call.
+ * may be in it or not, and a name twice, if its entry goes and another gets that name; every other
+ * entry is in it once. What a call returns was all there at one moment. An error that comes after
+ * some entries is returned by the next call.
  * Other threads wait for the file systems during a call, and the caller may wait for them before
  * each: so many entries at a time are quicker, but not a whole directory. */
 int vfs_readdir(int fd, struct vfs_dirent *out, uint32_t max);
@@ -149,6 +153,15 @@ int vfs_is_inside(const char *path, const char *dir);
 /* Is a file system, other than the one at "/", mounted on the directory at path or on one
  * somewhere below it? Returns 1 or 0, or an error. Ask before removing a whole tree. */
 int vfs_has_mount(const char *path);
+
+/* Keeps the file or directory at path as it is, with all that is in it, for a command that goes
+ * through it in many calls. Until vfs_let_go only the thread owner can change something there, or
+ * remove or rename it or a directory above it: for the others that is VFS_ERR_KEPT. Everybody can
+ * go on reading. Who has a file open for writing already can go on writing, too.
+ * One is kept at a time; VFS_ERR_KEPT if there is one. */
+int vfs_keep(const char *path, const struct thread *owner);
+/* Ends what vfs_keep began for owner, if it did. */
+void vfs_let_go(const struct thread *owner);
 
 /* A number that is another one after every call that may have changed the tree: a name, a type, a
  * size or the contents of a file in it, or what is mounted. A window that shows a directory

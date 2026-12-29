@@ -189,7 +189,7 @@ What has no lock belongs to one thread, or needs none:
 | What the boot loader reported | Any thread: nothing changes it after the boot |
 | The scheduler's data, wait queues | Any thread and any handler: interrupts are off |
 | `heap_fail_after` | One thread at a time, and only that one's allocations fail |
-| `tree_count` | `main` only: its buffer is there once |
+| `tree_list` and `tree_count` | `main` only: their buffer is there once |
 
 A few calls look at shared things without a lock, on purpose: `vm` prints the page tables while
 others may change them, and `threads` asks for one thread after the other. Both can print a line

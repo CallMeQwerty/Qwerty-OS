@@ -17,7 +17,7 @@ reboot. The first FAT32 disk is mounted at `/disk`, and what is there stays:
 | `fs/ramfs.c` | The RAM file system |
 | `fs/fat32/`, `fs/storage.c` | [FAT32](fat32.md), and mounting a disk at `/disk` |
 | `fs/path.c` | The text of a path, to put together and take apart: `struct path` |
-| `fs/tree.c` | Removing a directory with everything in it, and counting what that is |
+| `fs/tree.c` | Listing a directory, removing one with everything in it, and counting what that is |
 | `fs/initrd.c`, `fs/ustar.c` | The initial files: finding the archive at boot, and unpacking it |
 | `fs/fs_selftest.c`, `fs/fs_stress.c`, `fs/fs_files.c` | The self-test at boot, and the `fstest` command |
 
@@ -48,6 +48,7 @@ vfs_close(fd);
 | `vfs_stat`, `vfs_mkdir`, `vfs_unlink`, `vfs_rmdir`, `vfs_rename` | Files and directories by path |
 | `vfs_same`, `vfs_is_inside`, `vfs_has_mount` | How paths relate: the same file, a directory in another one, a mount point at or below a directory |
 | `vfs_changes` | A number that changes with the tree: is a listing still right? |
+| `vfs_keep`, `vfs_let_go` | For a while, only one thread can change a file or a directory with everything in it |
 | `vfs_mount`, `vfs_unmount` | File systems |
 | `vfs_sync` | Has the disks write out their own caches |
 | `vfs_stop` | The same before the machine is switched off, and keeps every other thread from beginning another change |
@@ -153,13 +154,24 @@ flowchart LR
 | A file is removed, or replaced by `vfs_rename`, while it is open | Its name goes at once. Its descriptors keep working, and its contents go when the last one is closed |
 | A file or directory is renamed while it is open | Its descriptors follow it |
 | An empty directory is removed while it is open | It goes. Its descriptors list no more entries, and no path leads into it, so nothing can be added |
-| An entry is added, removed or renamed during a listing | That entry may be listed or not. Every other entry is listed once |
+| An entry is added, removed or renamed during a listing | That entry may be listed or not. If it goes and another gets its name, the name may be listed twice. Every other entry is listed once |
+| Something that another thread keeps with `vfs_keep` is changed, removed or renamed, or a directory above it is renamed | `VFS_ERR_KEPT` |
 | A directory is moved into itself or below | `VFS_ERR_INTO_ITSELF`. `vfs_rename` walks up from the new place and looks for the directory |
 | Something is moved to another file system | `VFS_ERR_CROSS_FS`: the caller copies and removes |
 | A directory, or anything onto a directory, is moved to a path that exists | `VFS_ERR_EXISTS`. Only a file replaces a file |
 | The root or a mount point is removed or renamed | `VFS_ERR_BUSY` |
 | A directory above a mount point is renamed | The mounted file system moves along: the mount table points at the vnode, not at a path |
 | A file system with open files, or with another one mounted in it, is unmounted | `VFS_ERR_BUSY` |
+
+**A command that takes many calls** for one tree, such as `cp -r`, would go wrong if the tree
+changed in between: it could miss a file, and `mv` to another file system, which copies and then
+removes, could remove a file that came after the copy. So `cp -r` and `mv` begin with
+`vfs_keep`. Until they call `vfs_let_go`, every other thread can still read there, but to change
+something is `VFS_ERR_KEPT`, "a command is still using it". That also goes for a directory
+above, because another one could get its path then. It does not go for a file that is open for
+writing already, which is why the shell has `main` [make the call](threads.md#requests-to-main):
+between two events nothing is being saved there. One thing can be kept at a time, which is
+enough for one shell.
 
 **When memory runs out,** nothing is left half done. `vfs_open` takes the descriptor and its
 memory before it creates or empties a file. A file system makes every allocation before it
@@ -269,13 +281,14 @@ Initial files: the archive is damaged at byte 6656: wrong checksum
 Initial files: 3 unpacked, 1 left out, the rest not read
 ```
 
-**Memory.** Until the archive is unpacked, its files are in memory twice. A small file also takes
-a whole block of 4 KiB in the RAM file system. The files must not take what the desktop needs:
-`gui_heap_bytes`, the 3 MiB back buffer and 16 KiB more. The archive's own frames count towards
-that, because they come back in the end. `initrd_unpack` holds as many other frames as are
-missing while it unpacks, and frees them again. So wherever the desktop starts without an archive,
-it starts with any archive too, apart from the last 16 KiB of RAM above its limit, which is near
-4.7 MiB. With less memory, and in text mode, nothing is held, and the files may have it all.
+**Memory.** Until the archive is unpacked, its files are in memory twice. A small file also
+takes a whole block of 4 KiB in the RAM file system. The files must not take what the desktop
+needs: `gui_heap_bytes`, the 3 MiB back buffer and 16 KiB more. The shell's thread has its stack
+already. The archive's own frames count towards that, because they come back in the end.
+`initrd_unpack` holds as many other frames as are missing while it unpacks, and frees them
+again. So wherever the desktop starts without an archive, it starts with any archive too, apart
+from the last 16 KiB of RAM above its limit, which is near 4.7 MiB. With less memory, and in
+text mode, nothing is held, and the files may have it all.
 
 ## Tests
 
@@ -292,6 +305,7 @@ it starts with any archive too, apart from the last 16 KiB of RAM above its limi
   | --- | --- |
   | Many files | 1,000 files in one directory: each has its own contents, and each is listed once while the files are removed during the listing |
   | Nested directories | 100 inside each other, reached from the top, left again with `..`, renamed at the top, and not moved into themselves |
+  | Kept files | Every way to change what another thread keeps with `vfs_keep`, which must fail, and what is next to it, which must work |
   | Appends | 4,000 small ones, read back through another descriptor |
   | Limits | The longest name, the largest file, the memory a cut file keeps, a full descriptor table, a full mount table, paths that name no entry, and a text for each error |
   | No memory | `heap_fail_after(n)` makes the heap fail at the first allocation of a call, then at the second, and so on. After each failure the tree and the heap must be as before; a write must have written just what it counted |
@@ -304,9 +318,9 @@ it starts with any archive too, apart from the last 16 KiB of RAM above its limi
   byte is compared. The run is the same every time, and takes about a second under QEMU
   without KVM. At the end the heap must be as it was.
 - **`fstest /disk [n]`** runs those parts that suit a disk in the directory `/disk/fstest`: 250
-  files in one directory, the nested directories, 1,000 appends and `n` random calls, 5,000 by
-  default, where the model ignores letter case as FAT32 does
-  ([FAT32 disks](fat32.md#tests)).
+  files in one directory, the nested directories, the kept files, 1,000 appends and `n` random
+  calls, 5,000 by default, where the model ignores letter case as FAT32 does ([FAT32
+  disks](fat32.md#tests)).
 - **`fstest oom`** appends to two files in turn until memory runs out. Together they must hold
   at least nine tenths of what the heap could still map, which files that move to grow could
   not. That is the free memory or, with much RAM, the free addresses above the heap. With the
@@ -320,7 +334,9 @@ it starts with any archive too, apart from the last 16 KiB of RAM above its limi
 - **`fstest shell`** (`shell/files_test.c`) runs the shell's commands and checks what they leave
   behind. It works in a RAM file system at `/fstest` and in one at `/fstest/m` that behaves like
   a disk: it ignores letter case, and can run full, write less than it was asked to, or fail to
-  read, remove or look up a name. So `cp` and `mv` are stopped at many points, also by letting the heap fail at
-  each allocation in turn. Every time, the source and the old target must be intact, byte by
-  byte. It also copies, moves and removes 300 directories inside each other, which would
-  overflow the 16 KiB stack if the commands were recursive.
+  read, remove or look up a name. So `cp` and `mv` are stopped at many points, also by letting
+  the heap fail at each allocation in turn. Every time, the source and the old target must be
+  intact, byte by byte. It also copies, moves and removes 300 directories inside each other,
+  which would overflow the 16 KiB stack if the commands were recursive. And it runs `cp -r` and
+  `mv` 20 times while another thread adds files to the source and moves a directory out of it
+  and back, with a turn after every step: both must work, and no file may be lost.

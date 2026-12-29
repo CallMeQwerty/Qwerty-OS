@@ -189,7 +189,8 @@ build/hosttest/console_test: tests/host/console_test.c src/kernel/console.c src/
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
 build/hosttest/text_test: tests/host/text_test.c src/apps/text.c src/apps/text_file.c \
-    src/fs/vfs.c src/fs/ramfs.c src/fs/path.c $(HOSTLOCKS) src/apps/text.h src/apps/text_file.h \
+    src/fs/vfs.c src/fs/ramfs.c src/fs/path.c src/fs/tree.c $(HOSTLOCKS) src/apps/text.h \
+    src/apps/text_file.h \
     $(wildcard src/fs/*.h src/kernel/*.h src/lib/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)

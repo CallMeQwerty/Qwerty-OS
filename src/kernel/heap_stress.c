@@ -173,7 +173,7 @@ int heap_stress_test(uint32_t operations)
     if (now.own_blocks != start.own_blocks || now.own_bytes != start.own_bytes)
         FAIL("%d blocks with %d bytes were not given back\n", now.own_blocks - start.own_blocks,
              now.own_bytes - start.own_bytes);
-    if (peak > start.size && now.size >= peak)
+    if (now.others == start.others && peak > start.size && now.size >= peak)
         FAIL("the heap did not unmap its free end\n");
     heap_trim();
     heap_check();

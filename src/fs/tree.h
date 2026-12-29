@@ -16,9 +16,15 @@
  * VFS_ERR_BUSY tells of it. */
 int tree_remove(struct path *p, enum vfs_type type);
 
+/* Calls fn(entry, arg) for each entry of the directory at path, until it returns something other
+ * than 0. Returns that, or 0 at the end, or a VFS_ERR_ code. The entry is only there during the
+ * call. Only for `main`, and not from fn: the buffer is there once. */
+int tree_list(const char *path, int (*fn)(const struct vfs_dirent *e, void *arg), void *arg);
+
 /* Counts the files and directories in the directory at path, at any depth, in *count: what to
- * say before removing it. Returns 0 or a VFS_ERR_ code; the memory it needs grows with the
- * number of directories. Only for `main`: its buffer is there once. */
-int tree_count(const char *path, uint32_t *count);
+ * say before removing it. *print is a number that is another one once something in there was
+ * added, removed, moved or renamed, or a file has another size. Returns 0 or a VFS_ERR_ code; the
+ * memory it needs grows with the number of directories. Only for `main`, as it uses tree_list. */
+int tree_count(const char *path, uint32_t *count, uint32_t *print);
 
 #endif

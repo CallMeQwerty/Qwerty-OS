@@ -4,7 +4,10 @@
 #include "fs/vfs.h"
 #include "kernel/console.h"
 #include "kernel/heap.h"
+#include "kernel/mutex.h"
+#include "kernel/thread.h"
 #include "lib/kstring.h"
+#include "lib/printf.h"
 #include "shell/path.h"
 
 #include <stddef.h>
@@ -521,6 +524,86 @@ static int test_deep(char *path)
     return 0;
 }
 
+/* ---------- somebody else at the same files ---------- */
+
+#define THERE 10                                /* files that are there all the time */
+#define ADDED 400                               /* that the other thread adds at most */
+
+static int stop_changing;
+static int added;                               /* so many attempts */
+static uint8_t is_added[ADDED];                 /* those that worked */
+
+static int make_empty(const char *format, int i)
+{
+    char path[48];
+    ksnprintf(path, sizeof(path), format, i);
+    int fd = vfs_open(path, VFS_WRITE | VFS_CREATE | VFS_EXCLUSIVE);
+    return fd >= 0 && vfs_close(fd) == 0;
+}
+
+static int is_there(const char *format, int i)
+{
+    char path[48];
+    ksnprintf(path, sizeof(path), format, i);
+    return there(path);
+}
+
+/* Like a user in Files and the Text Editor, but quicker: adds files, and moves a directory away and
+ * back, which puts it at the end of the listing. */
+static void change_source(void *arg)
+{
+    (void)arg;
+    while (!__atomic_load_n(&stop_changing, __ATOMIC_RELAXED)) {
+        if (added < ADDED) {
+            is_added[added] = (uint8_t)make_empty("/fstest/d/sub/%d", added);
+            added++;
+        }
+        if (vfs_rename("/fstest/d/a", "/fstest/a") == 0)
+            while (vfs_rename("/fstest/a", "/fstest/d/a") == VFS_ERR_KEPT)
+                thread_yield();
+        for (int i = 0; i < 20; i++)            /* quicker than this, a copy would never end */
+            thread_yield();
+    }
+}
+
+/* cp -r and mv to another file system take all that is there, or fail. mv must not remove a file
+ * that somebody added after it had copied the directory. */
+static int test_meanwhile(void)
+{
+    for (int round = 0; round < 20; round++) {
+        int moving = round % 2, lost = 0;
+        WORKS("mkdir d d/a d/sub");
+        for (int i = 0; i < THERE; i++)
+            CHECK(make_empty("/fstest/d/f%d", i) && make_empty("/fstest/d/a/f%d", i));
+        stop_changing = added = 0;
+        memset(is_added, 0, sizeof(is_added));
+        mutex_yield_always(1);                  /* the other thread has a turn after every step */
+        struct thread *t = thread_create("changes", change_source, NULL);
+        for (int i = 0; t && i < 30 + round; i++)
+            thread_yield();
+        int before = added;
+        int r = t ? run(moving ? "mv d m/new" : "cp -r d m/new") : -1;
+        __atomic_store_n(&stop_changing, 1, __ATOMIC_RELAXED);
+        mutex_yield_always(0);
+        if (t)
+            thread_join(t);
+        CHECK(r == 1 && before > 0);
+        for (int i = 0; i < THERE; i++)
+            lost += !is_there("/fstest/m/new/f%d", i) ||
+                    (!is_there("/fstest/m/new/a/f%d", i) && !is_there("/fstest/a/f%d", i) &&
+                     !is_there("/fstest/d/a/f%d", i));
+        for (int i = 0; i < (moving ? ADDED : before); i++)
+            lost += is_added[i] && !is_there("/fstest/m/new/sub/%d", i);
+        CHECK(lost == 0 && there("/fstest/d") == !moving);
+        WORKS(moving ? "rm -r m/new" : "rm -r d m/new");
+        if (there("/fstest/a"))                 /* it was away when d was moved */
+            WORKS("rm -r a");
+    }
+    CHECK(count("/fstest/m") == 0 && count("/fstest") == 1);
+    kprintf("fstest: cp and mv lost nothing while another thread changed the files\n");
+    return 0;
+}
+
 /* cat of a file that would clear the screen and move the cursor. The smoke test checks what
  * comes out of it, with the messages on. */
 static int test_cat(void)
@@ -556,7 +639,7 @@ int files_test(void)
         r = mount_new(BASE "/m", 1);
     heap_get_stats(&before);
     if (r != 0 || test_same_file() != 0 || test_failures() != 0 || test_directories() != 0 ||
-        test_cwd() != 0 || test_deep(path) != 0 || test_cat() != 0)
+        test_cwd() != 0 || test_deep(path) != 0 || test_meanwhile() != 0 || test_cat() != 0)
         r = -1;
     heap_get_stats(&after);
     files_quiet(0);

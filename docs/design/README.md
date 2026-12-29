@@ -1033,14 +1033,15 @@ or more against the wallpaper inside.
   stays in the field, with the reason in the status line. A name that exists is refused:
   renaming never replaces a file. Escape cancels.
 - **Deleting.** The question takes the place of the path and the buttons, because there is no
-  trash. It names the entry and says how many items go with it, at any depth: `Delete "docs"
-  and the 5 items in it?`, `Delete the empty folder "old"?` or `Delete "notes.txt"?`. Below
-  it are Delete, Cancel and "This cannot be undone." Neither button is primary, and Cancel has
-  the focus, so Enter cancels, and so does Escape. If any file or folder changes before the
-  answer, Delete asks again, with the new number and "files have changed since, look again" in
-  the status line. A click on Delete counts only if there was no other click, anywhere on the
-  screen, in the half second before it, and the question is that old, too. So quick clicks, however
-  many, cannot answer a question that nobody has read. Cancel always works at once.
+  trash. It names the entry and says how many items go with it, at any depth:
+  `Delete "docs" and the 5 items in it?`, `Delete the empty folder "old"?` or
+  `Delete "notes.txt"?`. Below it are Delete, Cancel and "This cannot be undone." Neither button
+  is primary, and Cancel has the focus, so Enter cancels, and so does Escape. If something is
+  added, removed, moved or renamed in it, or a file gets another size, before the answer, Delete
+  asks again, with the new number and "files have changed since, look again" in the status line.
+  A click on Delete counts only if there was no other click, anywhere on the screen, in the half
+  second before it, and the question is that old, too. So quick clicks, however many, cannot
+  answer a question that nobody has read. Cancel always works at once.
 - **Changes from elsewhere.** The list follows changes that the shell makes within a second, but
   not while a question is open. If the folder itself is removed, the window shows the nearest
   folder above that is left, and says so in the status line.

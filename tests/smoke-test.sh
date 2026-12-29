@@ -940,6 +940,7 @@ check "^fstest: passed"
 # 'fstest shell' is the second one. Its cat must keep the bytes of a binary file that would
 # clear the screen or move the cursor away from the terminal.
 check "^fstest: 300 directories inside each other, copied, moved and removed"
+check "^fstest: cp and mv lost nothing while another thread changed the files"
 check "^tab	here.\?$"
 check "^bytes ?\[2J?????\..\?$"
 check "^no end?.\?$"

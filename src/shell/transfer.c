@@ -1,5 +1,7 @@
 #include "fs/vfs.h"
 #include "kernel/heap.h"
+#include "kernel/request.h"
+#include "kernel/thread.h"
 #include "lib/kstring.h"
 #include "lib/printf.h"
 #include "shell/files_internal.h"
@@ -66,7 +68,7 @@ static int copy_files(struct path *from, struct path *to, const char *after, uin
     int r, skipping = after != NULL, fd = vfs_open(path_text(from), VFS_READ);
     if (fd < 0)
         return fd;
-    /* The order is the same every time, because nothing changes from meanwhile. */
+    /* The order is the same every time, and nothing changes from meanwhile: see keep_source. */
     while (skipping && (r = vfs_readdir(fd, &e, 1)) == 1)
         skipping = strcmp(e.name, after) != 0;
     if (skipping)
@@ -373,6 +375,28 @@ static int target_ok(struct transfer *t)
     return 0;
 }
 
+/* For a while nobody else can change the source, or anything in it. So a copy has all of it, and mv
+ * removes only what it copied. */
+struct keeping {
+    const char *path;
+    const struct thread *owner;
+    int result;
+};
+
+static void keep(void *arg)
+{
+    struct keeping *k = arg;
+    k->result = vfs_keep(k->path, k->owner);
+}
+
+/* In `main`, so that it does not come in the middle of a save or a deletion there. */
+static int keep_source(struct transfer *t)
+{
+    struct keeping k = { .path = path_text(&t->from), .owner = thread_current() };
+    request_run(keep, &k);
+    return k.result;
+}
+
 /* cp or mv of the source with that index, to the path to or, with into, to its own name in that
  * directory. Sets placed[index] if it is there afterwards. */
 static void transfer(const struct args *a, char *placed, int index, struct path *to, int into,
@@ -388,12 +412,15 @@ static void transfer(const struct args *a, char *placed, int index, struct path 
     };
     struct vfs_stat st;
     int r = path_resolve(&t.from, from_typed);
+    if (r == 0 && (moving || a->recursive))
+        r = keep_source(&t);
     if (r == 0)
         r = vfs_stat(path_text(&t.from), &st);
     if (r == 0 && st.type == VFS_DIR && !moving && !a->recursive)
         r = VFS_ERR_IS_DIR;
     if (r != 0) {
         files_fail(from_typed, r);
+        vfs_let_go(thread_current());
         path_free(&t.from);
         return;
     }
@@ -413,6 +440,7 @@ static void transfer(const struct args *a, char *placed, int index, struct path 
     else if (target_ok(&t))
         moving ? move(&t) : (void)copy(&t);
     placed[index] = (char)t.placed;
+    vfs_let_go(thread_current());
     path_free(&t.from);
     path_free(&t.to);
 }
