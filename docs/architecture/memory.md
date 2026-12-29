@@ -311,9 +311,11 @@ in every space, and interrupts can come in any of them.
   nothing. `space_map` first compares what it needs with the free frames, so a program that
   asks for 3 GiB does not take, and clear, all of the memory before it gets its error.
 - **Frames.** The pages can have any frames, also those above 256 MiB. The page tables and the
-  page directory need `pmm_alloc_low_frame`. `frames` in `struct space` counts all of them.
-  `space_destroy` gives them back, and panics if the count is not 0 then, if a thread still
-  uses the space, or if the kernel's entries in it are not the kernel's.
+  page directory need `pmm_alloc_low_frame`. Page tables stay until the space ends, also after
+  `space_unmap`, or when `space_map` runs out of memory halfway. So a program can hold up to 3
+  MiB of the memory below 256 MiB with them, and next to no pages. `frames` in `struct space`
+  counts all of them. `space_destroy` gives them back, and panics if the count is not 0 then,
+  if a thread still uses the space, or if the kernel's entries in it are not the kernel's.
 - **Copies.** `kernel/usercopy.c` has the only code that touches a program's memory: `copy_in`,
   `copy_out` and `copy_string`. The address comes from the program and can be anything. They
   compare it with `SPACE_START` and `SPACE_END` before the first access, because in ring 0 an

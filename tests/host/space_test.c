@@ -474,6 +474,8 @@ static void string_with_lock(void) { char c; mutex_lock(&lock); copy_string(&c, 
 static void nothing_with_lock(void) { char c; mutex_lock(&lock); copy_in(&c, TEXT, 0); }
 static void in_handler(void) { char c; irq_disable(); thread_enter_interrupt(); copy_in(&c, TEXT, 1); }
 static void map_with_lock(void) { mutex_lock(&lock); space_map(SPACE_START + PAGE, 1, 0); }
+static void unmap_with_lock(void) { mutex_lock(&lock); space_unmap(TEXT, 1); }
+static void protect_with_lock(void) { mutex_lock(&lock); space_protect(TEXT, 1, 0); }
 
 static void in_to_null(void) { copy_in(NULL, TEXT, 1); }
 static void in_to_low(void) { copy_in((void *)0x1000, TEXT, 8); }
@@ -505,7 +507,9 @@ void test_space_mistakes(void)
         { out_with_lock, "copy_out with a lock" },
         { string_with_lock, "copy_string with a lock" },
         { nothing_with_lock, "copy_in with a lock" },
-        { map_with_lock, "zero_out with a lock" },
+        { map_with_lock, "space_map with a lock" },
+        { unmap_with_lock, "space_unmap with a lock" },
+        { protect_with_lock, "space_protect with a lock" },
         { in_handler, "copy_in in an interrupt handler" },
         { in_to_null, "copy_in: (nil) is no pointer" },
         { in_to_low, "copy_in: 0x1000 is no pointer" },

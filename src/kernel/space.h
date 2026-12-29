@@ -11,8 +11,8 @@
  * belongs to the program, and the kernel's part is the same in all of them.
  *
  * A space is changed only by the thread that uses it (thread_use_space), so it needs no lock, and
- * its pages have addresses while they are changed. Not in interrupt handlers and not with a lock
- * held. The kernel reads and writes a program's pages only with kernel/usercopy.h. */
+ * its pages have addresses while they are changed. The kernel reads and writes them only with
+ * kernel/usercopy.h. Nothing here is for interrupt handlers but space_load(). */
 
 /* What a program can have. Below it null pointers fault, also with an offset, and the page above
  * it is never mapped, so that nothing runs over into the kernel's part. */
@@ -34,9 +34,9 @@ int space_create(struct space *s);
 /* Gives back everything that it has. Panics if a thread still uses it. */
 void space_destroy(struct space *s);
 
-/* These change the calling thread's space, and panic if it has none. start and pages may come from
- * a program: they return -1, and nothing has changed, if start is not on a page boundary or the
- * range is not all between SPACE_START and SPACE_END. No pages are no mistake. */
+/* These change the calling thread's space, and panic if it has none, and with a lock held. start and
+ * pages may come from a program: they return -1, and nothing has changed, if start is not on a page
+ * boundary or the range is not all between SPACE_START and SPACE_END. No pages are no mistake. */
 
 /* Maps new pages, all zeros, for ring 3 too, and read-only unless flags has VMM_WRITE. Also returns
  * -1 if one of them is mapped already, or without memory for all of them. In that case page tables

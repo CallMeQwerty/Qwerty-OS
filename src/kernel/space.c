@@ -65,6 +65,7 @@ void space_destroy(struct space *s)
 /* The calling thread's. */
 static struct space *own(const char *function)
 {
+    usercopy_check(function);
     struct space *s = thread_space();
     if (!s)
         panic("%s: the thread \"%s\" has no address space", function, thread_current()->name);

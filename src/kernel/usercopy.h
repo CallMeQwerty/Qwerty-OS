@@ -28,6 +28,10 @@ int copy_out(uintptr_t to, const void *from, uint32_t size);
  * first room bytes, less than 2^31, or -1 as above. What is in to after the NUL can change. */
 int32_t copy_string(char *to, uintptr_t from, uint32_t room);
 
+/* Panics with a lock held, or in an interrupt handler: a program's memory and its address space are
+ * for neither. */
+void usercopy_check(const char *function);
+
 /* For space_map(): fills whole pages that it has just mapped with zeros. If that faults, the kernel
  * has made a mistake, and panics. */
 void zero_out(uintptr_t to, uint32_t size);

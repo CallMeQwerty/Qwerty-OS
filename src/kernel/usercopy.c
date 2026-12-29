@@ -44,7 +44,7 @@ static int copy(void *to, const void *from, uint32_t size)
     return bytes ? -1 : 0;
 }
 
-static void check_caller(const char *function)
+void usercopy_check(const char *function)
 {
     const struct thread *t = thread_current();
     if (thread_in_interrupt())
@@ -68,7 +68,7 @@ static int in_range(uintptr_t start, uint32_t size)
 
 int copy_in(void *to, uintptr_t from, uint32_t size)
 {
-    check_caller("copy_in");
+    usercopy_check("copy_in");
     if (size == 0)
         return 0;
     check_pointer("copy_in", to);
@@ -77,7 +77,7 @@ int copy_in(void *to, uintptr_t from, uint32_t size)
 
 int copy_out(uintptr_t to, const void *from, uint32_t size)
 {
-    check_caller("copy_out");
+    usercopy_check("copy_out");
     if (size == 0)
         return 0;
     check_pointer("copy_out", from);
@@ -93,7 +93,7 @@ static uint32_t min(uint32_t a, uint32_t b)
 
 int32_t copy_string(char *to, uintptr_t from, uint32_t room)
 {
-    check_caller("copy_string");
+    usercopy_check("copy_string");
     if (room == 0)
         return 0;
     check_pointer("copy_string", to);
@@ -116,6 +116,5 @@ void zero_out(uintptr_t to, uint32_t size)
 {
     size_t words = size / 4;
     void *p = (void *)to;
-    check_caller("zero_out");
     __asm__ volatile ("rep stosl" : "+D"(p), "+c"(words) : "a"(0) : "memory");
 }
