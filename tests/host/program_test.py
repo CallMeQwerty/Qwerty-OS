@@ -274,8 +274,9 @@ def calls_test(calls):
         ("TIME", 0, Out(struct.pack("<Q", 0x123456789ABC), bytes(8))),
         ("DATE", 0, Out(struct.pack("<6i", 2026, 12, 29, 13, 14, 15))),
         ("SPAWN", 40, "/bin/x", ["a", "b"], ["C=d"], Out(b"", struct.pack("<3i", 0, -1, 7))),
-        ("WAIT", 1, 40, Out(struct.pack("<i", 14))),
-        ("WAIT", 0, 41, Out(struct.pack("<i", 5))),
+        ("WAIT", 3, 40, Out(b"", struct.pack("<i", -7)), 0),
+        ("WAIT", 1, 40, Out(struct.pack("<i", 14)), 0xFFFFFFFF),
+        ("WAIT", 0, 41, Out(struct.pack("<i", 5)), 1500),
         ("OPEN", 42, "/file", 7),
         ("READ", 5, 42, Out(b"bytes", b"x" * 10), 10),
         ("SEEK", 0, 42, Out(struct.pack("<q", 6000000000), struct.pack("<q", -5000000000)), 2),
@@ -439,9 +440,8 @@ def kernel_test():
             check(ours.get(same) == words[name], name, "is", ours.get(same))
 
     compare("src/fs/vfs", "VFS_", 22, lambda name: name.replace("BAD_FD", "BAD_HANDLE"))
-    if os.path.exists(f"{ROOT}/src/kernel/elf.h"):      # not there before #164
-        compare("src/kernel/elf", "ELF_", 6, lambda name: name if name == "ERR_NOT_PROGRAM"
-                else name.replace("ERR_", "ERR_PROGRAM_"))
+    compare("src/kernel/elf", "ELF_", 6, lambda name: name if name == "ERR_NOT_PROGRAM"
+            else name.replace("ERR_", "ERR_PROGRAM_"))
     codes = {name for name in ABI if name.startswith("ERR_")}
     wrong = codes ^ set(texts("sdk/lib/error.c", "SYS_"))
     check(not wrong, "a code without a text, or the other way round:", wrong)

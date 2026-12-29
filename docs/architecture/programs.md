@@ -35,6 +35,9 @@ in `eax` afterwards, and all other registers are as before. A negative result is
 - **After that nothing changes.** A program keeps the numbers that it was built with. A new call
   gets the next number, and a struct keeps its layout. So `sys_stat` and `sys_dirent` have 8 bytes
   left for the time of the last change, which the kernel sets to 0 until it tells it.
+- **Waiting has a limit.** A program has one thread. So that it can do something else while another
+  program runs, `SYS_WAIT` returns at the latest after the time that it is given: at once with 0,
+  and with `SYS_WAIT_FOREVER` only when the other program has ended.
 - **Every compiler sees the same structs.** They have fields of a fixed width, and `_Static_assert`
   checks where each one is, for 32 bits in every program and for 64 bits in the host tests.
   Only a `uint64_t` that a call writes to can be at an address that is no multiple of 8, because the
@@ -58,6 +61,32 @@ variables each start on a page of their own, so the kernel can keep the program 
 first two. The linker refuses constructors, destructors and `_Thread_local`, which nobody would set
 up or call, and a program that would reach its stack. The compiler refuses a pointer to a nested
 function that uses variables of the outer one, because that needs code on the stack.
+
+## Which files the kernel starts
+
+`kernel/elf.c` reads the headers of a program and says what to load, or why the file cannot run.
+Nothing calls it yet. It accepts a static program for the i386 that is linked to a fixed address
+(`ET_EXEC`), which is what the SDK makes. Everything else has one of these reasons:
+
+| Error | When |
+| --- | --- |
+| `SYS_ERR_NOT_PROGRAM` | No ELF file, an object file, a core dump, or a file with only what a debugger needs, without the code |
+| `SYS_ERR_PROGRAM_OTHER_CPU` | 64 bits, another byte order or another processor |
+| `SYS_ERR_PROGRAM_DYNAMIC` | A shared library, a program that can lie anywhere (PIE), or one that needs a dynamic linker |
+| `SYS_ERR_PROGRAM_FOREIGN` | A correct file, but the kernel does not load it: outside the addresses above, two segments in one page, one that is writable and executable, more than 8 segments, variables for each thread, or headers beyond the first 4 KiB of the file |
+| `SYS_ERR_PROGRAM_DAMAGED` | It contradicts the format: cut off, wrong counts or sizes, segments that overlap or are not in order, or a start that is not in the code |
+| `SYS_ERR_PROGRAM_TOO_LARGE` | It would reach the free page below its stack |
+
+A rule can get looser later, but not stricter, because a program that runs today has to run in the
+next version too. So some are stricter than the CPU needs:
+
+- **Writable or executable, not both.** Without PAE the CPU runs code in any page. A program that
+  relies on that would stop on the day when writable pages cannot be executed.
+- **One segment for each page.** Then every page has the rights of one segment, and the loader never
+  has to add something to a page.
+- **An executable stack is no reason to refuse a program,** although the kernel makes no promise
+  that code on the stack works. `ld` asks for one too when assembly has no `.note.GNU-stack`, so
+  many programs that never use it would be refused.
 
 ## The C library
 

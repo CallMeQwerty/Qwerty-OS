@@ -34,9 +34,13 @@ int sys_date(struct sys_date *__out);
 int sys_spawn(const char *__path, char *const __argv[], char *const __env[],
               const int32_t __handles[3]);
 /* Waits until the program has ended, and gives the handle back. Returns how it ended, a sys_ended,
- * and puts its status into *status, unless status is NULL. After an error the handle is still
- * there, to wait again. */
-int sys_wait(int __handle, int32_t *__status);
+ * and puts its status into *status, unless status is NULL.
+ *
+ * If it has not ended after so many milliseconds, that is no error: the result is
+ * SYS_ENDED_NOT_YET, and *status stays as it was. With 0 the call only looks, and with
+ * SYS_WAIT_FOREVER it has no limit. It counts in steps of 10 milliseconds. After SYS_ENDED_NOT_YET
+ * or an error the handle is still there, to wait again. */
+int sys_wait(int __handle, int32_t *__status, uint32_t __milliseconds);
 
 /* Opens a file, or a directory with SYS_OPEN_READ alone, and returns a handle. */
 int sys_open(const char *__path, int __flags);
