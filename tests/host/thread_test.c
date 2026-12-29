@@ -11,6 +11,7 @@
 #include "arch/x86/io.h"
 #include "arch/x86/tss.h"
 #include "drivers/block.h"
+#include "drivers/input.h"
 #include "drivers/rtc.h"
 #include "drivers/timer.h"
 #include "kernel/console.h"
@@ -19,6 +20,7 @@
 #include "kernel/mutex.h"
 #include "kernel/panic.h"
 #include "kernel/pmm.h"
+#include "kernel/request.h"
 #include "kernel/thread.h"
 #include "kernel/vmm.h"
 
@@ -752,6 +754,94 @@ static void test_clock(void)
     run(read_the_clock, WORKERS);
 }
 
+/* ---------- requests to main ---------- */
+
+struct question {
+    int number, answer;
+};
+
+static int asking, serving;                     /* threads; functions that run in main */
+static int answered;
+
+static void add_one(void *arg)
+{
+    ((struct question *)arg)->answer++;
+}
+
+static void answer(void *arg)
+{
+    struct question *q = arg;
+    CHECK(thread_is_main(), "a request ran in another thread");
+    CHECK(++serving == 1, "a request ran inside another one");
+    CHECK(irq_enabled(), "a request ran with interrupts off");
+    if (quiet && answered < WORKERS)            /* they all ask before main has its first turn */
+        CHECK(q->number / ROUNDS == answered, "request %d came first", q->number / ROUNDS);
+    answered++;
+    if (rnd(4) == 0)
+        thread_sleep(rnd(3));
+    q->answer = q->number;
+    request_run(add_one, q);                    /* in main this is only a call */
+    serving--;
+}
+
+static void ask(void *arg)
+{
+    for (int i = 0; i < ROUNDS / 10; i++) {
+        struct question q = { (int)(intptr_t)arg * ROUNDS + i, 0 };
+        request_run(answer, &q);
+        CHECK(!thread_is_main() && q.answer == q.number + 1, "a request was not done in time");
+        if (rnd(2))
+            thread_yield();
+    }
+    asking--;
+    input_arrived();
+}
+
+/* What the event loop of the desktop does. */
+static void serve(void)
+{
+    struct thread *t[WORKERS];
+    asking = WORKERS;
+    for (int i = 0; i < WORKERS; i++)
+        t[i] = thread_create("asker", ask, (void *)(intptr_t)i);
+    while (asking) {
+        request_serve();
+        uint32_t flags = irq_save();
+        if (!request_pending() && asking) {
+            input_wait();
+            /* A tick only comes here when all threads wait, also those that ask. */
+            CHECK(!quiet || !thread_current()->timed_out, "a request did not wake main");
+        }
+        irq_restore(flags);
+    }
+    for (int i = 0; i < WORKERS; i++)
+        thread_join(t[i]);
+}
+
+static void test_requests(void)
+{
+    serve();
+}
+
+static void test_requests_wake_main(void)
+{
+    quiet = 1;
+    serve();
+}
+
+static void ask_with_lock(void *arg)
+{
+    (void)arg;
+    mutex_lock(&outer);
+    request_run(answer, NULL);
+}
+
+static void test_request_with_lock(void)
+{
+    expected = "A thread waits for \"main\" with a lock\n\"worker\" holds the lock \"outer\".";
+    run(ask_with_lock, 1);
+}
+
 /* ---------- mistakes that must panic ---------- */
 
 static void test_wrong_order(void)
@@ -899,6 +989,8 @@ static const struct {
     { "page tables for several threads", test_page_tables, SEEDS, 0 },
     { "disks for several threads", test_disks, 10, 0 },
     { "the clock for several threads", test_clock, 10, 0 },
+    { "requests to main", test_requests, SEEDS, 0 },
+    { "a request wakes main", test_requests_wake_main, 10, 0 },
     { "panic: locks in the wrong order", test_wrong_order, 1, 1 },
     { "panic: a lock taken twice", test_locked_twice, 1, 1 },
     { "panic: a lock that another holds unlocked", test_unlocked_by_another, 1, 1 },
@@ -906,6 +998,7 @@ static const struct {
     { "panic: a thread ends with a lock", test_exit_with_lock, 1, 1 },
     { "panic: a join with a lock", test_join_with_lock, 1, 1 },
     { "panic: a thread joins itself", test_join_itself, 1, 1 },
+    { "panic: a request to main with a lock", test_request_with_lock, 1, 1 },
     { "panic: a lock in an interrupt handler", test_lock_in_handler, 1, 1 },
     { "panic: waiting for a lock with interrupts off", test_lock_with_interrupts_off, 1, 1 },
     { "panic: waiting with interrupts on", test_wait_with_interrupts_on, 1, 1 },

@@ -7,6 +7,7 @@
 #include "fs/ramfs.h"
 #include "fs/vfs.h"
 #include "kernel/heap.h"
+#include "kernel/mutex.h"
 #include "kernel/panic.h"
 
 #include <malloc.h>
@@ -748,11 +749,12 @@ static int file_is(const char *path, const char *bytes, uint32_t len)
 
 static int entries(const char *path)
 {
-    static struct vfs_dirent e;
-    int n = 0, fd = vfs_open(path, VFS_READ);
+    static struct vfs_dirent e[3];
+    int n = 0, r, fd = vfs_open(path, VFS_READ);
     CHECK(fd >= 0);
-    while (vfs_readdir(fd, &e) == 1)
-        n++;
+    while ((r = vfs_readdir(fd, e, 3)) > 0)
+        n += r;
+    CHECK(r == 0);
     vfs_close(fd);
     return n;
 }
@@ -998,6 +1000,65 @@ static void test_differs(void)
     text_free(&t);
 }
 
+/* Another thread, which has its turn after the unlock number write_at, and once. */
+static int unlocks, write_at;
+
+void thread_yield(void)
+{
+    if (++unlocks == write_at)
+        write_file("/dir/in", "theirs", 6);
+}
+
+/* Is it noticed if the file has not what the text has? */
+static void check_noticed(const struct text *t, struct text_print *print)
+{
+    mutex_yield_always(0);
+    CHECK(text_file_differs("/dir/in", print) == !file_is("/dir/in", t->bytes, t->len));
+}
+
+/* Another thread writes to the file while it is loaded or saved, at every place in turn. */
+static void test_differs_meanwhile(void)
+{
+    struct text t;
+    struct text_print print;
+    int after_load = 0, after_save = 0;
+    text_init(&t);
+    for (write_at = 1; write_at == 1 || unlocks >= write_at - 1; write_at++) {
+        write_file("/dir/in", "one", 3);
+        unlocks = 0;
+        mutex_yield_always(1);
+        int r = text_load(&t, "/dir/in", &print);
+        mutex_yield_always(0);
+        if (r == VFS_ERR_INVALID)
+            continue;                           /* the file was shorter than a moment ago */
+        CHECK(r == 0);
+        check_noticed(&t, &print);
+        after_load += !file_is("/dir/in", t.bytes, t.len);
+    }
+    for (write_at = 1; write_at == 1 || unlocks >= write_at - 1; write_at++) {
+        write_file("/dir/in", "one", 3);
+        CHECK(text_load(&t, "/dir/in", &print) == 0);
+        type(&t, "mine ");
+        unlocks = 0;
+        mutex_yield_always(1);
+        CHECK(text_save(&t, "/dir/in", &print) == 0);
+        check_noticed(&t, &print);
+        after_save += !file_is("/dir/in", t.bytes, t.len);
+    }
+    CHECK(after_load > 0 && after_save > 0);    /* it did come at the bad moment */
+    text_free(&t);
+}
+
+/* Before the power goes: from then on no other thread gets in. */
+static void test_stop(void)
+{
+    write_file("/dir/in", "one", 3);
+    CHECK(thread_current()->held == NULL);
+    CHECK(vfs_stop() == 0 && thread_current()->held != NULL);
+    vfs_unlock();                               /* the test goes on, unlike the kernel */
+    CHECK(file_is("/dir/in", "one", 3));
+}
+
 /* Each starts with an empty folder on a new file system, and all memory comes back. */
 static void on_new_files(const char *name, void (*test)(void))
 {
@@ -1032,6 +1093,8 @@ int main(void)
     on_new_files("saving on a full disk", test_full_disk);
     on_new_files("undoing back to what was saved", test_saved);
     on_new_files("files that somebody else changes", test_differs);
+    on_new_files("files that somebody else changes meanwhile", test_differs_meanwhile);
+    on_new_files("file systems that are stopped", test_stop);
     printf("All text tests passed.\n");
     return 0;
 }

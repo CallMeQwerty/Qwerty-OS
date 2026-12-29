@@ -42,8 +42,15 @@ struct heap_stats {
     uint32_t used_bytes;                        /* in blocks in use, headers included */
     uint32_t free_bytes;                        /* in free blocks inside the heap */
     uint32_t allocations;                       /* blocks in use */
+    /* What the calling thread, and those that it joined, took less what they gave back. That can
+     * be less than nothing, if they freed what others allocated. */
+    int32_t own_blocks, own_bytes;
+    uint32_t others;                            /* how often the other threads did either */
 };
 
+/* A test that something gives back all its memory compares own_blocks and own_bytes before and
+ * after: another thread can use the heap in between. The size of the heap, and the number of free
+ * page frames, can only be compared if others is still the same. */
 void heap_get_stats(struct heap_stats *s);
 
 /* Unmaps the pages of a free block at the end of the heap, however few, apart from the

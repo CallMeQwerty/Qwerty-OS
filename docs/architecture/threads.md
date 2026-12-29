@@ -11,6 +11,7 @@ stack of its own. The code from `kernel_main` on, with the desktop and the shell
 | --- | --- |
 | `kernel/thread.c` | Threads, the scheduler, sleeping, waiting and waking |
 | `kernel/mutex.c` | Locks |
+| `kernel/request.c` | What other threads have `main` do for them |
 | `kernel/kstack.c` | The threads' stacks, with their guard pages |
 | `arch/x86/switch.asm`, `context.h` | The switch from one stack to another |
 | `kernel/thread_stress.c` | The test behind `threadtest` |
@@ -95,6 +96,23 @@ The keyboard's and the mouse's interrupt handlers wake one queue, in `drivers/in
 loop of the desktop waits in it with `input_wait` when both have nothing, for one tick at most,
 because the serial port has no interrupt and must be polled.
 
+## Requests to `main`
+
+The windows, the theme, the settings and much more belong to `main` and have no locks, because
+nearly everything about the desktop happens there. A thread that needs something from them calls
+`request_run(fn, arg)` (`kernel/request.h`): `main` then calls `fn(arg)` between two events, and
+the thread waits until that has returned. In `main` itself it is a plain call.
+
+- **When.** A request wakes `main` from `input_wait`, and the event loop does all that are
+  there, the first one first, after the keys and the mouse. In text mode the loop in
+  `kernel_main` does. `fn` runs to its end while the desktop waits, so it must be short.
+- **No deadlock.** `main` never waits for a thread that can ask it for something. The other way
+  round, a thread must not hold a mutex when it asks, because `main` could need it before it
+  gets there: `request_run` panics then, and names the thread and the lock.
+- **Who asks.** The shell runs the commands that change the desktop this way, those with `MAIN`
+  in its [table](shell.md#shell). The shell is still a part of `main`, so for now that is a
+  call.
+
 ## Locks
 
 A `struct mutex` (`kernel/mutex.h`) is held by one thread at a time, and the others wait for it in
@@ -136,17 +154,23 @@ character into the grid. The desktop paints the Terminal with `console grid` alo
 waits for the serial port.
 
 How long the desktop waits for a lock that a command in another thread holds, measured in QEMU
-without KVM, with a disk of 256 MiB:
+without KVM, with disks of 256 and 512 MiB:
 
 | Lock | Longest wait | While |
 | --- | --- | --- |
 | `console grid` | 0.2 ms | `cat` prints 6,000 lines, also when nobody reads the serial port |
 | `file systems` | 0.7 ms | `fstest`, `fstest shell` and `threadtest`, on the RAM file system |
-| `file systems` | 19 ms | `cp` of 24 MB to or on the disk |
+| `file systems` | 25 ms | `cp` of 24 MB to or on the disk |
 | `file systems` | 27 ms | `fstest /disk` |
-| `file systems` | 158 ms | The first file made on the disk after a boot: FAT32 then reads the whole FAT, to count the free clusters |
 
 A thread that got a lock from another one also waits for its turn, up to a tick per busy thread.
+
+All file systems share one lock, so a RAM folder waits for the disk too. What counts for the
+desktop is how often it asks: next to a `cp` on the disk each call waits for about 4 ms. So
+whoever needs many things at once has to ask for them at once. Files reads [128
+entries](apps.md#files) at a time, and shows a folder with 100 files within 25 ms and one with
+1,000 within 60 ms. With an entry at a time, 100 files took 420 ms. Saving a text takes 25 ms
+then, and saving the settings 55 ms.
 
 ## Who may use what
 
@@ -155,7 +179,7 @@ What has no lock belongs to one thread, or needs none:
 | What | Who |
 | --- | --- |
 | Heap, page frames, page tables, file systems, disks, console output | Any thread, through the locks above. No interrupt handler |
-| Windows, widgets, drawing, theme, wallpaper, clock format, resolution, settings file, the apps, change listeners | `main` only |
+| Windows, widgets, drawing, theme, wallpaper, clock format, resolution, settings file, the apps, change listeners | `main` only. Others [ask it](#requests-to-main) |
 | The shell: its line, its current directory, its commands | `main` only |
 | Reading the keyboard, the mouse and the serial port, and the mouse speed | `main` only. The interrupt handlers fill the queues |
 | Scrolling the console, and `console_take_dirty` | `main` only, but under `console grid`, because others print |
@@ -165,6 +189,7 @@ What has no lock belongs to one thread, or needs none:
 | What the boot loader reported | Any thread: nothing changes it after the boot |
 | The scheduler's data, wait queues | Any thread and any handler: interrupts are off |
 | `heap_fail_after` | One thread at a time, and only that one's allocations fail |
+| `tree_count` | `main` only: its buffer is there once |
 
 A few calls look at shared things without a lock, on purpose: `vm` prints the page tables while
 others may change them, and `threads` asks for one thread after the other. Both can print a line
@@ -180,11 +205,12 @@ that is out of date by then, and nothing worse.
   thread's turn at every unlock: large blocks, for which the heap maps and unmaps pages, and a
   line from each thread. Both take many locks one after the other, so the other threads are in
   the middle of them every time, and a missing lock around them shows at once. At the end the
-  heap and the page frames must be what they were. It prints `threadtest: passed`, or what
-  failed. A lost wake-up shows as a test that does not end. Whether the lines are whole is for
-  the smoke test to see. The threads of a part begin together, once all of them exist. If there
-  is no memory for one of them, the others end without doing anything, and the test is over; it
-  also tries that out.
+  threads must have given back all that they took from the heap. If no other thread used it
+  meanwhile, its size and the number of free page frames must be what they were, too. It prints
+  `threadtest: passed`, or what failed. A lost wake-up shows as a test that does not end.
+  Whether the lines are whole is for the smoke test to see. The threads of a part begin
+  together, once all of them exist. If there is no memory for one of them, the others end
+  without doing anything, and the test is over; it also tries that out.
 - **The [host test](tests.md#threads)** runs `thread.c` and `mutex.c` with interrupts at random
   places, and makes every mistake that must panic. The page frames, the page tables, the disks
   and the clock are in it too: a missing lock there is open for a few instructions only, which a

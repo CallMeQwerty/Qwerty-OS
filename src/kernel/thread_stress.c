@@ -286,6 +286,8 @@ static void share(void *arg)
 static void grow_heap(void *arg)
 {
     struct worker *w = arg;
+    struct heap_stats before, after;
+    heap_get_stats(&before);
     for (uint32_t i = 0; i < 5; i++) {
         uint32_t size = LARGE + random(w) % LARGE;
         uint8_t *p = kmalloc(size);
@@ -298,6 +300,32 @@ static void grow_heap(void *arg)
         expect(holds_pattern(w, p, size), "a large block of the heap changed");
         kfree(p);
     }
+    heap_get_stats(&after);
+    expect(after.own_blocks == before.own_blocks && after.own_bytes == before.own_bytes,
+           "the heap counts what other threads allocate as this one's");
+    expect(after.others - before.others >= 10, "the heap does not count what other threads do");
+}
+
+/* What a thread leaves behind belongs to the one that joins it. */
+static void *left;
+
+static void leave_block(void *arg)
+{
+    (void)arg;
+    left = kmalloc(1000);
+}
+
+static void take_over_block(void)
+{
+    struct heap_stats before, after;
+    heap_get_stats(&before);
+    run(leave_block, 1, 0);
+    heap_get_stats(&after);
+    expect(over || (left && after.own_blocks == before.own_blocks + 1 &&
+                    after.own_bytes >= before.own_bytes + 1000 && after.others == before.others),
+           "the heap lost count of what a thread had when it ended");
+    kfree(left);
+    left = NULL;
 }
 
 /* The console takes a lock for every character. The smoke test looks if the lines are whole. */
@@ -363,14 +391,16 @@ int thread_stress_test(uint32_t rounds)
 
     for (uint32_t i = 0; i < SHORT_LIVED; i++)
         run(end_at_once, 1, 0);
+    take_over_block();
 
     heap_check();
     heap_trim();
+    uint32_t frames_now = pmm_free_frames();
     heap_get_stats(&after);
-    expect(after.used_bytes == before.used_bytes && after.allocations == before.allocations,
+    expect(after.own_bytes == before.own_bytes && after.own_blocks == before.own_blocks,
            "the heap holds more than before");
-    expect(pmm_free_frames() + after.size / PMM_FRAME_SIZE ==
-               frames + before.size / PMM_FRAME_SIZE,
+    expect(after.others != before.others ||
+               frames_now + after.size / PMM_FRAME_SIZE == frames + before.size / PMM_FRAME_SIZE,
            "page frames are missing");
     if (failure) {
         kprintf("threadtest: FAILED: %s\n", failure);

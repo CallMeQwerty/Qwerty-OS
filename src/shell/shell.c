@@ -22,6 +22,7 @@
 #include "kernel/memory.h"
 #include "kernel/multiboot.h"
 #include "kernel/pmm.h"
+#include "kernel/request.h"
 #include "kernel/thread.h"
 #include "kernel/vmm.h"
 #include "lib/kstring.h"
@@ -500,11 +501,11 @@ static void save_settings(void)
         kprintf("The settings were not saved. %s.\n", settings_file_error());
 }
 
-/* Before the power may go. The files are on the disks already, but a disk may still have them in
- * its own cache. */
-static void flush_disks(void)
+/* Before the power may go. No other thread is in the middle of a change then, and the files are on
+ * the disks already, but a disk may still have them in its own cache. */
+static void stop_disks(void)
 {
-    int r = vfs_sync();
+    int r = vfs_stop();
     if (r != 0)
         kprintf("A disk may not have saved everything: %s.\n", vfs_error_text(r));
 }
@@ -514,7 +515,7 @@ static void cmd_reboot(const char *args)
     if (!may_end("reboot", args))
         return;
     save_settings();
-    flush_disks();
+    stop_disks();
     kprintf("Rebooting...\n");
     power_reboot();
 }
@@ -524,7 +525,7 @@ static void cmd_halt(const char *args)
     if (!may_end("halt", args))
         return;
     save_settings();
-    flush_disks();
+    stop_disks();
     kprintf("Powering off.\n");
     power_off();                                /* returns only if it did not work */
     kprintf("It is now safe to turn off your computer.\n");
@@ -532,39 +533,44 @@ static void cmd_halt(const char *args)
     halt_forever();
 }
 
+/* Which thread runs a command. MAIN is for those that need what belongs to `main`: windows, theme,
+ * screen, mouse, settings. The desktop waits for them, so they must be short. */
+enum runs_in { ANY, MAIN };
+
 struct command {
     const char *name;
     const char *help;
     void (*fn)(const char *args);
+    enum runs_in where;
 };
 
 /* clang-format off */
 static const struct command commands[] = {
-    { "help",      "list commands",                                                 cmd_help      },
-    { "about",     "what this is and who booted it",                                cmd_about     },
-    { "clear",     "clear the screen (also Ctrl+L)",                                cmd_clear     },
-    { "echo",      "print the text after it",                                       cmd_echo      },
-    { "uptime",    "time since boot",                                               cmd_uptime    },
-    { "mem",       "memory reported by the boot loader",                            cmd_mem       },
-    { "free",      "used and free memory, and the kernel heap",                     cmd_free      },
-    { "vm",        "paging state and the page map",                                 cmd_vm        },
-    { "heaptest",  "heaptest [n|oom] - stress-test the kernel heap",                cmd_heaptest  },
-    { "fstest",    "fstest [/disk|n|oom|files|shell] - test or list files",         cmd_fstest    },
-    { "color",     "color <fg> [bg] - set text colors",                             cmd_color     },
-    { "theme",     "theme light|dark - set the desktop theme",                      cmd_theme     },
-    { "accent",    "accent <name> - set the accent color",                          cmd_accent    },
-    { "wallpaper", "wallpaper <name> - set the desktop wallpaper",                  cmd_wallpaper },
-    { "clock",     "clock 12|24 - set the clock format",                            cmd_clock     },
-    { "mouse",     "mouse <1-10> - set the mouse speed",                            cmd_mouse     },
-    { "widgets",   "open a window with every kind of widget",                       cmd_widgets   },
-    { "sleep",     "sleep <ms> - wait",                                             cmd_sleep     },
-    { "disks",     "list the disks and their free space",                           cmd_disks     },
-    { "disktest",  "disktest <disk> [write|check <n>] - test a disk",               disktest      },
-    { "threads",   "list the kernel's threads",                                     cmd_threads   },
-    { "threadtest", "threadtest [n] - stress-test threads and locks",               cmd_threadtest },
-    { "crash",     "crash [null|heap|stack|full|lost|lock] - show the panic screen", cmd_crash    },
-    { "reboot",    "reboot [now] - restart the machine, now: lose unsaved text",    cmd_reboot    },
-    { "halt",      "halt [now] - power off or stop, now: lose unsaved text",        cmd_halt      },
+    { "help",      "list commands",                                         cmd_help,      ANY  },
+    { "about",     "what this is and who booted it",                        cmd_about,     MAIN },
+    { "clear",     "clear the screen (also Ctrl+L)",                        cmd_clear,     ANY  },
+    { "echo",      "print the text after it",                               cmd_echo,      ANY  },
+    { "uptime",    "time since boot",                                       cmd_uptime,    ANY  },
+    { "mem",       "memory reported by the boot loader",                    cmd_mem,       ANY  },
+    { "free",      "used and free memory, and the kernel heap",             cmd_free,      ANY  },
+    { "vm",        "paging state and the page map",                         cmd_vm,        ANY  },
+    { "heaptest",  "heaptest [n|oom] - stress-test the kernel heap",        cmd_heaptest,  ANY  },
+    { "fstest",    "fstest [/disk|n|oom|files|shell] - test or list files", cmd_fstest,    ANY  },
+    { "color",     "color <fg> [bg] - set text colors",                     cmd_color,     ANY  },
+    { "theme",     "theme light|dark - set the desktop theme",              cmd_theme,     MAIN },
+    { "accent",    "accent <name> - set the accent color",                  cmd_accent,    MAIN },
+    { "wallpaper", "wallpaper <name> - set the desktop wallpaper",          cmd_wallpaper, MAIN },
+    { "clock",     "clock 12|24 - set the clock format",                    cmd_clock,     MAIN },
+    { "mouse",     "mouse <1-10> - set the mouse speed",                    cmd_mouse,     MAIN },
+    { "widgets",   "open a window with every kind of widget",               cmd_widgets,   MAIN },
+    { "sleep",     "sleep <ms> - wait",                                     cmd_sleep,     ANY  },
+    { "disks",     "list the disks and their free space",                   cmd_disks,     ANY  },
+    { "disktest",  "disktest <disk> [write|check <n>] - test a disk",       disktest,      ANY  },
+    { "threads",   "list the kernel's threads",                             cmd_threads,   ANY  },
+    { "threadtest", "threadtest [n] - stress-test threads and locks",       cmd_threadtest, ANY  },
+    { "crash", "crash [null|heap|stack|full|lost|lock] - show the panic screen", cmd_crash, ANY  },
+    { "reboot",    "reboot [now] - restart the machine, now: lose unsaved text", cmd_reboot, MAIN },
+    { "halt",      "halt [now] - power off or stop, now: lose unsaved text", cmd_halt,     MAIN },
 };
 /* clang-format on */
 
@@ -583,6 +589,17 @@ static void cmd_help(const char *args)
 }
 
 /* ---------- line editing ---------- */
+
+struct call {
+    const struct command *command;
+    const char *args;
+};
+
+static void run(void *call)
+{
+    const struct call *c = call;
+    c->command->fn(c->args);
+}
 
 static void execute(char *line)
 {
@@ -605,7 +622,11 @@ static void execute(char *line)
 
     for (unsigned i = 0; i < NUM_COMMANDS; i++) {
         if (strcmp(line, commands[i].name) == 0) {
-            commands[i].fn(args);
+            struct call c = { &commands[i], args };
+            if (commands[i].where == MAIN)
+                request_run(run, &c);
+            else
+                run(&c);
             return;
         }
     }

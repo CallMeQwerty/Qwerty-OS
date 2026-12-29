@@ -28,7 +28,8 @@ void thread_wait(struct wait_queue *q)
     panic("The only thread waits");
 }
 
-void thread_yield(void)
+/* A test can have one of its own, for what other threads would do then. */
+__attribute__((weak)) void thread_yield(void)
 {
 }
 

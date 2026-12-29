@@ -67,11 +67,11 @@ static int copy_files(struct path *from, struct path *to, const char *after, uin
     if (fd < 0)
         return fd;
     /* The order is the same every time, because nothing changes from meanwhile. */
-    while (skipping && (r = vfs_readdir(fd, &e)) == 1)
+    while (skipping && (r = vfs_readdir(fd, &e, 1)) == 1)
         skipping = strcmp(e.name, after) != 0;
     if (skipping)
         r = r < 0 ? r : VFS_ERR_NOT_FOUND;      /* never take it for the end */
-    while (!skipping && (r = vfs_readdir(fd, &e)) == 1) {
+    while (!skipping && (r = vfs_readdir(fd, &e, 1)) == 1) {
         r = path_add(from, e.name);
         if (r == 0)
             r = path_add(to, e.name);

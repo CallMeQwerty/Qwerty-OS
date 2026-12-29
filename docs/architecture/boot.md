@@ -80,7 +80,7 @@ flowchart TD
    | `storage_init()` | Mounts the first FAT32 disk at `/disk`, and before that formats a disk that a script has just made; see [FAT32 disks](fat32.md). It runs after `initrd_unpack`, so that no initial file lands on a disk. It prints nothing; `disks` does |
    | `settings_file_load()` | Reads `/disk/settings.txt` and applies it, so that the desktop starts with the [saved settings](apps.md#saved-settings). It prints nothing |
    | `gui_run(mbi)` | Starts the desktop; returns only if the desktop cannot run |
-   | fallback | Prints that it stays in text mode, and why: no display adapter, or an adapter whose framebuffer, back buffer or mode switch failed. Then starts the shell and feeds it `console_getchar()` forever |
+   | fallback | Prints that it stays in text mode, and why: no display adapter, or an adapter whose framebuffer, back buffer or mode switch failed. Then starts the shell and feeds it the keys from `console_getkey()` forever |
 
 5. **`gui_run`** (`gui/gui.c`) checks for the Bochs display adapter. If there is one, it moves
    the console into a RAM buffer (keeping the boot messages), copies the 8x16 font out of VGA

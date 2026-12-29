@@ -44,6 +44,7 @@ static struct block *last;                      /* the highest block; NULL while
 static struct block *free_list;
 static uint32_t free_count;                     /* blocks on the free list */
 static uint32_t used_bytes, free_bytes, allocations;
+static uint32_t changes;                        /* all threads' heap_changes */
 /* Where the current kmalloc, kzalloc, krealloc, kfree or heap_check was called from,
  * for the panic message. */
 static const void *caller;
@@ -386,6 +387,19 @@ void heap_init(void)
     heap_start = heap_end = start;
 }
 
+/* Counts blocks and bytes that the calling thread takes, or gives back if they are negative. */
+static void count(int32_t blocks, int32_t bytes)
+{
+    struct thread *t = thread_current();
+    allocations += (uint32_t)blocks;
+    used_bytes += (uint32_t)bytes;
+    free_bytes -= (uint32_t)bytes;
+    changes++;
+    t->heap_blocks += blocks;
+    t->heap_bytes += bytes;
+    t->heap_changes++;
+}
+
 /* kmalloc without setting caller, for the heap's own use. */
 static void *alloc(size_t size)
 {
@@ -407,9 +421,7 @@ static void *alloc(size_t size)
     b->magic = BLOCK_USED;
     b->requested = (uint32_t)size;
     fill_canary(b);
-    free_bytes -= b->size;
-    used_bytes += b->size;
-    allocations++;
+    count(1, (int32_t)b->size);
     return payload(b);
 }
 
@@ -422,9 +434,7 @@ static void free_pointer(void *p, const char *fn)
         heap_panic(what, fn, p, at);
 
     struct block *b = (struct block *)p - 1;
-    used_bytes -= b->size;
-    free_bytes += b->size;
-    allocations--;
+    count(-1, -(int32_t)b->size);
     release(b, fn);
     trim();
 }
@@ -482,8 +492,7 @@ void *krealloc(void *p, size_t size)
         check_free(n, "krealloc");
     if (b->size < need && n && n->magic == BLOCK_FREE && b->size + n->size >= need) {
         list_remove(n, "krealloc");
-        free_bytes -= n->size;
-        used_bytes += n->size;
+        count(0, (int32_t)n->size);
         b->size += n->size;
         struct block *after = next_block(b);
         if (after)
@@ -495,8 +504,7 @@ void *krealloc(void *p, size_t size)
     if (b->size >= need) {
         struct block *rest = split(b, need);
         if (rest) {
-            used_bytes -= rest->size;
-            free_bytes += rest->size;
+            count(0, -(int32_t)rest->size);
             release(rest, "krealloc");
         }
         b->requested = (uint32_t)size;
@@ -544,6 +552,10 @@ void heap_get_stats(struct heap_stats *s)
     s->used_bytes = used_bytes;
     s->free_bytes = free_bytes;
     s->allocations = allocations;
+    const struct thread *t = thread_current();
+    s->own_blocks = t->heap_blocks;
+    s->own_bytes = t->heap_bytes;
+    s->others = changes - t->heap_changes;
 }
 
 void heap_fail_after(int n)

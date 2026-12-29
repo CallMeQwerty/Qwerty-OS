@@ -26,6 +26,7 @@
 #include "kernel/console.h"
 #include "kernel/multiboot.h"
 #include "kernel/panic.h"
+#include "kernel/request.h"
 #include "shell/shell.h"
 
 #include <stdint.h>
@@ -196,6 +197,7 @@ int gui_run(const struct multiboot_info *mbi)
     for (;;) {
         handle_mouse();
         handle_keys();
+        request_serve();
         display_update();                       /* between two events, not inside a callback */
         settings_file_update(SETTINGS_FILE_SETTLE);
         terminal_sync();
@@ -209,7 +211,7 @@ int gui_run(const struct multiboot_info *mbi)
 
         /* Wait for input or the next tick, unless some is there already. */
         uint32_t flags = irq_save();
-        if (!keyboard_pending() && !mouse_pending())
+        if (!keyboard_pending() && !mouse_pending() && !request_pending())
             input_wait();
         irq_restore(flags);
     }

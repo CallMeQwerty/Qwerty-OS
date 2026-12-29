@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define PIECE 128                               /* entries that tree_count reads at once */
+
 /* Removes the files in the directory p up to its first subdirectory, whose name it adds to p.
  * If something cannot be removed, p names it. */
 static int remove_files(struct path *p)
@@ -15,7 +17,7 @@ static int remove_files(struct path *p)
     int r, progress = 0, fd = vfs_open(path_text(p), VFS_READ);
     if (fd < 0)
         return fd;
-    while ((r = vfs_readdir(fd, &e)) == 1) {
+    while ((r = vfs_readdir(fd, &e, 1)) == 1) {
         r = path_add(p, e.name);
         progress = 1;
         if (r != 0 || e.type == VFS_DIR)
@@ -73,7 +75,7 @@ static int enqueue(struct queue *q, uint32_t dir, const char *name)
 
 int tree_count(const char *path, uint32_t *count)
 {
-    static struct vfs_dirent e;                 /* not on the stack: it is large */
+    static struct vfs_dirent piece[PIECE];      /* not on the stack: it is large */
     struct queue q;
     int r = 0;
     *count = 0;
@@ -90,9 +92,14 @@ int tree_count(const char *path, uint32_t *count)
             r = fd;
             break;
         }
-        while ((r = vfs_readdir(fd, &e)) == 1) {
-            ++*count;
-            if (e.type == VFS_DIR && (r = enqueue(&q, dir, e.name)) != 0)
+        while ((r = vfs_readdir(fd, piece, PIECE)) > 0) {
+            int n = r;
+            *count += (uint32_t)n;
+            r = 0;
+            for (int i = 0; i < n && r == 0; i++)
+                if (piece[i].type == VFS_DIR)
+                    r = enqueue(&q, dir, piece[i].name);
+            if (r != 0)
                 break;
         }
         vfs_close(fd);

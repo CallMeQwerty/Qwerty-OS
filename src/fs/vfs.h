@@ -117,10 +117,14 @@ int vfs_fstat(int fd, struct vfs_stat *out);
 
 /* ---------- directories ---------- */
 
-/* Reads the next entry of an open directory. Returns 1, or 0 at the end. "." and ".." are not
- * listed, and the order is the file system's. An entry that is added, removed or renamed
- * during a listing may be in it or not; every other entry is in it once. */
-int vfs_readdir(int fd, struct vfs_dirent *out);
+/* Reads the next entries of an open directory into out, which has room for max of them, at least
+ * one. Returns how many it read, or 0 at the end. "." and ".." are not listed, and the order is the
+ * file system's. An entry that is added, removed or renamed during a listing, between two calls,
+ * may be in it or not; every other entry is in it once. What a call returns was all there at one
+ * moment. An error that comes after some entries is returned by the next call.
+ * Other threads wait for the file systems during a call, and the caller may wait for them before
+ * each: so many entries at a time are quicker, but not a whole directory. */
+int vfs_readdir(int fd, struct vfs_dirent *out, uint32_t max);
 
 int vfs_stat(const char *path, struct vfs_stat *out);
 int vfs_mkdir(const char *path);
@@ -162,9 +166,12 @@ int vfs_mount(const char *path, struct filesystem *fs);
 /* Takes the file system mounted at path out of the tree and frees it. VFS_ERR_BUSY while it
  * has open files or another file system is mounted in it. */
 int vfs_unmount(const char *path);
-/* Has every disk write out its own cache, to be called before the machine is switched off. All
- * changes are with the disks already, so this matters only if their power goes too. Returns 0
- * or the first error, after trying them all. */
+/* Has every disk write out its own cache. All changes are with the disks already, so this matters
+ * only if their power goes too. Returns 0 or the first error, after trying them all. */
 int vfs_sync(void);
+/* The same before the machine is switched off or starts again: waits until nobody is in the middle
+ * of a change, and lets nobody begin another one. Afterwards the caller must not use a file any
+ * more, and every other thread that does waits forever. */
+int vfs_stop(void);
 
 #endif

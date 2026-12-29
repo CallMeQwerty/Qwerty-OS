@@ -31,6 +31,10 @@
 
 #define ESC 0x1B
 
+/* Entries to read at once. For each piece the desktop may have to wait for a step of a command that
+ * uses the disk, so there must not be many pieces. */
+#define PIECE 128
+
 static struct window *window;
 static struct widget_panel panel;
 
@@ -197,13 +201,19 @@ static void listing_sort(struct listing *l)
 /* Reads the folder at path into *l. After an error, *l is empty. */
 static int listing_read(struct listing *l, const char *path)
 {
-    static struct vfs_dirent e;                 /* not on the stack: it is large */
+    static struct vfs_dirent piece[PIECE];      /* not on the stack: it is large */
     memset(l, 0, sizeof(*l));
     int r, fd = vfs_open(path, VFS_READ);
     if (fd < 0)
         return fd;
-    while ((r = vfs_readdir(fd, &e)) == 1 && (r = listing_add(l, &e)) == 0)
-        ;
+    while ((r = vfs_readdir(fd, piece, PIECE)) > 0) {
+        int n = r;
+        r = 0;
+        for (int i = 0; i < n && r == 0; i++)
+            r = listing_add(l, &piece[i]);
+        if (r != 0)
+            break;
+    }
     vfs_close(fd);
     if (r != 0)
         listing_free(l);

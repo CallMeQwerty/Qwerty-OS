@@ -167,7 +167,7 @@ static int test_many_files(uint8_t *listed, uint32_t count)
             FAIL("%s has another file's contents\n", path);
     }
     int dir = vfs_open(in_base("/many"), VFS_READ);
-    while ((r = vfs_readdir(dir, &e)) == 1) {
+    while ((r = vfs_readdir(dir, &e, 1)) == 1) {
         unsigned i;
         if (e.type != VFS_FILE || e.size != sizeof(value) || memcmp(e.name, "file", 4) != 0 ||
             parse_uint(e.name + 4, &i) != 0 || i >= count || listed[i]++)
@@ -182,7 +182,7 @@ static int test_many_files(uint8_t *listed, uint32_t count)
     /* The directory is open, and goes all the same. */
     EXPECT(0, vfs_rmdir(in_base("/many")));
     EXPECT(0, vfs_seek(dir, 0, VFS_SEEK_START));
-    EXPECT(0, vfs_readdir(dir, &e));
+    EXPECT(0, vfs_readdir(dir, &e, 1));
     EXPECT(0, vfs_close(dir));
     kprintf("fstest: %u files in one directory, listed and removed\n", count);
     return 0;
@@ -309,7 +309,7 @@ static int test_limits(void)
     heap_fail_after(-1);
     heap_get_stats(&after);
     EXPECT(VFS_ERR_NO_MEMORY, r);
-    EXPECT(before.used_bytes, after.used_bytes);
+    EXPECT(before.own_bytes, after.own_bytes);
     EXPECT(1, vfs_write(fd, "x", 1));
     EXPECT(999999, vfs_seek(fd, 999999, VFS_SEEK_START));
     EXPECT(2, vfs_read(fd, path, 2));
@@ -319,10 +319,10 @@ static int test_limits(void)
     EXPECT(1, vfs_write(fd, "x", 1));
     EXPECT(0, vfs_truncate(fd, 1));
     heap_get_stats(&after);                     /* one block and a short table are left */
-    EXPECT(1, after.used_bytes < before.used_bytes + 4096 + 100);
+    EXPECT(1, after.own_bytes < before.own_bytes + 4096 + 100);
     EXPECT(0, vfs_truncate(fd, 0));
     heap_get_stats(&after);
-    EXPECT(before.used_bytes, after.used_bytes);
+    EXPECT(before.own_bytes, after.own_bytes);
     EXPECT(0, vfs_close(fd));
     EXPECT(0, vfs_unlink(BASE "/big"));
 
@@ -417,7 +417,7 @@ static int test_no_memory(uint8_t *data, uint8_t *buf)
             if (r == 0)
                 break;
             EXPECT(VFS_ERR_NO_MEMORY, r);
-            EXPECT(before.used_bytes, after.used_bytes);
+            EXPECT(before.own_bytes, after.own_bytes);
             EXPECT(VFS_ERR_NOT_FOUND, vfs_stat(BASE "/no/new", &st));
             EXPECT(0, vfs_stat(BASE "/no/file", &st));
             EXPECT(100, st.size);
@@ -950,7 +950,7 @@ static int check_listing(struct model *m, const char *dir)
     int fd = vfs_open(dir, VFS_READ), r;
     if (fd < 0)
         FAIL("%s: %s\n", dir, vfs_error_text(fd));
-    while ((r = vfs_readdir(fd, &d)) == 1) {
+    while ((r = vfs_readdir(fd, &d, 1)) == 1) {
         ksnprintf(m->other, PATH_SIZE, "%s/%s", dir, d.name);
         struct entry *e = find(m, m->other);
         if (!e || seen[e - m->entries]++ || e->object->type != d.type || e->object->size != d.size)
@@ -1072,10 +1072,11 @@ static int check_heap(const struct heap_stats *start)
     heap_check();
     heap_trim();
     heap_get_stats(&now);
-    if (now.allocations != start->allocations || now.used_bytes != start->used_bytes ||
-        now.size != start->size)
-        FAIL("the heap has %u bytes in %u blocks in use, it had %u in %u\n", now.used_bytes,
-             now.allocations, start->used_bytes, start->allocations);
+    if (now.own_blocks != start->own_blocks || now.own_bytes != start->own_bytes ||
+        (now.others == start->others && now.size != start->size))
+        FAIL("%d bytes in %d blocks were not given back, or the heap grew from %u to %u bytes\n",
+             now.own_bytes - start->own_bytes, now.own_blocks - start->own_blocks, start->size,
+             now.size);
     return 0;
 }
 
@@ -1096,10 +1097,9 @@ static int run_tests(struct model *m, uint32_t operations)
         return -1;
     /* Everything was removed: only the empty file systems may be left. */
     heap_get_stats(&after);
-    if (after.allocations != before.allocations || after.used_bytes != before.used_bytes)
-        FAIL("removed files kept %d bytes in %d blocks\n",
-             (int)(after.used_bytes - before.used_bytes),
-             (int)(after.allocations - before.allocations));
+    if (after.own_blocks != before.own_blocks || after.own_bytes != before.own_bytes)
+        FAIL("removed files kept %d bytes in %d blocks\n", after.own_bytes - before.own_bytes,
+             after.own_blocks - before.own_blocks);
     return 0;
 }
 

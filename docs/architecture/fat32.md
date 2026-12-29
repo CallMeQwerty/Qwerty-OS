@@ -92,10 +92,13 @@ a cluster.
   second one before that.
 - **FSInfo.** This sector has the number of free clusters, which would be wrong most of the
   time. The first change of a session sets it to "unknown", which every system understands.
-  `halt` and `reboot` put the number back. The driver itself never believes it, and counts.
-  "Unknown" at the start of a session means that the last one was cut off, and it stays until
-  something changes, because until then the two FATs may differ. A session that only reads writes
-  nothing at all.
+  `halt` and `reboot` put the number back. The driver itself never believes it, and counts when
+  it mounts the disk: that reads the whole FAT, and later all other threads would have to wait
+  for it. In QEMU without KVM it takes 40 ms of the boot with the usual disk of 512 MiB. Smaller
+  disks can have smaller clusters, and more of them: 256 MiB take 190 ms. Very large ones take
+  longer than half a second, 8 GiB 650 ms. "Unknown" at the start of a session means that the
+  last one was cut off, and it stays until something changes, because until then the two FATs
+  may differ. A session that only reads writes nothing at all.
 - **Flushes.** The disk has its own cache, which only a power cut can empty, not the end of QEMU.
   It saves the sectors in any order. So the driver flushes it where one of them relies on another:
   - when a file grows, after its chain and its contents and before the entry has the new size. If

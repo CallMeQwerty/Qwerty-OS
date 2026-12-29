@@ -130,7 +130,7 @@ static void list_directory(const char *typed, const char *path)
         files_fail(typed, fd);
         return;
     }
-    while ((r = vfs_readdir(fd, &e)) == 1)
+    while ((r = vfs_readdir(fd, &e, 1)) == 1)
         list_entry(e.name, e.type, e.size);
     vfs_close(fd);
     if (r < 0)

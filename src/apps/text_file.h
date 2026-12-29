@@ -13,7 +13,7 @@
 struct text_print {
     uint32_t len;
     uint64_t hash;
-    uint32_t seen;                              /* vfs_changes() when it was so */
+    uint32_t seen;                              /* vfs_changes() then, or a little before */
 };
 
 /* Loads the file at path into *t, with the caret at the start, and its print into *print. After

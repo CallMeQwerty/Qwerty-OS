@@ -20,6 +20,7 @@
 #include "kernel/multiboot.h"
 #include "kernel/panic.h"
 #include "kernel/pmm.h"
+#include "kernel/request.h"
 #include "kernel/thread.h"
 #include "kernel/vmm.h"
 #include "shell/shell.h"
@@ -96,7 +97,10 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
     shell_init(mbi);
     settings_file_watch();
     for (;;) {
-        shell_input(console_getchar());
-        settings_file_update(0);                /* nothing runs later that could save */
+        int c = console_getkey();
+        if (c >= 0)
+            shell_input((char)c);
+        request_serve();
+        settings_file_update(0);                /* at once: there is no desktop to keep smooth */
     }
 }

@@ -165,8 +165,9 @@ build/hosttest/thread_test: tests/host/thread_test.c build/hosttest/thread_kerne
 
 # The kernel's code in it calls a function of the test at every branch, where an interrupt can come.
 # -O0 keeps small functions, which count as branches too.
-build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kernel/pmm.c \
-    src/kernel/vmm.c src/drivers/block.c src/drivers/rtc.c $(THREADHDR)
+build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kernel/request.c \
+    src/kernel/pmm.c src/kernel/vmm.c src/drivers/block.c src/drivers/input.c src/drivers/rtc.c \
+    $(THREADHDR)
 	@mkdir -p $(@D)
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 \
 	    -fsanitize-coverage=trace-pc -r -o $@ $(filter %.c,$^)

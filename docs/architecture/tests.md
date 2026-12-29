@@ -451,6 +451,10 @@ ticks, a wake-up was lost. Then the test makes each mistake that must panic, suc
 the wrong order, and compares the message. AddressSanitizer does not know threads that change
 stacks, so this test runs with the other sanitizer only.
 
+Five threads at once ask `main` for something (`kernel/request.c`), which waits as the event loop
+does. Each request must run there, one at a time, and be done when its thread goes on, and it must
+wake `main` at once and not only with the next tick.
+
 Four more parts run code that is only right with its lock, or with interrupts off: several
 threads take and free page frames (`kernel/pmm.c`), map pages where there is no page table yet
 (`kernel/vmm.c`), use two disks whose driver counts its callers (`drivers/block.c`), and read
@@ -510,7 +514,8 @@ line end, and saves while memory runs out at each point in turn, on a disk that 
 number of bytes, and on one that cannot rename: the old file must be whole after a save that
 failed, with nothing new left next to it, and a file that had the second name before must stay.
 Undoing must lead back to the text that counts as saved, after a save, one that failed, and one as
-another file.
+another file. While a file is loaded or saved, another thread writes to it, after each of the
+unlocks in turn. If the file then has something else than the text, the editor must notice.
 
 `tests/host/display_test.c` runs `gui/display.c`, `gui/gfx.c` and `drivers/bga.c` with a simulated
 display adapter, whose framebuffer it looks at. It has what QEMU's adapter does not do: little

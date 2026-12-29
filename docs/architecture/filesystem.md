@@ -44,12 +44,13 @@ vfs_close(fd);
 | --- | --- |
 | `vfs_open`, `vfs_close`, `vfs_dup` | Descriptors. The flags are `VFS_READ`, `VFS_WRITE`, `VFS_CREATE`, `VFS_EXCLUSIVE`, `VFS_TRUNCATE` and `VFS_APPEND` |
 | `vfs_read`, `vfs_write`, `vfs_seek`, `vfs_truncate`, `vfs_fstat` | An open file |
-| `vfs_readdir` | The next entry of a directory opened with `VFS_READ`, with its name, type and size |
+| `vfs_readdir` | The next entries of a directory opened with `VFS_READ`, as many as the caller has room for, each with its name, type and size |
 | `vfs_stat`, `vfs_mkdir`, `vfs_unlink`, `vfs_rmdir`, `vfs_rename` | Files and directories by path |
 | `vfs_same`, `vfs_is_inside`, `vfs_has_mount` | How paths relate: the same file, a directory in another one, a mount point at or below a directory |
 | `vfs_changes` | A number that changes with the tree: is a listing still right? |
 | `vfs_mount`, `vfs_unmount` | File systems |
-| `vfs_sync` | Has the disks write out their own caches, before the machine is switched off |
+| `vfs_sync` | Has the disks write out their own caches |
+| `vfs_stop` | The same before the machine is switched off, and keeps every other thread from beginning another change |
 | `vfs_error_text` | Words for an error code |
 
 - **Errors.** A call returns 0 or a count, or a negative `VFS_ERR_` code. `vfs_error_text`
@@ -61,7 +62,15 @@ vfs_close(fd);
   device: contents, size and directory entry. Closing the QEMU window ends a session without
   warning, so nothing may still be in kernel memory. That is why the example does not check
   `vfs_close`: with a valid descriptor it cannot fail or lose data. A drive also has a cache of
-  its own, which only a power cut can empty. `vfs_sync` flushes it; `halt` and `reboot` call that.
+  its own, which only a power cut can empty. `halt` and `reboot` call `vfs_stop`, which waits
+  until no other thread is in the middle of a call, flushes that cache and keeps the lock for
+  good. So the power never goes in the middle of a change.
+- **A folder in pieces.** `vfs_readdir` fills an array of the caller's and returns how many
+  entries it put there, or 0 at the end. The other threads wait during a call, so how long they
+  wait, and how much memory a listing takes, depends on the array and not on the folder. The
+  entries of one call were all there at the same moment. What changes between two calls can be
+  in the listing or not ([below](#in-use-moved-removed)); `vfs_changes` tells whether something
+  did.
 - **Short reads.** Fewer bytes than asked for means the end of the file and nothing else. If a
   part cannot be read, `vfs_read` returns an error.
 - **Short writes.** `vfs_write` can stop halfway, when memory or space runs out or the device

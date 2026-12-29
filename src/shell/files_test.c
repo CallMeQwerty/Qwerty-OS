@@ -181,7 +181,7 @@ static int entries(const char *path, const char *name, int *found)
     struct vfs_dirent e;
     int count = 0, fd = vfs_open(path, VFS_READ);
     *found = 0;
-    while (vfs_readdir(fd, &e) == 1) {
+    while (vfs_readdir(fd, &e, 1) == 1) {
         count++;
         *found |= strcmp(e.name, name) == 0;
     }
@@ -569,7 +569,7 @@ int files_test(void)
         kprintf("fstest: FAILED: a file or directory was not let go of\n");
         r = -1;
     } else if (r == 0 &&
-               (after.allocations != before.allocations || after.used_bytes != before.used_bytes)) {
+               (after.own_blocks != before.own_blocks || after.own_bytes != before.own_bytes)) {
         kprintf("fstest: FAILED: the commands did not give back all their memory\n");
         r = -1;
     }
