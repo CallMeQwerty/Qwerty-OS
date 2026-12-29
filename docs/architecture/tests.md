@@ -172,9 +172,9 @@ system can be tested without a display:
 The test disks are in the script's temporary folder; `disk.img` is never used.
 
 `make iso-test` boots the CD image instead, with the same script (`--iso`). GRUB must start the
-kernel and load the archive: `fstest files` must show the files of `initrd/` there too. `mem` must
-show that GRUB put its own data below 1 MiB and the archive right behind the kernel, where the
-[kernel can read them](memory.md#paging).
+kernel and load the archive: `fstest files` must show the files of `initrd/` there too. `mem`
+must show that GRUB put its own data below 1 MiB and the archive below 16 MiB, where the [kernel
+can read them](memory.md#paging).
 
 ### Sessions
 

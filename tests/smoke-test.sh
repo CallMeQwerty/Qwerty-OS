@@ -451,8 +451,8 @@ if [ -n "$ISO" ]; then
     stop_qemu
     check "Graphics: 1024x768, 32-bit"
     check "GRUB"
-    # However much RAM there is, GRUB puts its data below 1 MiB and the archive right behind the
-    # kernel. The kernel reaches the first 256 MiB.
+    # However much RAM there is, GRUB puts its data below 1 MiB and the archive in the lowest free
+    # place above that. The kernel reaches the first 256 MiB.
     grep "^Boot [dm]" "$LOG" || true
     check "^Boot data:    at 0x000"
     check "^Boot module:  0x00[0-9a-f]* - 0x00"

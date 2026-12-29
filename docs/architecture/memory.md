@@ -161,9 +161,10 @@ shell. The desktop needs about 5.1 MiB of RAM; `-m 5M` is just too little.
 - **What the boot loader left** is read in place, so it must be in the direct map, and it is,
   however much RAM there is. GRUB puts its data between `0x10000` and `0xA0000`: the Multiboot
   information, the memory map, the list of modules and the strings. The modules get the lowest
-  free place from 1 MiB up, right behind the kernel (`grub-core/loader/multiboot.c` and
-  `i386/multiboot_mbi.c` in GRUB's source). QEMU does it much the same way. `mem` shows both
-  places, and `make iso-test` checks them with GRUB and 3 GiB of RAM. Should another boot
+  free place from 1 MiB up (`grub-core/loader/multiboot.c` and `i386/multiboot_mbi.c` in GRUB's
+  source). With 3 GiB of RAM that is `0x10000` for the data, and for the archive `0x2DE000`,
+  about 1 MiB behind the kernel. QEMU puts the modules right behind the kernel. `mem` shows
+  both places, and `make iso-test` checks them with GRUB and 3 GiB of RAM. Should another boot
   loader put its data above 256 MiB, the kernel panics and says which part is out of reach
   (`bootinfo_init`). An archive with the initial files that does not end below 256 MiB is left
   out, with a message; the rest of the system starts.
