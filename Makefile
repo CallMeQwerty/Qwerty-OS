@@ -148,18 +148,21 @@ sdk:
 programs: sdk
 	@$(MAKE) --no-print-directory -C build/sdk/template SDK=.. BUILD=../../programs
 
-# Runs on this machine, not in QEMU: the scheduler with interrupts at random moments, the IDE
-# driver with simulated drives that are slow or stop, the keyboard driver with the scan codes of
-# real keyboards, the console with random output and scrolling, the screen resolution with display
-# adapters that refuse a mode and a heap that runs out, the settings file with a disk that fails,
-# the Text Editor's text with random edits and files that cannot be saved, the reader of programs
-# with damaged files, the FAT32 driver with disks that fail or are switched off, the script that
-# makes the image, and programs whose system calls the test answers.
+# Runs on this machine, not in QEMU: printf next to that of this machine, the scheduler with
+# interrupts at random moments, the IDE driver with simulated drives that are slow or stop, the
+# keyboard driver with the scan codes of real keyboards, the console with random output and
+# scrolling, the screen resolution with display adapters that refuse a mode and a heap that runs
+# out, the settings file with a disk that fails, the Text Editor's text with random edits and files
+# that cannot be saved, the reader of programs with damaged files, the FAT32 driver with disks that
+# fail or are switched off, the script that makes the image, and programs whose system calls the
+# test answers.
 ELF_FILES := $(addprefix build/hosttest/elf/,static pie object 64-bit debug)
-hosttest: build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyboard_test \
+hosttest: build/hosttest/printf_test \
+    build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyboard_test \
     build/hosttest/console_test build/hosttest/display_test build/hosttest/settings_test \
     build/hosttest/text_test build/hosttest/elf_test $(ELF_FILES) build/hosttest/fat32.so \
     programs hosttest-program
+	build/hosttest/printf_test
 	build/hosttest/thread_test
 	build/hosttest/ata_test
 	build/hosttest/keyboard_test
@@ -184,16 +187,22 @@ build/hosttest/thread_test: tests/host/thread_test.c build/hosttest/thread_kerne
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -fno-pie -no-pie -o $@ \
 	    $(filter %.c %.o,$^)
 
-# The kernel's code in it calls a function of the test at every branch, where an interrupt can come.
-# -O0 keeps small functions, which count as branches too. The test puts the kernel's image at
-# 0xC0080000, further from the code than other memory models and position-independent code reach.
+# The kernel's code in it calls a function of the test at every branch and before every access to
+# memory, where an interrupt can come. The second kind of call is meant for ThreadSanitizer, whose
+# place the test takes. -O0 keeps small functions and all accesses. The test puts the kernel's image
+# at 0xC0080000, further from the code than other memory models and position-independent code reach.
 build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kernel/request.c \
-    src/kernel/pmm.c src/kernel/vmm.c src/kernel/bootinfo.c src/drivers/block.c \
-    src/drivers/input.c src/drivers/rtc.c src/fs/initrd.c \
-    $(THREADHDR)
+    src/kernel/pmm.c src/kernel/vmm.c src/kernel/bootinfo.c src/kernel/console.c \
+    src/drivers/block.c src/drivers/input.c src/drivers/rtc.c src/fs/initrd.c src/shell/input.c \
+    src/lib/printf.c $(THREADHDR)
 	@mkdir -p $(@D)
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 -fno-pie -mcmodel=large \
-	    -fsanitize-coverage=trace-pc -r -o $@ $(filter %.c,$^)
+	    -fsanitize-coverage=trace-pc -fsanitize=thread -r -o $@ $(filter %.c,$^)
+
+# The test includes printf.c, to reach what is static in there.
+build/hosttest/printf_test: tests/host/printf_test.c src/lib/printf.c src/lib/printf.h
+	@mkdir -p $(@D)
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $<
 
 build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/block.c \
     $(HOSTLOCKS) $(wildcard src/drivers/*.h src/kernel/*.h tests/host/include/*/*/*.h)
@@ -212,7 +221,8 @@ build/hosttest/console_test: tests/host/console_test.c src/kernel/console.c src/
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
 build/hosttest/text_test: tests/host/text_test.c src/apps/text.c src/apps/text_file.c \
-    src/fs/vfs.c src/fs/ramfs.c src/fs/path.c $(HOSTLOCKS) src/apps/text.h src/apps/text_file.h \
+    src/fs/vfs.c src/fs/ramfs.c src/fs/path.c src/fs/tree.c $(HOSTLOCKS) src/apps/text.h \
+    src/apps/text_file.h \
     $(wildcard src/fs/*.h src/kernel/*.h src/lib/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)

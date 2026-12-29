@@ -175,6 +175,38 @@ session() {
     fi
 }
 
+# typing_session: types while a command runs. The lines must wait until it is over, more of them
+# than the shell's queue of 256 keys holds, and none may be lost. Ctrl+C must throw them away, but
+# not stop the command, and not what is typed after it.
+typing_session() {
+    session typing <<'EOF' || return 1
+> sleep 700
+> echo 1 This line is typed while a command runs, and it is long, to fill the queue.
+1 This line is typed while a command runs, and it is long, to fill the queue.
+> echo 2 This line is typed while a command runs, and it is long, to fill the queue.
+2 This line is typed while a command runs, and it is long, to fill the queue.
+> echo 3 This line is typed while a command runs, and it is long, to fill the queue.
+3 This line is typed while a command runs, and it is long, to fill the queue.
+> echo 4 This line is typed while a command runs, and it is long, to fill the queue.
+4 This line is typed while a command runs, and it is long, to fill the queue.
+> echo 5 This line is typed while a command runs, and it is long, to fill the queue.
+5 This line is typed while a command runs, and it is long, to fill the queue.
+EOF
+    type_line 'sleep 3000' &&
+        wait_until "the start of 'sleep 3000'" seen '^> sleep 3000' &&
+        type_line 'echo dropped' &&
+        printf '\003' >&3 &&
+        type_line 'echo kept' || return 1
+    prompts=$((prompts + 3))
+    wait_until "the prompt after Ctrl+C" prompts_at_least "$prompts" || return 1
+    typed=$(tr -d '\r' < "$LOG" | sed -n '/^> sleep 3000$/,$p' | tr '\n' '|')
+    if [ "$typed" = '> sleep 3000|> ^C|> echo kept|kept|> ' ]; then
+        echo "ok    Ctrl+C during a command drops what was typed before it"
+    else
+        error "Ctrl+C during a command: $typed"
+    fi
+}
+
 dump_log() {
     echo "--- serial output ($1) ---"
     tr -d '\r' < "$LOG"
@@ -253,9 +285,14 @@ unmapped_pages() {
     sed -n 's/^  \(c0[0-3][0-9a-f][0-9a-f]\)000-\1fff  not mapped.*/\1/p' "$LOG" | sort -u
 }
 
-# There must be one, the guard page below the boot stack.
-check_stack_guard() {
-    check "^  c0001000-c0[0-3][0-9a-f]*fff -> 00001000  4 KiB pages, read/write"
+# The kernel's code and constants must be read-only, up to its first variable. There must be one page
+# that is not mapped, the guard page below the boot stack.
+check_kernel_pages() {
+    # The kernel goes by the same symbol. D: it is really where the variables are, and not in front of
+    # the constants, which would leave them writable.
+    kernel_data=$(nm "$KERNEL" | sed -n 's/ D kernel_data$//p')
+    check "^  c0001000-c00fffff -> 00001000  4 KiB pages, read/write"
+    check "^  c0100000-$(printf '%x' $((0x${kernel_data:-0} - 1))) -> 00100000  4 KiB pages, read-only"
     check "^  c0[0-3][0-9a-f]*000-c03fffff -> 00[0-3][0-9a-f]*000  4 KiB pages, read/write"
     if [ "$(unmapped_pages | wc -l)" -eq 1 ]; then
         echo "ok    page 0x$(unmapped_pages)000 is not mapped, the boot stack's guard"
@@ -878,6 +915,7 @@ wait_for_shell &&
     run 'threadtest' &&
     run 'threads' &&
     file_session &&
+    typing_session &&
     run 'help files' &&
     run 'uptime' &&
     run 'color 0015' &&
@@ -913,19 +951,21 @@ check "^Kernel heap at 0xd0000000, self-test passed\."
 # left out: the first one, and the guard page below the boot stack. The heap's pages follow at
 # 0xd0000000, the desktop's back buffer among them. Their frames come from above those 256 MiB.
 # Then there is nothing up to 0xfe800000, where the devices are: QEMU's framebuffer, 3 MiB at
-# 0xfd000000 in physical memory, is mapped there, uncached. Below the last 4 MiB is the idle
-# thread's stack, with nothing mapped around it. The last 4 MiB must be free again after the paging
-# self-test, which borrows them.
+# 0xfd000000 in physical memory, is mapped there, uncached. Below the last 4 MiB are the stacks of
+# the idle thread and of the shell's, with nothing mapped around them. The last 4 MiB must be free
+# again after the paging self-test, which borrows them.
 check "^Paging: on (CR0.PG = 1, CR4.PSE = 1)"
 check "^  00000000-c0000fff  not mapped"
-check_stack_guard
+check_kernel_pages
 check "^  c0400000-cfffffff -> 00400000  4 MiB pages, read/write"
 check "^  d0000000-d0[0-9a-f]* -> 10[0-9a-f]*  4 KiB pages, read/write"
 check "^  d0[0-9a-f]*-fe7fffff  not mapped"
 check "^  fe800000-feafffff -> fd000000  4 KiB pages, read/write, uncached"
 check "^  feb00000-ff803fff  not mapped"
 check "^  ff804000-ff80[4-7]fff -> 10[0-9a-f]*  4 KiB pages, read/write"
-check "^  ff808000-ffffffff  not mapped"
+check "^  ff808000-ff80bfff  not mapped"
+check "^  ff80c000-ff80[c-f]fff -> 10[0-9a-f]*  4 KiB pages, read/write"
+check "^  ff810000-ffffffff  not mapped"
 check "Graphics: 1024x768, 32-bit, framebuffer at 0xfd000000"
 check "Type 'help' for a list of commands."
 check "^CMOS clock, 1024x768 desktop with windows"
@@ -944,10 +984,14 @@ check "^fstest: passed"
 # 'fstest shell' is the second one. Its cat must keep the bytes of a binary file that would
 # clear the screen or move the cursor away from the terminal.
 check "^fstest: 300 directories inside each other, copied, moved and removed"
+check "^fstest: cp and mv lost nothing while another thread changed the files"
+check "^fstest: another thread could not change an unfinished copy"
+check "^fstest: rm removed nothing else while another thread moved the directory"
 check "^tab	here.\?$"
 check "^bytes ?\[2J?????\..\?$"
 check "^no end?.\?$"
 check "^cp: /fstest/m/copy0\.tmp: an unfinished copy may be left"
+check "^mv: /fstest/m/copy0\.tmp: an unfinished copy may be left"
 check "^mv: b: the current directory is gone"
 if [ "$(grep -c '^fstest: passed' "$LOG")" -ne 2 ]; then
     error "'fstest' or 'fstest shell' did not pass"
@@ -959,7 +1003,8 @@ for n in 1 2 3 4; do
     check "^threadtest: thread $n of 4 wrote and read 200 files, 3000 bytes each.\?$"
 done
 check "^threadtest: passed"
-check "^  main            running  [0-9]* of 16384 bytes of stack used"
+check "^  main            [a-z]* *[0-9]* of 16384 bytes of stack used"
+check "^  shell           running  [0-9]* of 16384 bytes of stack used"
 check "^  idle            ready    [0-9]* of 16384 bytes of stack used"
 if seen "^  test [0-9]"; then
     error "'threads' lists a thread of 'threadtest' that has ended"
@@ -1126,7 +1171,7 @@ check_free 1
 check "KERNEL PANIC: Page fault (exception 14) \*\*\*"
 check "^Address 0x00000000: page not present, read, kernel mode"
 check "cr2=00000000"
-check "^System halted\. Thread: main"
+check "^System halted\. Thread: shell"
 [ "$boot_failed" -eq 0 ] || dump_log "fifth boot"
 
 # Sixth boot: 'crash heap' frees a block twice. The heap must panic with the double free
@@ -1189,6 +1234,8 @@ wait_for_shell &&
     run 'mouse 8' &&
     run 'widgets' &&
     run 'about' &&
+    typing_session &&
+    run 'threadtest 20' &&
     type_line 'halt' &&
     wait_until "QEMU to power off after 'halt'" qemu_stopped
 stop_qemu
@@ -1196,7 +1243,7 @@ stop_qemu
 check "^Kernel heap at 0xd0000000, self-test passed\."
 check "^Display adapter found, but setting up graphics failed"
 check "Staying in text mode\."
-check_stack_guard
+check_kernel_pages
 check "^  c0400000-cfffffff  not mapped"
 check "^  d0000000-d00[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
 check "^heaptest: all freed, heap as before"
@@ -1207,17 +1254,19 @@ check "^The clock format applies to the desktop only, which is not running\."
 check "^The mouse speed applies to the desktop only, which is not running\."
 check "^widgets: the desktop is not running"
 check "^CMOS clock, text mode, console"
+check "^threadtest: passed"
 if seen "KERNEL PANIC" || seen "^Graphics:"; then
     error "kernel panicked or started the desktop with 4 MiB of RAM"
 fi
 # The failed back buffer must have given back every frame it took: what 'free' shows
-# as free is what the boot line counted before the desktop tried to start.
+# as free is what the boot line counted before the desktop tried to start, less the 16 KiB
+# for the stack of the shell's thread.
 boot_free=$(free_page_frames)
 now_free=$(free_row "$(free_output 1)" free)
-if [ -z "$boot_free" ] || [ -z "$now_free" ] || [ "$now_free" -ne $((boot_free * 4)) ]; then
+if [ -z "$boot_free" ] || [ -z "$now_free" ] || [ "$now_free" -ne $((boot_free * 4 - 16)) ]; then
     error "${now_free:-no} KiB free after the failed back buffer, ${boot_free:-no} frames at boot"
 else
-    echo "ok    the failed back buffer gave back its frames: $now_free KiB free, as at boot"
+    echo "ok    the failed back buffer gave back its frames: $now_free KiB free"
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "eighth boot"
 
@@ -1648,8 +1697,8 @@ check_disk_files "$WORK/settings2.img" "$WORK/settings2/disk" $((63 * 512))
 
 # Twenty-fourth boot: 'crash stack' has a thread use up its stack. The CPU cannot push the page
 # fault's frame on it any more, so the panic must come from the double fault, on a stack of its
-# own, with the thread's name and the address in the 16 KiB below the stack, which is the second one
-# after idle's. Without that task the PC would reset, which ends QEMU.
+# own, with the thread's name and the address in the 16 KiB below the stack, which is the third one
+# after idle's and the shell's. Without that task the PC would reset, which ends QEMU.
 boot stack
 wait_for_shell &&
     type_line 'crash stack' &&
@@ -1658,11 +1707,11 @@ stop_qemu
 
 check "KERNEL PANIC: Stack overflow \*\*\*"
 check "^The thread \"deep\" ran into the guard page below its stack\."
-check "cr2=ff80b[0-9a-f]\{3\}"
+check "cr2=ff813[0-9a-f]\{3\}"
 check "^System halted\. Thread: deep"
 [ "$boot_failed" -eq 0 ] || dump_log "twenty-fourth boot"
 
-# Twenty-fifth boot: 'crash full' runs an invalid instruction with 900 bytes of the boot stack
+# Twenty-fifth boot: 'crash full' runs an invalid instruction with 900 bytes of the shell's stack
 # left. A panic takes more, so it must go to a stack of its own. If it did not, a stack overflow
 # would follow as a second panic, which the screen would not show.
 boot full
@@ -1672,7 +1721,7 @@ wait_for_shell &&
 stop_qemu
 
 check "KERNEL PANIC: Invalid opcode (exception 6) \*\*\*"
-check "esp=c0[0-3][0-9a-f][0-9a-f]384"
+check "esp=ff80c384"
 check "^System halted\."
 if [ "$(grep -c "KERNEL PANIC" "$LOG")" -ne 1 ]; then
     error "a panic with little stack left ran into another one"
@@ -1735,7 +1784,7 @@ stop_qemu
 
 check "KERNEL PANIC: Page fault (exception 14) \*\*\*"
 check "^Address 0x00100000: page not present, read, kernel mode"
-check "^System halted\. Thread: main"
+check "^System halted\. Thread: shell"
 [ "$boot_failed" -eq 0 ] || dump_log "twenty-ninth boot"
 
 # Thirtieth boot: the archive ends above the first 256 MiB of RAM, which are all that the kernel can
@@ -1784,6 +1833,18 @@ check "KERNEL PANIC: No RAM left below 256 MiB for the kernel's page tables\. \*
 check "^Boot modules, such as the initial files, take 26[0-9]* KiB of it\."
 [ "$boot_failed" -eq 0 ] || dump_log "thirty-second boot"
 rm "$WORK/huge.tar"
+
+# Thirty-third boot: 'crash code' writes to a function of the kernel's.
+boot code
+wait_for_shell &&
+    type_line 'crash code' &&
+    wait_until "the panic screen" null_read_done
+stop_qemu
+
+check "KERNEL PANIC: Page fault (exception 14) \*\*\*"
+check "^Address 0xc01[0-9a-f]*: protection violation, write, kernel mode"
+check "^System halted\. Thread: shell"
+[ "$boot_failed" -eq 0 ] || dump_log "thirty-third boot"
 
 # The boot with the bad disks, which ran beside the others.
 wait "$BAD_DISKS_PID" || failed=1

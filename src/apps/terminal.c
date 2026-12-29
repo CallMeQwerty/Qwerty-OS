@@ -1,5 +1,6 @@
 #include "apps/terminal.h"
 #include "drivers/keyboard.h"
+#include "drivers/timer.h"
 #include "gui/app.h"
 #include "gui/gfx.h"
 #include "gui/icons.h"
@@ -7,7 +8,8 @@
 #include "gui/widget.h"
 #include "gui/wm.h"
 #include "kernel/console.h"
-#include "shell/shell.h"
+#include "lib/kstring.h"
+#include "shell/input.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -26,9 +28,15 @@
 /* How far Page Up and Page Down go: one line stays in view. */
 #define PAGE (CONSOLE_ROWS - 1)
 
+/* A command that runs for longer than this has its name in the title bar, so that the Terminal
+ * does not look stuck without a prompt. Most are over sooner, and the title bar does not
+ * flicker. */
+#define BUSY_AFTER (TIMER_HZ / 2)
+
 static struct window *term_window;
 static struct widget_panel panel;               /* the scrollbar's */
 static struct widget bar;                       /* hidden at the end of the output */
+static char busy_with[SHELL_NAME_MAX];          /* the command in the title bar, or empty */
 
 static void terminal_draw(struct window *w, struct rect damage)
 {
@@ -108,6 +116,18 @@ static void update_bar(void)
     widget_set_visible(&bar, shown);
 }
 
+static void update_title(void)
+{
+    char name[SHELL_NAME_MAX];
+    uint32_t since;
+    if (!shell_running(name, &since) || timer_ticks() - since < BUSY_AFTER)
+        name[0] = '\0';
+    if (strcmp(name, busy_with) == 0)
+        return;
+    memcpy(busy_with, name, sizeof(name));
+    wm_set_note(term_window, busy_with);
+}
+
 static void terminal_destroy(struct window *w)
 {
     (void)w;
@@ -165,6 +185,7 @@ void terminal_sync(void)
         wm_invalidate_content(term_window, rect_make(0, first * GFX_GLYPH_H, TERM_W,
                                                      (last - first + 1) * GFX_GLYPH_H));
     update_bar();
+    update_title();
 }
 
 void terminal_show_end(void)

@@ -19,8 +19,8 @@ the threads' stacks have addresses of their own above it. Everything else faults
 | `0x000A0000` | `0xC00A0000` | VGA plane memory window. Read once at boot to copy the font |
 | `0x000B8000` | `0xC00B8000` | VGA text buffer: 80x25 cells of character and attribute |
 | `0x00100000` (1 MiB) | `0x00100000` until paging is on | `.boot`: the Multiboot header and `_start` |
-| next 4 KiB boundary | `0xC0101000` | Kernel `.text` |
-| next 4 KiB boundary | the same + `0xC0000000` | `.rodata` |
+| next 4 KiB boundary | `0xC0101000` | Kernel `.text`, read-only |
+| next 4 KiB boundary | the same + `0xC0000000` | `.rodata`, read-only |
 | next 4 KiB boundary | the same + `0xC0000000` | `.data` |
 | next 4 KiB boundary | the same + `0xC0000000` | `.bss`: the boot stack's guard page, which is not mapped, the 16 KiB boot stack, the 8 KiB [panic stack](boot.md#the-panic-stack), the IDT, the two 128 KiB page frame bitmaps, the page directory and the first page table, the console's 1,025 lines, the font, driver queues |
 | wherever the boot loader put it | the same + `0xC0000000` | Multiboot information, memory map, command line and boot loader name, read in place. QEMU puts the first two below 1 MiB and the strings in the frame after the kernel |
@@ -48,11 +48,15 @@ Things to keep in mind:
   console works before the heap does.
 - **Stack guard page.** The page below the boot stack is not mapped, as below every [thread's
   stack](threads.md#threads), so a stack that grows out of its 16 KiB stops the kernel with a
-  [panic that says so](boot.md#double-faults-and-the-task-state-segments) instead of overwriting
-  what is below it. The page takes 4 KiB of RAM that nothing uses. A function with more than a
-  page of local variables could step over it, so the kernel is built with
+  [panic that says so](boot.md#double-faults-and-the-task-state-segments) instead of
+  overwriting what is below it. The page takes 4 KiB of RAM that nothing uses. A function with
+  more than a page of local variables could step over it, so the kernel is built with
   `-Wframe-larger-than=2048`, `-Wvla` and `-Walloca`. The deepest path measured, `cp -r` to a
-  FAT32 disk, takes 4,776 bytes. All other RAM, the kernel's code included, is writable.
+  FAT32 disk, takes 4,776 bytes.
+- **Read-only code.** `.text` and `.rodata` cannot be written to, not by the kernel either: a
+  stray write there is a [page fault](#paging) instead of a mistake that shows much later.
+  `.boot` before them is read-only too. All other RAM that is mapped is writable. `kernel_data`
+  in `linker.ld` is the first address after the read-only pages.
 - **Usable RAM** comes from the Multiboot memory map (`memory_usable` in
   `kernel/memory.c`): the sum of all type 1 (usable) entries, or `mem_lower + mem_upper` if
   there is no map, in KiB and split at 4 GiB. Without PAE the kernel can use only the RAM
@@ -150,10 +154,11 @@ self-test. Virtual addresses are `uintptr_t`, physical addresses `uint32_t`.
 | `0xFF800000`-`0xFFBFFFFF` | The [threads' stacks](threads.md#threads), each 16 KiB with at least 16 KiB below it that are not mapped, backed by any free frames | 4 KiB pages through `vmm_map` |
 | `0xFFC00000`-`0xFFFFFFFF` | Not mapped, for mappings that are soon gone again, such as the self-test's | 4 KiB pages through `vmm_map` |
 
-Everything is mapped read/write, for ring 0 only. RAM and the heap are cached as usual; device
-memory is not. With `-m 4M`, `low_table` maps all of RAM. Less than 3 MiB of frames is free
-then, too little for the desktop's 3 MiB back buffer, so the kernel stays in text mode with the
-shell. The desktop needs about 5.1 MiB of RAM; `-m 5M` is just too little.
+Everything is mapped for ring 0 only, and read/write apart from the kernel's code and
+constants. RAM and the heap are cached as usual; device memory is not. With `-m 4M`,
+`low_table` maps all of RAM. Less than 3 MiB of frames is free then, too little for the
+desktop's 3 MiB back buffer, so the kernel stays in text mode with the shell. The desktop needs
+a little more than 5 MiB of RAM; `-m 5M` is just too little.
 
 - **Why 256 MiB.** The kernel has 1 GiB of addresses, too few to map 3 GiB of RAM and have room
   for the heap. What has to be in the direct map is little: the kernel image, what the boot
@@ -191,9 +196,9 @@ shell. The desktop needs about 5.1 MiB of RAM; `-m 5M` is just too little.
   first 4 MiB.
 - **`vmm_init()`** checks CPUID for 4 MiB pages and panics without them. It takes the two guard
   pages and everything above the end of RAM out of the direct map, which `_start` mapped whole,
-  makes the page tables and flushes the TLB. `CR3` stays the same from `_start` on. `CR0.WP`,
-  which `_start` sets with `CR0.PG`, makes read-only pages read-only for ring 0 too; no page is
-  read-only yet.
+  makes the kernel's code and constants read-only (from `kernel_start` to `kernel_data`), makes
+  the page tables and flushes the TLB. `CR3` stays the same from `_start` on. `CR0.WP`, which
+  `_start` sets with `CR0.PG`, makes read-only pages read-only for ring 0 too.
 - **Mapping pages.** `vmm_map(virt, phys, flags)` maps one 4 KiB page, read-only unless `flags`
   has `VMM_WRITE`. It refuses unaligned addresses, a page that is mapped already, and
   everything below the heap. Up to `0xC0000000` those addresses are for programs, which will
@@ -222,32 +227,37 @@ shell. The desktop needs about 5.1 MiB of RAM; `-m 5M` is just too little.
   these ranges `uncached`.
 - **Self-test.** `vmm_self_test()` runs right after `vmm_init`. In the last 4 MiB it maps a
   frame at a second address and checks that both addresses reach the same memory, that
-  `vmm_translate` finds it, and that pages below `0xC0000000`, unaligned addresses, a second
-  mapping of the page and an address in the direct map's highest 4 MiB page are refused. With
-  RAM up to 4 MiB (`-m 4M`) the direct map has no 4 MiB page, and that last check is left out.
-  Then it unmaps the page, checks that it is gone, and gives back the frame. A failure panics.
+  `vmm_translate` finds it, and that pages below `0xC0000000`, in the direct map and in the
+  guard below a thread's stack, unaligned addresses and a second mapping of the page are
+  refused. Then it unmaps the page, checks that it is gone, and gives back the frame. A failure
+  panics.
 - **`vm`** prints whether paging is on, read from `CR0` and `CR4` when it runs, and walks the
   page tables, printing each range of addresses that is mapped alike:
 
   ```text
-  Paging: on (CR0.PG = 1, CR4.PSE = 1), page directory at 0x001d3000
+  Paging: on (CR0.PG = 1, CR4.PSE = 1), page directory at 0x001cf000
     00000000-c0000fff  not mapped
-    c0001000-c0146fff -> 00001000  4 KiB pages, read/write
-    c0147000-c0147fff  not mapped
-    c0148000-c03fffff -> 00148000  4 KiB pages, read/write
+    c0001000-c00fffff -> 00001000  4 KiB pages, read/write
+    c0100000-c0149fff -> 00100000  4 KiB pages, read-only
+    c014a000-c014afff -> 0014a000  4 KiB pages, read/write
+    c014b000-c014bfff  not mapped
+    c014c000-c03fffff -> 0014c000  4 KiB pages, read/write
     c0400000-cfffffff -> 00400000  4 MiB pages, read/write
-    d0000000-d0001fff -> 10000000  4 KiB pages, read/write
-    d0002000-d0300fff -> 10006000  4 KiB pages, read/write
+    d0000000-d0000fff -> 10000000  4 KiB pages, read/write
+    d0001000-d0300fff -> 10009000  4 KiB pages, read/write
     d0301000-fe7fffff  not mapped
     fe800000-feafffff -> fd000000  4 KiB pages, read/write, uncached
     feb00000-ff803fff  not mapped
     ff804000-ff807fff -> 10002000  4 KiB pages, read/write
-    ff808000-ffffffff  not mapped
+    ff808000-ff80bfff  not mapped
+    ff80c000-ff80cfff -> 10001000  4 KiB pages, read/write
+    ff80d000-ff80ffff -> 10006000  4 KiB pages, read/write
+    ff810000-ffffffff  not mapped
   ```
 
-  The page at `0xC0147000` is the boot stack's guard page. The runs at `0xD0000000` are the
-  heap, most of it the desktop's back buffer, and the one at `0xFF804000` is the idle thread's
-  stack. Their frames come from above 256 MiB, `0x10000000`.
+  The page at `0xC014B000` is the boot stack's guard page. The runs at `0xD0000000` are the
+  heap, most of it the desktop's back buffer. The one at `0xFF804000` is the idle thread's stack,
+  and the two at `0xFF80C000` are the shell's. Their frames come from above 256 MiB, `0x10000000`.
 
 - **Page faults.** Exception 14 panics with the address from `CR2`, the error code's bits in
   words, and the registers, `EIP` included:
@@ -393,12 +403,12 @@ aligned. It is a first-fit allocator with one free list, in its own part of the 
   It prints its counts and `heaptest: passed`, or what failed. 20,000 calls write and check
   about 60 MiB and take about a second under QEMU without KVM.
 - **Out of memory.** `heaptest oom` runs the heap out of memory. A `kmalloc` larger than the
-  free RAM must return `NULL` and give back every frame it mapped. A `krealloc` that large must
-  return `NULL` and leave its block as it was. Then 64 KiB blocks fill the heap until `kmalloc`
-  returns `NULL`, and freeing them must leave the thread's share as it was, the heap's size too
-  (trimmed before and after, as in the stress test), and as many frames free as before. It is
-  meant for a small `-m`, where frames run out before the window: the smoke test runs it with
-  `-m 16M`.
+  free RAM and what is free in the heap together must return `NULL` and give back every frame it
+  mapped. A `krealloc` that large must return `NULL` and leave its block as it was. Then 64 KiB
+  blocks fill the heap until `kmalloc` returns `NULL`, and freeing them must leave the thread's
+  share as it was, the heap's size too (trimmed before and after, as in the stress test), and as
+  many frames free as before. It is meant for a small `-m`, where frames run out before the
+  window: the smoke test runs it with `-m 16M`.
 
 - **Failing on purpose.** After `heap_fail_after(n)` the heap hands out `n` more blocks and then
   none, until `heap_fail_after(-1)`. Only the thread that called it is affected. The [file

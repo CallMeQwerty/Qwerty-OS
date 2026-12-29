@@ -109,6 +109,9 @@ The Terminal can scroll back to the lines that the [console](shell.md#console) k
 - **Repainting.** The console keeps the view, so a scroll only sets it. `terminal_sync`, which
   the event loop calls after the input, repaints the rows that changed and moves the thumb. At
   the end of the output nothing is repainted for the scrollbar.
+- **Busy.** `terminal_sync` also puts the name of a command that has run for half a second into the
+  title bar, and takes it away when it is over. See [While a command
+  runs](shell.md#while-a-command-runs).
 - **Panic.** Before the panic screen is painted, `terminal_show_end` returns the view to the end
   and hides the scrollbar. `halt` on a machine that cannot power off does the same.
 
@@ -119,8 +122,8 @@ renames and deletes. How it looks and answers is in the
 [design guidelines](../design/README.md#files-window); this is how it works:
 
 - **Listing.** `listing_read` reads the whole folder into two blocks on the heap that grow as
-  needed: an array of entries, and their names one after the other. It asks the file system for
-  128 entries at a time (`PIECE`), because it can have to [wait](threads.md#locks) for a command
+  needed: an array of entries, and their names one after the other. `tree_list` asks the file system
+  for 128 entries at a time (`PIECE`), because it can have to [wait](threads.md#locks) for a command
   each time. The array for them takes 33 KiB and is static. A heapsort, which takes no memory
   and does not recurse, puts folders first and then goes by name, whatever the letter case. The
   list widget asks for the rows in view with `widget_on_row`, so a size is formatted only when
@@ -129,8 +132,10 @@ renames and deletes. How it looks and answers is in the
   while the window is visible, it lists the folder again if `vfs_changes`
   ([File systems](filesystem.md#using-files)) has moved. It also does so after each of its own
   actions and when the start menu brings the window back. The chosen entry stays chosen, by its
-  name; if it is gone, the one in its place is. While a question is open the list waits, so that
-  what the question is about stays on the screen.
+  name; if it is gone, the one in its place is. If the names are the same as before, only the
+  sizes are painted again: a command that writes somewhere else changes the tree all the time, and
+  new items in the list would cancel a double click between its two presses. While a question is
+  open the list waits, so that what the question is about stays on the screen.
 - **A folder that goes away.** If the folder itself is gone, the nearest one above that is still
   there takes its place, and the status line says which one was not found.
 - **Out of memory.** A new listing replaces the old one only when it is complete. If there is no
@@ -144,16 +149,20 @@ renames and deletes. How it looks and answers is in the
   the file system's. `vfs_rename` would replace a file without a word, so the app looks first,
   and refuses a name that exists. `vfs_same` tells the one exception: on a file system that
   ignores letter case, the new name can find the file itself, and then only its spelling changes.
-- **Deleting.** `tree_count` counts what is in a folder for the question, and `tree_remove`, which
-  the shell's `rm -r` uses too, deletes it. A folder with another file system on it or in it is
-  refused before the question. The app remembers `vfs_changes` from before it counted. If that
-  has moved when the answer comes, whatever changed, it counts and asks again, so what goes is
-  always what the last question was about, and each question needs a press of its own
-  (`widget_panel_ask`, see [Widgets](widgets.md)). `tree_remove` stops at the first thing
-  that does not go, and the status line names that. Neither recurses. Up to a path of 255
-  characters, a file or an empty folder goes without any memory, and a folder with contents
-  needs only what `vfs_open` takes, so files can be deleted when they have filled the memory.
-  Without the memory to count, the question says "and everything in it".
+- **Deleting.** `tree_count` counts what is in a folder for the question, and `tree_remove`,
+  which the shell's `rm -r` uses too, deletes it. A folder with another file system on it or in
+  it is refused before the question. `tree_count` also returns a print of the names, the types
+  and the sizes. If that is another one when the answer comes, the app asks again, so what goes
+  is what the last question was about, and each question needs a press of its own
+  (`widget_panel_ask`, see [Widgets](widgets.md)). What a command writes somewhere else
+  meanwhile does not count, or nothing could be deleted during a long `cp`. `vfs_changes` from
+  before the count saves the second one if nothing changed at all. The print does not look at the
+  contents: another file with the same name, type and size, for example after `mv b.txt a.txt` in
+  the Terminal, counts as the one of the question and is deleted. `tree_remove` stops at the
+  first thing that does not go, and the status line names that. Neither recurses. Up to a path
+  of 255 characters, a file or an empty folder goes without any memory, and a folder with
+  contents needs only what `vfs_open` takes, so files can be deleted when they have filled the
+  memory. Without the memory to count, the question says "and everything in it".
 - **Opening a file** asks `app_for_file`. Without an app, the status line says that no app opens
   this kind of file yet.
 
@@ -368,11 +377,12 @@ while Qwerty OS runs, too, but is only read at the start.
   since the last save are replaced. Everything else stays byte for byte: comments, the order, the
   lines of a newer Qwerty OS, and `display=1920x1080` on a display that does not offer it, until
   the user keeps another resolution. Without a file, a new one gets all the settings.
-- **Safely.** The new text goes to `/disk/settings.new`, which then
-  [takes the place](filesystem.md#using-files) of the old file in one step. If anything fails,
-  the old file stays as it was and the choice stays in effect. The Settings window says why:
-  "Not saved. /disk/settings.txt: read-only." Nothing asks or tries again by itself; the next
-  change, `halt` and `reboot` do.
+- **Safely.** The new text goes to `/disk/settings.new`, which then [takes the
+  place](filesystem.md#using-files) of the old file in one step. If anything fails, the old file
+  stays as it was and the choice stays in effect. The Settings window says why: "Not saved.
+  /disk/settings.txt: read-only." Nothing asks or tries again by itself; the next change, `halt`
+  and `reboot` do. The one exception is a command that [still
+  uses](shell.md#while-a-command-runs) the disk: then it tries again every half a second.
 - **A file that cannot be read** is never replaced, because its other lines would be lost: one
   larger than 4 KiB, a directory with that name, or a disk that fails. Every setting then has its
   default, and Settings says why. Only when there is no file, or an empty one, a new one is made.

@@ -28,6 +28,10 @@ void files_fail(const char *typed, int error);
 int files_nowhere(int r);
 /* Is the current directory the directory at path, or below it? One that is gone is nowhere. */
 int files_has_cwd(const char *path);
+/* Until vfs_let_go nobody else can change what is at path, or anything in it: a command that takes
+ * many steps finds there what it saw at its start, and nothing else. For something new there is
+ * vfs_keep_new. */
+int files_keep(const char *path);
 /* tree_remove of p, which typed leads to. If something does not go, it says what and returns -1.
  * p is as it was afterwards. typed is NULL if nobody typed the path. */
 int files_remove_tree(struct path *p, const char *typed, enum vfs_type type);

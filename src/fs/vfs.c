@@ -3,6 +3,7 @@
 #include "kernel/heap.h"
 #include "kernel/mutex.h"
 #include "kernel/panic.h"
+#include "kernel/thread.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -105,6 +106,8 @@ const char *vfs_error_text(int error)
         return "the disk failed";
     case VFS_ERR_DAMAGED:
         return "the file system is damaged";
+    case VFS_ERR_KEPT:
+        return "a command is still using it";
     }
     return error >= 0 ? "no error" : "unknown error";
 }
@@ -279,6 +282,91 @@ static int find_entry(const struct place *place, struct vnode **out)
     return r;
 }
 
+/* Is dir the directory node, or somewhere below it, across mount points? */
+static int is_inside(struct vnode *dir, const struct vnode *node)
+{
+    while (dir != node) {
+        struct vnode *up = above(dir);
+        if (!up || up == dir)                   /* removed, or "/" */
+            return 0;
+        dir = up;
+    }
+    return 1;
+}
+
+/* ---------- what a command keeps ---------- */
+
+#define KEPT_MAX 2
+
+/* See vfs_keep. */
+static struct kept {
+    struct vnode *node;                         /* held; NULL: nothing is kept here */
+    struct vnode *dir;                          /* held: node, or the directory a file is in */
+    const struct thread *owner;                 /* the same one in all places in use */
+} kept[KEPT_MAX];
+
+/* May this thread change the entry node in the directory dir, or with NULL add one there? Returns 0
+ * or VFS_ERR_KEPT. */
+static int may_change(struct vnode *dir, const struct vnode *node)
+{
+    for (const struct kept *k = kept; k < kept + KEPT_MAX; k++) {
+        if (!k->node || k->owner == thread_current())
+            continue;
+        if (k->node->type == VFS_DIR && is_inside(dir, k->node))
+            return VFS_ERR_KEPT;
+        /* Above it: another directory could get its path then. */
+        if (node && (node == k->node || (node->type == VFS_DIR && is_inside(k->dir, node))))
+            return VFS_ERR_KEPT;
+    }
+    return 0;
+}
+
+/* A place where owner can keep something, or NULL. */
+static struct kept *free_kept(const struct thread *owner)
+{
+    struct kept *place = NULL;
+    for (struct kept *k = kept; k < kept + KEPT_MAX; k++) {
+        if (!k->node)
+            place = k;
+        else if (k->owner != owner)
+            return NULL;
+    }
+    return place;
+}
+
+int vfs_keep(const char *path, const struct thread *owner)
+{
+    MUTEX_HOLD(&lock);
+    struct place place;
+    struct vnode *node;
+    struct kept *k = free_kept(owner);
+    if (!k)
+        return VFS_ERR_KEPT;
+    int r = find(path, &node);
+    if (r != 0)
+        return r;
+    if (node->type == VFS_DIR) {
+        place.dir = vfs_hold(node);
+    } else if ((r = find_place(path, &place)) != 0) {
+        vfs_put(node);
+        return r;
+    }
+    *k = (struct kept){ .node = node, .dir = place.dir, .owner = owner };
+    return 0;
+}
+
+void vfs_let_go(const struct thread *owner)
+{
+    MUTEX_HOLD(&lock);
+    for (struct kept *k = kept; k < kept + KEPT_MAX; k++) {
+        if (!k->node || k->owner != owner)
+            continue;
+        vfs_put(k->node);
+        vfs_put(k->dir);
+        k->node = NULL;
+    }
+}
+
 /* ---------- open files ---------- */
 
 static struct open_file *open_file(int fd)
@@ -320,9 +408,14 @@ static int open_node(const char *path, int flags, struct vnode **out)
     int r = find_place(path, &place);
     if (r != 0)
         return r;
+    struct vnode *dir = vfs_hold(place.dir);
     r = step(&place.dir, &place.name);
     struct vnode *node = place.dir;             /* still the directory if r is not 0 */
-    if (r == VFS_ERR_NOT_FOUND && (flags & VFS_CREATE)) {
+    int create = r == VFS_ERR_NOT_FOUND && (flags & VFS_CREATE);
+    if (create || (r == 0 && (flags & VFS_WRITE)))
+        r = may_change(dir, create ? NULL : node);
+    vfs_put(dir);
+    if (create && r == 0) {
         changes++;
         r = place.slash ? VFS_ERR_IS_DIR : node->fs->ops->create(node, &place.name, VFS_FILE, out);
         vfs_put(node);
@@ -521,25 +614,61 @@ int vfs_stat(const char *path, struct vfs_stat *out)
     return 0;
 }
 
-int vfs_mkdir(const char *path)
+/* Makes a file or directory at path, where there must be none. Holds it and the directory that it
+ * is in. */
+static int make_new(const char *path, enum vfs_type type, struct vnode **out, struct vnode **dir)
 {
-    MUTEX_HOLD(&lock);
     struct place place;
-    struct vnode *node = NULL;
+    struct vnode *there = NULL;
     int r = find_place(path, &place);
     if (r != 0)
         return r;
     changes++;
     const struct fs_ops *ops = place.dir->fs->ops;
-    r = no_entry(&place.name) ? 0 : ops->lookup(place.dir, &place.name, &node);
+    r = no_entry(&place.name) ? 0 : ops->lookup(place.dir, &place.name, &there);
+    if (there)
+        vfs_put(there);
     if (r == 0)
         r = VFS_ERR_EXISTS;
     else if (r == VFS_ERR_NOT_FOUND)
-        r = ops->create(place.dir, &place.name, VFS_DIR, &node);
-    if (node)
-        vfs_put(node);
-    vfs_put(place.dir);
+        r = place.slash && type != VFS_DIR ? VFS_ERR_IS_DIR : may_change(place.dir, NULL);
+    if (r == 0)
+        r = ops->create(place.dir, &place.name, type, out);
+    if (r == 0)
+        *dir = place.dir;
+    else
+        vfs_put(place.dir);
     return r;
+}
+
+int vfs_mkdir(const char *path)
+{
+    MUTEX_HOLD(&lock);
+    struct vnode *node, *dir;
+    int r = make_new(path, VFS_DIR, &node, &dir);
+    if (r != 0)
+        return r;
+    vfs_put(node);
+    vfs_put(dir);
+    return 0;
+}
+
+int vfs_keep_new(const char *path, enum vfs_type type, const struct thread *owner)
+{
+    MUTEX_HOLD(&lock);
+    struct vnode *node, *dir;
+    struct kept *k = free_kept(owner);
+    if (!k)
+        return VFS_ERR_KEPT;
+    int r = make_new(path, type, &node, &dir);
+    if (r != 0)
+        return r;
+    if (type == VFS_DIR) {
+        vfs_put(dir);
+        dir = vfs_hold(node);
+    }
+    *k = (struct kept){ .node = node, .dir = dir, .owner = owner };
+    return 0;
 }
 
 int vfs_unlink(const char *path)
@@ -553,7 +682,9 @@ int vfs_unlink(const char *path)
     r = no_entry(&place.name) ? VFS_ERR_IS_DIR : find_entry(&place, &node);
     if (r == 0) {
         changes++;
-        r = node->type == VFS_DIR ? VFS_ERR_IS_DIR : node->fs->ops->remove(place.dir, node);
+        r = node->type == VFS_DIR ? VFS_ERR_IS_DIR : may_change(place.dir, node);
+        if (r == 0)
+            r = node->fs->ops->remove(place.dir, node);
         vfs_put(node);
     }
     vfs_put(place.dir);
@@ -575,27 +706,15 @@ int vfs_rmdir(const char *path)
     if (r == 0) {
         if (node->type != VFS_DIR)
             r = VFS_ERR_NOT_DIR;
-        else if (mount_on(node))
-            r = VFS_ERR_BUSY;
         else
+            r = mount_on(node) ? VFS_ERR_BUSY : may_change(place.dir, node);
+        if (r == 0)
             r = node->fs->ops->remove(place.dir, node);
         changes++;
         vfs_put(node);
     }
     vfs_put(place.dir);
     return r;
-}
-
-/* Is dir the directory node, or somewhere below it, across mount points? */
-static int is_inside(struct vnode *dir, const struct vnode *node)
-{
-    while (dir != node) {
-        struct vnode *up = above(dir);
-        if (!up || up == dir)                   /* removed, or "/" */
-            return 0;
-        dir = up;
-    }
-    return 1;
 }
 
 /* vfs_rename of the entry node at from, once both places are known. */
@@ -618,7 +737,7 @@ static int move_entry(struct vnode *node, const struct place *from, const struct
     /* there can be node itself, under a name that its file system finds equal. */
     if (there && there != node && (there->type == VFS_DIR || node->type == VFS_DIR))
         r = VFS_ERR_EXISTS;
-    else
+    else if ((r = may_change(from->dir, node)) == 0 && (r = may_change(to->dir, there)) == 0)
         r = ops->rename(node, from->dir, to->dir, &to->name, there != node ? there : NULL);
     if (there)
         vfs_put(there);

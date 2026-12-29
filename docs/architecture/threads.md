@@ -4,8 +4,9 @@ Part of the [architecture guide](../architecture.md). File paths are relative to
 unless they say otherwise.
 
 The kernel runs several threads on its one CPU. They share the kernel's memory, and each has a
-stack of its own. The code from `kernel_main` on, with the desktop and the shell, is the thread
-`main`. Besides it there is only `idle` so far; tests start more.
+stack of its own. The code from `kernel_main` on, with the desktop, is the thread `main`. The
+thread `shell` runs the commands, so the desktop goes on while one takes long. `idle` runs when
+the others wait. Tests start more.
 
 | File | What it does |
 | --- | --- |
@@ -16,13 +17,15 @@ stack of its own. The code from `kernel_main` on, with the desktop and the shell
 | `arch/x86/switch.asm`, `context.h` | The switch from one stack to another |
 | `kernel/thread_stress.c` | The test behind `threadtest` |
 | `drivers/input.c` | Waiting for the keyboard and the mouse |
+| `shell/input.c` | The keys on their way from `main` to the shell |
 
 `threads` in the shell lists them, with the most stack that each ever used:
 
 ```text
 > threads
-  main            running  1252 of 16384 bytes of stack used
+  main            waiting  1236 of 16384 bytes of stack used
   idle            ready    156 of 16384 bytes of stack used
+  shell           running  532 of 16384 bytes of stack used
 ```
 
 ## Threads
@@ -103,15 +106,20 @@ nearly everything about the desktop happens there. A thread that needs something
 `request_run(fn, arg)` (`kernel/request.h`): `main` then calls `fn(arg)` between two events, and
 the thread waits until that has returned. In `main` itself it is a plain call.
 
-- **When.** A request wakes `main` from `input_wait`, and the event loop does all that are
-  there, the first one first, after the keys and the mouse. In text mode the loop in
-  `kernel_main` does. `fn` runs to its end while the desktop waits, so it must be short.
+- **When.** A request wakes `main` from `input_wait`, and the event loop does the first one that is
+  there, after the keys and the mouse. If more are left, it comes back for the next without waiting
+  for input. So threads that never stop asking cannot keep it from its events. In text mode the
+  loop in `kernel_main` does the same. `fn` runs to its end while the desktop waits, so it must be
+  short.
 - **No deadlock.** `main` never waits for a thread that can ask it for something. The other way
   round, a thread must not hold a mutex when it asks, because `main` could need it before it
   gets there: `request_run` panics then, and names the thread and the lock.
-- **Who asks.** The shell runs the commands that change the desktop this way, those with `MAIN`
-  in its [table](shell.md#shell). The shell is still a part of `main`, so for now that is a
-  call.
+- **Mistakes show.** Every change of the desktop ends in `wm_invalidate`, which panics in any other
+  thread and names it.
+- **Who asks.** The shell runs the commands that change the desktop this way, and `halt` and
+  `reboot`: those with `MAIN` in its [table](shell.md#shell). `cp -r`, `mv` and `rm -r` ask for the
+  start of [`vfs_keep`](filesystem.md#in-use-moved-removed), so that it does not come in the
+  middle of a save.
 
 ## Locks
 
@@ -180,7 +188,8 @@ What has no lock belongs to one thread, or needs none:
 | --- | --- |
 | Heap, page frames, page tables, file systems, disks, console output | Any thread, through the locks above. No interrupt handler |
 | Windows, widgets, drawing, theme, wallpaper, clock format, resolution, settings file, the apps, change listeners | `main` only. Others [ask it](#requests-to-main) |
-| The shell: its line, its current directory, its commands | `main` only |
+| The shell: its line, its current directory, its commands | `shell` only |
+| The keys that wait for the shell, and which command runs (`shell/input.c`) | `main` puts keys in, `shell` takes them out: interrupts are off |
 | Reading the keyboard, the mouse and the serial port, and the mouse speed | `main` only. The interrupt handlers fill the queues |
 | Scrolling the console, and `console_take_dirty` | `main` only, but under `console grid`, because others print |
 | PCI and the display adapter's registers | `main` only |
@@ -189,7 +198,7 @@ What has no lock belongs to one thread, or needs none:
 | What the boot loader reported | Any thread: nothing changes it after the boot |
 | The scheduler's data, wait queues | Any thread and any handler: interrupts are off |
 | `heap_fail_after` | One thread at a time, and only that one's allocations fail |
-| `tree_count` | `main` only: its buffer is there once |
+| `tree_list` and `tree_count` | `main` only: their buffer is there once |
 
 A few calls look at shared things without a lock, on purpose: `vm` prints the page tables while
 others may change them, and `threads` asks for one thread after the other. Both can print a line
@@ -201,21 +210,22 @@ that is out of date by then, and nothing worse.
   `thread_yield` in the middle, pass numbers through a small buffer, sleep, wait with a limit,
   compute without ever waiting while they compare every register, and write, read, rename and
   remove files with blocks from the heap. Then 100 threads start and end. The turns of a thread
-  among busy ones must come in time. Two more parts run with `mutex_yield_always`, which ends a
-  thread's turn at every unlock: large blocks, for which the heap maps and unmaps pages, and a
-  line from each thread. Both take many locks one after the other, so the other threads are in
-  the middle of them every time, and a missing lock around them shows at once. At the end the
-  threads must have given back all that they took from the heap. If no other thread used it
-  meanwhile, its size and the number of free page frames must be what they were, too. It prints
-  `threadtest: passed`, or what failed. A lost wake-up shows as a test that does not end.
-  Whether the lines are whole is for the smoke test to see. The threads of a part begin
-  together, once all of them exist. If there is no memory for one of them, the others end
-  without doing anything, and the test is over; it also tries that out.
+  among busy ones must come in time. All of them ask `main` to count for them. Two more parts
+  run with `mutex_yield_always`, which ends a thread's turn at every unlock: large blocks, for
+  which the heap maps and unmaps pages, and a line from each thread. Both take many locks one
+  after the other, so the other threads are in the middle of them every time, and a missing lock
+  around them shows at once. At the end the threads must have given back all that they took from
+  the heap. If no other thread used it meanwhile, its size and the number of free page frames
+  must be what they were, too. It prints `threadtest: passed`, or what failed. A lost wake-up
+  shows as a test that does not end. Whether the lines are whole is for the smoke test to see.
+  The threads of a part begin together, once all of them exist. If there is no memory for one of
+  them, the others end without doing anything, and the test is over; it also tries that out.
 - **The [host test](tests.md#threads)** runs `thread.c` and `mutex.c` with interrupts at random
-  places, and makes every mistake that must panic. The page frames, the page tables, the disks
-  and the clock are in it too: a missing lock there is open for a few instructions only, which a
-  tick in QEMU hardly ever hits. Nothing tests the lock of the console grid yet: it matters once
-  the desktop paints while another thread prints.
+  places, and makes every mistake that must panic. The page frames, the page tables, the disks,
+  the clock, the console and the keys for the shell are in it too: a missing lock there is open
+  for a few instructions only, which a tick in QEMU hardly ever hits.
+- **The [GUI scenarios](tests.md#gui-tests)** `busy-desktop` and `busy-terminal` use the desktop
+  while a command runs.
 
 ## Later
 

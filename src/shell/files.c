@@ -3,6 +3,8 @@
 #include "fs/vfs.h"
 #include "kernel/console.h"
 #include "kernel/heap.h"
+#include "kernel/request.h"
+#include "kernel/thread.h"
 #include "lib/kstring.h"
 #include "lib/printf.h"
 #include "shell/files_internal.h"
@@ -293,6 +295,26 @@ int files_has_cwd(const char *path)
     return files_nowhere(r) ? 0 : r;
 }
 
+struct keeping {
+    const char *path;
+    const struct thread *owner;
+    int result;
+};
+
+static void keep(void *arg)
+{
+    struct keeping *k = arg;
+    k->result = vfs_keep(k->path, k->owner);
+}
+
+int files_keep(const char *path)
+{
+    /* In `main`, so that it does not come in the middle of a save or a deletion there. */
+    struct keeping k = { .path = path, .owner = thread_current() };
+    request_run(keep, &k);
+    return k.result;
+}
+
 int files_remove_tree(struct path *p, const char *typed, enum vfs_type type)
 {
     uint32_t top = p->len;
@@ -311,6 +333,8 @@ static void rm(struct args *a)
         struct vfs_stat st;
         struct path p;
         int r = path_resolve(&p, typed);
+        if (r == 0 && a->recursive)
+            r = files_keep(path_text(&p));      /* another directory cannot get its path */
         if (r == 0)
             r = vfs_stat(path_text(&p), &st);
         int with_cwd = 0;
@@ -327,6 +351,7 @@ static void rm(struct args *a)
             path_strip_slashes(&p);
             files_remove_tree(&p, typed, st.type);
         }
+        vfs_let_go(thread_current());
         path_free(&p);
     }
 }

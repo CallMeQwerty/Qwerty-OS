@@ -39,8 +39,9 @@
  * (CR0.WP is on). */
 #define VMM_WRITE (1u << 1)
 
-/* Completes the page directory that boot.asm turned paging on with. Call after pmm_init(): what
- * is mapped depends on pmm_ram_end_frame(). Panics if the CPU has no 4 MiB pages (PSE). */
+/* Completes the page directory that boot.asm turned paging on with, and makes the kernel's code and
+ * constants read-only. Call after pmm_init(): what is mapped depends on pmm_ram_end_frame(). Panics
+ * if the CPU has no 4 MiB pages (PSE). */
 void vmm_init(void);
 
 /* Maps the 4 KiB page at virt to the frame at phys. Returns 0, or -1 if an address is not 4 KiB

@@ -26,8 +26,6 @@
 uint32_t page_directory[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
 /* The first 4 MiB of RAM in 4 KiB pages, so that single pages can stay unmapped. */
 uint32_t low_table[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
-/* Page directory entries of the direct map, low_table's included. */
-static uint32_t direct_pdes;
 /* The heap's part of the address space has page tables up to here. */
 static uintptr_t heap_limit;
 /* Pages in use for devices, from VMM_DEVICES_START on. */
@@ -35,6 +33,7 @@ static uint32_t device_pages;
 _Static_assert(VMM_HEAP_START == KERNEL_OFFSET + DIRECT_MAP_SIZE &&
                VMM_HEAP_END == VMM_DEVICES_START && VMM_DEVICES_END == VMM_STACKS_START &&
                VMM_STACKS_END == VMM_TEMP_START, "one part follows the other");
+extern const char kernel_start[], kernel_data[];  /* linker.ld */
 /* The functions that read or change the tables hold it. */
 static struct mutex lock = MUTEX("page tables", MUTEX_PAGING);
 
@@ -73,11 +72,13 @@ static uint32_t *entry_of(uintptr_t virt)
 static uint32_t low_frame(void)
 {
     uint32_t frame = pmm_alloc_low_frame();
-    if (!frame)
-        panic("No RAM left below 256 MiB for the kernel's page tables.\n"
-              "Boot modules, such as the initial files, take %u KiB of it.",
-              pmm_kept_module_frames() * (VMM_PAGE_SIZE / 1024));
-    return frame;
+    if (frame)
+        return frame;
+    if (!pmm_kept_module_frames())
+        panic("The machine has too little RAM for the kernel's page tables.");
+    panic("No RAM left below 256 MiB for the kernel's page tables.\n"
+          "Boot modules, such as the initial files, take %u KiB of it.",
+          pmm_kept_module_frames() * (VMM_PAGE_SIZE / 1024));
 }
 
 /* Gives count times 4 MiB of addresses, from start on, an empty page table each. */
@@ -115,9 +116,13 @@ void vmm_init(void)
     /* So is what is above the end of RAM. Firmware areas there that share a 4 MiB page with RAM
      * stay mapped. 1024 frames make 4 MiB. */
     const uint32_t ram_pdes = (pmm_ram_end_frame() + ENTRIES - 1) / ENTRIES;
-    direct_pdes = min(ram_pdes, DIRECT_MAP_SIZE / LARGE_PAGE_SIZE);
-    for (uint32_t i = direct_pdes; i < DIRECT_MAP_SIZE / LARGE_PAGE_SIZE; i++)
+    for (uint32_t i = ram_pdes; i < DIRECT_MAP_SIZE / LARGE_PAGE_SIZE; i++)
         page_directory[pde_index(KERNEL_OFFSET) + i] = 0;
+
+    /* The kernel's code and constants are read-only, also for the kernel (CR0.WP). */
+    const uint32_t data = pte_index((uintptr_t)kernel_data);
+    for (uint32_t i = pte_index((uintptr_t)kernel_start); i < data; i++)
+        low_table[i] &= ~PG_WRITE;
 
     /* All page tables that the kernel will ever have, so that its part of the page directory
      * never changes again. The heap needs no more addresses than there is RAM. */
@@ -253,8 +258,10 @@ static const char *map_test(uint32_t frame)
         return "a page below the kernel's addresses was mapped";
     if (vmm_map(KERNEL_OFFSET, frame, VMM_WRITE) == 0 ||
         vmm_map((uintptr_t)boot_stack_guard, frame, VMM_WRITE) == 0 ||
-        vmm_map(VMM_STACKS_START, frame, VMM_WRITE) == 0)
-        return "a page that has to fault was mapped";
+        vmm_map(VMM_HEAP_START - VMM_PAGE_SIZE, frame, VMM_WRITE) == 0)
+        return "a page was mapped inside the direct map";
+    if (vmm_map(VMM_STACKS_START, frame, VMM_WRITE) == 0)
+        return "a page was mapped over a stack's guard";
     /* While virt is free, so that only the alignment checks can refuse these. */
     if (vmm_map(virt + 1, frame, VMM_WRITE) == 0 || vmm_map(virt, frame + 1, VMM_WRITE) == 0)
         return "an unaligned address was mapped";
@@ -272,12 +279,6 @@ static const char *map_test(uint32_t frame)
 
     if (vmm_map(virt, frame, VMM_WRITE) == 0)
         return "a page was mapped twice";
-    /* An address inside the direct map's highest 4 MiB page. RAM up to 4 MiB has none:
-     * low_table maps it in 4 KiB pages, which vmm_map refuses as mapped already, like
-     * the page above. */
-    if (direct_pdes > 1 &&
-        vmm_map(KERNEL_OFFSET + (direct_pdes - 1) * LARGE_PAGE_SIZE, frame, VMM_WRITE) == 0)
-        return "a page was mapped inside the direct map";
 
     if (vmm_unmap(virt) != 0)
         return "a mapped page could not be unmapped";

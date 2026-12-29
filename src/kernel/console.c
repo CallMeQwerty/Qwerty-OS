@@ -1,11 +1,7 @@
 #include "kernel/console.h"
-#include "arch/x86/cpu.h"
-#include "drivers/input.h"
-#include "drivers/keyboard.h"
 #include "drivers/serial.h"
 #include "drivers/vga.h"
 #include "kernel/mutex.h"
-#include "kernel/request.h"
 #include "lib/printf.h"
 
 #include <stdarg.h>
@@ -217,21 +213,6 @@ void console_write(const char *s)
     MUTEX_HOLD(&output);
     while (*s)
         put(*s++);
-}
-
-int console_getkey(void)
-{
-    int c = keyboard_poll();
-    if (c < 0)
-        c = serial_getkey();
-    if (c >= 0)
-        return (char)c;
-
-    uint32_t flags = irq_save();
-    if (!keyboard_pending() && !request_pending())
-        input_wait();                       /* a tick at most, to poll the serial port */
-    irq_restore(flags);
-    return -1;
 }
 
 void console_use_memory(void)

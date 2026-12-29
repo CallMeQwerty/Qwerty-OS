@@ -7,6 +7,9 @@
 #include "gui/taskbar.h"
 #include "gui/theme.h"
 #include "kernel/heap.h"
+#include "kernel/panic.h"
+#include "kernel/thread.h"
+#include "lib/kstring.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -348,6 +351,11 @@ static int area(struct rect r)
 
 void wm_invalidate(struct rect r)
 {
+    /* Whatever changes something on the screen comes by here, so a mistake shows at once. A panic
+     * paints from any thread. */
+    if (!thread_is_main() && !panic_active())
+        panic("The desktop was changed outside of \"main\"\n\"%s\" did not use request_run.",
+              thread_current()->name);
     r = rect_intersect(r, screen_rect());
     if (rect_empty(r))
         return;
@@ -387,6 +395,14 @@ static void invalidate_button(const struct window *w, enum title_button b)
 {
     if (w && w->visible)
         wm_invalidate(button_rect(w, b));
+}
+
+void wm_set_note(struct window *w, const char *note)
+{
+    struct rect f = wm_frame_rect(w);
+    w->note = note;
+    if (w->visible)
+        wm_invalidate(rect_make(f.x, f.y, f.w, theme_current()->title_h));
 }
 
 /* Focus changes recolor title bars and taskbar buttons, so repaint the window that had
@@ -661,7 +677,13 @@ static void draw_window(struct window *w, int active)
     int title_x = f.x + t->border + t->title_pad;
     int title_end = button_rect(w, BUTTON_MINIMIZE).x - t->close_margin;
     struct rect saved = gfx_narrow_clip(rect_make(title_x, f.y, title_end - title_x, t->title_h));
-    gfx_text(title_x, f.y + (t->title_h - GFX_GLYPH_H) / 2, w->title, t->title_text, 0, 0);
+    int title_y = f.y + (t->title_h - GFX_GLYPH_H) / 2;
+    gfx_text(title_x, title_y, w->title, t->title_text, 0, 0);
+    if (w->note && *w->note) {
+        int note_x = title_x + (int)strlen(w->title) * GFX_GLYPH_W;
+        gfx_text(note_x, title_y, ": ", t->title_text, 0, 0);
+        gfx_text(note_x + 2 * GFX_GLYPH_W, title_y, w->note, t->title_text, 0, 0);
+    }
     gfx_set_clip(saved);
 
     for (int b = BUTTON_MINIMIZE; b <= BUTTON_CLOSE; b++)
