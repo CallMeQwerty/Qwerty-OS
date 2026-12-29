@@ -6,7 +6,7 @@ unless they say otherwise.
 The kernel runs several threads on its one CPU. They share the kernel's memory, and each has a
 stack of its own. The code from `kernel_main` on, with the desktop, is the thread `main`. The
 thread `shell` runs the commands, so the desktop goes on while one takes long. `idle` runs when
-the others wait. Tests start more.
+the others wait. Each [program](processes.md) has a thread, and tests start more.
 
 | File | What it does |
 | --- | --- |
@@ -59,20 +59,22 @@ ends or calls `thread_yield`, or at the next tick of the timer, at most 10 ms la
 priorities. `idle` runs when no other thread is ready, and halts the CPU until the next interrupt.
 
 - **Switching.** `run_next` takes the first thread of the ready queue and calls `context_switch`,
-  which pushes the four registers that a C function must preserve, stores the stack pointer in
-  the old thread, loads the new thread's, pops its registers and returns: into the `run_next`
-  that the new thread called when it gave up the CPU. A new thread's stack is prepared so that it
-  returns into its first function. If the new thread uses another [address
-  space](memory.md#address-spaces), `run_next` loads its page directory before the switch: both
-  stacks are in the kernel's part, which all of them have. Segment registers are the same for all
-  threads, and the kernel does not use the FPU.
+  which pushes the four registers that a C function must preserve, stores the stack pointer in the
+  old thread, loads the new thread's, pops its registers and returns: into the `run_next` that the
+  new thread called when it gave up the CPU. A new thread's stack is prepared so that it returns
+  into its first function. If the new thread uses another [address space](memory.md#address-spaces),
+  `run_next` loads its page directory before the switch: both stacks are in the kernel's part, which
+  all of them have. It also puts the end of the new thread's stack into the task state segment, for
+  the next interrupt in [ring 3](processes.md#ring-3). Segment registers are the same for all
+  threads, and nobody uses the FPU.
 - **Interrupts are off** during a switch, and whenever the scheduler's own data is touched, which
   on one CPU keeps everybody else out. The new thread turns them on again, or not, as it had them:
   `EFLAGS` belongs to the code that saved it. `run_next` panics if they are on.
 - **From an interrupt.** Handlers do not switch. `thread_tick` and the functions that wake a
   thread only note that a switch is due, and `isr_handler` makes it at the very end, after the PIC
   has its EOI. The interrupted thread's registers are in the frame on its own stack, and it
-  returns from the interrupt when its next turn comes. Exceptions never switch: they panic.
+  returns from the interrupt when its next turn comes. Exceptions in the kernel never switch: they
+  panic.
 - **Waking up.** A thread that is woken goes to the end of the ready queue, so nothing can keep
   another thread from its turn for ever. If an interrupt handler woke it, the interrupted thread's
   turn ends at once. So with one busy thread, the desktop reacts to a key without waiting for the
@@ -189,6 +191,7 @@ What has no lock belongs to one thread, or needs none:
 | What | Who |
 | --- | --- |
 | Heap, page frames, page tables, file systems, disks, console output | Any thread, through the locks above. No interrupt handler |
+| A `struct process` (`kernel/process.c`) | Its own thread. The state, the threads that wait for it, the count of processes and the list for `process_reap`: any thread, with interrupts off. How it ended: whoever holds it, once it has |
 | Windows, widgets, drawing, theme, wallpaper, clock format, resolution, settings file, the apps, change listeners | `main` only. Others [ask it](#requests-to-main) |
 | A program's [address space](memory.md#address-spaces), and the copies from and to it | Only the thread that uses it |
 | The shell: its line, its current directory, its commands | `shell` only |
@@ -231,8 +234,4 @@ that is out of date by then, and nothing worse.
   the page tables, the disks, the clock, the console and the keys for the shell are in it too: a
   missing lock there is open for a few instructions only, which a tick in QEMU hardly ever hits.
 - **The [GUI scenarios](tests.md#gui-tests)** `busy-desktop` and `busy-terminal` use the desktop
-  while a command runs.
-
-## Later
-
-User mode will need one more thing in `run_next`: the end of the thread's stack in the TSS (`esp0`).
+  while a command runs, and `busy-programs` beside programs that compute.

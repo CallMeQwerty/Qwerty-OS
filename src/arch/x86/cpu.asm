@@ -91,7 +91,12 @@ ISR_NOERR 45
 ISR_NOERR 46
 ISR_NOERR 47
 
+; System calls
+global isr_stub_128
+ISR_NOERR 128
+
 extern isr_handler
+extern user_smap
 
 isr_common:
     pusha                           ; edi..eax
@@ -104,10 +109,16 @@ isr_common:
     mov es, ax
     mov fs, ax
     mov gs, ax
+    ; A program can set flags that must not count in the kernel. The CPU has cleared TF and NT.
     cld                             ; C code expects DF = 0
+    cmp byte [user_smap], 0
+    je .call
+    clac                            ; with AC = 1 the kernel could touch a program's memory
+.call:
     push esp                        ; arg: struct regs *
     call isr_handler
     add esp, 4
+isr_return:
     pop gs
     pop fs
     pop es
@@ -115,6 +126,12 @@ isr_common:
     popa
     add esp, 8                      ; drop int_no and err_code
     iret
+
+; void regs_load(const struct regs *r)
+global regs_load
+regs_load:
+    mov esp, [esp + 4]
+    jmp isr_return
 
 section .rodata
 align 4

@@ -215,6 +215,16 @@ void console_write(const char *s)
         put(*s++);
 }
 
+void console_write_bytes(const char *bytes, uint32_t len)
+{
+    MUTEX_HOLD(&output);
+    for (uint32_t i = 0; i < len; i++) {
+        const char c = bytes[i];
+        const int moves = c == '\n' || c == '\r' || c == '\t' || c == '\b';
+        put(moves || (c >= 32 && c < 127) ? c : '?');
+    }
+}
+
 void console_use_memory(void)
 {
     MUTEX_HOLD(&grid);

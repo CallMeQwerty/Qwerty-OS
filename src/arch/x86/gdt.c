@@ -4,7 +4,8 @@
 
 #include <stdint.h>
 
-/* Flat memory model: code and data both cover 0-4 GiB, ring 0. Then the task state segments. */
+/* Flat memory model: code and data cover 0-4 GiB, for ring 0 and for ring 3. Then the task state
+ * segments. */
 
 struct gdt_entry {
     uint16_t limit_low;
@@ -20,7 +21,7 @@ struct gdt_ptr {
     uint32_t base;
 } __attribute__((packed));
 
-static struct gdt_entry gdt[5];
+static struct gdt_entry gdt[7];
 static struct gdt_ptr gp;
 
 extern void gdt_flush(struct gdt_ptr *p);
@@ -41,6 +42,8 @@ void gdt_init(void)
     gdt_set(0, 0, 0, 0, 0);                     /* null descriptor */
     gdt_set(GDT_KERNEL_CODE, 0, 0xFFFFF, 0x9A, 0xC0);   /* 4 KiB pages, 32-bit */
     gdt_set(GDT_KERNEL_DATA, 0, 0xFFFFF, 0x92, 0xC0);
+    gdt_set(GDT_USER_CODE, 0, 0xFFFFF, 0xFA, 0xC0);
+    gdt_set(GDT_USER_DATA, 0, 0xFFFFF, 0xF2, 0xC0);
     tss_init();
     /* 0x89: present, ring 0, a 32-bit TSS that no task uses. The limit is in bytes. */
     gdt_set(GDT_TSS, (uint32_t)(uintptr_t)&cpu_tss, sizeof(cpu_tss) - 1, 0x89, 0);

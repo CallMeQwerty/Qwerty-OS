@@ -661,6 +661,18 @@ SCENARIOS = {
         printed("\ntyped meanwhile\n> "),
         check("busy-over", TERMINAL),
     ],
+    # The same beside four programs that compute for 20 seconds without a call to the kernel. They
+    # leave the desktop a fifth of the CPU.
+    "busy-programs": [
+        plain_terminal(),
+        keys("usertest 4\n"),
+        *OPEN_SYSTEM,
+        drag(720, 52, 740, 452),
+        check("busy-programs", TERMINAL, SYSTEM, WELCOME, WELCOME.moved(20, 400).on_screen(),
+              TASKBAR),
+        printed("\nusertest: passed\n> "),
+        check("busy-programs-over", TERMINAL),
+    ],
     # Files while cp -r writes to the disk, which takes it 16 seconds (see DRIVES): something else
     # can be deleted, though files change all the time. What it copies cannot, nor can a file in the
     # unfinished copy, though that one is complete already, and Files says why. On the way there

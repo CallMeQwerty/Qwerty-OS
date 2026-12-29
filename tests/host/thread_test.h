@@ -23,6 +23,9 @@ unsigned rnd(unsigned n);                       /* less than n */
 /* Starts so many threads with entry(0), entry(1) ... and waits for their end. */
 void run(void (*entry)(void *arg), int count);
 
+/* Blocks of the heap and stacks that are not given back yet. */
+extern int allocations, stacks;
+
 /* How the panic that has to come begins. */
 extern const char *expected;
 
@@ -49,5 +52,11 @@ void test_space_low_memory(void);
 void test_copies(void);
 void test_strings(void);
 void test_space_mistakes(void);
+
+/* Programs, in process_test.c. */
+void test_programs(void);
+void test_programs_left_alone(void);
+void test_program_fails_to_start(void);
+void test_console_put_too_often(void);
 
 #endif

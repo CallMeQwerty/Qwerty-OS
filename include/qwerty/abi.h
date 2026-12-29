@@ -17,9 +17,9 @@
  * A program keeps the numbers that it was built with. So what the kernel has never changes again:
  * a new call gets the next number, and a struct keeps its layout.
  *
- * The kernel has none of these calls yet. Until it has one, its number and its arguments are a plan
- * and can still change, except for the number 20. A call that the kernel does not know returns
- * SYS_ERR_BAD_CALL, which is how a program finds out. */
+ * The kernel does not have all of these calls yet (docs/architecture/processes.md). Until it has
+ * one, its number and its arguments are a plan and can still change, except for the number 20. A
+ * call that the kernel does not know returns SYS_ERR_BAD_CALL, which is how a program finds out. */
 
 /* Handles are small numbers for what a program has open: a file, the console, another program. */
 enum sys_call {

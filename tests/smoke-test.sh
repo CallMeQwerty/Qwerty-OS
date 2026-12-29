@@ -913,6 +913,7 @@ wait_for_shell &&
     run 'fstest' &&
     run 'fstest shell' &&
     run 'threadtest' &&
+    run 'usertest' &&
     run 'threads' &&
     file_session &&
     typing_session &&
@@ -1004,11 +1005,17 @@ for n in 1 2 3 4; do
     check "^threadtest: thread $n of 4 wrote and read 200 files, 3000 bytes each.\?$"
 done
 check "^threadtest: passed"
+# 'usertest' prints "passed" only if each of its programs did what it had to, or was ended by the
+# right exception at the right place, and all that they had is back. What they print must come out,
+# without the bytes that would clear the screen.
+check "^usertest: this line comes from ring 3"
+check "^usertest: ?\[2J?????.\?$"
+check "^usertest: passed"
 check "^  main            [a-z]* *[0-9]* of 16384 bytes of stack used"
 check "^  shell           running  [0-9]* of 16384 bytes of stack used"
 check "^  idle            ready    [0-9]* of 16384 bytes of stack used"
-if seen "^  test [0-9]"; then
-    error "'threads' lists a thread of 'threadtest' that has ended"
+if seen "^  test [0-9]" || seen "^  usertest  *[a-z]"; then
+    error "'threads' lists a thread of 'threadtest' or 'usertest' that has ended"
 fi
 check "^  mv <from>\.\.\. <to>  *- move or rename files and directories"
 check "^hello from Qwerty OS"
@@ -1237,6 +1244,7 @@ wait_for_shell &&
     run 'about' &&
     typing_session &&
     run 'threadtest 20' &&
+    run 'usertest' &&
     type_line 'halt' &&
     wait_until "QEMU to power off after 'halt'" qemu_stopped
 stop_qemu
@@ -1256,6 +1264,7 @@ check "^The mouse speed applies to the desktop only, which is not running\."
 check "^widgets: the desktop is not running"
 check "^CMOS clock, text mode, console"
 check "^threadtest: passed"
+check "^usertest: passed"
 if seen "KERNEL PANIC" || seen "^Graphics:"; then
     error "kernel panicked or started the desktop with 4 MiB of RAM"
 fi
@@ -1847,6 +1856,39 @@ check "KERNEL PANIC: Page fault (exception 14) \*\*\*"
 check "^Address 0xc01[0-9a-f]*: protection violation, write, kernel mode"
 check "^System halted\. Thread: shell"
 [ "$boot_failed" -eq 0 ] || dump_log "thirty-third boot"
+
+# Thirty-fourth boot: 'crash call' makes a system call in the kernel. SYS_EXIT there would take a
+# thread of the kernel's apart. This CPU, QEMU's usual one, has no SMAP, so 'crash program' before
+# it only says that nobody noticed.
+boot call
+wait_for_shell &&
+    run 'crash program' &&
+    type_line 'crash call' &&
+    wait_until "the panic screen" null_read_done
+stop_qemu
+
+check "^Read a program's memory, and nobody noticed: this CPU has no SMAP\."
+check "KERNEL PANIC: The kernel made a system call \*\*\*"
+check "^System halted\. Thread: shell"
+[ "$boot_failed" -eq 0 ] || dump_log "thirty-fourth boot"
+
+# Thirty-fifth boot: a CPU with SMEP and SMAP. The kernel must turn them on, and all that it copies
+# from and to programs must still work. 'crash program' reads a program's memory in another way,
+# which must end in the page-fault panic, and the panic must name the program's thread.
+boot smap -cpu max
+wait_for_shell &&
+    run 'usertest' &&
+    run 'threadtest 20' &&
+    type_line 'crash program' &&
+    wait_until "the panic screen" null_read_done
+stop_qemu
+
+check "^usertest: passed"
+check "^threadtest: passed"
+check "KERNEL PANIC: Page fault (exception 14) \*\*\*"
+check "^Address 0x00500000: protection violation, read, kernel mode"
+check "^System halted\. Thread: touched"
+[ "$boot_failed" -eq 0 ] || dump_log "thirty-fifth boot"
 
 # The boot with the bad disks, which ran beside the others.
 wait "$BAD_DISKS_PID" || failed=1

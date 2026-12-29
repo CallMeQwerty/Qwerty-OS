@@ -19,7 +19,7 @@ system can be tested without a display:
    each one. The kernel clears the UART FIFO when it sets up COM1, so nothing is typed before
    the first prompt.
 3. Run `help`, `echo`, `mem`, `vm`, `free`, `heaptest`, `free` again, `fstest`, `fstest shell`,
-   `threadtest`, `threads`, a [session with files](#sessions), [typing during a
+   `threadtest`, `usertest`, `threads`, a [session with files](#sessions), [typing during a
    command](#sessions), `help files`, `uptime`, a bad `color`, switches of the theme and the
    accent, a bad `theme` and `accent`, a switch of the wallpaper, a bad `wallpaper`, `clock 12`,
    `clock 24` and a bad `clock`, `mouse 8`, a bad `mouse` and `mouse 5`, `widgets`, `disks`, an
@@ -52,10 +52,11 @@ system can be tested without a display:
    for its control characters. Its `cp` to a disk that fails for good must say that an
    unfinished copy may be left, and its `mv` in a directory that is gone must say so.
    `threadtest` must print `threadtest: passed`, and the line of each of its threads must come
-   whole. Four of them must have used the same addresses with memory of their own. `threads`
-   must list `main`, `idle` and `shell`, and none of the threads of `threadtest`. The kernel
-   boots without an archive, so `fstest files` must find `/` empty, and there must be no
-   message about it.
+   whole. Four of them must have used the same addresses with memory of their own. `usertest`
+   must print `usertest: passed`, and `?` for the bytes of its programs that are no text.
+   `threads` must list `main`, `idle` and `shell`, and none of the threads of `threadtest` and
+   `usertest`. The kernel boots without an archive, so `fstest files` must find `/` empty, and
+   there must be no message about it.
 5. Boot a second time with a 64 KiB Multiboot module of zeros (`-initrd`). The allocator's
    self-test must pass with it, and the free frames must drop by the module's 16 frames (up to 2
    more for its list entry and command line). The kernel must say that the module is not an
@@ -93,7 +94,8 @@ system can be tested without a display:
     must show as much free as the `Page frames:` line did, so the failed back buffer gave
     back every frame it took. Then `heaptest oom` must pass. The heap has the short free end
     that the root file system leaves of its first 64 KiB, so this checks that the test trims
-    the heap before it compares the heap (#81). Last, `wallpaper`, `clock` and `mouse` must
+    the heap before it compares the heap (#81). `threadtest` and `usertest` must pass, too.
+    Last, `wallpaper`, `clock` and `mouse` must
     say that they apply to the desktop only, and `widgets` that the desktop is not running.
     `halt` must power off without it, too.
 12. Boot a ninth time with `build/initrd.tar`, and run `fstest`, `fstest files` and `free`. The
@@ -172,7 +174,12 @@ system can be tested without a display:
     left below for page tables. The panic must say how much the modules take.
 36. Boot a thirty-third time, and run `crash code`, which writes to a function of the kernel's.
     It must end in the page-fault panic, as a protection violation.
-37. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
+37. Boot a thirty-fourth time, and run `crash program`, which reads a program's memory without the
+    functions for that. This CPU does not notice, and the command must say so. Then `crash call`
+    makes a system call in the kernel, which must be a panic.
+38. Boot a thirty-fifth time with a CPU that has SMEP and SMAP (`-cpu max`). `usertest` and
+    `threadtest` must pass, and `crash program` must end in the page-fault panic.
+39. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
     a flush return an error (the first of these disks has a file system, away from the bad
     sector), and a `null-co` disk takes 12 seconds for each read, longer than the
     driver waits. Each must end in the right error, and the other disk on the slow one's channel
@@ -331,6 +338,7 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `title-buttons` | `close-hover` with the pointer on the close button of a window without the focus, `minimize-hover` on the focused Terminal's minimize button, `maximize-pressed` while System's maximize button is held down, `maximize-released-elsewhere` after letting go away from it, which does nothing |
 | `terminal-close` | `terminal-closed` after the Terminal's close button hides it and its taskbar button goes, `terminal-reopened` after the start menu shows it again |
 | `busy-desktop` | While `sleep` runs: `busy-desktop` after the start menu opened System and Welcome was dragged, with the command's name in the Terminal's title bar and no prompt; `busy-typed` after typing a command, of which nothing shows; `busy-over` after `sleep` ended: the typed command shows and has run |
+| `busy-programs` | While `usertest 4` runs four programs that compute: `busy-programs`, the same as in `busy-desktop`; `busy-programs-over` after they have ended |
 | `busy-files` | While `cp -r` writes a folder to a slow disk: `busy-files-kept` after Files deleted a file next to that folder, and then could not delete the folder, because "a command is still using it"; `busy-files-copy` after seven double clicks, which each opened a folder though Files read it again every second, and after it could not delete a file in the unfinished copy, for the same reason; `busy-files-over` after the command's end, when it could delete the folder |
 | `busy-terminal` | While `cat` prints 40,000 lines from a slow disk: `busy-closed` after the Terminal was closed; `busy-reopened` after the start menu opened it again, still with the command's name; `busy-800-dark` after it was minimized and shown again, with the dark theme and 800x600 chosen in Settings meanwhile. Then, after Page Up during the output and the command's end: `busy-scrolled-back`, the oldest lines that are kept, and `busy-printed`, the last ones |
 | `scrollback` | `scrollback-end`, the Terminal after a file of 100 lines, with no scrollbar; `scrollback-page-up` two pages back, after Page Up and Page Down, also with Shift and Ctrl; `scrollback-end` again after Escape, for which the shell prints nothing; `scrollback-text`, the text two pages back, and again after the shell printed 100 other lines and after a click into the text; `scrollback-output`, the scrollbar then, with its thumb shorter and higher; `scrollback-page-down` after Page Down; `scrollback-held-at-end` with the thumb dragged to the end and still held, where the scrollbar stays; `scrollback-dragged` after the same drag went back up; `scrollback-track` after a click on the track above the thumb; `scrollback-let-go` after the thumb was dragged to the end and let go, with no scrollbar; `scrollback-typed` after Page Up and a letter, which goes to the shell and shows the end; `scrollback-first-line` after Page Up ten times: the first line since `clear`; `scrollback-oldest-dark` after 1,100 more lines, which pushed that out: the oldest line that is left, in the dark theme, with the pointer on the thumb; `scrollback-cleared-dark` after `clear`, and again after Page Up, which finds nothing |
@@ -533,6 +541,14 @@ memory below 256 MiB also alone, and no frame may get lost. Copies and strings e
 page that is missing or read-only, and right before the end of a program's addresses. Behind that
 end the test has real pages, which nothing may read or write. Each mistake of the kernel with a
 space or a copy must panic, in a process of its own.
+
+Programs (`kernel/process.c`, `kernel/syscall.c`) are functions of `tests/host/process_test.c`,
+which takes the place of ring 3: a call or a mistake of theirs goes where `isr_handler` would send
+it. Several threads start them, wait for them or not, and give them each other as handles. `main`
+gives back what nobody holds. Each program must see its own memory, interrupts must be on in it, and
+the stack for the next interrupt must be the one of its thread. Then a program starts with no free
+page frame at all, with one, and so on until it runs. In the end all blocks, stacks and page frames
+must be back.
 
 For the desktop beside a command there are two more. Two threads print while `main` scrolls and
 paints like the Terminal, only the rows that the console names (`kernel/console.c`). In the end
