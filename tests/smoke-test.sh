@@ -1417,10 +1417,11 @@ check_some_files "$WORK/large" 13
 check "^$(cksum < "$WORK/large/note") /note"
 [ "$boot_failed" -eq 0 ] || dump_log "thirteenth boot"
 
-# Fourteenth boot: the same archive with 4 MiB of RAM, too little for the desktop. Nothing may be
-# held back for it, so that all the files fit, the second note too.
+# Fourteenth boot: the same archive with less RAM, too little for the desktop. Nothing may be held
+# back for it, so that all the files fit, the second note too. With 4 MiB they just did, until the
+# kernel grew by two pages. 256 KiB more leave it room to grow, and the desktop needs over 5 MiB.
 mv "$WORK/new-note" "$WORK/large/note"
-boot no-desktop -m 4M -initrd "$WORK/large.tar"
+boot no-desktop -m 4352K -initrd "$WORK/large.tar"
 wait_for_shell &&
     run 'fstest files'
 stop_qemu

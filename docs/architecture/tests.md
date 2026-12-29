@@ -51,10 +51,10 @@ system can be tested without a display:
    must print `fstest: passed`, and the `cat` of a binary file in `fstest shell` must print `?`
    for its control characters. Its `cp` to a disk that fails for good must say that an
    unfinished copy may be left, and its `mv` in a directory that is gone must say so.
-   `threadtest` must print `threadtest: passed`, the line of each of its threads must come
-   whole, and four of them must have used the same addresses with memory of their own.
-   `threads` must list `main`, `idle` and `shell`, and none of the threads of `threadtest`. The
-   kernel boots without an archive, so `fstest files` must find `/` empty, and there must be no
+   `threadtest` must print `threadtest: passed`, and the line of each of its threads must come
+   whole. Four of them must have used the same addresses with memory of their own. `threads`
+   must list `main`, `idle` and `shell`, and none of the threads of `threadtest`. The kernel
+   boots without an archive, so `fstest files` must find `/` empty, and there must be no
    message about it.
 5. Boot a second time with a 64 KiB Multiboot module of zeros (`-initrd`). The allocator's
    self-test must pass with it, and the free frames must drop by the module's 16 frames (up to 2
@@ -115,8 +115,8 @@ system can be tested without a display:
     once the archive is gone from memory. It must start. The archive has two names twice: the
     second `twice` must replace the first, and the second `note`, which does not fit, must
     leave the first as it was.
-17. Boot a fourteenth time with the same archive and `-m 4M`, too little for the desktop. All the
-    files must be there in text mode, the second `note` too.
+17. Boot a fourteenth time with the same archive and `-m 4352K`, too little for the desktop. All
+    the files must be there in text mode, the second `note` too.
 18. Boot a fifteenth time with two modules, of which the second is the archive. Its files must be
     there, only the first module's 64 KiB may stay reserved, and `mem` must list both.
 19. Boot a sixteenth time with three disks and a CD. `disks` must list the disks and not the CD
