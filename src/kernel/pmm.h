@@ -25,6 +25,10 @@ void pmm_init(const struct multiboot_info *mbi);
  * free. The frame's contents are whatever was there before. */
 uint32_t pmm_alloc_frame(void);
 
+/* From now on pmm_alloc_frame() leaves this many frames free, for something that needs them
+ * later: it returns 0 when no more than these are left. pmm_keep_free(0) ends that. */
+void pmm_keep_free(uint32_t frames);
+
 /* Gives back a frame from pmm_alloc_frame(). Returns 0, or -1 if addr is not an
  * allocated frame (not 4 KiB aligned, reserved, not RAM, or already free); then
  * the bitmap stays as it was and the error is printed. */

@@ -374,7 +374,7 @@ int fat_cut(struct fat_volume *v, uint32_t last, uint32_t first)
     /* First the rest of the chain gets its end, along with what is in the same sector. Once the
      * disk has that, the clusters belong to nobody, and it does not matter where the freeing
      * stops. */
-    int has_rest = last != 0;
+    uint32_t rest = last;
     if (last && last / ENTRIES != first / ENTRIES) {
         r = fat_link(v, last, NEW_END);
         if (r != 0)
@@ -383,12 +383,16 @@ int fat_cut(struct fat_volume *v, uint32_t last, uint32_t first)
     }
     for (uint32_t c = first; c;) {
         uint32_t s = c / ENTRIES, from = c, next;
-        if (has_rest && !last) {
+        if (rest && !last) {
             r = fat_flush(v);
-            has_rest = 0;
+            /* Then no more may come free. They stay in the chain, or they would be lost. */
+            if (r != 0) {
+                fat_link(v, rest, c);
+                return r;
+            }
+            rest = 0;
         }
-        if (r == 0)
-            r = read_entries(v, c, &p);
+        r = read_entries(v, c, &p);
         if (r != 0)
             return r;
         if (last)

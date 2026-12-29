@@ -20,6 +20,7 @@
 #include "kernel/memory.h"
 #include "kernel/multiboot.h"
 #include "kernel/panic.h"
+#include "kernel/phys.h"
 #include "kernel/pmm.h"
 #include "kernel/request.h"
 #include "kernel/thread.h"
@@ -29,7 +30,7 @@
 
 #include <stdint.h>
 
-void kernel_main(uint32_t magic, const struct multiboot_info *mbi);
+void kernel_main(uint32_t magic, uint32_t info);
 
 /* What `main` does without the desktop: gui_run has the same loop with more in it. */
 static __attribute__((noreturn)) void run_text_mode(void)
@@ -49,7 +50,9 @@ static __attribute__((noreturn)) void run_text_mode(void)
     }
 }
 
-void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
+/* boot.asm passes what the boot loader left in the registers. info is the physical address of the
+ * Multiboot information. */
+void kernel_main(uint32_t magic, uint32_t info)
 {
     console_init();
 
@@ -58,6 +61,7 @@ void kernel_main(uint32_t magic, const struct multiboot_info *mbi)
         kprintf("Not loaded by a Multiboot boot loader (magic %08x). Halting.\n", magic);
         halt_forever();
     }
+    const struct multiboot_info *mbi = phys_to_virt(info);
     bootinfo_save(mbi);                         /* for the System window */
 
     gdt_init();

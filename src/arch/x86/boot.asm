@@ -32,7 +32,7 @@ extern kernel_main
 _start:
     mov esp, boot_stack_end           ; on a page boundary: 16-byte aligned at the call below
     sub esp, 8
-    push ebx                        ; arg 2: multiboot info pointer
+    push ebx                        ; arg 2: physical address of the multiboot info
     push eax                        ; arg 1: multiboot magic
     call kernel_main
 

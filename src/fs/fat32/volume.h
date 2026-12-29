@@ -150,7 +150,8 @@ int fat_extend(struct fat_volume *v, uint32_t last, uint32_t want, uint32_t *fir
 int fat_link(struct fat_volume *v, uint32_t last, uint32_t first);
 /* Frees the chain from first on. last is the cluster before it, where the rest of the chain
  * then ends, or 0. The entry of the file must be on the disk already, flushed: it must not need
- * these clusters any more. */
+ * these clusters any more. If the flush after the new end fails, what is not free yet stays in the
+ * chain, so the caller must look up its end again. */
 int fat_cut(struct fat_volume *v, uint32_t last, uint32_t first);
 
 #endif

@@ -1,5 +1,6 @@
 #include "kernel/memory.h"
 #include "kernel/multiboot.h"
+#include "kernel/phys.h"
 
 #include <stdint.h>
 
@@ -16,10 +17,10 @@ void memory_usable(const struct multiboot_info *mbi, struct memory_usable *u)
     uint64_t below = 0, above = 0;
 
     if (mbi->flags & MB_INFO_MEM_MAP) {
-        uintptr_t p = mbi->mmap_addr;
-        uintptr_t end = mbi->mmap_addr + mbi->mmap_length;
+        uint32_t p = mbi->mmap_addr;
+        uint32_t end = mbi->mmap_addr + mbi->mmap_length;
         while (p < end) {
-            const struct multiboot_mmap_entry *e = (const struct multiboot_mmap_entry *)p;
+            const struct multiboot_mmap_entry *e = phys_to_virt(p);
             p += e->size + sizeof(e->size);
             if (e->type != 1)
                 continue;

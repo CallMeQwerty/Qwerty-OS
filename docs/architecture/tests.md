@@ -476,10 +476,10 @@ get back to its events after each request.
 Five more parts run code that is only right with its lock, or with interrupts off: several
 threads take and free page frames (`kernel/pmm.c`), map pages where there is no page table yet,
 map device memory (both `kernel/vmm.c`), use two disks whose driver counts its callers
-(`drivers/block.c`), and read the clock (`drivers/rtc.c`). No frame may be handed out twice or get
-lost, each page must lead to its own frame, and the clock must always say the same time. The part
-with the devices also checks where one can grow, and that a full area refuses the next one and
-keeps the others.
+(`drivers/block.c`), and read the clock (`drivers/rtc.c`). No frame may be handed out twice or
+get lost, those that `pmm_keep_free` keeps must stay free, each page must lead to its own frame,
+and the clock must always say the same time. The part with the devices also checks where one can
+grow, and that a full area refuses the next one and keeps the others.
 
 For the desktop beside a command there are two more. Two threads print while `main` scrolls and
 paints like the Terminal, only the rows that the console names (`kernel/console.c`). In the end
@@ -605,7 +605,9 @@ that returned.
   nothing.
 - **A disk that fails.** Each read, write and flush fails in turn, once or for good, and so does
   each allocation. The files must be intact, and what the driver shows must be what is on the disk.
-  After an error in a FAT the volume must be read-only.
+  After an error in a FAT the volume must be read-only. The same goes for each step of a change of
+  a file that is open: its size and contents must then be the same through the descriptor and on the
+  disk, no cluster may be lost, and the change must work the next time.
 - **Damaged disks.** 1,200 images with random damage where it hurts, and chains and directories
   that lead into themselves. Every call must return, and none may go past the end of the disk. A
   file whose entry and chain are not damaged must have its contents before and after the calls. A

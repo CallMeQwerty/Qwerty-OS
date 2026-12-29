@@ -661,6 +661,25 @@ static void test_page_frames(void)
     }
 }
 
+static void take_what_there_is(void *arg)
+{
+    (void)arg;
+    while (pmm_alloc_frame())
+        ;
+}
+
+/* However many threads want frames, those to keep stay free, and no more than those. */
+static void test_kept_frames(void)
+{
+    make_ram();
+    pmm_keep_free(7);
+    run(take_what_there_is, WORKERS);
+    CHECK(pmm_free_frames() == 7, "%u page frames are free, not 7", pmm_free_frames());
+    pmm_keep_free(0);
+    run(take_what_there_is, WORKERS);
+    CHECK(pmm_free_frames() == 0, "%u page frames are still kept", pmm_free_frames());
+}
+
 /* All threads map a page in the same 4 MiB, where there is no page table yet, and go on with the
  * next 4 MiB. */
 #define AREAS     50
@@ -1390,6 +1409,7 @@ static const struct {
     { "one tick each, in turn", test_turns, 1, 0 },
     { "threads end and leave nothing", test_exit, 10, 0 },
     { "page frames for several threads", test_page_frames, SEEDS, 0 },
+    { "page frames that are kept free", test_kept_frames, SEEDS, 0 },
     { "page tables for several threads", test_page_tables, SEEDS, 0 },
     { "device memory for several threads", test_devices, SEEDS, 0 },
     { "disks for several threads", test_disks, 10, 0 },

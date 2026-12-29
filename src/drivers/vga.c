@@ -1,5 +1,6 @@
 #include "drivers/vga.h"
 #include "arch/x86/io.h"
+#include "kernel/phys.h"
 
 #include <stdint.h>
 
@@ -24,7 +25,7 @@ void vga_font_load(uint8_t *dst)
     outw(0x3CE, 0x0005);                        /* graphics mode: odd/even off */
     outw(0x3CE, 0x0406);                        /* misc: map 0xA0000, 64 KiB */
 
-    const volatile uint8_t *src = (const volatile uint8_t *)0xA0000;
+    const volatile uint8_t *src = phys_to_virt(0xA0000);
     for (int c = 0; c < 256; c++)
         for (int row = 0; row < 16; row++)
             dst[c * 16 + row] = src[c * 32 + row];
