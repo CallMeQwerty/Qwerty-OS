@@ -86,7 +86,7 @@ command, as in `Terminal: cp` (`wm_set_note`), so that it does not look stuck.
 | closes or minimizes the Terminal | The command goes on, and its output is there when the Terminal is back |
 | changes the theme or the resolution | It happens at once. The question whether to keep a resolution gets its answer, or runs out, on time |
 | deletes or replaces a file that the command reads | The command reads the old file [to its end](filesystem.md#in-use-moved-removed) |
-| changes, adds, renames or deletes something in what `cp -r` or `mv` takes | Files and the Text Editor say "a command is still using it", and nothing changes ([`vfs_keep`](filesystem.md#in-use-moved-removed)). A text stays in the editor, and can be saved once the command is over. So a copy is complete, and `mv` to another file system removes only what it has copied |
+| changes, adds, renames or deletes something in what `cp -r`, `mv` or `rm -r` works on | Files and the Text Editor say "a command is still using it", and nothing changes ([`vfs_keep`](filesystem.md#in-use-moved-removed)). A text stays in the editor, and can be saved once the command is over. So a copy is complete, and `mv` to another file system removes only what it has copied |
 | deletes something else in Files | It goes, though the command changes files all the time ([Files](apps.md#files)) |
 
 Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `threads`,

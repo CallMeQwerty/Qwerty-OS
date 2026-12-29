@@ -430,8 +430,8 @@ static int test_limits(void)
     EXPECT(VFS_ERR_NAME, vfs_rename(BASE "/old", BASE "/\x7f"));
     EXPECT(0, vfs_rmdir(BASE "/old"));
 
-    const char *unknown = vfs_error_text(VFS_ERR_DAMAGED - 1);  /* after the last one */
-    for (int error = VFS_ERR_DAMAGED; error < 0; error++)
+    const char *unknown = vfs_error_text(VFS_ERR_KEPT - 1);     /* after the last one */
+    for (int error = VFS_ERR_KEPT; error < 0; error++)
         if (vfs_error_text(error) == unknown)
             FAIL("error %d has no text\n", error);
     return test_mount_table();

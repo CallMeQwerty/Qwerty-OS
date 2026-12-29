@@ -604,6 +604,46 @@ static int test_meanwhile(void)
     return 0;
 }
 
+/* As soon as rm has begun, moves its directory away and another one to the same path. */
+static void replace_directory(void *arg)
+{
+    int *moved = arg, left = THERE;
+    while (left == THERE && !__atomic_load_n(&stop_changing, __ATOMIC_RELAXED)) {
+        thread_yield();
+        left = 0;
+        for (int i = 0; i < THERE; i++)
+            left += is_there("/fstest/d/f%d", i);
+    }
+    *moved = vfs_rename("/fstest/d", "/fstest/away");
+    if (*moved == 0)
+        vfs_rename("/fstest/other", "/fstest/d");
+}
+
+/* rm -r removes the directory that it was given, and not what gets its path in the middle. */
+static int test_rm_meanwhile(void)
+{
+    int moved = 1, lost = 0;
+    WORKS("mkdir d d/sub other");
+    for (int i = 0; i < THERE; i++)
+        CHECK(make_empty("/fstest/d/f%d", i) && make_empty("/fstest/d/sub/f%d", i) &&
+              make_empty("/fstest/other/f%d", i));
+    stop_changing = 0;
+    mutex_yield_always(1);
+    struct thread *t = thread_create("replaces", replace_directory, &moved);
+    int r = t ? run("rm -r d") : -1;
+    __atomic_store_n(&stop_changing, 1, __ATOMIC_RELAXED);
+    mutex_yield_always(0);
+    if (t)
+        thread_join(t);
+    for (int i = 0; i < THERE; i++)
+        lost += !is_there("/fstest/other/f%d", i);
+    CHECK(moved == VFS_ERR_KEPT && lost == 0);
+    CHECK(r == 1 && !there("/fstest/d"));
+    WORKS("rm -r other");
+    kprintf("fstest: rm removed nothing else while another thread moved the directory\n");
+    return 0;
+}
+
 /* cat of a file that would clear the screen and move the cursor. The smoke test checks what
  * comes out of it, with the messages on. */
 static int test_cat(void)
@@ -639,7 +679,8 @@ int files_test(void)
         r = mount_new(BASE "/m", 1);
     heap_get_stats(&before);
     if (r != 0 || test_same_file() != 0 || test_failures() != 0 || test_directories() != 0 ||
-        test_cwd() != 0 || test_deep(path) != 0 || test_meanwhile() != 0 || test_cat() != 0)
+        test_cwd() != 0 || test_deep(path) != 0 || test_meanwhile() != 0 ||
+        test_rm_meanwhile() != 0 || test_cat() != 0)
         r = -1;
     heap_get_stats(&after);
     files_quiet(0);
