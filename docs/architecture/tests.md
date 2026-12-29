@@ -694,6 +694,11 @@ QEMU; if there is no `pwsh`, the test says that it skips it. CI has it.
 
 ### Programs
 
+`tests/host/libc_test.c` compares the [C library for programs](programs.md#the-c-library) with the
+one of the machine. Both get the same random strings and numbers, chosen so that they are often
+alike or at a limit, and have to give the same results. Each string ends where its memory ends, so
+the sanitizer notices a read behind it. `tests/host/libc_names.h` gives our functions other names.
+
 `tests/host/program_test.py` runs real programs, the template and `tests/host/program/`, which makes
 every system call once. The test plays the kernel: it puts the arguments on the stack, looks at the
 registers and the memory of each call, and answers. Linux must never see one of these calls, because
@@ -708,10 +713,10 @@ them is not to be had. It never runs a program without them, and not as root.
 The program starts with a stack that is not aligned, wrong registers and the direction flag set,
 none of which may matter to it. When the answer to its first call is that of Linux, it must end at
 once. The test also looks at the files: the addresses, the segments and their rights, no instruction
-of the FPU, MMX or SSE, and no name in the library that belongs to the programs. The error codes,
-their texts and the other numbers of the [system calls](programs.md#system-calls) must be those of
-`fs/vfs.h` and `fs/vfs.c`, and the reasons why a file cannot be started those of `kernel/elf.h` and
-`kernel/elf.c`, once the kernel has them.
+of the FPU, MMX or SSE, and no name in the library or its headers that belongs to the programs. The
+error codes, their texts and the other numbers of the [system calls](programs.md#system-calls) must
+be those of `fs/vfs.h` and `fs/vfs.c`, and the reasons why a file cannot be started those of
+`kernel/elf.h` and `kernel/elf.c`, once the kernel has them.
 
 After a change in `qwerty/abi.h`, `make` must compile the library and the programs again. Last,
 the test copies `build/sdk` to another folder and builds the template there, and tries some programs

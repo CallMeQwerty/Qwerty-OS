@@ -153,11 +153,13 @@ programs: sdk
 # scrolling, the screen resolution with display adapters that refuse a mode and a heap that runs
 # out, the settings file with a disk that fails, the Text Editor's text with random edits and files
 # that cannot be saved, the FAT32 driver with disks that fail or are switched off, the script that
-# makes the image, and programs whose system calls the test answers.
+# makes the image, the C library for programs next to the one of this machine, and programs whose
+# system calls the test answers.
 hosttest: build/hosttest/printf_test \
     build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyboard_test \
     build/hosttest/console_test build/hosttest/display_test build/hosttest/settings_test \
-    build/hosttest/text_test build/hosttest/fat32.so programs hosttest-program
+    build/hosttest/text_test build/hosttest/fat32.so build/hosttest/libc_test \
+    programs hosttest-program
 	build/hosttest/printf_test
 	build/hosttest/thread_test
 	build/hosttest/ata_test
@@ -170,6 +172,7 @@ hosttest: build/hosttest/printf_test \
 	    ASAN_OPTIONS=detect_leaks=0:detect_odr_violation=0:quarantine_size_mb=16 \
 	    python3 -B tests/host/fat32_test.py build/hosttest/fat32.so
 	sh tests/host/make_disk_test.sh
+	build/hosttest/libc_test
 	$(HOSTCC) $(HOSTCFLAGS) -fsyntax-only include/qwerty/abi.h
 	python3 -B tests/host/program_test.py build/sdk build/programs/hello \
 	    build/hosttest/program/calls
@@ -241,6 +244,17 @@ build/hosttest/fat32.so: tests/host/fat32_lib.c $(wildcard src/fs/fat32/*.c) src
     $(wildcard src/*/*.h src/fs/fat32/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -shared -fPIC -Wl,-Bsymbolic -o $@ $(filter %.c,$^)
+
+build/hosttest/libc_test: tests/host/libc_test.c build/hosttest/libc.o
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $^
+
+# The library with its own headers, and with other names than the library of this machine has.
+LIBCHDR := tests/host/libc_names.h $(wildcard sdk/include/*.h sdk/include/*/*.h include/qwerty/*.h)
+build/hosttest/libc.o: $(addprefix sdk/lib/,string.c ctype.c numbers.c sort.c divide.c bits.c \
+    error.c) src/lib/kstring.c src/lib/kstring.h $(LIBCHDR)
+	@mkdir -p $(@D)
+	$(HOSTCC) $(HOSTCFLAGS) -include tests/host/libc_names.h -nostdinc -isystem sdk/include \
+	    -isystem include -isystem $$($(HOSTCC) -print-file-name=include) -r -o $@ $(filter %.c,$^)
 
 hosttest-program: sdk
 	@$(MAKE) --no-print-directory -C tests/host/program SDK=../../../build/sdk \
