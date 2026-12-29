@@ -60,10 +60,12 @@ def click(*where):
     return lambda desktop: desktop.click(*point(where))
 
 
-def double_click(x, y):
-    """Two clicks at (x, y), about 0.1 s apart: well inside the kernel's half second."""
+def double_click(x, y, gap=0):
+    """Two clicks at (x, y), about 0.1 s apart: well inside the kernel's half second. With gap, so
+    many seconds more."""
     def steps(desktop):
         desktop.click(x, y)
+        time.sleep(gap)
         desktop.click(x, y)
     return steps
 
@@ -353,7 +355,12 @@ FILES_AT_BOOT = {
     "editor-halt": {"/one.txt": b"The first file\n"},
     "editor-undo": {"/one.txt": b"The first file\n"},
     "resolution-maximized": {"/long.txt": LONG_TEXT.encode()},
-    "busy-files": {"/notes.txt": b"notes", "/docs/large": bytes(24 << 20)},
+    "busy-files": {"/notes.txt": b"notes", "/docs/1/2/3/4/5/a.txt": b"text",
+                   "/docs/large": bytes(32 << 20)},
+    # The size of c75485.txt is the number that tree_count finds for an empty folder of that name.
+    # So Files can tell the two only by their type.
+    "files-delete-replaced": {"/a.txt": b"short", "/b.txt": b"a longer text",
+                              "/c75485.txt": bytes(30292)},
     "busy-terminal": {"/long.txt": terminal_lines(100000)},
     "scrollback": {"/100.txt": terminal_lines(100), "/more.txt": terminal_lines(100, "More"),
                    "/1100.txt": terminal_lines(1100)},
@@ -646,10 +653,12 @@ SCENARIOS = {
         printed("\ntyped meanwhile\n> "),
         check("busy-over", TERMINAL),
     ],
-    # Files while cp -r writes to the disk, which takes it 12 seconds (see DRIVES): something else
-    # can be deleted, though files change all the time. What it copies cannot, and Files says why.
-    # The Terminal's title bar shows that the command still runs. When it is over, its source can
-    # be deleted.
+    # Files while cp -r writes to the disk, which takes it 16 seconds (see DRIVES): something else
+    # can be deleted, though files change all the time. What it copies cannot, nor can a file in the
+    # unfinished copy, though that one is complete already, and Files says why. On the way there
+    # each double click has to open a folder: Files reads the folder again every second, and a
+    # double click in which it does that must not get lost. The Terminal's title bar shows that the
+    # command still runs. When it is over, its source can be deleted.
     "busy-files": [
         plain_terminal(),
         serial("cp -r docs /disk/copy"),
@@ -663,7 +672,15 @@ SCENARIOS = {
         pause(),
         click(*DELETE_YES),
         check("busy-files-kept", TERMINAL.title_bar, FILES),
+        *[double_click(*files_row(0), 0.2)] * 7,    # disk/copy0.tmp/1/2/3/4/5
+        click(*files_row(0)),                   # a.txt
+        click(*FILES_DELETE),
+        pause(),
+        click(*DELETE_YES),
+        check("busy-files-copy", TERMINAL.title_bar, FILES),
+        *[click(*FILES_UP)] * 7,
         printed("cp -r docs /disk/copy\n> "),
+        click(*files_row(1)),                   # docs
         click(*FILES_DELETE),
         pause(),
         click(*DELETE_YES),
@@ -1296,6 +1313,26 @@ SCENARIOS = {
         pause(),
         double_click(*DELETE_YES),
         check("files-delete-double-click", FILES),  # notes.txt is left, and nothing is asked
+    ],
+    # The same for a file, when the shell puts something else with its name in its place: a longer
+    # file, and an empty folder.
+    "files-delete-replaced": [
+        click(START_BUTTON),
+        click(menu_row(FILES)),
+        click(*files_row(0)),                   # a.txt
+        key("delete"),
+        shell("mv b.txt a.txt"),
+        pause(),
+        click(*DELETE_YES),
+        check("files-delete-longer", FILES),    # the longer one is there, and it asks again
+        key("esc"),
+        pause(),                                # for the list, which b.txt leaves
+        click(*files_row(1)),                   # c75485.txt
+        key("delete"),
+        shell("rm c75485.txt", "mkdir c75485.txt"),
+        pause(),
+        click(*DELETE_YES),
+        check("files-delete-other-type", FILES),    # it asks about the folder
     ],
     # The shell changes the folder that the Files window shows: the selected file stays in its
     # row while others go and come, and when the folder itself goes, the window shows the one

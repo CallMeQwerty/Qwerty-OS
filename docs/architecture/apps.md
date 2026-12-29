@@ -132,8 +132,10 @@ renames and deletes. How it looks and answers is in the
   while the window is visible, it lists the folder again if `vfs_changes`
   ([File systems](filesystem.md#using-files)) has moved. It also does so after each of its own
   actions and when the start menu brings the window back. The chosen entry stays chosen, by its
-  name; if it is gone, the one in its place is. While a question is open the list waits, so that
-  what the question is about stays on the screen.
+  name; if it is gone, the one in its place is. If the names are the same as before, only the
+  sizes are painted again: a command that writes somewhere else changes the tree all the time, and
+  new items in the list would cancel a double click between its two presses. While a question is
+  open the list waits, so that what the question is about stays on the screen.
 - **A folder that goes away.** If the folder itself is gone, the nearest one above that is still
   there takes its place, and the status line says which one was not found.
 - **Out of memory.** A new listing replaces the old one only when it is complete. If there is no
@@ -154,7 +156,9 @@ renames and deletes. How it looks and answers is in the
   is what the last question was about, and each question needs a press of its own
   (`widget_panel_ask`, see [Widgets](widgets.md)). What a command writes somewhere else
   meanwhile does not count, or nothing could be deleted during a long `cp`. `vfs_changes` from
-  before the count saves the second one if nothing changed at all. `tree_remove` stops at the
+  before the count saves the second one if nothing changed at all. The print does not look at the
+  contents: another file with the same name, type and size, for example after `mv b.txt a.txt` in
+  the Terminal, counts as the one of the question and is deleted. `tree_remove` stops at the
   first thing that does not go, and the status line names that. Neither recurses. Up to a path
   of 255 characters, a file or an empty folder goes without any memory, and a folder with
   contents needs only what `vfs_open` takes, so files can be deleted when they have filled the

@@ -31,15 +31,13 @@ static void fail_to(struct transfer *t, int error)
     files_complain_inside(t->to_typed, path_text(&t->to) + t->to_top, vfs_error_text(error));
 }
 
-/* Copies the file from into a new file at to. */
-static int copy_file(const char *from, const char *to, uint8_t *buf)
+/* Copies the contents of the file from to the file to, which it opens with flags. */
+static int copy_file(const char *from, const char *to, int flags, uint8_t *buf)
 {
     int in = vfs_open(from, VFS_READ);
     if (in < 0)
         return in;
-    /* VFS_EXCLUSIVE, because two names of the source can be the same one where the copy goes,
-     * if letter case does not matter there. */
-    int out = vfs_open(to, VFS_WRITE | VFS_CREATE | VFS_EXCLUSIVE);
+    int out = vfs_open(to, flags);
     int32_t n = out;
     while (out >= 0 && (n = vfs_read(in, buf, COPY_BUFFER)) > 0) {
         /* A write that comes up short did not fail yet. The next one says why, or goes on. */
@@ -67,7 +65,7 @@ static int copy_files(struct path *from, struct path *to, const char *after, uin
     int r, skipping = after != NULL, fd = vfs_open(path_text(from), VFS_READ);
     if (fd < 0)
         return fd;
-    /* The order is the same every time, and nothing changes from meanwhile: see files_keep. */
+    /* The order is the same every time, and nobody else changes from meanwhile: see files_keep. */
     while (skipping && (r = vfs_readdir(fd, &e, 1)) == 1)
         skipping = strcmp(e.name, after) != 0;
     if (skipping)
@@ -76,9 +74,12 @@ static int copy_files(struct path *from, struct path *to, const char *after, uin
         r = path_add(from, e.name);
         if (r == 0)
             r = path_add(to, e.name);
+        /* A new file each time, because two names of the source can be the same one where the copy
+         * goes, if letter case does not matter there. */
         if (r == 0)
             r = e.type == VFS_DIR ? vfs_mkdir(path_text(to))
-                                  : copy_file(path_text(from), path_text(to), buf);
+                                  : copy_file(path_text(from), path_text(to),
+                                              VFS_WRITE | VFS_CREATE | VFS_EXCLUSIVE, buf);
         if (r == 0 && e.type == VFS_DIR)
             r = 1;
         if (r != 0)
@@ -90,13 +91,13 @@ static int copy_files(struct path *from, struct path *to, const char *after, uin
     return r;
 }
 
-/* Copies the directory from, with everything in it, to the new directory to. Like remove_tree,
- * it needs no more stack or descriptors for a deep tree. */
+/* Copies everything in the directory from into the empty directory to. Like tree_remove, it needs
+ * no more stack or descriptors for a deep tree. */
 static int copy_tree(struct path *from, struct path *to, uint8_t *buf)
 {
     uint32_t top = from->len;
     const char *after = NULL;
-    int r = vfs_mkdir(path_text(to));
+    int r = 0;
     while (r == 0) {
         r = copy_files(from, to, after, buf);
         after = NULL;
@@ -124,9 +125,10 @@ static int parent_of(struct path *parent, struct path *path)
     return parent->len == 0 ? path_append(parent, "/", 1) : 0;
 }
 
-/* Finds a name that is free in the directory where to will be. The name is one that FAT32
- * allows, in the short form too. */
-static int temporary_path(struct path *temp, struct path *to)
+/* Makes the file or directory for the copy, empty, in the directory where to will be, under a name
+ * that is free there. The name is one that FAT32 allows, in the short form too. Nobody else can
+ * change the copy, or what is in it, until transfer is done. */
+static int make_temporary(struct path *temp, struct path *to, enum vfs_type type)
 {
     struct vfs_stat st;
     char name[16];
@@ -139,9 +141,9 @@ static int temporary_path(struct path *temp, struct path *to)
         ksnprintf(name, sizeof(name), "copy%u.tmp", i);
         r = path_add(temp, name);
         if (r == 0)
-            r = vfs_stat(path_text(temp), &st);
-        if (r != 0)
-            return r == VFS_ERR_NOT_FOUND ? 0 : r;
+            r = vfs_keep_new(path_text(temp), type, thread_current());
+        if (r != VFS_ERR_EXISTS)
+            return r;
         path_cut(temp);
     }
 }
@@ -173,21 +175,20 @@ static int copy(struct transfer *t)
         return -1;
     }
     path_init(&temp);
+    uint8_t *buf = kmalloc(COPY_BUFFER);        /* first: without it nothing is made */
     if (r == 0)
-        r = temporary_path(&temp, &t->to);
+        r = buf ? make_temporary(&temp, &t->to, t->type) : VFS_ERR_NO_MEMORY;
     if (r != 0) {
         fail_to(t, r);
+        kfree(buf);
         path_free(&temp);
         return -1;
     }
     temp_top = temp.len;
-    uint8_t *buf = kmalloc(COPY_BUFFER);
-    if (!buf)
-        r = VFS_ERR_NO_MEMORY;
-    else if (t->type == VFS_DIR)
+    if (t->type == VFS_DIR)
         r = copy_tree(&t->from, &temp, buf);
     else
-        r = copy_file(path_text(&t->from), path_text(&temp), buf);
+        r = copy_file(path_text(&t->from), path_text(&temp), VFS_WRITE, buf);
     kfree(buf);                                 /* now: cleaning up may need a little memory */
     if (r != 0)
         files_complain_inside(t->from_typed, path_text(&t->from) + top, vfs_error_text(r));
@@ -200,9 +201,10 @@ static int copy(struct transfer *t)
         t->placed = r == 0;
     }
     if (r != 0) {
-        /* If the file system cannot tell whether the unfinished copy is there, say so. */
+        /* The unfinished copy has to be there. If it is not found, something is wrong with the file
+         * system, and it can still be somewhere. */
         int found = vfs_stat(path_text(&temp), &st);
-        if (found != VFS_ERR_NOT_FOUND && files_remove_tree(&temp, NULL, t->type) != 0)
+        if (found == VFS_ERR_NOT_FOUND || files_remove_tree(&temp, NULL, t->type) != 0)
             files_complain(path_text(&temp), found == 0 ? "this unfinished copy is left"
                                                         : "an unfinished copy may be left");
     }
@@ -265,7 +267,8 @@ static int moved_cwd(struct path *moved, struct transfer *t)
     return r;
 }
 
-/* mv to another file system: copies the source, and removes it only when the copy is there. */
+/* mv to another file system: copies the source, and removes it only when the copy is there. The
+ * copy cannot be changed until then: a user who sees both could think that one is too many. */
 static void move_across(struct transfer *t)
 {
     int r = t->type == VFS_DIR ? vfs_has_mount(path_text(&t->from)) : 0;
@@ -463,9 +466,10 @@ static int keeps_cwd(const struct args *a)
     return keeps;
 }
 
-/* The target's path is worked out once, before anything changes. What the paths of the sources
- * depend on stays as well: the current directory is there, if they need it, and it is the same
- * until the last one is done. */
+/* The target's path is worked out once, before anything changes. The current directory is there at
+ * the start, if the sources need it, and this command does not move it before the last of them. But
+ * Files can rename or delete it, or the target, between two sources. Then the paths of the others
+ * lead nowhere, and each of them gets a message. */
 static void transfer_all(const struct args *a, int moving)
 {
     const char *typed = a->word[a->count - 1];

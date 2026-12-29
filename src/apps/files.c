@@ -207,6 +207,16 @@ static int listing_read(struct listing *l, const char *path)
     return r;
 }
 
+/* Do both have the same entries? Only the sizes can differ. */
+static int same_entries(const struct listing *a, const struct listing *b)
+{
+    int same = a->count == b->count;
+    for (uint32_t i = 0; same && i < a->count; i++)
+        same = a->entries[i].type == b->entries[i].type &&
+               strcmp(a->names + a->entries[i].name, b->names + b->entries[i].name) == 0;
+    return same;
+}
+
 /* The item called name, or else the first with that name in other letter case, as in a path
  * that was typed for a file system where case does not matter, or fallback if there is none. */
 static int find_item(const char *name, int fallback)
@@ -228,15 +238,20 @@ static void show_path(void)
 }
 
 /* Shows a listing of the folder and takes it over, with the entry called name chosen, or else
- * the one at item fallback. */
-static void show_listing(struct listing *l, const char *name, int fallback)
+ * the one at item fallback. With same it is the same folder with the same entries, and what the
+ * user does in the list goes on: a double click would get lost with new items. */
+static void show_listing(struct listing *l, const char *name, int fallback, int same)
 {
     static char chosen[VFS_NAME_MAX + 1];       /* name can be in the listing that goes */
     if (name)
         memcpy(chosen, name, strlen(name) + 1);
     listing_free(&shown);
     shown = *l;
-    widget_set_items(&list, NULL, (int)shown.count, find_item(name ? chosen : NULL, fallback));
+    int item = find_item(name ? chosen : NULL, fallback);
+    if (same && item == list.value)
+        widget_repaint(&list);
+    else
+        widget_set_items(&list, NULL, (int)shown.count, item);
     widget_set_enabled(&up, mode == BROWSE && folder.len > 1);
     widget_set_enabled(&rename, mode == BROWSE && shown.count > 0);
     widget_set_enabled(&delete, mode == BROWSE && shown.count > 0);
@@ -260,7 +275,7 @@ static int go_to(struct path *p, const char *name)
     old = 0;
     message = NULL;
     show_path();
-    show_listing(&l, name, 0);
+    show_listing(&l, name, 0, 0);
     widget_set_value(&list, list.value);        /* scrolls it into view */
     widget_focus(&list);
     return 0;
@@ -301,7 +316,8 @@ static void refresh(const char *name)
         message = NULL;
     old = r == VFS_ERR_NO_MEMORY;               /* a disk that failed can take seconds each time */
     if (r == 0 || climbed)
-        show_listing(&l, climbed ? NULL : name, climbed ? 0 : list.value);
+        show_listing(&l, climbed ? NULL : name, climbed ? 0 : list.value,
+                     !climbed && same_entries(&l, &shown));
     if (r != 0) {
         say_error(path_text(&folder), r);
         about_list = 1;

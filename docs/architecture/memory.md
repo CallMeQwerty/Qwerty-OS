@@ -368,13 +368,13 @@ space above RAM ([Paging](#paging)).
   It prints its counts and `heaptest: passed`, or what failed. 20,000 calls write and check
   about 60 MiB and take about a second under QEMU without KVM.
 - **Out of memory.** `heaptest oom` runs the heap out of memory. A `kmalloc` larger than the
-  free RAM must return `NULL` and give back every frame it mapped, apart from the page tables it
-  took (at most one per 4 MiB); a second try, with the page tables in place, must give back
-  every frame. A `krealloc` that large must return `NULL` and leave its block as it was. Then
-  64 KiB blocks fill the heap until `kmalloc` returns `NULL`, and freeing them must leave the
-  thread's share as it was, the heap's size too (trimmed before and after, as in the stress
-  test), and the free frames down by at most the page tables. It is meant for a small `-m`,
-  where frames run out before the window: the smoke test runs it with `-m 16M`.
+  free RAM and what is free in the heap together must return `NULL` and give back every frame it
+  mapped, apart from the page tables it took (at most one per 4 MiB); a second try, with the page
+  tables in place, must give back every frame. A `krealloc` that large must return `NULL` and
+  leave its block as it was. Then 64 KiB blocks fill the heap until `kmalloc` returns `NULL`, and
+  freeing them must leave the thread's share as it was, the heap's size too (trimmed before and
+  after, as in the stress test), and the free frames down by at most the page tables. It is meant
+  for a small `-m`, where frames run out before the window: the smoke test runs it with `-m 16M`.
 
 - **Failing on purpose.** After `heap_fail_after(n)` the heap hands out `n` more blocks and then
   none, until `heap_fail_after(-1)`. Only the thread that called it is affected. The [file

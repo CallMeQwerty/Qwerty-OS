@@ -977,11 +977,13 @@ check "^fstest: passed"
 # clear the screen or move the cursor away from the terminal.
 check "^fstest: 300 directories inside each other, copied, moved and removed"
 check "^fstest: cp and mv lost nothing while another thread changed the files"
+check "^fstest: another thread could not change an unfinished copy"
 check "^fstest: rm removed nothing else while another thread moved the directory"
 check "^tab	here.\?$"
 check "^bytes ?\[2J?????\..\?$"
 check "^no end?.\?$"
 check "^cp: /fstest/m/copy0\.tmp: an unfinished copy may be left"
+check "^mv: /fstest/m/copy0\.tmp: an unfinished copy may be left"
 check "^mv: b: the current directory is gone"
 if [ "$(grep -c '^fstest: passed' "$LOG")" -ne 2 ]; then
     error "'fstest' or 'fstest shell' did not pass"

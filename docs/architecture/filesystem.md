@@ -48,7 +48,7 @@ vfs_close(fd);
 | `vfs_stat`, `vfs_mkdir`, `vfs_unlink`, `vfs_rmdir`, `vfs_rename` | Files and directories by path |
 | `vfs_same`, `vfs_is_inside`, `vfs_has_mount` | How paths relate: the same file, a directory in another one, a mount point at or below a directory |
 | `vfs_changes` | A number that changes with the tree: is a listing still right? |
-| `vfs_keep`, `vfs_let_go` | For a while, only one thread can change a file or a directory with everything in it |
+| `vfs_keep`, `vfs_keep_new`, `vfs_let_go` | For a while, only one thread can change a file or a directory with everything in it, or a new one from the start |
 | `vfs_mount`, `vfs_unmount` | File systems |
 | `vfs_sync` | Has the disks write out their own caches |
 | `vfs_stop` | The same before the machine is switched off, and keeps every other thread from beginning another change |
@@ -171,8 +171,13 @@ they call `vfs_let_go`, every other thread can still read there, but to change s
 `VFS_ERR_KEPT`, "a command is still using it". That also goes for a directory above, because
 another one could get its path then. It does not go for a file that is open for writing already,
 which is why the shell has `main` [make the call](threads.md#requests-to-main): between two
-events nothing is being saved there. One thing can be kept at a time, which is enough for one
-shell.
+events nothing is being saved there.
+
+The copy needs the same. A user who sees the original and the unfinished copy next to each other
+may delete from the copy, and then `mv` would remove the only whole one. `vfs_keep_new` makes the
+file or directory and keeps it in one step, so there is no moment in between. It stays kept when
+`vfs_rename` gives it its final name, until `mv` has removed the source. One thread at a time can
+keep two things, which is enough for one shell.
 
 **When memory runs out,** nothing is left half done. `vfs_open` takes the descriptor and its
 memory before it creates or empties a file. A file system makes every allocation before it
@@ -343,4 +348,7 @@ kept, and the files may have it all.
   `mv` 20 times while another thread adds files to the source and moves a directory out of it
   and back, with a turn after every step: both must work, and no file may be lost. While `rm -r`
   runs, another thread tries to put another directory in the place of the one that goes. That
-  must be refused, and the other directory must stay whole.
+  must be refused, and the other directory must stay whole. While `cp` and `mv` make a copy of a
+  file or a directory, in memory and on the "disk", another thread tries to add something to it, to
+  delete from it, to rename the directory that it is in, and to delete from the finished copy while
+  the source is still there. Every attempt must be refused, from the moment the copy is made.
