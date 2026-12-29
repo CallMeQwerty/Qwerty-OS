@@ -1,7 +1,7 @@
 /* Runs on Linux under tests/host/program_test.py, which plays the kernel, and only there: to Linux
  * the numbers of our system calls mean something else, such as chmod.
  *
- * It makes every call once, with arguments that the test knows, and looks at the results. */
+ * It makes every call, with arguments that the test knows, and looks at the results. */
 #include <errno.h>
 #include <limits.h>
 #include <stdint.h>
@@ -127,6 +127,26 @@ static void test_library(void)
     CHECK(parts.quot == -2333333333 && parts.rem == -1);
 }
 
+/* The rest is in malloc_test.c. The test answers SYS_MAP with the address of area, then with no
+ * memory. */
+static void test_malloc(void)
+{
+    static _Alignas(4096) char area[65536];
+    char *p = malloc(100), *q = calloc(25, 4);
+    CHECK(p == area + 16 && q == p + 128 && (uintptr_t)q % 16 == 0);
+    memset(p, 'x', 100);
+    for (int i = 0; i < 100; i++)
+        CHECK(q[i] == 0);
+    p = realloc(p, 50000);
+    CHECK(p == q + 128 && p[0] == 'x' && p[99] == 'x');
+    CHECK(!malloc(100000) && errno == ENOMEM);
+    errno = 0;
+    CHECK(!calloc(0x10000, 0x10001) && errno == ENOMEM);
+    errno = 0;
+    free(q);
+    free(p);
+}
+
 static void last(void)
 {
     /* The compiler counts on a stack that is aligned at each call. In a function that is called so,
@@ -149,6 +169,7 @@ int main(int argc, char **argv, char **env)
     test_start(argc, argv, env);
     test_calls();
     test_library();
+    test_malloc();
     CHECK(atexit(last) == 0 && atexit(first) == 0);
     say("done\n");
     return -3;
