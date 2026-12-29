@@ -649,6 +649,11 @@ QEMU; if there is no `pwsh`, the test says that it skips it. CI has it.
 
 ### Programs
 
+`tests/host/libc_test.c` compares the [C library for programs](programs.md#the-c-library) with the
+one of the machine. Both get the same random strings and numbers, chosen so that they are often
+alike or at a limit, and have to give the same results. Each string ends where its memory ends, so
+the sanitizer notices a read behind it. `tests/host/libc_names.h` gives our functions other names.
+
 `tests/host/program_test.py` runs real programs, the template and `tests/host/program/`, which makes
 every system call once. The test plays the kernel: it puts the arguments on the stack, looks at the
 registers and the memory of each call, and answers. Linux must never see one of these calls, because

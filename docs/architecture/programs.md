@@ -61,9 +61,9 @@ function that uses variables of the outer one, because that needs code on the st
 
 ## The C library
 
-It has just begun: `errno.h`, `limits.h`, `stdint.h`, and of `string.h` and `stdlib.h` only what the
-start and the end of a program and its errors need. `stdarg.h`, `stddef.h` and `stdbool.h` are the
-compiler's own.
+It is small and has only what works. In it are `string.h`, `ctype.h`, `errno.h`, `limits.h`,
+`stdint.h` and `stdlib.h`, without `malloc` so far. `stdio.h` is not there yet either. `stdarg.h`,
+`stddef.h` and `stdbool.h` are the compiler's own.
 
 - **Two kinds of functions.** Those of the C standard set `errno`, whose values are the `SYS_ERR_`
   codes without the minus. The `sys_` functions of `qwerty/sys.h` are the plain system calls: they
@@ -73,6 +73,8 @@ compiler's own.
 - **Names.** A program may use every name that the C standard leaves to it. So the library's own
   names start with `__` or `sys_`; `parse_uint` of `kstring.c` gets the two underscores when it is
   compiled. A test looks at the list.
+- **Division of 64-bit numbers.** The compiler calls a function for it that is in its own library,
+  but the compiler of a 64-bit Linux has none for 32-bit programs. `sdk/lib/divide.c` has them.
 - **No floating point.** The kernel does not save the registers of the FPU and of SSE for each
   program yet ([#160](https://github.com/CallMeQwerty/Qwerty-OS/issues/160)), so it will end a
   program that uses them. `-mgeneral-regs-only` keeps the compiler from it, and a program that

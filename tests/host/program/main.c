@@ -2,6 +2,8 @@
  * the numbers of our system calls mean something else, such as chmod.
  *
  * It makes every call once, with arguments that the test knows, and looks at the results. */
+#include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,6 +88,23 @@ static void test_calls(void)
     CHECK(sys_unmap(address, 4096) == 0);
 }
 
+/* What only a 32-bit program shows. The rest of the library has tests in libc_test.c. */
+static void test_library(void)
+{
+    volatile uint64_t a = 0xFEDCBA9876543210u, b = 1000, c = 0x123456789u;
+    volatile int64_t d = -7000000000, e = 3;
+    char *end;
+    CHECK(a / b == 0x413EA68D6E2A08u && a % b == 720);
+    CHECK(a / c == 0xE0000000u && a % c == 0x96543210u);
+    CHECK(d / e == -2333333333 && d % e == -1);
+    CHECK(sizeof(long) == 4 && LONG_MAX == INT_MAX && ULONG_MAX == UINT32_MAX);
+    CHECK(strtol("-2147483648", &end, 10) == LONG_MIN && errno == 0 && !*end);
+    CHECK(strtol("2147483648", NULL, 10) == LONG_MAX && errno == ERANGE);
+    errno = 0;
+    CHECK(strtoul("-4294967295", NULL, 10) == 1 && errno == 0);
+    CHECK(strtoul("4294967296", NULL, 10) == ULONG_MAX && errno == ERANGE);
+}
+
 static void last(void)
 {
     /* The compiler counts on a stack that is aligned at each call. In a function that is called so,
@@ -103,6 +122,7 @@ int main(int argc, char **argv, char **env)
 {
     test_start(argc, argv, env);
     test_calls();
+    test_library();
     CHECK(atexit(last) == 0 && atexit(first) == 0);
     say("done\n");
     return -3;
