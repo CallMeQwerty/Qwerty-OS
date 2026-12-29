@@ -55,14 +55,14 @@ static struct request *take(void)
 
 void request_serve(void)
 {
-    struct request *r;
-    while ((r = take())) {
-        r->fn(r->arg);
-        uint32_t flags = irq_save();            /* r is gone as soon as its thread runs */
-        r->done = 1;
-        thread_wake_all(&r->asker);
-        irq_restore(flags);
-    }
+    struct request *r = take();
+    if (!r)
+        return;
+    r->fn(r->arg);
+    uint32_t flags = irq_save();                /* r is gone as soon as its thread runs */
+    r->done = 1;
+    thread_wake_all(&r->asker);
+    irq_restore(flags);
 }
 
 int request_pending(void)

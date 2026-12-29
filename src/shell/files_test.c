@@ -4,7 +4,10 @@
 #include "fs/vfs.h"
 #include "kernel/console.h"
 #include "kernel/heap.h"
+#include "kernel/mutex.h"
+#include "kernel/thread.h"
 #include "lib/kstring.h"
+#include "lib/printf.h"
 #include "shell/path.h"
 
 #include <stddef.h>
@@ -56,10 +59,11 @@ static uint32_t disk_bad = NEVER;               /* reading the byte at this offs
 static int disk_keeps;                          /* removing fails */
 static int disk_dies;                           /* a write that fails takes the names along: */
 static int disk_dead;                           /* looking one up fails too from then on */
+static uint32_t disk_finds = NEVER;             /* so often it finds copy0.tmp, and then no more */
 
 static void disk_repair(void)
 {
-    disk_space = disk_part = disk_bad = NEVER;
+    disk_space = disk_part = disk_bad = disk_finds = NEVER;
     disk_keeps = disk_dies = disk_dead = 0;
 }
 
@@ -78,8 +82,13 @@ static int disk_lookup(struct vnode *dir, const struct vfs_name *name, struct vn
         uint32_t i = 0;
         while (i < name->len && e.name[i] && lower(e.name[i]) == lower(name->text[i]))
             i++;
-        if (i == name->len && !e.name[i])
-            return ramfs->lookup(dir, &(struct vfs_name){ e.name, i }, out);
+        if (i != name->len || e.name[i])
+            continue;
+        if (disk_finds != NEVER && strcmp(e.name, "copy0.tmp") == 0 && disk_finds-- == 0) {
+            disk_finds = 0;
+            return VFS_ERR_NOT_FOUND;
+        }
+        return ramfs->lookup(dir, &(struct vfs_name){ e.name, i }, out);
     }
     return VFS_ERR_NOT_FOUND;
 }
@@ -317,6 +326,29 @@ static int test_failures(void)
         WORKS("rm -r m/copy0.tmp");
     }
 
+    /* The copy is not found any more, before or after its last byte: mv must say so, too, and
+     * leave the source alone. */
+    for (uint32_t i = 0; i < 2; i++) {
+        disk_finds = i;
+        files_quiet(0);
+        int failed = run("mv f m/new");
+        files_quiet(1);
+        disk_repair();
+        CHECK(failed == -1 && is("/fstest/f", 1) && !there("/fstest/m/new"));
+        CHECK(is("/fstest/m/copy0.tmp", 1) == (int)i);
+        WORKS("rm m/copy0.tmp");
+    }
+
+    /* Something of a user has the name for the copy already. */
+    CHECK(make("/fstest/m/copy0.tmp", 5));
+    disk_space = SIZE / 2;
+    FAILS("cp f m/new");
+    FAILS("cp -r d m/new");
+    disk_repair();
+    WORKS("cp f m/new");
+    CHECK(is("/fstest/m/copy0.tmp", 5) && is("/fstest/m/new", 1) && count("/fstest/m") == 3);
+    WORKS("rm m/copy0.tmp m/new");
+
     /* Memory runs out at each step on the way. With no memory at all, the unfinished copy of a
      * directory cannot be listed to remove it, so it may stay under its temporary name. */
     for (int n = 0; r != 1; n++, failures++) {
@@ -521,6 +553,234 @@ static int test_deep(char *path)
     return 0;
 }
 
+/* ---------- somebody else at the same files ---------- */
+
+#define THERE 10                                /* files that are there all the time */
+#define ADDED 400                               /* that the other thread adds at most */
+
+static int stop_changing;
+static int added;                               /* so many attempts */
+static uint8_t is_added[ADDED];                 /* those that worked */
+
+static int make_empty(const char *format, int i)
+{
+    char path[48];
+    ksnprintf(path, sizeof(path), format, i);
+    int fd = vfs_open(path, VFS_WRITE | VFS_CREATE | VFS_EXCLUSIVE);
+    return fd >= 0 && vfs_close(fd) == 0;
+}
+
+static int is_there(const char *format, int i)
+{
+    char path[48];
+    ksnprintf(path, sizeof(path), format, i);
+    return there(path);
+}
+
+/* Like a user in Files and the Text Editor, but quicker: adds files, and moves a directory away and
+ * back, which puts it at the end of the listing. */
+static void change_source(void *arg)
+{
+    (void)arg;
+    while (!__atomic_load_n(&stop_changing, __ATOMIC_RELAXED)) {
+        if (added < ADDED) {
+            is_added[added] = (uint8_t)make_empty("/fstest/d/sub/%d", added);
+            added++;
+        }
+        if (vfs_rename("/fstest/d/a", "/fstest/a") == 0)
+            while (vfs_rename("/fstest/a", "/fstest/d/a") == VFS_ERR_KEPT)
+                thread_yield();
+        for (int i = 0; i < 20; i++)            /* quicker than this, a copy would never end */
+            thread_yield();
+    }
+}
+
+/* cp -r and mv to another file system take all that is there, or fail. mv must not remove a file
+ * that somebody added after it had copied the directory. */
+static int test_meanwhile(void)
+{
+    for (int round = 0; round < 20; round++) {
+        int moving = round % 2, lost = 0;
+        WORKS("mkdir d d/a d/sub");
+        for (int i = 0; i < THERE; i++)
+            CHECK(make_empty("/fstest/d/f%d", i) && make_empty("/fstest/d/a/f%d", i));
+        stop_changing = added = 0;
+        memset(is_added, 0, sizeof(is_added));
+        mutex_yield_always(1);                  /* the other thread has a turn after every step */
+        struct thread *t = thread_create("changes", change_source, NULL);
+        for (int i = 0; t && i < 30 + round; i++)
+            thread_yield();
+        int before = added;
+        int r = t ? run(moving ? "mv d m/new" : "cp -r d m/new") : -1;
+        __atomic_store_n(&stop_changing, 1, __ATOMIC_RELAXED);
+        mutex_yield_always(0);
+        if (t)
+            thread_join(t);
+        CHECK(r == 1 && before > 0);
+        for (int i = 0; i < THERE; i++)
+            lost += !is_there("/fstest/m/new/f%d", i) ||
+                    (!is_there("/fstest/m/new/a/f%d", i) && !is_there("/fstest/a/f%d", i) &&
+                     !is_there("/fstest/d/a/f%d", i));
+        for (int i = 0; i < (moving ? ADDED : before); i++)
+            lost += is_added[i] && !is_there("/fstest/m/new/sub/%d", i);
+        CHECK(lost == 0 && there("/fstest/d") == !moving);
+        WORKS(moving ? "rm -r m/new" : "rm -r d m/new");
+        if (there("/fstest/a"))                 /* it was away when d was moved */
+            WORKS("rm -r a");
+    }
+    CHECK(count("/fstest/m") == 0 && count("/fstest") == 1);
+    kprintf("fstest: cp and mv lost nothing while another thread changed the files\n");
+    return 0;
+}
+
+/* What another thread tries with a copy that is not finished. Every time it must be refused. */
+enum attempt { ADD, DELETE, RENAME_ABOVE, DELETE_PLACED, ATTEMPTS };
+
+static struct {
+    enum attempt what;
+    const char *target;                         /* the directory that the copy is made in */
+    enum vfs_type type;                         /* of the copy */
+    int refused, done;
+} user;
+
+static int try_with_copy(void)
+{
+    char temp[48], path[64];
+    struct vfs_stat st;
+    int r;
+    ksnprintf(temp, sizeof(temp), "%s/copy0.tmp", user.target);
+    switch (user.what) {
+    case ADD:                                   /* nothing else ever has that name, so no look */
+        ksnprintf(path, sizeof(path), "%s/mine", temp);
+        if (user.type == VFS_DIR)
+            return vfs_mkdir(path);
+        r = vfs_open(temp, VFS_WRITE | VFS_TRUNCATE);
+        return r < 0 ? r : vfs_close(r);
+    case DELETE:
+        ksnprintf(path, sizeof(path), "%s/a/f0", temp);
+        return vfs_unlink(user.type == VFS_DIR ? path : temp);
+    case RENAME_ABOVE:                          /* only while the last file, or half, is missing */
+        ksnprintf(path, sizeof(path), "%s/f%d", temp, THERE - 1);
+        r = vfs_stat(temp, &st);
+        if (r != 0 || (user.type == VFS_DIR ? there(path) : st.size == SIZE))
+            return VFS_ERR_NOT_FOUND;
+        ksnprintf(path, sizeof(path), "%s-away", user.target);
+        return vfs_rename(user.target, path);
+    default:                                    /* only while mv still has much to remove */
+        ksnprintf(path, sizeof(path), "%s/new/a/f0", user.target);
+        return is_there("/fstest/d/f%d", THERE / 2) ? vfs_unlink(path) : VFS_ERR_NOT_FOUND;
+    }
+}
+
+static void change_copy(void *arg)
+{
+    (void)arg;
+    while (!__atomic_load_n(&stop_changing, __ATOMIC_RELAXED)) {
+        int r = try_with_copy();
+        user.refused += r == VFS_ERR_KEPT;
+        user.done += r == 0;
+        thread_yield();
+    }
+}
+
+/* The user sees the original for as long as the copy is made, and may think that nothing is lost by
+ * changing the copy. But then the copy is not complete, and mv removes the original. */
+static int test_copy_meanwhile(void)
+{
+    static const struct { const char *line, *target; enum vfs_type type; } copies[] = {
+        { "cp -r d t/new", "/fstest/t", VFS_DIR },  { "cp -r d m/t/new", "/fstest/m/t", VFS_DIR },
+        { "mv d m/t/new", "/fstest/m/t", VFS_DIR }, { "cp f t/new", "/fstest/t", VFS_FILE },
+        { "cp f m/t/new", "/fstest/m/t", VFS_FILE }, { "mv f m/t/new", "/fstest/m/t", VFS_FILE },
+    };
+    for (unsigned i = 0; i < ATTEMPTS * sizeof(copies) / sizeof(copies[0]); i++) {
+        const char *line = copies[i / ATTEMPTS].line, *target = copies[i / ATTEMPTS].target;
+        enum vfs_type type = copies[i / ATTEMPTS].type;
+        int lost = 0, moving = line[0] == 'm';
+        char path[48];
+        if (i % ATTEMPTS == DELETE_PLACED && (!moving || type == VFS_FILE))
+            continue;
+        WORKS("mkdir t m/t d d/a d/sub");
+        for (int k = 0; k < THERE; k++)
+            CHECK(make_empty("/fstest/d/f%d", k) && make_empty("/fstest/d/a/f%d", k));
+        CHECK(make("/fstest/f", 1));
+        user.what = (enum attempt)(i % ATTEMPTS);
+        user.target = target;
+        user.type = type;
+        stop_changing = user.refused = user.done = 0;
+        mutex_yield_always(1);
+        struct thread *t = thread_create("user", change_copy, NULL);
+        int r = t ? run(line) : -1;
+        __atomic_store_n(&stop_changing, 1, __ATOMIC_RELAXED);
+        mutex_yield_always(0);
+        if (t)
+            thread_join(t);
+        if (user.done != 0 || user.refused == 0)
+            kprintf("fstest: %s: attempt %d worked %d times and was refused %d times\n", line,
+                    user.what, user.done, user.refused);
+        CHECK(user.done == 0 && user.refused > 0);
+        CHECK(r == 1 && count(target) == 1);
+        ksnprintf(path, sizeof(path), "%s/new", target);
+        if (type == VFS_FILE) {
+            CHECK(is(path, 1) && there("/fstest/f") == !moving);
+        } else {
+            CHECK(count(path) == THERE + 2 && there("/fstest/d") == !moving);
+            ksnprintf(path, sizeof(path), "%s/new/a", target);
+            CHECK(count(path) == THERE);
+        }
+        for (int k = 0; k < THERE && !(type == VFS_DIR && moving); k++)
+            lost += !is_there("/fstest/d/f%d", k) || !is_there("/fstest/d/a/f%d", k);
+        CHECK(lost == 0);
+        WORKS("rm -r t m/t");
+        if (there("/fstest/d"))
+            WORKS("rm -r d");
+        if (there("/fstest/f"))
+            WORKS("rm f");
+    }
+    CHECK(count("/fstest/m") == 0 && count("/fstest") == 1);
+    kprintf("fstest: another thread could not change an unfinished copy\n");
+    return 0;
+}
+
+/* As soon as rm has begun, moves its directory away and another one to the same path. */
+static void replace_directory(void *arg)
+{
+    int *moved = arg, left = THERE;
+    while (left == THERE && !__atomic_load_n(&stop_changing, __ATOMIC_RELAXED)) {
+        thread_yield();
+        left = 0;
+        for (int i = 0; i < THERE; i++)
+            left += is_there("/fstest/d/f%d", i);
+    }
+    *moved = vfs_rename("/fstest/d", "/fstest/away");
+    if (*moved == 0)
+        vfs_rename("/fstest/other", "/fstest/d");
+}
+
+/* rm -r removes the directory that it was given, and not what gets its path in the middle. */
+static int test_rm_meanwhile(void)
+{
+    int moved = 1, lost = 0;
+    WORKS("mkdir d d/sub other");
+    for (int i = 0; i < THERE; i++)
+        CHECK(make_empty("/fstest/d/f%d", i) && make_empty("/fstest/d/sub/f%d", i) &&
+              make_empty("/fstest/other/f%d", i));
+    stop_changing = 0;
+    mutex_yield_always(1);
+    struct thread *t = thread_create("replaces", replace_directory, &moved);
+    int r = t ? run("rm -r d") : -1;
+    __atomic_store_n(&stop_changing, 1, __ATOMIC_RELAXED);
+    mutex_yield_always(0);
+    if (t)
+        thread_join(t);
+    for (int i = 0; i < THERE; i++)
+        lost += !is_there("/fstest/other/f%d", i);
+    CHECK(moved == VFS_ERR_KEPT && lost == 0);
+    CHECK(r == 1 && !there("/fstest/d"));
+    WORKS("rm -r other");
+    kprintf("fstest: rm removed nothing else while another thread moved the directory\n");
+    return 0;
+}
+
 /* cat of a file that would clear the screen and move the cursor. The smoke test checks what
  * comes out of it, with the messages on. */
 static int test_cat(void)
@@ -556,7 +816,8 @@ int files_test(void)
         r = mount_new(BASE "/m", 1);
     heap_get_stats(&before);
     if (r != 0 || test_same_file() != 0 || test_failures() != 0 || test_directories() != 0 ||
-        test_cwd() != 0 || test_deep(path) != 0 || test_cat() != 0)
+        test_cwd() != 0 || test_deep(path) != 0 || test_meanwhile() != 0 ||
+        test_copy_meanwhile() != 0 || test_rm_meanwhile() != 0 || test_cat() != 0)
         r = -1;
     heap_get_stats(&after);
     files_quiet(0);

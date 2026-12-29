@@ -60,7 +60,7 @@ This uses `i686-elf-gcc` and `i686-elf-ld`; NASM stays the same. The
 | `make run` | Boots the kernel in a QEMU window: the desktop |
 | `make run-term` | Boots without a window, with the shell on the serial port in your terminal. Quit with Ctrl+A, then X |
 | `make test` | Boots without a display, types shell commands over the serial port and checks the output |
-| `make hosttest` | Runs the IDE, FAT32 and keyboard drivers on your machine, without QEMU, with simulated disks that are slow, fail or are switched off and the scan codes of real keyboards, the change of the screen resolution with a simulated display adapter, the saved settings with a disk that fails, and the Text Editor's text with random edits and files that cannot be saved. Compares the C library for programs with the one of your machine and runs programs whose system calls the test answers. Also tests the script that makes `disk.img` ([Host tests](architecture/tests.md#host-tests)). Needs Python 3. With PowerShell (`pwsh`) it tests `run-windows.ps1` too |
+| `make hosttest` | Compares the kernel's `printf` with the one of your machine. Runs the IDE, FAT32 and keyboard drivers on your machine, without QEMU, with simulated disks that are slow, fail or are switched off and the scan codes of real keyboards, the change of the screen resolution with a simulated display adapter, the saved settings with a disk that fails, and the Text Editor's text with random edits and files that cannot be saved. Compares the C library for programs with the one of your machine and runs programs whose system calls the test answers. Also tests the script that makes `disk.img` ([Host tests](architecture/tests.md#host-tests)). Needs Python 3. With PowerShell (`pwsh`) it tests `run-windows.ps1` too |
 | `make guitest` | Boots without a display, clicks and types through the QEMU monitor and compares screenshots with `tests/gui/reference/` ([GUI tests](architecture/tests.md#gui-tests)) |
 | `make guitest-update` | Like `make guitest`, but writes the screenshots that changed as the new references |
 | `make disk` | Makes the [disk image](#the-hard-disk), `disk.img`, if there is none. `run`, `run-term` and `run-iso` do the same |
@@ -357,7 +357,8 @@ QEMU keeps the virtual clock in UTC unless it gets `-rtc base=localtime`. The de
 sudo apt install grub-pc-bin grub-common xorriso mtools
 ```
 
-### The desktop freezes for a while
+### The Terminal does not answer
 
-A shell command is running. The desktop and the shell share a thread, so the desktop waits until
-the command returns; `sleep` is capped at 60 seconds for this reason.
+A command is still running: the Terminal's title bar has its name, as in `Terminal: cp`. What you
+type shows and runs when the command is over. Ctrl+C throws away what you typed, but a command
+cannot be stopped yet.

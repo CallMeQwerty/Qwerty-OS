@@ -10,7 +10,6 @@
 #include "drivers/input.h"
 #include "drivers/keyboard.h"
 #include "drivers/mouse.h"
-#include "drivers/serial.h"
 #include "drivers/timer.h"
 #include "drivers/vga.h"
 #include "gui/app.h"
@@ -27,6 +26,7 @@
 #include "kernel/multiboot.h"
 #include "kernel/panic.h"
 #include "kernel/request.h"
+#include "shell/input.h"
 #include "shell/shell.h"
 
 #include <stdint.h>
@@ -120,8 +120,7 @@ static void handle_keys(void)
             wm_key(c);
     }
     /* Serial input always reaches the shell (that is how the tests drive it). */
-    while ((c = serial_getkey()) >= 0)
-        shell_input((char)c);
+    shell_input_serial();
 }
 
 /* Once a second: repaints the taskbar clock and what the windows show of the time, such
@@ -186,7 +185,7 @@ int gui_run(const struct multiboot_info *mbi)
 
     kprintf("Graphics: %dx%d, 32-bit, framebuffer at %p\n", gfx_width(), gfx_height(),
             (void *)(uintptr_t)gfx_framebuffer());
-    shell_init(mbi);
+    shell_greet(mbi);
 
     wm_invalidate(screen_rect());
     wm_compose();

@@ -434,7 +434,8 @@ themes.
   terminal, where cells touch as in VGA text mode: 80 x 25 cells, 640 x 400 px.
 - **Title bars.** The title starts 8 px inside the frame (x = 10) and is centered
   on the 24 px title bar height (y = 4). It is clipped 4 px before the first title-bar
-  button.
+  button. A window that is busy for more than half a second says with what after a colon:
+  "Terminal: cp". Its taskbar button keeps the title alone.
 - **Buttons.** Labels are centered vertically: (height - 16) / 2, which is 4 px on a
   24 px button. Taskbar labels are left-aligned 12 px in; widget buttons center the
   label.
@@ -1033,14 +1034,15 @@ or more against the wallpaper inside.
   stays in the field, with the reason in the status line. A name that exists is refused:
   renaming never replaces a file. Escape cancels.
 - **Deleting.** The question takes the place of the path and the buttons, because there is no
-  trash. It names the entry and says how many items go with it, at any depth: `Delete "docs"
-  and the 5 items in it?`, `Delete the empty folder "old"?` or `Delete "notes.txt"?`. Below
-  it are Delete, Cancel and "This cannot be undone." Neither button is primary, and Cancel has
-  the focus, so Enter cancels, and so does Escape. If any file or folder changes before the
-  answer, Delete asks again, with the new number and "files have changed since, look again" in
-  the status line. A click on Delete counts only if there was no other click, anywhere on the
-  screen, in the half second before it, and the question is that old, too. So quick clicks, however
-  many, cannot answer a question that nobody has read. Cancel always works at once.
+  trash. It names the entry and says how many items go with it, at any depth:
+  `Delete "docs" and the 5 items in it?`, `Delete the empty folder "old"?` or
+  `Delete "notes.txt"?`. Below it are Delete, Cancel and "This cannot be undone." Neither button
+  is primary, and Cancel has the focus, so Enter cancels, and so does Escape. If something is
+  added, removed, moved or renamed in it, or a file gets another size, before the answer, Delete
+  asks again, with the new number and "files have changed since, look again" in the status line.
+  A click on Delete counts only if there was no other click, anywhere on the screen, in the half
+  second before it, and the question is that old, too. So quick clicks, however many, cannot
+  answer a question that nobody has read. Cancel always works at once.
 - **Changes from elsewhere.** The list follows changes that the shell makes within a second, but
   not while a question is open. If the folder itself is removed, the window shows the nearest
   folder above that is left, and says so in the status line.

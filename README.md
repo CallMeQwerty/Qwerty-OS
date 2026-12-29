@@ -126,7 +126,7 @@ try it outside QEMU.
 | `rm [-r] <path>...` | Remove files, or with `-r` also directories and everything in them, for good |
 | `cp [-r] <from>... <to>` | Copy a file to another name, or files into a directory; with `-r` also directories. An existing file is replaced |
 | `mv <from>... <to>` | Rename a file or directory, or move some into a directory, also to another file system. An existing file is replaced |
-| `fstest [/disk\|n\|oom\|files\|shell]` | Stress-test the file systems with n random calls, 20,000 by default, and more, with `/disk` in a directory of its own on the hard disk, or with `oom` fill memory with files; use that with a small `-m`, because the desktop stands still while it runs. With `files`, list every file with its checksum and size, and with `shell`, test the file commands |
+| `fstest [/disk\|n\|oom\|files\|shell]` | Stress-test the file systems with n random calls, 20,000 by default, and more, with `/disk` in a directory of its own on the hard disk, or with `oom` fill memory with files; use that with a small `-m`, because it takes long and nothing else gets memory meanwhile. With `files`, list every file with its checksum and size, and with `shell`, test the file commands |
 | `color <fg> [bg]` | Set the text colors, 0-15 |
 | `theme light\|dark` | Switch the desktop to the light or dark theme |
 | `accent <name>` | Set the desktop's accent color: blue, teal, green, purple, orange or pink |
@@ -137,7 +137,7 @@ try it outside QEMU.
 | `sleep <ms>` | Wait, at most 60 seconds |
 | `disks` | List the disks with their model and size, and the space on the one at `/disk` |
 | `disktest <disk>` | Check that a disk can be read, and how fast; `write <n>` and `check <n>` after it work only on [test disks](docs/architecture/shell.md#disk-commands) |
-| `crash [null\|low\|heap\|stack\|full\|lost\|lock]` | Show the panic screen: divide by zero, with `null` read address 0, with `low` read a low address that is not mapped, with `heap` free a block twice, with `stack` use up a thread's stack, with `full` fail when the stack is almost used up, with `lost` use a stack pointer that leads nowhere, or with `lock` fail while a lock is held |
+| `crash [null\|low\|code\|heap\|stack\|full\|lost\|lock]` | Show the panic screen: divide by zero, with `null` read address 0, with `low` read a low address that is not mapped, with `code` write to the kernel's own code, with `heap` free a block twice, with `stack` use up a thread's stack, with `full` fail when the stack is almost used up, with `lost` use a stack pointer that leads nowhere, or with `lock` fail while a lock is held |
 | `reboot [now]` | Restart the machine. While a window holds unsaved text, only say which; with `now`, restart in any case |
 | `halt [now]` | Power off (QEMU and Bochs) or stop the CPU, with the same rule |
 
@@ -147,6 +147,10 @@ with spaces: `cat "to do.txt"`. There are no wildcards yet.
 The theme, accent, wallpaper, clock and mouse commands change what the Settings app
 changes, and an open Settings window follows them. The line editor supports Backspace,
 Ctrl+C to drop the line and Ctrl+L to clear the screen.
+
+You can go on using the desktop while a command runs. The Terminal's title bar names one that takes
+longer. What you type meanwhile runs after it; Ctrl+C throws that away, but does not stop the
+command.
 
 In the Terminal, Page Up and Page Down scroll back to what has gone past the top, and so does
 the scrollbar that shows then. The next key that you type returns to the end.
@@ -261,16 +265,16 @@ Later milestones add networking and an HTTPS web browser, on the way to v1.0.0. 
   Bochs. The kernel also looks for VirtualBox's adapter, but only QEMU is tested. Without
   one, Qwerty OS stays in 80x25 text mode with the shell. Most real PCs have no such adapter;
   booting real hardware is planned for v1.0.0.
-- **Little protection.** Everything runs in ring 0. Paging catches null pointers and stray
-  pointers to where nothing is mapped, but all that is mapped, the kernel's code included, is
-  writable, so a bug anywhere can take the whole system down. Do not use it for anything that
-  matters.
+- **Little protection.** Everything runs in ring 0. Paging catches null pointers, stray
+  pointers to where nothing is mapped and writes to the kernel's code and constants, but
+  everything else that is mapped is writable, so a bug anywhere can take the whole system
+  down. Do not use it for anything that matters.
 - **Pentium Pro or newer.** The kernel is built for i686 and its paging uses 4 MiB pages, so
   a Pentium or older CPU cannot run it.
 - **One of everything.** One CPU core, one screen, a US keyboard layout, and only PS/2 input:
   there is no USB driver.
-- **One thing at a time.** The kernel has threads, but shell commands still run in the desktop's,
-  so a long one such as `sleep` freezes the desktop until it returns.
+- **One command at a time.** The desktop goes on while a command runs, but there is one shell,
+  and nothing can stop a command yet.
 
 ## License
 

@@ -5,6 +5,7 @@
 #include "apps/text_file.h"
 #include "fs/filesystem.h"
 #include "fs/ramfs.h"
+#include "fs/tree.h"
 #include "fs/vfs.h"
 #include "kernel/heap.h"
 #include "kernel/mutex.h"
@@ -1245,6 +1246,55 @@ static void test_differs_meanwhile(void)
     text_free(&t);
 }
 
+#define MANY 300                                /* entries, more than tree_list reads at once */
+
+static int seen[MANY];
+
+static int see(const struct vfs_dirent *e, void *arg)
+{
+    int i = atoi(e->name);
+    CHECK(i >= 0 && i < MANY && !seen[i] && e->type == (i % 3 ? VFS_FILE : VFS_DIR));
+    seen[i] = 1;
+    return --*(int *)arg == 0 ? 7 : 0;
+}
+
+/* What Files shows, and how many entries it says that it deletes. */
+static void test_many_entries(void)
+{
+    char name[32];
+    uint32_t n, print, now;
+    int stop = -1;
+    for (int i = 0; i < MANY; i++) {
+        snprintf(name, sizeof(name), "/dir/%d", i);
+        if (i % 3)
+            write_file(name, "x", 1);
+        else
+            CHECK(vfs_mkdir(name) == 0);
+    }
+    CHECK(tree_list("/dir", see, &stop) == 0);
+    for (int i = 0; i < MANY; i++)
+        CHECK(seen[i]);
+    memset(seen, 0, sizeof(seen));
+    stop = 200;
+    CHECK(tree_list("/dir", see, &stop) == 7 && stop == 0);
+    CHECK(tree_list("/none", see, &stop) == VFS_ERR_NOT_FOUND);
+
+    write_file("/dir/297/a", "x", 1);
+    CHECK(tree_count("/dir", &n, &print) == 0 && n == MANY + 1);
+
+    /* The print is another one after each change in there, also with the same number of entries */
+    CHECK(tree_count("/dir", &n, &now) == 0 && now == print);
+    CHECK(vfs_mkdir("/beside") == 0 && tree_count("/dir", &n, &now) == 0 && now == print);
+    CHECK(vfs_rename("/dir/297/a", "/dir/294/a") == 0);     /* the same names one after the other */
+    CHECK(tree_count("/dir", &n, &now) == 0 && n == MANY + 1 && now != print);
+    print = now;
+    CHECK(vfs_rename("/dir/294/a", "/dir/294/b") == 0);
+    CHECK(tree_count("/dir", &n, &now) == 0 && n == MANY + 1 && now != print);
+    print = now;
+    write_file("/dir/294/b", "xy", 2);
+    CHECK(tree_count("/dir", &n, &now) == 0 && n == MANY + 1 && now != print);
+}
+
 /* Before the power goes: from then on no other thread gets in. */
 static void test_stop(void)
 {
@@ -1295,6 +1345,7 @@ int main(void)
     on_new_files("files that somebody else removes", test_gone);
     on_new_files("files that somebody else removes meanwhile", test_gone_meanwhile);
     on_new_files("files that somebody else changes meanwhile", test_differs_meanwhile);
+    on_new_files("folders with many entries", test_many_entries);
     on_new_files("file systems that are stopped", test_stop);
     printf("All text tests passed.\n");
     return 0;

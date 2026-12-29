@@ -31,6 +31,10 @@ SECTIONS
         *(.rodata .rodata.*)
     }
 
+    /* vmm_init makes everything from kernel_start up to here read-only. */
+    . = ALIGN(4K);
+    kernel_data = .;
+
     .data BLOCK(4K) : AT(ADDR(.data) - KERNEL_OFFSET) ALIGN(4K)
     {
         *(.data .data.*)
@@ -52,5 +56,6 @@ SECTIONS
     }
 }
 
-/* Only the first 4 MiB of RAM are mapped in 4 KiB pages, of which one can be left out. */
+/* Only the first 4 MiB of RAM are mapped in 4 KiB pages, of which one can be left out and some can
+ * be read-only. The boot stack comes after the code. */
 ASSERT(boot_stack_guard < KERNEL_OFFSET + 4M, "The boot stack is not in the first 4 MiB")

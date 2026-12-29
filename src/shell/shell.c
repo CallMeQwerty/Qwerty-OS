@@ -1,6 +1,5 @@
 #include "shell/shell.h"
 #include "apps/widgets.h"
-#include "arch/x86/boot.h"
 #include "arch/x86/cpu.h"
 #include "arch/x86/power.h"
 #include "drivers/block.h"
@@ -30,6 +29,7 @@
 #include "lib/kstring.h"
 #include "shell/disktest.h"
 #include "shell/files.h"
+#include "shell/input.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -288,8 +288,7 @@ static void cmd_mouse(const char *args)
         kprintf("The mouse speed applies to the desktop only, which is not running.\n");
 }
 
-/* Blocks the shell and, in GUI mode, the whole desktop, which runs in the same thread. So the wait
- * is capped at one minute. */
+/* Nothing can stop a command yet, so the wait is capped at one minute. */
 #define SLEEP_MAX_MS 60000u
 
 static void cmd_sleep(const char *args)
@@ -448,7 +447,7 @@ static void cmd_crash(const char *args)
     }
     if (strcmp(args, "full") == 0) {
         /* An invalid instruction with little stack left. */
-        __asm__ volatile ("mov %0, %%esp; ud2" : : "r"(boot_stack + STACK_LEFT));
+        __asm__ volatile ("mov %0, %%esp; ud2" : : "r"(thread_current()->stack + STACK_LEFT));
         __builtin_unreachable();
     }
     if (strcmp(args, "lost") == 0) {
@@ -478,8 +477,15 @@ static void cmd_crash(const char *args)
         kprintf("Read address 0x100000 without a page fault: low addresses are mapped.\n");
         return;
     }
+    if (strcmp(args, "code") == 0) {
+        /* Writes the first byte of this function back as it is. */
+        volatile uint8_t *code = (volatile uint8_t *)(uintptr_t)cmd_crash;
+        *code = *code;
+        kprintf("Wrote to the kernel's code without a page fault: it is not read-only.\n");
+        return;
+    }
     if (*args) {
-        kprintf("usage: crash [null|low|heap|stack|full|lost|lock]\n");
+        kprintf("usage: crash [null|low|code|heap|stack|full|lost|lock]\n");
         return;
     }
     /* A real div instruction: in C, gcc rewrites 1/x without dividing. Raises #DE. */
@@ -548,8 +554,9 @@ static void cmd_halt(const char *args)
     halt_forever();
 }
 
-/* Which thread runs a command. MAIN is for those that need what belongs to `main`: windows, theme,
- * screen, mouse, settings. The desktop waits for them, so they must be short. */
+/* Which thread runs a command. ANY is the shell's own, next to the desktop. MAIN is for those that
+ * need what belongs to `main`: windows, theme, screen, mouse, settings. The desktop waits for them,
+ * so they must be short. */
 enum runs_in { ANY, MAIN };
 
 struct command {
@@ -583,7 +590,7 @@ static const struct command commands[] = {
     { "disktest",  "disktest <disk> [write|check <n>] - test a disk",       disktest,      ANY  },
     { "threads",   "list the kernel's threads",                             cmd_threads,   ANY  },
     { "threadtest", "threadtest [n] - stress-test threads and locks",       cmd_threadtest, ANY  },
-    { "crash", "crash [null|low|heap|stack|full|lost|lock] - show a panic screen", cmd_crash, ANY },
+    { "crash", "crash [null|low|code|heap|stack|full|lost|lock] - show a panic", cmd_crash, ANY },
     { "reboot",    "reboot [now] - restart the machine, now: lose unsaved text", cmd_reboot, MAIN },
     { "halt",      "halt [now] - power off or stop, now: lose unsaved text", cmd_halt,     MAIN },
 };
@@ -616,6 +623,23 @@ static void run(void *call)
     c->command->fn(c->args);
 }
 
+static void run_command(const char *name, char *args)
+{
+    for (unsigned i = 0; i < NUM_COMMANDS; i++) {
+        if (strcmp(name, commands[i].name) == 0) {
+            struct call c = { &commands[i], args };
+            if (commands[i].where == MAIN)
+                request_run(run, &c);
+            else
+                run(&c);
+            return;
+        }
+    }
+    if (files_run(name, args) != 0)
+        return;
+    kprintf("%s: command not found (try 'help')\n", name);
+}
+
 static void execute(char *line)
 {
     while (*line == ' ')
@@ -635,32 +659,15 @@ static void execute(char *line)
     for (size_t n = strlen(args); n > 0 && args[n - 1] == ' '; n--)
         args[n - 1] = '\0';
 
-    for (unsigned i = 0; i < NUM_COMMANDS; i++) {
-        if (strcmp(line, commands[i].name) == 0) {
-            struct call c = { &commands[i], args };
-            if (commands[i].where == MAIN)
-                request_run(run, &c);
-            else
-                run(&c);
-            return;
-        }
-    }
-    if (files_run(line, args) != 0)
-        return;
-    kprintf("%s: command not found (try 'help')\n", line);
+    shell_command_starts(line);
+    run_command(line, args);
+    shell_command_ended();
 }
 
 static char line[SHELL_LINE_MAX];
 static int line_len;
 
-void shell_init(const struct multiboot_info *mbi)
-{
-    boot_info = mbi;
-    line_len = 0;
-    kprintf("Type 'help' for a list of commands.\n\n> ");
-}
-
-void shell_input(char c)
+static void handle_key(char c)
 {
     if (c == '\n') {
         console_putchar('\n');
@@ -694,4 +701,27 @@ void shell_input(char c)
         line[line_len++] = c;
         console_putchar(c);
     }
+}
+
+static void shell_run(void *arg)
+{
+    (void)arg;
+    for (;;)
+        handle_key(shell_input_next());
+}
+
+static int started;
+
+void shell_start(void)
+{
+    started = thread_create("shell", shell_run, NULL) != NULL;
+}
+
+void shell_greet(const struct multiboot_info *mbi)
+{
+    boot_info = mbi;
+    if (started)
+        kprintf("Type 'help' for a list of commands.\n\n> ");
+    else
+        kprintf("The shell cannot run: out of memory.\n");
 }

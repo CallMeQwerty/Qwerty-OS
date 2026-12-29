@@ -95,6 +95,7 @@ struct window_class {
 struct window {
     const struct window_class *cls;
     const char *title;                          /* not copied: it must outlive the window */
+    const char *note;                           /* see wm_set_note */
     void *data;                                 /* the app's, for its callbacks */
 
     /* Read these, but change them only through wm_move, wm_resize, wm_maximize,
@@ -151,6 +152,11 @@ void wm_hide(struct window *w);
  * it again. For a close callback that keeps its window, such as the Terminal's, so that it
  * closes like the others. */
 void wm_hide_closed(struct window *w);
+/* What w is busy with: it shows after the title in the title bar, as in "Terminal: cp", and not on
+ * the taskbar button, which has no room for it. NULL or an empty string is nothing. It is not
+ * copied, so call this again after a change of the text. */
+void wm_set_note(struct window *w, const char *note);
+
 /* Moves w's frame to (x, y), kept where its title bar can still be grabbed. While w is
  * maximized, the new place is where wm_restore puts it. */
 void wm_move(struct window *w, int x, int y);
@@ -186,7 +192,8 @@ struct window *wm_unsaved(const char **what);
 struct rect wm_frame_rect(const struct window *w);
 struct rect wm_content_rect(const struct window *w);
 
-/* Marks r, in screen coordinates, to be repainted by the next wm_compose. */
+/* Marks r, in screen coordinates, to be repainted by the next wm_compose. Only for `main`, like all
+ * of the desktop: it panics in another thread (kernel/request.h). */
 void wm_invalidate(struct rect r);
 /* The same for r in w's content coordinates. Does nothing while w is hidden: wm_raise
  * repaints the whole window when it shows it again. */
