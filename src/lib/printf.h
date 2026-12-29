@@ -10,7 +10,9 @@
  *
  * There is no floating point and no %n: these come out as they stand in the format, and their
  * argument is left out. From a letter that it does not know on, all of the format comes out like
- * that and no argument is read, because nobody knows what the letter takes.
+ * that and no argument is read, because nobody knows what the letter takes. gcc accepts two more
+ * without a warning: the L of %Lf is such a letter, and %ls and %lc ignore the l, because there are
+ * no wide characters.
  *
  * The formatter hands each character to an emit function, so one engine serves every destination:
  * the console (kprintf), strings (ksnprintf) and whatever comes next. */
