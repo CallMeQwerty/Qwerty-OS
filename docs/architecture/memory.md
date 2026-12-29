@@ -11,7 +11,7 @@ framebuffer and the boot loader's data through plain pointers. The kernel heap i
 exception: its pages sit above RAM, at addresses that are not the frames behind them. The
 addresses that are not mapped fault: the first 4 KiB, the page below the boot stack, the part
 of the window between RAM and the framebuffer that the heap does not use, and everything above
-the framebuffer. [Paging](#paging) has the details.
+the framebuffer but the threads' stacks. [Paging](#paging) has the details.
 
 | Address | What is there |
 | --- | --- |
@@ -41,12 +41,13 @@ Things to keep in mind:
   design (the 4 KiB font, the shell's 128-character line, the three built-in windows) stays
   static. So do the console's grid and the 1,000 lines that it keeps (160 KiB), because the
   console works before the heap does.
-- **Stack guard page.** The page below the boot stack is not mapped, so a stack that grows out
-  of its 16 KiB stops the kernel with a [panic that says so](boot.md#double-faults-and-the-task-state-segments)
-  instead of overwriting what is below it. The page takes 4 KiB of RAM that nothing uses. A
-  function with more than a page of local variables could step over it, so the kernel is built
-  with `-Wframe-larger-than=2048`, `-Wvla` and `-Walloca`. The deepest path measured, `cp -r`
-  to a FAT32 disk, takes 4,776 bytes. All other RAM, the kernel's code included, is writable.
+- **Stack guard page.** The page below the boot stack is not mapped, as below every [thread's
+  stack](threads.md#threads), so a stack that grows out of its 16 KiB stops the kernel with a
+  [panic that says so](boot.md#double-faults-and-the-task-state-segments) instead of overwriting
+  what is below it. The page takes 4 KiB of RAM that nothing uses. A function with more than a
+  page of local variables could step over it, so the kernel is built with
+  `-Wframe-larger-than=2048`, `-Wvla` and `-Walloca`. The deepest path measured, `cp -r` to a
+  FAT32 disk, takes 4,776 bytes. All other RAM, the kernel's code included, is writable.
 - **Usable RAM** comes from the Multiboot memory map (`memory_usable` in
   `kernel/memory.c`): the sum of all type 1 (usable) entries, or `mem_lower + mem_upper` if
   there is no map, in KiB and split at 4 GiB. Without PAE the kernel can use only the RAM
@@ -113,10 +114,10 @@ the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` 
   under QEMU without KVM. A failed self-test can leave the bitmaps in any state, so the
   kernel panics.
 
-Interrupt handlers do not allocate and there is one CPU, so the allocator has no lock. Paging
-identity-maps the kernel, so `kernel_start` and `kernel_end` are physical addresses too;
-when the kernel moves to `0xC0000000` in v0.5.0, the allocator has to subtract that offset
-from them.
+Any thread may allocate and free: a [mutex](threads.md#locks) protects the bitmaps. Interrupt
+handlers must not. Paging identity-maps the kernel, so `kernel_start` and `kernel_end` are
+physical addresses too; when the kernel moves to `0xC0000000` in v0.5.0, the allocator has to
+subtract that offset from them.
 
 ## Paging
 
@@ -131,7 +132,8 @@ where it can. Virtual addresses are `uintptr_t`, physical addresses `uint32_t`.
 | `0x00400000` to the end of RAM, rounded up to 4 MiB | The same physical addresses: the rest of the kernel and all RAM | 4 MiB pages, one page directory entry each and no page tables |
 | From there up to the framebuffer: the free window | The kernel heap's pages from the bottom up, each backed by any free frame; the rest is not mapped | 4 KiB pages through `vmm_map`, with page tables from `pmm_alloc_frame` |
 | The framebuffer, rounded out to 4 MiB | The same physical addresses | 4 MiB pages, uncached, mapped by `gfx_set_mode` through `vmm_map_device` |
-| Above the framebuffer | Not mapped | |
+| `0xFF800000`-`0xFFBFFFFF` | The [threads' stacks](threads.md#threads), each 16 KiB with at least 16 KiB below it that are not mapped, backed by any free frames | 4 KiB pages through `vmm_map` |
+| Everything else above the framebuffer | Not mapped | |
 
 With `-m 3G`, RAM is mapped up to `0xC0000000`, the heap from there, and the framebuffer
 from `0xFD000000` to `0xFD3FFFFF`. Everything is mapped read/write, for ring 0 only. RAM
@@ -165,15 +167,15 @@ for the desktop's 3 MiB back buffer, so the kernel stays in text mode with the s
   RAM map. `vmm_unmap(virt)` removes a 4 KiB page; freeing the frame behind it is the
   caller's job. Both flush their page from the TLB with `invlpg`; `vmm_flush_tlb()` flushes
   it all. `vmm_translate(virt, &phys)` looks an address up.
-- **Free window.** `vmm_free_window(&start, &end)` returns the kernel heap's part of the
-  address space: from the first 4 MiB boundary above the RAM map up to the first device
-  mapping above it, or up to the last 4 MiB, which stay free for the self-test and for
-  temporary mappings later. Page tables do not end the window, so the heap's own pages do
-  not shrink it, but neither would anyone else's: other code that maps 4 KiB pages must put
-  them in the last 4 MiB, or the heap would stop growing at them without a message. The end
-  moves down when a device is mapped inside the window, so the heap asks again each time it
-  grows. With `-m 3G` and the desktop running, the window is
-  `0xC0000000`-`0xFCFFFFFF`, 976 MiB; with `-m 3400M` it starts at `0xD4800000`.
+- **Free window.** `vmm_free_window(&start, &end)` returns the kernel heap's part of the address
+  space: from the first 4 MiB boundary above the RAM map up to the first device mapping above
+  it, or up to the threads' stacks. Above those, the last 4 MiB stay free for the self-test and
+  for temporary mappings later. Page tables do not end the window, so the heap's own pages do
+  not shrink it, but neither would anyone else's: other code that maps 4 KiB pages must put them
+  in the last 4 MiB, or the heap would stop growing at them without a message. The end moves
+  down when a device is mapped inside the window, so the heap asks again each time it grows.
+  With `-m 3G` and the desktop running, the window is `0xC0000000`-`0xFCFFFFFF`, 976 MiB; with
+  `-m 3400M` it starts at `0xD4800000`.
 - **Devices.** `vmm_map_device(phys, size)` maps device memory in 4 MiB pages and returns
   the virtual address to use. Today that is `phys`; callers use what it returns, so that
   devices can move when the kernel does. The pages are uncached: `PCD` is set and `PWT`
@@ -191,23 +193,27 @@ for the desktop's 3 MiB back buffer, so the kernel stays in text mode with the s
   page tables, printing each range of addresses that is mapped alike:
 
   ```text
-  Paging: on (CR0.PG = 1, CR4.PSE = 1), page directory at 0x00156000
+  Paging: on (CR0.PG = 1, CR4.PSE = 1), page directory at 0x001c1000
     00000000-00000fff  not mapped
-    00001000-00140fff -> 00001000  4 KiB pages, read/write
-    00141000-00141fff  not mapped
-    00142000-003fffff -> 00142000  4 KiB pages, read/write
+    00001000-00143fff -> 00001000  4 KiB pages, read/write
+    00144000-00144fff  not mapped
+    00145000-003fffff -> 00145000  4 KiB pages, read/write
     00400000-bfffffff -> 00400000  4 MiB pages, read/write
-    c0000000-c0000fff -> 00159000  4 KiB pages, read/write
-    c0001000-c0300fff -> 0015b000  4 KiB pages, read/write
+    c0000000-c0000fff -> 001c4000  4 KiB pages, read/write
+    c0001000-c0001fff -> 001c6000  4 KiB pages, read/write
+    c0002000-c0300fff -> 001cc000  4 KiB pages, read/write
     c0301000-fcffffff  not mapped
     fd000000-fd3fffff -> fd000000  4 MiB pages, read/write, uncached
-    fd400000-ffffffff  not mapped
+    fd400000-ff803fff  not mapped
+    ff804000-ff804fff -> 001c7000  4 KiB pages, read/write
+    ff805000-ff807fff -> 001c9000  4 KiB pages, read/write
+    ff808000-ffffffff  not mapped
   ```
 
-  The page at `0x00141000` is the boot stack's guard page. The two runs at `0xC0000000` are the
-  heap, most of it the desktop's back buffer. The
-  frame between them, `0x0015A000`, is the page table that `vmm_map` took when the heap
-  mapped its first page.
+  The page at `0x00144000` is the boot stack's guard page. The runs at `0xC0000000` are the
+  heap, most of it the desktop's back buffer, and the two at `0xFF804000` are the idle thread's
+  stack. The frames between them, `0x001C5000` and `0x001C8000`, are the page tables that
+  `vmm_map` took when it mapped the first page of each.
 
 - **Page faults.** Exception 14 panics with the address from `CR2`, the error code's bits in
   words, and the registers, `EIP` included:
@@ -369,9 +375,9 @@ space above RAM ([Paging](#paging)).
   small `-m`, where frames run out before the window:
   the smoke test runs it with `-m 16M`.
 
-- **Failing on purpose.** After `heap_fail_after(n)` the heap hands out `n` more blocks and
-  then none, until `heap_fail_after(-1)`. The [file system tests](filesystem.md#tests) use it
-  to run out of memory at every step of a call.
+- **Failing on purpose.** After `heap_fail_after(n)` the heap hands out `n` more blocks and then
+  none, until `heap_fail_after(-1)`. Only the thread that called it is affected. The [file
+  system tests](filesystem.md#tests) use it to run out of memory at every step of a call.
 
-There is no lock: interrupt handlers must not allocate, and there is one CPU. The heap's
-page tables, like all of `vmm_map`'s, are never given back.
+Any thread may use the heap: every function holds a [mutex](threads.md#locks) from start to end.
+Interrupt handlers must not. The heap's page tables, like all of `vmm_map`'s, are never given back.

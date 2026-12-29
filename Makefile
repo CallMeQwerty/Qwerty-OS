@@ -10,6 +10,8 @@ QEMU   ?= qemu-system-i386
 HOSTCC     ?= gcc
 HOSTCFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
               -fno-sanitize-recover=all -Itests/host/include -Isrc
+# For the tests of code with locks: the kernel's mutexes, and a scheduler with one thread.
+HOSTLOCKS  := tests/host/one_thread.c src/kernel/mutex.c
 VERSION := $(shell cat version.txt)
 # 3 GiB of RAM; clock in local time for the taskbar
 QEMUFLAGS ?= -m 3G -rtc base=localtime
@@ -133,15 +135,16 @@ test: $(KERNEL) $(INITRD)
 iso-test: iso
 	QEMU=$(QEMU) QEMUFLAGS="$(QEMUFLAGS)" sh tests/smoke-test.sh --iso build/qwerty-os.iso
 
-# Runs on this machine, not in QEMU: the IDE driver with simulated drives that are slow or stop,
-# the keyboard driver with the scan codes of real keyboards, the console with random output and
-# scrolling, the screen resolution with display adapters that refuse a mode and a heap that runs
-# out, the settings file with a disk that fails, the Text Editor's text with random edits and files
-# that cannot be saved, the FAT32 driver with disks that fail or are switched off, and the script
-# that makes the image.
-hosttest: build/hosttest/ata_test build/hosttest/keyboard_test build/hosttest/console_test \
-    build/hosttest/display_test build/hosttest/settings_test build/hosttest/text_test \
-    build/hosttest/fat32.so
+# Runs on this machine, not in QEMU: the scheduler with interrupts at random moments, the IDE
+# driver with simulated drives that are slow or stop, the keyboard driver with the scan codes of
+# real keyboards, the console with random output and scrolling, the screen resolution with display
+# adapters that refuse a mode and a heap that runs out, the settings file with a disk that fails,
+# the Text Editor's text with random edits and files that cannot be saved, the FAT32 driver with
+# disks that fail or are switched off, and the script that makes the image.
+hosttest: build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyboard_test \
+    build/hosttest/console_test build/hosttest/display_test build/hosttest/settings_test \
+    build/hosttest/text_test build/hosttest/fat32.so
+	build/hosttest/thread_test
 	build/hosttest/ata_test
 	build/hosttest/keyboard_test
 	build/hosttest/console_test
@@ -153,8 +156,23 @@ hosttest: build/hosttest/ata_test build/hosttest/keyboard_test build/hosttest/co
 	    python3 -B tests/host/fat32_test.py build/hosttest/fat32.so
 	sh tests/host/make_disk_test.sh
 
+# Its headers in tests/host/threads, with interrupts that really come, go before those of the other
+# tests. AddressSanitizer does not know threads that switch stacks, so this test does without.
+THREADHDR := $(wildcard src/*/*.h src/arch/x86/*.h tests/host/include/*/*/*.h \
+                        tests/host/threads/*/*/*.h)
+build/hosttest/thread_test: tests/host/thread_test.c build/hosttest/thread_kernel.o $(THREADHDR)
+	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -o $@ $(filter %.c %.o,$^)
+
+# The kernel's code in it calls a function of the test at every branch, where an interrupt can come.
+# -O0 keeps small functions, which count as branches too.
+build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kernel/pmm.c \
+    src/kernel/vmm.c src/drivers/block.c src/drivers/rtc.c $(THREADHDR)
+	@mkdir -p $(@D)
+	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 \
+	    -fsanitize-coverage=trace-pc -r -o $@ $(filter %.c,$^)
+
 build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/block.c \
-    $(wildcard src/drivers/*.h tests/host/include/*/*/*.h)
+    $(HOSTLOCKS) $(wildcard src/drivers/*.h src/kernel/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
@@ -164,13 +182,13 @@ build/hosttest/keyboard_test: tests/host/keyboard_test.c src/drivers/keyboard.c 
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
 build/hosttest/console_test: tests/host/console_test.c src/kernel/console.c src/lib/printf.c \
-    $(wildcard src/kernel/*.h src/drivers/*.h src/lib/*.h tests/host/include/*/*.h) \
+    $(HOSTLOCKS) $(wildcard src/kernel/*.h src/drivers/*.h src/lib/*.h tests/host/include/*/*.h) \
     $(wildcard tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
 build/hosttest/text_test: tests/host/text_test.c src/apps/text.c src/apps/text_file.c \
-    src/fs/vfs.c src/fs/ramfs.c src/fs/path.c src/apps/text.h src/apps/text_file.h \
+    src/fs/vfs.c src/fs/ramfs.c src/fs/path.c $(HOSTLOCKS) src/apps/text.h src/apps/text_file.h \
     $(wildcard src/fs/*.h src/kernel/*.h src/lib/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
@@ -183,14 +201,14 @@ build/hosttest/display_test: tests/host/display_test.c src/gui/display.c src/gui
 
 build/hosttest/settings_test: tests/host/settings_test.c src/gui/settings_file.c \
     src/apps/settings.c src/gui/display.c src/gui/theme.c src/gui/wallpaper.c src/gui/clock.c \
-    src/fs/vfs.c src/fs/ramfs.c src/lib/listeners.c src/lib/printf.c \
+    src/fs/vfs.c src/fs/ramfs.c src/lib/listeners.c src/lib/printf.c $(HOSTLOCKS) \
     $(wildcard src/*/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
 # The FAT32 driver as a library, which the test in Python loads.
 build/hosttest/fat32.so: tests/host/fat32_lib.c $(wildcard src/fs/fat32/*.c) src/fs/vfs.c \
-    src/drivers/block.c src/lib/kstring.c \
+    src/drivers/block.c src/lib/kstring.c $(HOSTLOCKS) \
     $(wildcard src/*/*.h src/fs/fat32/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -shared -fPIC -Wl,-Bsymbolic -o $@ $(filter %.c,$^)

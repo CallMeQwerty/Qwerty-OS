@@ -873,6 +873,8 @@ wait_for_shell &&
     run 'free' &&
     run 'fstest' &&
     run 'fstest shell' &&
+    run 'threadtest' &&
+    run 'threads' &&
     file_session &&
     run 'help files' &&
     run 'uptime' &&
@@ -906,8 +908,9 @@ check "^Page frames: [0-9]* of [0-9]* free, self-test passed\."
 check "^Kernel heap at 0xc0000000, self-test passed\."
 # 'vm' reads CR0 and CR4 when it runs and walks the page tables. With -m 3G, RAM ends
 # just below 0xc0000000. The heap's pages follow, the desktop's back buffer among them,
-# then nothing up to QEMU's framebuffer at 0xfd000000, which is mapped uncached. The
-# last 4 MiB must be free again after the paging self-test, which borrows them. In the first
+# then nothing up to QEMU's framebuffer at 0xfd000000, which is mapped uncached. Below the
+# last 4 MiB is the idle thread's stack, with nothing mapped around it. The last 4 MiB
+# must be free again after the paging self-test, which borrows them. In the first
 # 4 MiB two pages are left out: the first one, and the guard page below the boot stack.
 check "^Paging: on (CR0.PG = 1, CR4.PSE = 1)"
 check "^  00000000-00000fff  not mapped"
@@ -916,7 +919,9 @@ check "^  00400000-bfffffff -> 00400000  4 MiB pages, read/write"
 check "^  c0000000-c0[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
 check "^  c0[0-9a-f]*-fcffffff  not mapped"
 check "^  fd000000-fd3fffff -> fd000000  4 MiB pages, read/write, uncached"
-check "^  fd400000-ffffffff  not mapped"
+check "^  fd400000-ff803fff  not mapped"
+check "^  ff804000-ff80[4-7]fff -> [0-9a-f]*  4 KiB pages, read/write"
+check "^  ff808000-ffffffff  not mapped"
 check "Graphics: 1024x768, 32-bit"
 check "Type 'help' for a list of commands."
 check "^CMOS clock, 1024x768 desktop with windows"
@@ -942,6 +947,18 @@ check "^cp: /fstest/m/copy0\.tmp: an unfinished copy may be left"
 check "^mv: b: the current directory is gone"
 if [ "$(grep -c '^fstest: passed' "$LOG")" -ne 2 ]; then
     error "'fstest' or 'fstest shell' did not pass"
+fi
+# 'threadtest' prints "passed" only if locks, waits, sleeps, turns, the heap and the files were
+# right with several threads at once, and all their memory is back. Each thread's line comes whole.
+check "^threadtest: 4 threads counted to 800"
+for n in 1 2 3 4; do
+    check "^threadtest: thread $n of 4 wrote and read 200 files, 3000 bytes each.\?$"
+done
+check "^threadtest: passed"
+check "^  main            running  [0-9]* of 16384 bytes of stack used"
+check "^  idle            ready    [0-9]* of 16384 bytes of stack used"
+if seen "^  test [0-9]"; then
+    error "'threads' lists a thread of 'threadtest' that has ended"
 fi
 check "^  mv <from>\.\.\. <to>  *- move or rename files and directories"
 check "^hello from Qwerty OS"
@@ -1104,7 +1121,7 @@ check_free 1
 check "KERNEL PANIC: Page fault (exception 14) \*\*\*"
 check "^Address 0x00000000: page not present, read, kernel mode"
 check "cr2=00000000"
-check "^System halted."
+check "^System halted\. Thread: main"
 [ "$boot_failed" -eq 0 ] || dump_log "fifth boot"
 
 # Sixth boot: 'crash heap' frees a block twice. The heap must panic with the double free
@@ -1616,21 +1633,20 @@ check_volume "$WORK/settings2.img"
 check_disk_files "$WORK/settings2.img" "$WORK/settings2/disk" $((63 * 512))
 [ "$boot_failed" -eq 0 ] || dump_log "twenty-third boot"
 
-# Twenty-fourth boot: 'crash stack' uses up the boot stack. The CPU cannot push the page fault's
-# frame on it any more, so the panic must come from the double fault, on a stack of its own, with
-# the address in the guard page. Without that task the PC would reset, which ends QEMU.
+# Twenty-fourth boot: 'crash stack' has a thread use up its stack. The CPU cannot push the page
+# fault's frame on it any more, so the panic must come from the double fault, on a stack of its
+# own, with the thread's name and the address in the 16 KiB below the stack, which is the second one
+# after idle's. Without that task the PC would reset, which ends QEMU.
 boot stack
 wait_for_shell &&
-    run 'vm' &&
     type_line 'crash stack' &&
     wait_until "the panic screen" seen "System halted."
 stop_qemu
 
 check "KERNEL PANIC: Stack overflow \*\*\*"
-check "^The boot stack ran into the guard page below it\."
-check_stack_guard
-check "cr2=$(unmapped_pages)[0-9a-f]\{3\}"
-check "^System halted\."
+check "^The thread \"deep\" ran into the guard page below its stack\."
+check "cr2=ff80b[0-9a-f]\{3\}"
+check "^System halted\. Thread: deep"
 [ "$boot_failed" -eq 0 ] || dump_log "twenty-fourth boot"
 
 # Twenty-fifth boot: 'crash full' runs an invalid instruction with 900 bytes of the boot stack
@@ -1662,6 +1678,19 @@ check "KERNEL PANIC: Double fault (exception 8) \*\*\*"
 check "esp=00000800  cr2=000007fc"
 check "^System halted\."
 [ "$boot_failed" -eq 0 ] || dump_log "twenty-sixth boot"
+
+# Twenty-seventh boot: 'crash lock' has a thread fail in the middle of a kprintf. It holds the
+# console's lock, and the panic must print all the same.
+boot lock
+wait_for_shell &&
+    type_line 'crash lock' &&
+    wait_until "the panic screen" seen "System halted."
+stop_qemu
+
+check "KERNEL PANIC: Page fault (exception 14) \*\*\*"
+check "^Address 0x00000010: page not present, read, kernel mode"
+check "^System halted\. Thread: printer"
+[ "$boot_failed" -eq 0 ] || dump_log "twenty-seventh boot"
 
 # The boot with the bad disks, which ran beside the others.
 wait "$BAD_DISKS_PID" || failed=1

@@ -38,10 +38,12 @@ try it outside QEMU.
 - Usable RAM and the memory map from the boot loader
 - Physical page frame allocator: a bitmap of 4 KiB frames, checked by a self-test at boot
 - Paging: RAM identity-mapped with 4 MiB pages, the first page unmapped so a null pointer
-  faults, and nothing mapped outside RAM, the heap and the framebuffer
+  faults, and nothing mapped outside RAM, the heap, the threads' stacks and the framebuffer
 - Kernel heap: `kmalloc`, `kzalloc`, `krealloc` and `kfree` with 16-byte alignment, growing
   and shrinking with use; it panics on a double free or a damaged block, and a self-test
   runs at boot
+- Threads: a scheduler that switches 100 times a second, locks that check their order, and a
+  guard page below every stack
 - Virtual file system with mount points, and a RAM file system at `/`, checked by a self-test at
   boot; the [shell](#shell) has the usual commands for files, and the Files app shows them on
   the desktop
@@ -112,6 +114,8 @@ try it outside QEMU.
 | `free` | Total, used and free memory from the page frame allocator, with the used memory split into reserved at boot and allocated since; then the kernel heap's mapped size, bytes in use and bytes free |
 | `vm` | Whether paging is on, and which addresses are mapped where |
 | `heaptest [n\|oom]` | Stress-test the kernel heap with n random calls, 20,000 by default, or with `oom` run it out of memory |
+| `threads` | List the kernel's threads, with the most stack that each has used |
+| `threadtest [n]` | Stress-test threads and locks with n rounds, 200 by default |
 | `ls [path]...` | List directories, by default the current one, with the size of each file in bytes |
 | `cd [directory]` | Change the current directory, or without an argument go to `/` |
 | `pwd` | Print the current directory |
@@ -132,7 +136,7 @@ try it outside QEMU.
 | `sleep <ms>` | Wait, at most 60 seconds |
 | `disks` | List the disks with their model and size, and the space on the one at `/disk` |
 | `disktest <disk>` | Check that a disk can be read, and how fast; `write <n>` and `check <n>` after it work only on [test disks](docs/architecture/shell.md#disk-commands) |
-| `crash [null\|heap\|stack\|full\|lost]` | Show the panic screen: divide by zero, with `null` read address 0, with `heap` free a block twice, with `stack` use up the stack, with `full` fail when it is almost used up, or with `lost` use a stack pointer that leads nowhere |
+| `crash [null\|heap\|stack\|full\|lost\|lock]` | Show the panic screen: divide by zero, with `null` read address 0, with `heap` free a block twice, with `stack` use up a thread's stack, with `full` fail when the stack is almost used up, with `lost` use a stack pointer that leads nowhere, or with `lock` fail while a lock is held |
 | `reboot [now]` | Restart the machine. While a window holds unsaved text, only say which; with `now`, restart in any case |
 | `halt [now]` | Power off (QEMU and Bochs) or stop the CPU, with the same rule |
 
@@ -203,7 +207,7 @@ troubleshooting.
 | --- | --- |
 | `src/arch/x86/` | Boot entry point, GDT, IDT and interrupt stubs, PIC, port I/O, reboot and power-off |
 | `src/drivers/` | One driver per device: PIT, RTC, keyboard, mouse, serial, PCI, BGA, VGA, IDE disks; and the block device interface to the disks |
-| `src/kernel/` | `kernel_main`, the console, what the boot loader reported, the boot memory map, the page frame allocator, paging, the kernel heap and the panic screen |
+| `src/kernel/` | `kernel_main`, the console, what the boot loader reported, the boot memory map, the page frame allocator, paging, the kernel heap, threads and locks, and the panic screen |
 | `src/fs/` | The virtual file system, the RAM file system, FAT32, helpers for paths and whole directory trees, the unpacking of the initial files, and their tests |
 | `src/gui/` | Drawing (`gfx`), colors and sizes (`theme`), icons (`icons`), the window manager (`wm`), the widget toolkit (`widget`), the desktop background (`desktop`) and its wallpapers (`wallpaper`), the taskbar (`taskbar`) and its clock format (`clock`), the screen resolution (`display`), the file with the saved settings (`settings_file`), the app registry (`app`) and the start menu (`startmenu`), and start-up and the event loop (`gui`) |
 | `src/apps/` | The apps, each with its window: Terminal, Files, Text Editor, System, Welcome, Widgets and Settings |
@@ -261,8 +265,8 @@ Later milestones add networking and an HTTPS web browser, on the way to v1.0.0. 
   a Pentium or older CPU cannot run it.
 - **One of everything.** One CPU core, one screen, a US keyboard layout, and only PS/2 input:
   there is no USB driver.
-- **One thing at a time.** There is no scheduler yet, so a long shell command such as
-  `sleep` freezes the desktop until it returns.
+- **One thing at a time.** The kernel has threads, but shell commands still run in the desktop's,
+  so a long one such as `sleep` freezes the desktop until it returns.
 
 ## License
 

@@ -81,8 +81,11 @@ vfs_close(fd);
   later, and lists again only if it is another one, as the [Files app](apps.md#files) does once a
   second.
 - **Sizes.** Sizes are 32-bit, as on FAT32: a file has at most 4 GiB minus one byte.
-- **No interrupts, no lock.** The VFS uses the kernel heap, so an interrupt handler must never
-  call it. Like the heap, it has no lock. When the scheduler arrives (v0.5.0), it needs one.
+- **Threads.** Any thread may call the VFS. One [mutex](threads.md#locks) is held for the whole of
+  each call, whichever file system it is for, so a call sees the others as a whole or not at all.
+  Between two calls anything can change: a file that was there may be gone. Descriptors belong to
+  the kernel and not to a thread, and two threads that read from one each get a part. An
+  interrupt handler must never call the VFS.
 
 ## Paths
 

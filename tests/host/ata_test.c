@@ -71,6 +71,7 @@ static uint8_t floating = 0xFF;                 /* the status when no drive answ
  * alone misses it, or, as in QEMU, both do if the selected drive is busy. */
 static int both_miss;
 static uint8_t control;
+static double reset_end = -2;                   /* when the last one was over */
 
 uint32_t timer_ticks(void)
 {
@@ -239,8 +240,11 @@ static void block_done(struct drive *d)
 uint8_t inb(uint16_t port)
 {
     now_ms += 0.1;                              /* far too long, but it saves waiting */
-    if (port == 0x1F7 || port == 0x3F6)
+    if (port == 0x1F7 || port == 0x3F6) {
+        CHECK(now_ms - reset_end >= 2, "the status is read %.1f ms after a reset",
+              now_ms - reset_end);
         return read_status();
+    }
     return 0xFF;
 }
 
@@ -254,6 +258,8 @@ void outb(uint16_t port, uint8_t val)
             busy(&drives[i], drives[i].reset_ms ? drives[i].reset_ms : 2, IDLE);
             drives[i].ready_at = now_ms + drives[i].ready_ms;
         }
+        if ((control & 4) && !(val & 4))
+            reset_end = now_ms;
         control = val;
         return;
     }

@@ -3,6 +3,7 @@
 #include "arch/x86/cpu.h"
 #include "arch/x86/tss.h"
 #include "kernel/console.h"
+#include "kernel/mutex.h"
 #include "kernel/panic.h"
 #include "kernel/pmm.h"
 #include "lib/kstring.h"
@@ -28,6 +29,8 @@ static uint32_t page_directory[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
 static uint32_t low_table[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
 /* Page directory entries of the RAM map, page 0's table included. */
 static uint32_t ram_pdes;
+/* The functions that read or change the tables hold it. */
+static struct mutex lock = MUTEX("page tables", MUTEX_PAGING);
 
 /* These two are the only places in this file that turn a physical address into a
  * pointer or back. RAM and the kernel image are identity-mapped, so both are casts.
@@ -96,6 +99,7 @@ void vmm_init(void)
 
 int vmm_map(uintptr_t virt, uint32_t phys, uint32_t flags)
 {
+    MUTEX_HOLD(&lock);
     /* Page 0 stays unmapped: mapping it would turn off the null pointer check. */
     if (virt < VMM_PAGE_SIZE || virt % VMM_PAGE_SIZE || phys % VMM_PAGE_SIZE)
         return -1;
@@ -122,6 +126,7 @@ int vmm_map(uintptr_t virt, uint32_t phys, uint32_t flags)
 
 int vmm_unmap(uintptr_t virt)
 {
+    MUTEX_HOLD(&lock);
     uint32_t pde = page_directory[pde_index(virt)];
     if (virt % VMM_PAGE_SIZE || !(pde & PG_PRESENT) || is_large(pde))
         return -1;
@@ -136,6 +141,7 @@ int vmm_unmap(uintptr_t virt)
 
 int vmm_translate(uintptr_t virt, uint32_t *phys)
 {
+    MUTEX_HOLD(&lock);
     uint32_t pde = page_directory[pde_index(virt)];
     if (!(pde & PG_PRESENT))
         return -1;
@@ -157,6 +163,7 @@ void vmm_flush_tlb(void)
 
 uintptr_t vmm_map_device(uint32_t phys, uint32_t size)
 {
+    MUTEX_HOLD(&lock);
     if (size == 0)
         return 0;
     uint32_t first = phys >> 22;
@@ -185,10 +192,12 @@ uintptr_t vmm_map_device(uint32_t phys, uint32_t size)
 
 int vmm_free_window(uintptr_t *start, uintptr_t *end)
 {
-    /* From the end of the RAM map up to the first device mapping. The last 4 MiB are
-     * left out: the self-test borrows them, and they are a place for temporary mappings
-     * later. Page tables (4 KiB pages, such as the heap's) do not end the window. */
-    uint32_t first = ram_pdes, stop = ENTRIES - 1;
+    MUTEX_HOLD(&lock);
+    /* From the end of the RAM map up to the first device mapping. The threads' stacks and
+     * the last 4 MiB are left out: the self-test borrows those, and they are a place for
+     * temporary mappings later. Page tables (4 KiB pages, such as the heap's) do not end the
+     * window. */
+    uint32_t first = ram_pdes, stop = pde_index(VMM_STACKS_START);
     for (uint32_t i = first; i < stop; i++) {
         if (is_large(page_directory[i])) {
             stop = i;
@@ -326,6 +335,8 @@ static void add_page(struct run *r, int *have_run, uint32_t virt, uint32_t entry
     *have_run = 1;
 }
 
+/* Without the lock, so that nobody waits while it prints. A page table is never given back, so
+ * all that can happen is that a page changes between two lines. */
 void vmm_print_map(void)
 {
     uint32_t cr0 = read_cr0();

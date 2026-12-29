@@ -1,0 +1,197 @@
+# Threads and locks
+
+Part of the [architecture guide](../architecture.md). File paths are relative to `src/`
+unless they say otherwise.
+
+The kernel runs several threads on its one CPU. They share the kernel's memory, and each has a
+stack of its own. The code from `kernel_main` on, with the desktop and the shell, is the thread
+`main`. Besides it there is only `idle` so far; tests start more.
+
+| File | What it does |
+| --- | --- |
+| `kernel/thread.c` | Threads, the scheduler, sleeping, waiting and waking |
+| `kernel/mutex.c` | Locks |
+| `kernel/kstack.c` | The threads' stacks, with their guard pages |
+| `arch/x86/switch.asm`, `context.h` | The switch from one stack to another |
+| `kernel/thread_stress.c` | The test behind `threadtest` |
+| `drivers/input.c` | Waiting for the keyboard and the mouse |
+
+`threads` in the shell lists them, with the most stack that each ever used:
+
+```text
+> threads
+  main            running  1252 of 16384 bytes of stack used
+  idle            ready    156 of 16384 bytes of stack used
+```
+
+## Threads
+
+| State | The thread |
+| --- | --- |
+| ready | Could run, and waits for its turn in the ready queue. `idle` is ready without being in the queue |
+| running | Has the CPU |
+| waiting | Waits in a wait queue, or until a tick, or for whichever comes first |
+| ended | Is over. `thread_join` gives its memory back |
+
+- **Start and end.** `thread_create(name, entry, arg)` starts a thread that runs `entry(arg)`.
+  It ends when that returns, or with `thread_exit`. One other thread, usually the one that
+  started it, must call `thread_join` once. That waits for the end and gives back the stack and
+  the `struct thread`: a thread cannot free the stack that it runs on.
+- **Stacks.** A stack has 16 KiB, like the boot stack, which is `main`'s. The others are in
+  4 MiB of address space of their own, from `0xFF800000`. Each takes 32 KiB there, of which the
+  lower half is never mapped, so there can be 128. A stack that grows too far hits that guard,
+  and the [task for double faults](boot.md#double-faults-and-the-task-state-segments) stops the
+  kernel with a panic that names the thread. `crash stack` shows it. New stacks are all zeros,
+  which is how `threads` can tell how much of one was used. The deepest command measured,
+  `cp -r` to a FAT32 disk, takes less than 5 KiB. A panic needs none of it: it has a [stack of
+  its own](boot.md#the-panic-stack).
+- **`thread_init`** runs after the heap's self-test, before interrupts are on. It only makes
+  `idle`: the code that is running already is `main`.
+
+## Scheduler
+
+Threads take turns, in the order in which they became ready. A turn ends when the thread waits,
+ends or calls `thread_yield`, or at the next tick of the timer, at most 10 ms later. There are no
+priorities. `idle` runs when no other thread is ready, and halts the CPU until the next interrupt.
+
+- **Switching.** `run_next` takes the first thread of the ready queue and calls `context_switch`,
+  which pushes the four registers that a C function must preserve, stores the stack pointer in the
+  old thread, loads the new thread's, pops its registers and returns: into the `run_next` that the
+  new thread called when it gave up the CPU. A new thread's stack is prepared so that it returns
+  into its first function. Segment registers and paging are the same for all threads, and the
+  kernel does not use the FPU.
+- **Interrupts are off** during a switch, and whenever the scheduler's own data is touched, which
+  on one CPU keeps everybody else out. The new thread turns them on again, or not, as it had them:
+  `EFLAGS` belongs to the code that saved it. `run_next` panics if they are on.
+- **From an interrupt.** Handlers do not switch. `thread_tick` and the functions that wake a
+  thread only note that a switch is due, and `isr_handler` makes it at the very end, after the PIC
+  has its EOI. The interrupted thread's registers are in the frame on its own stack, and it
+  returns from the interrupt when its next turn comes. Exceptions never switch: they panic.
+- **Waking up.** A thread that is woken goes to the end of the ready queue, so nothing can keep
+  another thread from its turn for ever. If an interrupt handler woke it, the interrupted thread's
+  turn ends at once. So with one busy thread, the desktop reacts to a key without waiting for the
+  tick; with `n` busy ones, after at most `n` ticks.
+
+## Waiting
+
+`thread_sleep(ticks)` waits for time. For anything else there are wait queues:
+
+```c
+uint32_t flags = irq_save();                    /* the thread that waits */
+while (!there)
+    thread_wait(&queue);
+irq_restore(flags);
+
+there = 1;                                      /* another thread, or an interrupt handler */
+thread_wake_all(&queue);
+```
+
+Interrupts have to be off from the look at `there` until the thread is in the queue. Otherwise the
+wake-up could come in between, find nobody in the queue, and be lost. `thread_wait` panics if they
+are on. `thread_wait_ticks` gives up after a number of ticks. The loop is needed because another
+thread may have been faster.
+
+The keyboard's and the mouse's interrupt handlers wake one queue, in `drivers/input.c`. The event
+loop of the desktop waits in it with `input_wait` when both have nothing, for one tick at most,
+because the serial port has no interrupt and must be polled.
+
+## Locks
+
+A `struct mutex` (`kernel/mutex.h`) is held by one thread at a time, and the others wait for it in
+the order they came. Its owner can be interrupted, lose its turn and wait. `MUTEX_HOLD(&m)` holds
+one until the block that it stands in is left, so a `return` cannot forget it.
+
+- **Handed on.** `mutex_unlock` gives the mutex to the thread that waits longest, not to whoever
+  comes first. A thread that locks it over and over cannot keep the others out.
+- **Order.** Two threads that each hold what the other one wants would wait for ever. So a thread
+  that holds a mutex may only lock those that come later in `enum mutex_order`. `mutex_lock` checks
+  it every time, in every build, not only when somebody has to wait: a mistake panics the first
+  time the code runs.
+- **What panics.** Locking in the wrong order, or a mutex that the thread already has; both
+  locks and the thread are named. So do locking in an interrupt handler, waiting for a mutex
+  with interrupts off, unlocking one that is not the last one locked, and ending or calling
+  `thread_join` with one held. A thread that joins itself panics too, because it would wait for
+  ever.
+- **In a panic** `mutex_lock` and `mutex_unlock` do nothing. Interrupts are off for good then
+  and only the panic runs, so it prints and paints whatever is locked, and by whom. What it
+  finds can be half changed; a fault because of that is a [nested
+  panic](boot.md#interrupt-path). `crash lock` shows a panic in the middle of a `kprintf`.
+
+In the order in which they may be locked:
+
+| Mutex | Where | What it protects |
+| --- | --- | --- |
+| `thread test` | `kernel/thread_stress.c` | Only what `threadtest` counts |
+| `file systems` | `fs/vfs.c` | The tree, the mounts, the descriptors, and all file systems below them. Every public function holds it from start to end |
+| `disks` | `drivers/block.c` | The IDE channels and their drives, for one transfer or flush |
+| `kernel heap` | `kernel/heap.c` | All of the heap |
+| `page tables` | `kernel/vmm.c` | The page directory and the page tables |
+| `page frames` | `kernel/pmm.c` | The bitmaps and counts of the page frame allocator |
+| `console output` | `kernel/console.c` | The serial port's output, and that a `kprintf` is not mixed with another |
+| `console grid` | `kernel/console.c` | The console's lines, cursor, color and view |
+
+The two for the console are apart because the serial port is slow. A `kprintf` holds
+`console output` until the last character is sent, and `console grid` only while it puts one
+character into the grid. The desktop paints the Terminal with `console grid` alone, so it never
+waits for the serial port.
+
+How long the desktop waits for a lock that a command in another thread holds, measured in QEMU
+without KVM, with a disk of 256 MiB:
+
+| Lock | Longest wait | While |
+| --- | --- | --- |
+| `console grid` | 0.2 ms | `cat` prints 6,000 lines, also when nobody reads the serial port |
+| `file systems` | 0.7 ms | `fstest`, `fstest shell` and `threadtest`, on the RAM file system |
+| `file systems` | 19 ms | `cp` of 24 MB to or on the disk |
+| `file systems` | 27 ms | `fstest /disk` |
+| `file systems` | 158 ms | The first file made on the disk after a boot: FAT32 then reads the whole FAT, to count the free clusters |
+
+A thread that got a lock from another one also waits for its turn, up to a tick per busy thread.
+
+## Who may use what
+
+What has no lock belongs to one thread, or needs none:
+
+| What | Who |
+| --- | --- |
+| Heap, page frames, page tables, file systems, disks, console output | Any thread, through the locks above. No interrupt handler |
+| Windows, widgets, drawing, theme, wallpaper, clock format, resolution, settings file, the apps, change listeners | `main` only |
+| The shell: its line, its current directory, its commands | `main` only |
+| Reading the keyboard, the mouse and the serial port, and the mouse speed | `main` only. The interrupt handlers fill the queues |
+| Scrolling the console, and `console_take_dirty` | `main` only, but under `console grid`, because others print |
+| PCI and the display adapter's registers | `main` only |
+| The real-time clock | Any thread: interrupts are off between the write of the register number and the read |
+| The ticks | Any thread and any handler reads them. Only the timer's handler writes them, a whole 32-bit word at once |
+| What the boot loader reported | Any thread: nothing changes it after the boot |
+| The scheduler's data, wait queues | Any thread and any handler: interrupts are off |
+| `heap_fail_after` | One thread at a time, and only that one's allocations fail |
+
+A few calls look at shared things without a lock, on purpose: `vm` prints the page tables while
+others may change them, and `threads` asks for one thread after the other. Both can print a line
+that is out of date by then, and nothing worse.
+
+## Tests
+
+- **`threadtest [rounds]`** starts four threads at a time. They count under a mutex with a
+  `thread_yield` in the middle, pass numbers through a small buffer, sleep, wait with a limit,
+  compute without ever waiting while they compare every register, and write, read, rename and
+  remove files with blocks from the heap. Then 100 threads start and end. The turns of a thread
+  among busy ones must come in time. Two more parts run with `mutex_yield_always`, which ends a
+  thread's turn at every unlock: large blocks, for which the heap maps and unmaps pages, and a
+  line from each thread. Both take many locks one after the other, so the other threads are in
+  the middle of them every time, and a missing lock around them shows at once. At the end the
+  heap and the page frames must be what they were. It prints `threadtest: passed`, or what
+  failed. A lost wake-up shows as a test that does not end. Whether the lines are whole is for
+  the smoke test to see. The threads of a part begin together, once all of them exist. If there
+  is no memory for one of them, the others end without doing anything, and the test is over; it
+  also tries that out.
+- **The [host test](tests.md#threads)** runs `thread.c` and `mutex.c` with interrupts at random
+  places, and makes every mistake that must panic. The page frames, the page tables, the disks
+  and the clock are in it too: a missing lock there is open for a few instructions only, which a
+  tick in QEMU hardly ever hits. Nothing tests the lock of the console grid yet: it matters once
+  the desktop paints while another thread prints.
+
+## Later
+
+User mode will need two more things in `run_next`: the page directory of the thread's process, and
+the end of its stack in the TSS (`esp0`). Both have their place there.

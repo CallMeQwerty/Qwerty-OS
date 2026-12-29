@@ -105,10 +105,13 @@ static int wait_idle(const struct channel *c, uint8_t ready, uint32_t limit_ms)
     uint32_t start = timer_ticks();
     delay_400ns(c);
     for (;;) {
+        /* The time first: other threads can run in between, and a drive that was done before
+         * they ran is not late. */
+        int late = timer_ticks() - start > limit_ms * TIMER_HZ / 1000;
         uint8_t status = inb(c->control);
         if ((status & (STATUS_BSY | ready)) == ready)
             return status;
-        if (timer_ticks() - start > limit_ms * TIMER_HZ / 1000)
+        if (late)
             return -1;
     }
 }
@@ -160,7 +163,7 @@ static void reset(const struct channel *c)
     outb(c->control, CONTROL_NIEN | CONTROL_SRST);
     timer_sleep_ms(1);                          /* 5 us are enough */
     outb(c->control, CONTROL_NIEN);
-    timer_sleep_ms(10);                         /* 2 ms before the first look at the status */
+    timer_sleep_ms(2);                          /* before the first look at the status */
 
     for (int i = 0; i < 4; i++)
         if (drives[i].channel == c && !drives[i].gone)

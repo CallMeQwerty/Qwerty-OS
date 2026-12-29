@@ -1,6 +1,7 @@
 #include "drivers/mouse.h"
 #include "arch/x86/idt.h"
 #include "arch/x86/io.h"
+#include "drivers/input.h"
 #include "lib/listeners.h"
 
 #include <stdint.h>
@@ -76,6 +77,7 @@ static void mouse_irq(struct regs *r)
     q_dy[head]  = -dy;                          /* mouse +y is up, screen +y is down */
     q_btn[head] = packet[0] & 0x07;
     head = next;
+    input_arrived();
 }
 
 void mouse_init(void)

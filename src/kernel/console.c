@@ -1,8 +1,10 @@
 #include "kernel/console.h"
 #include "arch/x86/cpu.h"
+#include "drivers/input.h"
 #include "drivers/keyboard.h"
 #include "drivers/serial.h"
 #include "drivers/vga.h"
+#include "kernel/mutex.h"
 #include "lib/printf.h"
 
 #include <stdarg.h>
@@ -10,6 +12,14 @@
 
 _Static_assert(CONSOLE_COLS == VGA_TEXT_COLS && CONSOLE_ROWS == VGA_TEXT_ROWS,
                "the console grid is copied to and from the VGA text screen");
+
+/* Two locks, because the serial port is slow: a character takes a quarter of a millisecond, and
+ * more if the other end does not read. output is held for all of a kprintf, so that the lines of
+ * two threads do not mix, and for the serial port. grid is held for one character, and protects
+ * everything up to the console functions below. The desktop needs only that one to paint the
+ * Terminal, so it never waits for the serial port. */
+static struct mutex output = MUTEX("console output", MUTEX_OUTPUT);
+static struct mutex grid = MUTEX("console grid", MUTEX_GRID);
 
 /* ---------- lines: the grid and what scrolled out above it ---------- */
 
@@ -162,32 +172,50 @@ void console_init(void)
     console_clear();
 }
 
-void console_clear(void)
+static void clear_grid(void)
 {
+    MUTEX_HOLD(&grid);
     for (int r = 0; r < CONSOLE_ROWS; r++)
         blank_line(r);
     row = col = 0;
     kept = view = 0;
     mark_all_dirty();
     update_cursor();
+}
+
+void console_clear(void)
+{
+    MUTEX_HOLD(&output);
+    clear_grid();
     serial_putchar('\n');                   /* a terminal cannot be cleared: start a new line */
 }
 
 void console_set_color(uint8_t fg, uint8_t bg)
 {
+    MUTEX_HOLD(&grid);
     attr = (uint8_t)((fg & 0x0F) | (bg & 0x0F) << 4);
+}
+
+/* With output held. */
+static void put(char c)
+{
+    mutex_lock(&grid);
+    screen_putchar(c);
+    mutex_unlock(&grid);
+    serial_putchar(c);
 }
 
 void console_putchar(char c)
 {
-    screen_putchar(c);
-    serial_putchar(c);
+    MUTEX_HOLD(&output);
+    put(c);
 }
 
 void console_write(const char *s)
 {
+    MUTEX_HOLD(&output);
     while (*s)
-        console_putchar(*s++);
+        put(*s++);
 }
 
 char console_getchar(void)
@@ -199,18 +227,16 @@ char console_getchar(void)
         if (c >= 0)
             return (char)c;
 
-        /* sti takes effect after the next instruction, so no IRQ can slip in
-         * between the check and hlt. The 100 Hz timer wakes us to poll serial. */
-        irq_disable();
+        uint32_t flags = irq_save();
         if (!keyboard_pending())
-            irq_enable_and_halt();
-        else
-            irq_enable();
+            input_wait();                   /* a tick at most, to poll the serial port */
+        irq_restore(flags);
     }
 }
 
 void console_use_memory(void)
 {
+    MUTEX_HOLD(&grid);
     if (!on_vga)
         return;
     for (int r = 0; r < CONSOLE_ROWS; r++)
@@ -221,6 +247,7 @@ void console_use_memory(void)
 
 void console_use_vga(void)
 {
+    MUTEX_HOLD(&grid);
     if (on_vga)
         return;
     on_vga = 1;
@@ -242,6 +269,7 @@ int console_view(void)
 
 void console_set_view(int back)
 {
+    MUTEX_HOLD(&grid);
     back = back < 0 ? 0 : back > kept ? kept : back;
     if (back == view)
         return;
@@ -249,19 +277,24 @@ void console_set_view(int back)
     mark_all_dirty();
 }
 
-const volatile uint16_t *console_view_row(int r)
+void console_view_row(int r, uint16_t cells[CONSOLE_COLS])
 {
-    return line_cells(r - view);
+    MUTEX_HOLD(&grid);
+    const volatile uint16_t *line = line_cells(r - view);
+    for (int i = 0; i < CONSOLE_COLS; i++)
+        cells[i] = line[i];
 }
 
 void console_cursor(int *r, int *c)
 {
+    MUTEX_HOLD(&grid);
     *r = row + view;
     *c = col;
 }
 
 int console_take_dirty(int *first_row, int *last_row)
 {
+    MUTEX_HOLD(&grid);
     if (dirty_last < dirty_first)
         return 0;
     *first_row = dirty_first;
@@ -287,11 +320,12 @@ void console_flush(void)
 static void emit_console(char c, void *ctx)
 {
     (void)ctx;
-    console_putchar(c);
+    put(c);
 }
 
 void kprintf(const char *fmt, ...)
 {
+    MUTEX_HOLD(&output);
     va_list ap;
     va_start(ap, fmt);
     vformat(emit_console, 0, fmt, ap);

@@ -66,7 +66,9 @@ void storage_print(unsigned index)
         kprintf("  Not mounted: %s.\n", not_mounted[index]);
         return;
     }
+    vfs_lock();                                 /* it does not go through the VFS */
     int r = fat32_get_space(mounted, &space);
+    vfs_unlock();
     kprintf("  FAT32 at " STORAGE_PATH ", ");
     print_mib(space.kib);
     if (r == 0) {

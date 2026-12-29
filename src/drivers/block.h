@@ -7,12 +7,11 @@
  * for each disk it finds and registers it; file systems and the shell call the functions
  * below and never the driver.
  *
- * Every call returns 0 or a negative BLOCK_ERR_ code and never panics. It returns only when
- * the disk is done, so the desktop stands still that long. BLOCK_MAX_SECTORS keeps that short:
- * whoever moves more calls again for each piece. Interrupts stay on meanwhile, so the clock
- * runs and keys and mouse movements are queued.
+ * Every call returns 0 or a negative BLOCK_ERR_ code. It returns only when the disk is done, and
+ * other threads run meanwhile. One call is served at a time, for all disks, so BLOCK_MAX_SECTORS
+ * keeps each short: whoever moves more calls again for each piece.
  *
- * There is no lock: interrupt handlers must not use block devices. */
+ * Any thread may call. A mutex keeps the calls apart, so interrupt handlers must not. */
 
 #define BLOCK_SECTOR_SIZE 512u
 #define BLOCK_MAX_SECTORS 128u                  /* in one call: 64 KiB, FAT32's largest cluster */

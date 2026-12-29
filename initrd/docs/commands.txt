@@ -54,6 +54,8 @@ The Settings app in the start menu changes most of these too.
 5. Testing the system
 
   heaptest          many random requests for memory, all checked
+  threads           what runs in the kernel, and how much stack it used
+  threadtest        many threads at once that must not disturb each other
   fstest            many random changes to files, all checked
   fstest /disk      the same on the hard disk; it leaves your files alone
   fstest files      every file, with its checksum and its size

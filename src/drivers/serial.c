@@ -18,10 +18,16 @@ void serial_init(void)
 
 static void serial_raw(char c)
 {
-    /* Bounded wait: if the line never drains, drop the byte instead of hanging. */
-    for (int i = 0; i < 100000 && !(inb(COM1 + 5) & 0x20); i++)
-        ;
-    outb(COM1, (uint8_t)c);
+    /* Bounded wait: if the line never drains, drop the bytes instead of hanging. The first one
+     * takes 100,000 looks, which is far longer than a full FIFO needs, and those after it one
+     * each, until the line drains again. */
+    static int stuck;
+    int looks = stuck ? 1 : 100000;
+    while (looks > 0 && !(inb(COM1 + 5) & 0x20))
+        looks--;
+    stuck = looks == 0;
+    if (!stuck)
+        outb(COM1, (uint8_t)c);
 }
 
 void serial_putchar(char c)

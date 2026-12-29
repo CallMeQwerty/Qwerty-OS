@@ -7,6 +7,7 @@
 #include "apps/welcome.h"
 #include "apps/widgets.h"
 #include "arch/x86/cpu.h"
+#include "drivers/input.h"
 #include "drivers/keyboard.h"
 #include "drivers/mouse.h"
 #include "drivers/serial.h"
@@ -206,12 +207,10 @@ int gui_run(const struct multiboot_info *mbi)
             second_passed();
         }
 
-        /* Sleep until the next interrupt unless input is already waiting.
-         * sti only takes effect after hlt starts, so no wakeup can be missed. */
-        irq_disable();
+        /* Wait for input or the next tick, unless some is there already. */
+        uint32_t flags = irq_save();
         if (!keyboard_pending() && !mouse_pending())
-            irq_enable_and_halt();
-        else
-            irq_enable();
+            input_wait();
+        irq_restore(flags);
     }
 }

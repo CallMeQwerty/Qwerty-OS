@@ -357,5 +357,5 @@ sudo apt install grub-pc-bin grub-common xorriso mtools
 
 ### The desktop freezes for a while
 
-A shell command is running. There is no scheduler yet, so the desktop waits until the
-command returns; `sleep` is capped at 60 seconds for this reason.
+A shell command is running. The desktop and the shell share a thread, so the desktop waits until
+the command returns; `sleep` is capped at 60 seconds for this reason.

@@ -18,6 +18,10 @@
 
 #define VMM_PAGE_SIZE 4096u
 
+/* 4 MiB for the threads' stacks (kernel/kstack.c), right below the last 4 MiB. */
+#define VMM_STACKS_START 0xFF800000u
+#define VMM_STACKS_END   0xFFC00000u
+
 /* Flags for vmm_map(). Without VMM_WRITE the page is read-only, also for the kernel
  * (CR0.WP is on). */
 #define VMM_WRITE (1u << 1)
@@ -51,11 +55,11 @@ void vmm_flush_tlb(void);
 uintptr_t vmm_map_device(uint32_t phys, uint32_t size);
 
 /* The free window of the address space: from the first 4 MiB boundary above the RAM
- * map up to the first device mapping above it, or up to the last 4 MiB, which stay
- * free. The window belongs to the kernel heap, which grows up from its start. It does
- * not see 4 KiB mappings, so anything else that vmm_map()s pages must use the last
- * 4 MiB instead, or the heap would stop growing at them without a word. The end moves
- * down when a device is mapped inside the window, so ask again before mapping more.
+ * map up to the first device mapping above it, or up to the threads' stacks. The window
+ * belongs to the kernel heap, which grows up from its start. It does not see 4 KiB
+ * mappings, so anything else that vmm_map()s pages must use the last 4 MiB instead, or
+ * the heap would stop growing at them without a word. The end moves down when a device
+ * is mapped inside the window, so ask again before mapping more.
  * Returns 0 and sets [*start, *end), or -1 if the window is empty. */
 int vmm_free_window(uintptr_t *start, uintptr_t *end);
 

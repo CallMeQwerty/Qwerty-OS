@@ -70,6 +70,10 @@ int keyboard_poll(void)
     return -1;
 }
 
+void input_wait(void)
+{
+}
+
 int keyboard_pending(void)
 {
     return 0;
@@ -174,9 +178,7 @@ static int repaint(void)
     CHECK(first >= 0 && first <= last && last < CONSOLE_ROWS);
     console_cursor(&row, &col);
     for (int r = first; r <= last; r++) {
-        const volatile uint16_t *cells = console_view_row(r);
-        for (int c = 0; c < CONSOLE_COLS; c++)
-            shown[r][c] = cells[c];
+        console_view_row(r, shown[r]);
         shown_cursor[r] = r == row ? col : -1;
     }
     CHECK(!console_take_dirty(&first, &last));  /* once is enough */
@@ -351,6 +353,14 @@ static void test_random(void)
           seen.from_vga > 10);
 }
 
+/* The first character of a row of the view. */
+static int first_char(int r)
+{
+    uint16_t cells[CONSOLE_COLS];
+    console_view_row(r, cells);
+    return cells[0] & 0xFF;
+}
+
 /* The numbers around the first line that is kept, and around the first that falls out. */
 static void test_limits(void)
 {
@@ -372,12 +382,12 @@ static void test_limits(void)
     console_set_view(CONSOLE_KEPT + 1);
     model_set_view(CONSOLE_KEPT + 1);
     CHECK(console_view() == CONSOLE_KEPT);
-    CHECK((console_view_row(CONSOLE_ROWS - 1)[0] & 0xFF) == 'A');
+    CHECK(first_char(CONSOLE_ROWS - 1) == 'A');
     repaint();
     compare();
     put('\n');                                  /* one line falls out, and the view moves by one */
     CHECK(console_kept() == CONSOLE_KEPT && console_view() == CONSOLE_KEPT);
-    CHECK((console_view_row(CONSOLE_ROWS - 2)[0] & 0xFF) == 'A');
+    CHECK(first_char(CONSOLE_ROWS - 2) == 'A');
     CHECK(repaint() == CONSOLE_ROWS);
     compare();
 }

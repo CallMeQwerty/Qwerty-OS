@@ -3,6 +3,7 @@
 #include "arch/x86/tss.h"
 #include "drivers/serial.h"
 #include "kernel/console.h"
+#include "kernel/thread.h"
 #include "lib/printf.h"
 
 #include <stdarg.h>
@@ -10,6 +11,11 @@
 #include <stdint.h>
 
 static int panicking;
+
+int panic_active(void)
+{
+    return panicking > 0;
+}
 
 /* Where a panic prints: the console, which mirrors to the serial port, or the serial
  * port alone. */
@@ -79,7 +85,7 @@ static void show(void *arg)
         out_printf(&o, "esi=%08x  edi=%08x  ebp=%08x  esp=%08x  cr2=%08x\n", r->esi, r->edi,
                    r->ebp, r->esp, read_cr2());
     }
-    out_write(&o, "System halted.");
+    out_printf(&o, "System halted. Thread: %s", thread_current()->name);
 
     /* In graphics mode the flush paints the screen. */
     if (!nested)
@@ -91,7 +97,9 @@ static void show(void *arg)
  * run into the guard page, and the panic would end before it is on the screen. */
 static __attribute__((noreturn)) void vpanic(const struct regs *r, const char *fmt, va_list ap)
 {
-    irq_disable();                              /* nothing else runs from here on */
+    /* Nothing else runs from here on: no interrupt can switch to another thread, and mutexes
+     * let the panic through. */
+    irq_disable();
     struct message m = { .r = r, .fmt = fmt };
     va_copy(m.ap, ap);
     run_on_panic_stack(show, &m);

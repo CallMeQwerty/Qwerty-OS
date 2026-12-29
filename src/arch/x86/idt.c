@@ -1,9 +1,9 @@
 #include "arch/x86/idt.h"
-#include "arch/x86/boot.h"
 #include "arch/x86/cpu.h"
 #include "arch/x86/gdt.h"
 #include "arch/x86/pic.h"
 #include "kernel/panic.h"
+#include "kernel/thread.h"
 
 #include <stdint.h>
 
@@ -77,18 +77,13 @@ void irq_install(int irq, irq_handler_t handler)
  * is on, so today a fetch from an unmapped page reports a read. */
 #define PF_FETCH      (1u << 4)
 
-/* Did the page fault that became a double fault hit the guard page below the stack? A page fault
- * there that stays one is a stray pointer: the CPU could still push its frame on the stack. */
-static int stack_overflowed(void)
-{
-    uint32_t addr = read_cr2();
-    return addr >= (uintptr_t)boot_stack_guard && addr < (uintptr_t)boot_stack;
-}
-
 void exception_panic(const struct regs *r)
 {
-    if (r->int_no == VECTOR_DOUBLE_FAULT && stack_overflowed())
-        panic_regs(r, "Stack overflow\nThe boot stack ran into the guard page below it.");
+    /* A page fault below the stack that does not become a double fault is a stray pointer: the
+     * CPU could still push its frame on the stack. */
+    if (r->int_no == VECTOR_DOUBLE_FAULT && thread_stack_overflowed(read_cr2()))
+        panic_regs(r, "Stack overflow\nThe thread \"%s\" ran into the guard page below its stack.",
+                   thread_current()->name);
     if (r->int_no == VECTOR_PAGE_FAULT) {
         uint32_t e = r->err_code;
         const char *access = "read";
@@ -107,7 +102,9 @@ void exception_panic(const struct regs *r)
 void isr_handler(struct regs *r)
 {
     if (r->int_no < 32) {
-        r->esp = (uintptr_t)(r + 1);            /* the frame is all that was pushed since */
+        /* The frame is all that was pushed since. That holds for ring 0 only: coming from ring 3, the
+         * CPU also pushes the ESP and SS from there, right after this frame. */
+        r->esp = (uintptr_t)(r + 1);
         exception_panic(r);
     }
 
@@ -118,8 +115,12 @@ void isr_handler(struct regs *r)
     if (pic_spurious(irq))
         return;
 
+    thread_enter_interrupt();
     if (irq_handlers[irq])
         irq_handlers[irq](r);
 
     pic_eoi(irq);
+    /* This can go on with another thread. The interrupted one returns from here once it has the
+     * CPU again. */
+    thread_leave_interrupt();
 }

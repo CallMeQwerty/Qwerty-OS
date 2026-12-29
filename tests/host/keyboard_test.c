@@ -3,6 +3,7 @@
  * nobody made around the arrows, and has two Shift and two Ctrl keys that can be held together. */
 #include "arch/x86/idt.h"
 #include "arch/x86/io.h"
+#include "drivers/input.h"
 #include "drivers/keyboard.h"
 #include "drivers/timer.h"
 
@@ -32,6 +33,13 @@ uint8_t inb(uint16_t port)
 uint32_t timer_ticks(void)
 {
     return now;
+}
+
+static int woken;                               /* how often the driver woke the reader */
+
+void input_arrived(void)
+{
+    woken++;
 }
 
 static void play(uint8_t byte, int from_mouse)
@@ -133,15 +141,19 @@ static int test_sequence(int i)
     return ok;
 }
 
-/* A full queue drops new keys and keeps the ones it has, whole and in order. */
+/* A full queue drops new keys and keeps the ones it has, whole and in order. Each key that it takes
+ * wakes the reader. */
 static int test_full(void)
 {
+    woken = 0;
     play(0x2A, 0);
     for (int i = 0; i < QUEUE + 50; i++) {
         play(0xE0, 0);
         play(i % 2 ? 0x49 : 0x48, 0);
     }
     play(0xAA, 0);
+    if (woken != QUEUE)
+        return 0;
     for (int i = 0; i < QUEUE; i++)
         if (!keyboard_pending() ||
             keyboard_poll() != (KEY_SHIFT | (i % 2 ? KEY_PAGE_UP : KEY_UP)))
