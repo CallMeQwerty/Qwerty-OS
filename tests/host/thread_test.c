@@ -1,24 +1,27 @@
 /* Runs the scheduler and the mutexes, src/kernel/thread.c and mutex.c, on the host, and with them
- * code that several threads use: the page frames, the page tables, the disks and the clock. The
- * threads are contexts of the C library. Interrupts come at random, at any branch in the kernel's
- * code while it has them on. That is far more often than in QEMU, in places that a tick hardly ever
- * finds there, and in another order with every seed.
+ * code that several threads use: the page frames, the page tables, the disks and the clock, and
+ * what the boot loader left in memory. The threads are contexts of the C library. Interrupts come
+ * at random, at any branch in the kernel's code while it has them on. That is far more often than
+ * in QEMU, in places that a tick hardly ever finds there, and in another order with every seed.
  *
  * Each test runs in a process of its own, because the scheduler has no way to start over. */
 #include "arch/x86/boot.h"
 #include "arch/x86/context.h"
 #include "arch/x86/cpu.h"
 #include "arch/x86/io.h"
-#include "arch/x86/tss.h"
 #include "drivers/block.h"
 #include "drivers/input.h"
 #include "drivers/rtc.h"
 #include "drivers/timer.h"
+#include "fs/initrd.h"
+#include "fs/ustar.h"
+#include "kernel/bootinfo.h"
 #include "kernel/console.h"
 #include "kernel/heap.h"
 #include "kernel/kstack.h"
 #include "kernel/mutex.h"
 #include "kernel/panic.h"
+#include "kernel/phys.h"
 #include "kernel/pmm.h"
 #include "kernel/request.h"
 #include "kernel/thread.h"
@@ -37,6 +40,7 @@
 #define SEEDS      60
 #define WORKERS    5
 #define ROUNDS     300
+#define MIB        (1024u * 1024)
 #define HOST_STACK (256 * 1024)                 /* the C library needs more than the kernel */
 
 static unsigned seed;
@@ -59,7 +63,7 @@ static unsigned rnd(unsigned n)
 
 /* ---------- the machine ---------- */
 
-const char boot_stack_guard[1], boot_stack[KSTACK_SIZE], boot_stack_end[1];
+const char boot_stack[KSTACK_SIZE], boot_stack_end[1];
 
 static int interrupts_on;
 static int quiet;                               /* no interrupts but those that a test asks for */
@@ -244,7 +248,8 @@ void panic(const char *fmt, ...)
     vsnprintf(text, sizeof(text), fmt, ap);
     va_end(ap);
     CHECK(expected, "panic: %s", text);
-    CHECK(strcmp(text, expected) == 0, "panic: %s\n      expected: %s", text, expected);
+    CHECK(strncmp(text, expected, strlen(expected)) == 0, "panic: %s\n      expected: %s", text,
+          expected);
     fflush(stdout);
     _exit(0);
 }
@@ -570,32 +575,38 @@ static void test_exit(void)
 
 /* ---------- the locks of other code ---------- */
 
-/* A machine with this much RAM, from 1 MiB on. It is there for real, for the page tables. */
-#define RAM_START  0x100000u
-#define RAM_FRAMES (WORKERS * 32u)
+/* A machine with so many page frames of RAM, from 1 MiB on. The first of them are there for real,
+ * for the page tables. */
+#define RAM_START   0x100000u
+#define RAM_FRAMES  (WORKERS * 32u)             /* what most tests need */
+#define REAL_FRAMES 256u
+/* What the boot loader left is below that, where no RAM is free. */
+#define BOOT_DATA   0x90000u
 
-const char kernel_start[1], kernel_end[1];      /* far above that */
+/* A kernel image of no bytes, in the direct map like the real one, and the boot stack's guard. */
+__asm__(".globl kernel_start, kernel_end, boot_stack_guard\n"
+        ".set kernel_start, 0xC0080000\n"
+        ".set kernel_end, 0xC0080000\n"
+        ".set boot_stack_guard, 0xC0081000\n");
+
+static const char *to_print;                    /* what the kernel has to print, once */
 
 void kprintf(const char *fmt, ...)
 {
-    CHECK(0, "the kernel printed: %s", fmt);
+    CHECK(to_print && strcmp(fmt, to_print) == 0, "the kernel printed: %s", fmt);
+    to_print = NULL;
 }
 
-void tss_set_page_directory(uint32_t phys)
+static void make_ram(uint32_t frames)
 {
-    (void)phys;
-}
-
-static void make_ram(void)
-{
-    static const struct multiboot_info info = { .flags = MB_INFO_MEMORY,
-                                                .mem_upper = RAM_FRAMES * PMM_FRAME_SIZE / 1024 };
-    void *start = (void *)(uintptr_t)RAM_START;
-    CHECK(mmap(start, RAM_FRAMES * PMM_FRAME_SIZE, PROT_READ | PROT_WRITE,
-               MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) == start,
-          "this process has something else at 1 MiB");
-    pmm_init(&info);
-    CHECK(pmm_free_frames() == RAM_FRAMES, "%u page frames", pmm_free_frames());
+    struct multiboot_info *info = phys_to_virt(BOOT_DATA);
+    CHECK(mmap(info, RAM_START - BOOT_DATA + REAL_FRAMES * PMM_FRAME_SIZE, PROT_READ | PROT_WRITE,
+               MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) == info,
+          "this process has something else at %p", (void *)info);
+    info->flags = MB_INFO_MEMORY;
+    info->mem_upper = frames * (PMM_FRAME_SIZE / 1024);
+    pmm_init(info);
+    CHECK(pmm_free_frames() == frames, "%u page frames", pmm_free_frames());
 }
 
 static int frame_taken[RAM_FRAMES];
@@ -632,7 +643,7 @@ static void take_a_frame(void *arg)
 
 static void test_page_frames(void)
 {
-    make_ram();
+    make_ram(RAM_FRAMES);
     run(take_frames, WORKERS);
     for (int i = 0; i < 20; i++) {
         CHECK(pmm_free_frames() == 0, "%u page frames are free", pmm_free_frames());
@@ -643,15 +654,15 @@ static void test_page_frames(void)
 
 static void take_what_there_is(void *arg)
 {
-    (void)arg;
-    while (pmm_alloc_frame())
+    int low = (int)(intptr_t)arg % 2;
+    while (low ? pmm_alloc_low_frame() : pmm_alloc_frame())
         ;
 }
 
 /* However many threads want frames, those to keep stay free, and no more than those. */
 static void test_kept_frames(void)
 {
-    make_ram();
+    make_ram(RAM_FRAMES);
     pmm_keep_free(7);
     run(take_what_there_is, WORKERS);
     CHECK(pmm_free_frames() == 7, "%u page frames are free, not 7", pmm_free_frames());
@@ -660,34 +671,109 @@ static void test_kept_frames(void)
     CHECK(pmm_free_frames() == 0, "%u page frames are still kept", pmm_free_frames());
 }
 
-/* All threads map a page in the same 4 MiB, where there is no page table yet, and go on with the
- * next 4 MiB. */
-#define AREAS     50
-#define AREA_SIZE 0x400000u
+/* With 3 GiB of RAM the heap has all of its addresses, up to the devices. Frames come from above
+ * the direct map first, but the page tables must be in it. */
+static void test_much_ram(void)
+{
+    uintptr_t start, end;
+    make_ram(3 * 1024 * MIB / PMM_FRAME_SIZE - REAL_FRAMES);
+    vmm_init();
+    const uint32_t tables = pmm_used_frames() - pmm_reserved_frames();
+    CHECK(tables == (VMM_DEVICES_END - VMM_HEAP_START) / (4 * MIB) + 2, "%u page tables", tables);
+    vmm_heap_window(&start, &end);
+    CHECK(start == KERNEL_OFFSET + DIRECT_MAP_SIZE && end == VMM_DEVICES_START,
+          "the heap has %lx to %lx", (unsigned long)start, (unsigned long)end);
+    uint32_t frame = pmm_alloc_frame(), low = pmm_alloc_low_frame();
+    CHECK(frame == DIRECT_MAP_SIZE && low && low < DIRECT_MAP_SIZE, "the frames are %x and %x",
+          frame, low);
+    /* More than there are in a word of the bitmap, so that the search has left the first one. */
+    for (uint32_t i = 1; i <= 40; i++)
+        CHECK(pmm_alloc_frame() == frame + i * PMM_FRAME_SIZE, "frame %u is another one", i);
+    CHECK(pmm_free_frame(frame) == 0 && pmm_alloc_frame() == frame,
+          "a free frame is not found again");
+
+    /* When the direct map has no free frame left, there is none for page tables, but for others. */
+    while ((low = pmm_alloc_low_frame()) != 0)
+        CHECK(low < DIRECT_MAP_SIZE, "the frame %x is not in the direct map", low);
+    CHECK(pmm_alloc_frame() == frame + 41 * PMM_FRAME_SIZE, "the other frames are gone, too");
+
+    /* RAM above the direct map is no device either. */
+    const uint32_t ram_end = pmm_ram_end_frame() * PMM_FRAME_SIZE;
+    CHECK(vmm_map_device(DIRECT_MAP_SIZE, 4096) == 0 && vmm_map_device(ram_end - 1, 4096) == 0 &&
+          vmm_map_device(ram_end, 4096) != 0, "RAM ends somewhere else for devices");
+}
+
+/* Every process will have a copy of the kernel's entries in the page directory, so nothing may
+ * change them after vmm_init. The CPU sets two bits by itself: accessed and dirty. */
+#define KERNEL_ENTRIES (1024 - (KERNEL_OFFSET >> 22))
+static uint32_t entries[KERNEL_ENTRIES];
+
+static void start_paging(void)
+{
+    vmm_init();
+    memcpy(entries, &page_directory[KERNEL_OFFSET >> 22], sizeof(entries));
+}
+
+static void check_kernel_entries(void)
+{
+    for (uint32_t i = 0; i < KERNEL_ENTRIES; i++) {
+        uint32_t now = page_directory[(KERNEL_OFFSET >> 22) + i];
+        CHECK(!((now ^ entries[i]) & ~0x60u), "page directory entry %u was %x and is %x",
+              (KERNEL_OFFSET >> 22) + i, entries[i], now);
+    }
+}
+
+/* All threads want the same pages, and only one may get each. */
+#define PAGES 50
+static int page_taken[PAGES];
 
 static void map_pages(void *arg)
 {
     uint32_t number = (uint32_t)(intptr_t)arg;
-    for (uint32_t i = 0; i < AREAS; i++) {
-        uintptr_t page = 0x40000000u + i * AREA_SIZE + number * VMM_PAGE_SIZE;
-        uint32_t frame = 0x10000000u + (i * WORKERS + number) * PMM_FRAME_SIZE, found = 0;
-        CHECK(vmm_map(page, frame, VMM_WRITE) == 0, "a page could not be mapped");
+    for (uint32_t i = 0; i < PAGES; i++) {
+        uintptr_t page = VMM_HEAP_START + i * VMM_PAGE_SIZE;
+        uint32_t frame = DIRECT_MAP_SIZE + (i * WORKERS + number) * PMM_FRAME_SIZE, found = 0;
+        if (vmm_map(page, frame, VMM_WRITE) != 0)
+            continue;
+        CHECK(!page_taken[i]++, "two threads mapped the same page");
         thread_yield();
         CHECK(vmm_translate(page, &found) == 0 && found == frame, "a page is mapped to %x, not %x",
               found, frame);
-        CHECK(vmm_unmap(page) == 0, "a page could not be unmapped");
     }
 }
 
 static void test_page_tables(void)
 {
-    make_ram();
+    make_ram(RAM_FRAMES);
+    start_paging();
+    const uint32_t used = pmm_used_frames();
     run(map_pages, WORKERS);
-    CHECK(pmm_used_frames() - pmm_reserved_frames() == AREAS, "%u page tables for %u areas",
-          pmm_used_frames() - pmm_reserved_frames(), AREAS);
-}
+    for (uint32_t i = 0; i < PAGES; i++)
+        CHECK(page_taken[i] == 1 && vmm_unmap(VMM_HEAP_START + i * VMM_PAGE_SIZE) == 0,
+              "page %u was not mapped", i);
 
-#define MIB (1024u * 1024)
+    /* The addresses for programs stay empty. */
+    CHECK(vmm_map(0, RAM_START, VMM_WRITE) == -1 &&
+          vmm_map(0x40000000u, RAM_START, VMM_WRITE) == -1 &&
+          vmm_map(KERNEL_OFFSET - VMM_PAGE_SIZE, RAM_START, VMM_WRITE) == -1,
+          "a page below the kernel's addresses is mapped");
+    for (uint32_t i = 0; i < KERNEL_OFFSET >> 22; i++)
+        CHECK(!page_directory[i], "page directory entry %u is in use", i);
+
+    /* So do the pages that are left out of the direct map, and the guards below the stacks. */
+    CHECK(vmm_map(KERNEL_OFFSET, RAM_START, VMM_WRITE) == -1 &&
+          vmm_map((uintptr_t)boot_stack_guard, RAM_START, VMM_WRITE) == -1 &&
+          vmm_map(VMM_HEAP_START - VMM_PAGE_SIZE, RAM_START, VMM_WRITE) == -1,
+          "a page is mapped into the direct map");
+    for (uintptr_t slot = VMM_STACKS_START; slot < VMM_STACKS_END; slot += 2 * KSTACK_SIZE)
+        CHECK(vmm_map(slot, RAM_START, VMM_WRITE) == -1 &&
+              vmm_map(slot + KSTACK_SIZE - VMM_PAGE_SIZE, RAM_START, VMM_WRITE) == -1 &&
+              vmm_map(slot + KSTACK_SIZE, RAM_START, VMM_WRITE) == 0 &&
+              vmm_map(slot + 2 * KSTACK_SIZE - VMM_PAGE_SIZE, RAM_START, VMM_WRITE) == 0,
+              "the stack at %lx has no guard, or is one", (unsigned long)slot);
+    CHECK(pmm_used_frames() == used, "the page tables changed");
+    check_kernel_entries();
+}
 
 static void check_leads_to(uintptr_t virt, uint32_t phys)
 {
@@ -712,23 +798,27 @@ static uintptr_t map_device(uint32_t phys, uint32_t size)
 static void map_own_device(void *arg)
 {
     uint32_t phys = 0xE0000000u + (uint32_t)(intptr_t)arg * 16 * MIB;
-    uintptr_t virt = map_device(phys, 4 * MIB);
+    uintptr_t virt = map_device(phys, MIB);
     thread_yield();
-    CHECK(map_device(phys, 4 * MIB) == virt, "a device moved");
+    CHECK(map_device(phys, MIB) == virt, "a device moved");
 }
 
 static void test_devices(void)
 {
     const uint32_t room = VMM_DEVICES_END - VMM_DEVICES_START;
     const uint32_t ram_end = RAM_START + RAM_FRAMES * PMM_FRAME_SIZE;
-    make_ram();
+    make_ram(RAM_FRAMES);
+    start_paging();
+    const uint32_t used = pmm_used_frames();
     run(map_own_device, WORKERS);
 
     /* Memory in the middle of a page, and a part of what is mapped. */
-    uintptr_t first = map_device(0xE0000000u, 4 * MIB);
+    uintptr_t first = map_device(0xE0000000u, MIB);
     CHECK(map_device(0xE0012345u, 100) == first + 0x12345, "a part of a device is somewhere else");
 
-    /* 4 MiB that begin in the middle of a page take two pages. */
+    /* A few bytes on both sides of a page boundary take two pages, also where the next page table
+     * begins. */
+    map_device(0xB0000FF0u, 32);
     map_device(0xB0200000u, 4 * MIB);
 
     /* RAM is no device, not even its last byte. What comes right after it can be one. */
@@ -738,25 +828,22 @@ static void test_devices(void)
 
     /* The last device can grow where it is, like the framebuffer with a higher resolution. The
      * others move, and what was there before stays. */
-    uintptr_t last = map_device(0xD0000000u, 4 * MIB);
-    CHECK(map_device(0xD0000000u, 12 * MIB) == last, "the last device moved when it grew");
-    CHECK(map_device(0xE0000000u, 8 * MIB) != first, "a device grew over the next one");
-    CHECK(map_device(0xE0000000u, 4 * MIB) == first, "a device moved");
+    uintptr_t last = map_device(0xD0000000u, MIB);
+    CHECK(map_device(0xD0000000u, 3 * MIB) == last, "the last device moved when it grew");
+    CHECK(map_device(0xE0000000u, 2 * MIB) != first, "a device grew over the next one");
+    CHECK(map_device(0xE0000000u, MIB) == first, "a device moved");
 
     /* No more than there is room for, which must change nothing, and then all of it. */
-    const uint32_t left = room - (WORKERS * 4 + 8 + 4 + 12 + 8) * MIB;
+    const uint32_t left = room - (WORKERS + 4 + 3 + 2) * MIB - 3 * VMM_PAGE_SIZE;
     CHECK(vmm_map_device(0xC0000000u, left + 1) == 0, "a device is larger than the room for it");
     CHECK(vmm_map_device(0xC0000000u, 0) == 0, "no bytes of a device are mapped");
     CHECK(vmm_map_device(0xFFFFF000u, 4097) == 0 && vmm_map_device(0xE0000000u, UINT32_MAX) == 0,
           "a device goes past 4 GiB");
     map_device(0xC0000000u, left);
     CHECK(vmm_map_device(0xFFFFF000u, 4096) == 0, "there is room for one more device");
-    CHECK(map_device(0xE0000000u, 4 * MIB) == first, "a device is gone");
-
-    /* However much the heap grows, it does not get to the devices. */
-    uintptr_t heap_start, heap_end;
-    CHECK(vmm_free_window(&heap_start, &heap_end) == 0 && heap_end == VMM_DEVICES_START,
-          "the heap can grow up to %lx", (unsigned long)heap_end);
+    CHECK(map_device(0xE0000000u, MIB) == first, "a device is gone");
+    CHECK(pmm_used_frames() == used, "devices took page frames");
+    check_kernel_entries();
 }
 
 /* A disk whose driver would not notice a second caller. */
@@ -1044,6 +1131,249 @@ static void test_wait_with_interrupts_on(void)
     thread_wait(&arrival);
 }
 
+/* The kernel's page tables are all there from the start: the heap's end where RAM does, 4 MiB for
+ * this little RAM. */
+static void test_no_new_kernel_table(void)
+{
+    uintptr_t start, end;
+    make_ram(RAM_FRAMES);
+    vmm_init();
+    vmm_heap_window(&start, &end);
+    CHECK(start == 0xD0000000u && end == 0xD0400000u, "the heap has %lx to %lx",
+          (unsigned long)start, (unsigned long)end);
+    CHECK(vmm_map(end - VMM_PAGE_SIZE, RAM_START, VMM_WRITE) == 0,
+          "the heap's last page is missing");
+    expected = "vmm_map: 0xd0400000 is in no part of the kernel's address space";
+    vmm_map(end, RAM_START, VMM_WRITE);
+}
+
+/* What the boot loader left is read in place, so it must be in the direct map. */
+static void test_boot_info_out_of_reach(void)
+{
+    expected = "The boot loader put its information at 0x10000000,\n"
+               "where the kernel cannot read it.";
+    bootinfo_init(DIRECT_MAP_SIZE);
+}
+
+static void test_boot_data_out_of_reach(void)
+{
+    make_ram(RAM_FRAMES);
+    struct multiboot_info *info = phys_to_virt(BOOT_DATA);
+    info->flags = MB_INFO_CMDLINE;
+    info->cmdline = DIRECT_MAP_SIZE - 1;
+    CHECK(bootinfo_init(BOOT_DATA) == info, "the information is somewhere else");
+    info->cmdline = DIRECT_MAP_SIZE;
+    expected = "The boot loader put the command line at 0x10000000,\n"
+               "where the kernel cannot read it.";
+    bootinfo_init(BOOT_DATA);
+}
+
+/* The first of these ends with the direct map, and the second one byte later. */
+static void test_memory_map_out_of_reach(void)
+{
+    make_ram(RAM_FRAMES);
+    struct multiboot_info *info = phys_to_virt(BOOT_DATA);
+    info->flags = MB_INFO_MEM_MAP;
+    info->mmap_addr = DIRECT_MAP_SIZE - 64;
+    info->mmap_length = 64;
+    bootinfo_init(BOOT_DATA);
+    info->mmap_length = 65;
+    expected = "The boot loader put the memory map at 0xfffffc0,\n"
+               "where the kernel cannot read it.";
+    bootinfo_init(BOOT_DATA);
+}
+
+static void test_module_list_out_of_reach(void)
+{
+    make_ram(RAM_FRAMES);
+    struct multiboot_info *info = phys_to_virt(BOOT_DATA);
+    info->flags = MB_INFO_MODS;
+    info->mods_count = 1;
+    info->mods_addr = DIRECT_MAP_SIZE;
+    expected = "The boot loader put the list of modules at 0x10000000,\n"
+               "where the kernel cannot read it.";
+    bootinfo_init(BOOT_DATA);
+}
+
+static void test_loader_name_out_of_reach(void)
+{
+    make_ram(RAM_FRAMES);
+    struct multiboot_info *info = phys_to_virt(BOOT_DATA);
+    info->flags = MB_INFO_LOADER_NAME;
+    info->boot_loader_name = DIRECT_MAP_SIZE;
+    expected = "The boot loader put its name at 0x10000000,\n"
+               "where the kernel cannot read it.";
+    bootinfo_init(BOOT_DATA);
+}
+
+static void test_module_out_of_reach(void)
+{
+    make_ram(RAM_FRAMES);
+    struct multiboot_info *info = phys_to_virt(BOOT_DATA);
+    struct multiboot_module *mods = phys_to_virt(BOOT_DATA + PMM_FRAME_SIZE);
+    info->flags = MB_INFO_MODS;
+    info->mods_count = 2;
+    info->mods_addr = BOOT_DATA + PMM_FRAME_SIZE;
+    mods[0].mod_start = 0x20000000u;            /* a module itself can be anywhere */
+    mods[0].mod_end = 0x20001000u;
+    bootinfo_init(BOOT_DATA);
+    mods[1].string = 0x20001000u;
+    expected = "The boot loader put a module's command line at 0x20001000,\n"
+               "where the kernel cannot read it.";
+    bootinfo_init(BOOT_DATA);
+}
+
+/* The flag for modules can be set without any, and then the list can have any address. */
+static void test_no_modules(void)
+{
+    make_ram(RAM_FRAMES);
+    struct multiboot_info *info = phys_to_virt(BOOT_DATA);
+    info->flags = MB_INFO_MEMORY | MB_INFO_MODS;
+    info->mods_addr = 0xFFFFFFF0u;
+    bootinfo_init(BOOT_DATA);
+    pmm_init(info);
+    const char *error = pmm_self_test();
+    CHECK(!error, "%s", error);
+    CHECK(pmm_free_frames() == RAM_FRAMES, "%u page frames", pmm_free_frames());
+}
+
+/* Archives are what begins with a u here. */
+static const uint8_t *unpacked;
+
+int ustar_detect(const uint8_t *data, uint32_t size)
+{
+    return size && *data == 'u';
+}
+
+void ustar_unpack(const uint8_t *archive, uint32_t size)
+{
+    CHECK(!unpacked && ustar_detect(archive, size), "something else was unpacked");
+    unpacked = archive;
+}
+
+void heap_trim(void)
+{
+}
+
+/* 3 GiB of RAM and two modules, which the caller places. */
+#define MUCH_RAM (3 * 1024 * MIB / PMM_FRAME_SIZE - REAL_FRAMES)
+static struct multiboot_info *make_modules(struct multiboot_module **mods)
+{
+    make_ram(MUCH_RAM);
+    struct multiboot_info *info = phys_to_virt(BOOT_DATA);
+    info->flags = MB_INFO_MEMORY | MB_INFO_MODS;
+    info->mods_count = 2;
+    info->mods_addr = BOOT_DATA + PMM_FRAME_SIZE;
+    *mods = phys_to_virt(info->mods_addr);
+    return info;
+}
+
+/* A module that ends above the direct map is as good as not there: it takes no RAM, and nobody
+ * reads it. Most of its memory does not exist here, so that would end the test. */
+static void test_module_too_large(void)
+{
+    struct multiboot_module *mods;
+    struct multiboot_info *info = make_modules(&mods);
+    mods[0].mod_start = DIRECT_MAP_SIZE - 16 * MIB;
+    mods[0].mod_end = DIRECT_MAP_SIZE + 1;
+    mods[1].mod_start = RAM_START + 5 * PMM_FRAME_SIZE;
+    mods[1].mod_end = mods[1].mod_start + 2 * PMM_FRAME_SIZE + 1;
+    *(char *)phys_to_virt(mods[1].mod_start) = 'u';
+    pmm_init(info);
+    CHECK(pmm_free_frames() == MUCH_RAM - 3 && pmm_kept_module_frames() == 3,
+          "%u page frames are free, %u have modules", pmm_free_frames(), pmm_kept_module_frames());
+    const char *error = pmm_self_test();
+    CHECK(!error, "%s", error);
+    CHECK(pmm_module_frames(0) == 0 && pmm_release_module(0) == 0 && pmm_module_frames(1) == 3,
+          "the modules have %u and %u page frames", pmm_module_frames(0), pmm_module_frames(1));
+
+    /* The archive after it is unpacked all the same, and gives its memory back. */
+    initrd_unpack(info, 0);
+    CHECK(unpacked == phys_to_virt(mods[1].mod_start), "the archive was not unpacked");
+    CHECK(pmm_free_frames() == MUCH_RAM, "%u page frames are free", pmm_free_frames());
+
+    /* Alone it gets a message. It begins in reserved memory here, which must stay reserved. */
+    info->mods_count = 1;
+    mods[0].mod_start = BOOT_DATA;
+    pmm_init(info);
+    CHECK(pmm_free_frames() == MUCH_RAM && pmm_release_module(0) == 0 &&
+          pmm_free_frames() == MUCH_RAM, "%u page frames are free", pmm_free_frames());
+    to_print = "Initial files: a boot module ends above 256 MiB, out of reach\n";
+    initrd_unpack(info, 0);
+    CHECK(!to_print, "no message about the module");
+}
+
+/* A module that ends with the direct map is kept, and the page tables get what is left. */
+static void end_with_direct_map(uint32_t frames_left)
+{
+    struct multiboot_module *mods;
+    struct multiboot_info *info = make_modules(&mods);
+    info->mods_count = 1;
+    mods[0].mod_start = RAM_START + frames_left * PMM_FRAME_SIZE;
+    mods[0].mod_end = DIRECT_MAP_SIZE;
+    pmm_init(info);
+    CHECK(pmm_free_frames() == MUCH_RAM - (DIRECT_MAP_SIZE - mods[0].mod_start) / PMM_FRAME_SIZE,
+          "%u page frames are free", pmm_free_frames());
+    vmm_init();
+}
+
+#define TABLES ((VMM_DEVICES_END - VMM_HEAP_START) / (4 * MIB) + 2)
+
+static void test_module_leaves_too_little(void)
+{
+    expected = "No RAM left below 256 MiB for the kernel's page tables.\n"
+               "Boot modules, such as the initial files, take 260356 KiB of it.";
+    end_with_direct_map(TABLES - 1);
+}
+
+/* The self-test needs one more. */
+static void test_module_leaves_no_test_page(void)
+{
+    end_with_direct_map(TABLES);
+    expected = "No RAM left below 256 MiB for the kernel's page tables.\n"
+               "Boot modules, such as the initial files, take 260352 KiB of it.";
+    vmm_self_test();
+}
+
+/* A name at address 0 is none, although that address has a pointer. */
+static void test_loader_name(void)
+{
+    make_ram(RAM_FRAMES);
+    struct multiboot_info *info = phys_to_virt(BOOT_DATA);
+    info->flags = MB_INFO_LOADER_NAME;
+    bootinfo_init(BOOT_DATA);
+    CHECK(!bootinfo_loader_name(), "a boot loader without a name has one");
+    info->boot_loader_name = BOOT_DATA + sizeof(*info);
+    strcpy(phys_to_virt(info->boot_loader_name), "loader");
+    bootinfo_init(BOOT_DATA);
+    CHECK(strcmp(bootinfo_loader_name(), "loader") == 0, "the boot loader's name is %s",
+          bootinfo_loader_name());
+}
+
+/* Beyond the direct map is the heap, and below it are the programs. */
+static void test_phys_to_virt_out_of_range(void)
+{
+    CHECK(phys_to_virt(DIRECT_MAP_SIZE - 1) == (void *)(uintptr_t)(VMM_HEAP_START - 1),
+          "the direct map ends somewhere else");
+    expected = "phys_to_virt: 0x10000000 is not in the direct map,\ncalled from 0x";
+    phys_to_virt(DIRECT_MAP_SIZE);
+}
+
+static void test_virt_to_phys_out_of_range(void)
+{
+    CHECK(virt_to_phys((void *)(uintptr_t)(VMM_HEAP_START - 1)) == DIRECT_MAP_SIZE - 1,
+          "the direct map ends somewhere else");
+    expected = "virt_to_phys: 0xd0000000 is not in the direct map,\ncalled from 0x";
+    virt_to_phys((void *)(uintptr_t)VMM_HEAP_START);
+}
+
+static void test_virt_to_phys_below(void)
+{
+    CHECK(virt_to_phys((void *)(uintptr_t)KERNEL_OFFSET) == 0, "the direct map begins elsewhere");
+    expected = "virt_to_phys: 0xbfffffff is not in the direct map,\ncalled from 0x";
+    virt_to_phys((void *)(uintptr_t)(KERNEL_OFFSET - 1));
+}
+
 /* Once the kernel panics, a mutex lets the panic through, whoever holds it, and stays as it is. */
 static void test_panic_with_locks(void)
 {
@@ -1080,6 +1410,7 @@ static const struct {
     { "page frames that are kept free", test_kept_frames, SEEDS, 0 },
     { "page tables for several threads", test_page_tables, SEEDS, 0 },
     { "device memory for several threads", test_devices, SEEDS, 0 },
+    { "addresses and page frames with 3 GiB of RAM", test_much_ram, 1, 0 },
     { "disks for several threads", test_disks, 10, 0 },
     { "the clock for several threads", test_clock, 10, 0 },
     { "requests to main", test_requests, SEEDS, 0 },
@@ -1095,6 +1426,21 @@ static const struct {
     { "panic: a lock in an interrupt handler", test_lock_in_handler, 1, 1 },
     { "panic: waiting for a lock with interrupts off", test_lock_with_interrupts_off, 1, 1 },
     { "panic: waiting with interrupts on", test_wait_with_interrupts_on, 1, 1 },
+    { "panic: a new page table for the kernel", test_no_new_kernel_table, 1, 1 },
+    { "a list of no modules", test_no_modules, 1, 0 },
+    { "a module that is too large", test_module_too_large, 1, 0 },
+    { "panic: a module takes the page tables' memory", test_module_leaves_too_little, 1, 1 },
+    { "panic: a module leaves one page too little", test_module_leaves_no_test_page, 1, 1 },
+    { "the boot loader's name", test_loader_name, 1, 0 },
+    { "panic: the boot information out of reach", test_boot_info_out_of_reach, 1, 1 },
+    { "panic: boot data out of the kernel's reach", test_boot_data_out_of_reach, 1, 1 },
+    { "panic: the memory map out of reach", test_memory_map_out_of_reach, 1, 1 },
+    { "panic: the list of modules out of reach", test_module_list_out_of_reach, 1, 1 },
+    { "panic: the boot loader's name out of reach", test_loader_name_out_of_reach, 1, 1 },
+    { "panic: a module's command line out of reach", test_module_out_of_reach, 1, 1 },
+    { "panic: a pointer for RAM above the direct map", test_phys_to_virt_out_of_range, 1, 1 },
+    { "panic: a physical address for the heap", test_virt_to_phys_out_of_range, 1, 1 },
+    { "panic: a physical address for a program", test_virt_to_phys_below, 1, 1 },
     { "a panic gets through locks", test_panic_with_locks, 1, 0 },
 };
 

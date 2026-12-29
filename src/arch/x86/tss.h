@@ -24,9 +24,6 @@ extern struct tss cpu_tss, double_fault_tss;
 
 /* Fills both in. gdt_init calls it, and loads the task register. */
 void tss_init(void);
-/* The physical address of the page directory that the double fault's task runs with. Call it
- * before paging is turned on. */
-void tss_set_page_directory(uint32_t phys);
 
 /* Calls fn(arg), which must not return, on the panic stack. Whatever has gone wrong, that stack has
  * room, and the caller's need not have any. If the caller is on it already, fn goes on there. */
