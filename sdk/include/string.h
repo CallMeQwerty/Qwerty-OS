@@ -1,0 +1,19 @@
+#ifndef _STRING_H
+#define _STRING_H
+
+#include <stddef.h>
+
+void  *memset(void *dst, int c, size_t n);
+void  *memcpy(void *restrict dst, const void *restrict src, size_t n);
+void  *memmove(void *dst, const void *src, size_t n);
+int    memcmp(const void *a, const void *b, size_t n);
+
+size_t strlen(const char *s);
+int    strcmp(const char *a, const char *b);
+/* A to Z and a to z are the same letters here. */
+int    strcasecmp(const char *a, const char *b);
+
+/* Words for a value of errno. */
+char  *strerror(int error);
+
+#endif

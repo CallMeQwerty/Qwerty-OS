@@ -213,13 +213,15 @@ troubleshooting.
 | `src/apps/` | The apps, each with its window: Terminal, Files, Text Editor, System, Welcome, Widgets and Settings |
 | `src/shell/` | Line editor, the built-in commands and the disk test |
 | `src/lib/` | Freestanding helpers: string functions, the `printf` engine and lists of change listeners |
+| `include/qwerty/` | The interface between the kernel and programs: system calls, errors and structs |
+| `sdk/` | What it takes to build a program: the C library, the linker script, the build rules and a template. Qwerty OS cannot run programs yet |
 | `initrd/` | The files that are in `/` when Qwerty OS starts |
 | `tests/` | The smoke test behind `make test`, the GUI tests and their reference screenshots behind `make guitest`, and the host tests behind `make hosttest` |
 | `tools/` | The release tool, which opens the release pull requests and tags the releases, and its tests; and the script that makes the disk image |
 | `docs/` | Documentation and images |
 | `.github/` | CI and release workflows, issue and pull request templates |
 | `.githooks/` | Commit message check for Conventional Commits |
-| `Makefile` | Build, run, test and ISO targets |
+| `Makefile` | Build, run, test, SDK and ISO targets |
 | `linker.ld` | Kernel memory layout: loaded at 1 MiB |
 | `run-windows.ps1` | Starts the kernel in QEMU for Windows |
 | `version.txt` | Current version, compiled into the kernel |
