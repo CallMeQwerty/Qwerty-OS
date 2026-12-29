@@ -50,6 +50,11 @@
 #define div         q_div
 #define ldiv        q_ldiv
 #define lldiv       q_lldiv
+#define malloc      q_malloc
+#define calloc      q_calloc
+#define realloc     q_realloc
+#define free        q_free
+#define abort       q_abort
 #define rand        q_rand
 #define srand       q_srand
 #define qsort       q_qsort

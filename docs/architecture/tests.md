@@ -730,6 +730,11 @@ one of the machine. Both get the same random strings and numbers, chosen so that
 alike or at a limit, and have to give the same results. Each string ends where its memory ends, so
 the sanitizer notices a read behind it. `tests/host/libc_names.h` gives our functions other names.
 
+`tests/host/malloc_test.c` has a kernel of its own for `malloc`. It gives areas that end at a page
+that nobody can use, fills them with other bytes than 0, and sometimes has no memory. 400,000 random
+calls check what is in the blocks each time, and at the end everything has to be back except for one
+area. Each mistake that `malloc` should notice is made in a process of its own.
+
 `tests/host/program_test.py` runs real programs, the template and `tests/host/program/`, which makes
 every system call once. The test plays the kernel: it puts the arguments on the stack, looks at the
 registers and the memory of each call, and answers. Linux must never see one of these calls, because

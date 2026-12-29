@@ -91,8 +91,8 @@ next version too. So some are stricter than the CPU needs:
 ## The C library
 
 It is small and has only what works. In it are `string.h`, `ctype.h`, `errno.h`, `limits.h`,
-`stdint.h` and `stdlib.h`, without `malloc` so far. `stdio.h` is not there yet either. `stdarg.h`,
-`stddef.h` and `stdbool.h` are the compiler's own.
+`stdint.h` and `stdlib.h`. `stdio.h` is not there yet. `stdarg.h`, `stddef.h` and `stdbool.h` are
+the compiler's own.
 
 - **Two kinds of functions.** Those of the C standard set `errno`, whose values are the `SYS_ERR_`
   codes without the minus. The `sys_` functions of `qwerty/sys.h` are the plain system calls: they
@@ -107,6 +107,10 @@ It is small and has only what works. In it are `string.h`, `ctype.h`, `errno.h`,
   of its builtins, such as `__builtin_popcount`, and calls functions of its own library. But the
   compiler of a 64-bit Linux has none for 32-bit programs, so they are in `sdk/lib/divide.c` and
   `sdk/lib/bits.c`.
+- **`malloc`** takes areas of 64 KiB from the kernel with `SYS_MAP`, larger ones for larger blocks,
+  and divides them into blocks. An area without a block in use goes back to the kernel, except for
+  one that it keeps. When it notices a mistake of the program, such as a second `free` or a write
+  past the end of a block, it says so on the console and ends the program with status 134.
 - **No floating point.** The kernel does not save the registers of the FPU and of SSE for each
   program yet ([#160](https://github.com/CallMeQwerty/Qwerty-OS/issues/160)), so it will end a
   program that uses them. `-mgeneral-regs-only` keeps the compiler from it, and a program that

@@ -267,6 +267,8 @@ def calls_test(calls):
     def entry(kind, size, name):
         return struct.pack("<II8x256s", kind, size, name)
 
+    symbols = subprocess.run(["nm", calls], capture_output=True, text=True, check=True).stdout
+    area = int(re.search(r"^(\w+) b area", symbols, re.M)[1], 16)
     steps = [
         ("SLEEP", 0, 4000000000),
         ("TIME", 0, Out(struct.pack("<Q", 0x123456789ABC), bytes(8))),
@@ -292,6 +294,8 @@ def calls_test(calls):
         ("GETCWD", 5, Out(b"/disk\0"), 16),
         ("MAP", 0, 8192, Out(struct.pack("<I", 0xB0000000))),
         ("UNMAP", 0, 0xB0000000, 4096),
+        ("MAP", 0, 65536, Out(struct.pack("<I", area))),
+        ("MAP", -18, 102400),
     ]
     check({step[0] for step in steps} | {"EXIT", "WRITE"} == set(CALLS.values()), "calls missing")
     result = run(calls, ["/bin/calls", "one", "", "with a space"], ["HOME=/disk", "EMPTY="], steps)
@@ -468,16 +472,18 @@ def changes_test(sdk, hello):
     # The folder as the Makefile writes it, because the lists of headers have it like that.
     programs = os.path.relpath(os.path.dirname(hello), f"{sdk}/template")
     template = f"{sdk}/template", "SDK=..", f"BUILD={programs}"
-    for sources, *arguments in ((["sys.c", "error.c", "exit.c"], f"{ROOT}/sdk"),
-                                (["main.c"], *template)):
+    for sources, changed, *arguments in (
+            (["sys.c", "error.c", "exit.c"], [header], f"{ROOT}/sdk"),
+            (["main.c"], [header, "../program.mk", "Makefile"], *template)):
         # It is built already. But if the clock was set back, make goes on until it has caught up.
         end = time.monotonic() + 3
         while make(*arguments).returncode or make(*arguments, "-q").returncode:
             check(time.monotonic() < end, "make does not come to an end:", arguments)
             time.sleep(0.1)
-        plan = make(*arguments, "-n", "-W", header).stdout
-        for name in sources:
-            check(re.search(rf"-c (\S+/)?{name} ", plan), "abi.h does not reach", name)
+        for file in changed:
+            plan = make(*arguments, "-n", "-W", file).stdout
+            for name in sources:
+                check(re.search(rf"-c (\S+/)?{name} ", plan), file, "does not reach", name)
     # The flags of the kernel stay with the kernel.
     plan = make(ROOT, "-n", "-B", "programs", CFLAGS="-O1").stdout
     check("main.c" in plan and "-Isrc" not in plan, "the template gets the kernel's flags")
