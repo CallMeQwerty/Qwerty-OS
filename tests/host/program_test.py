@@ -436,9 +436,8 @@ def kernel_test():
             check(ours.get(same) == words[name], name, "is", ours.get(same))
 
     compare("src/fs/vfs", "VFS_", 22, lambda name: name.replace("BAD_FD", "BAD_HANDLE"))
-    if os.path.exists(f"{ROOT}/src/kernel/elf.h"):      # not there before #164
-        compare("src/kernel/elf", "ELF_", 6, lambda name: name if name == "ERR_NOT_PROGRAM"
-                else name.replace("ERR_", "ERR_PROGRAM_"))
+    compare("src/kernel/elf", "ELF_", 6, lambda name: name if name == "ERR_NOT_PROGRAM"
+            else name.replace("ERR_", "ERR_PROGRAM_"))
     codes = {name for name in ABI if name.startswith("ERR_")}
     wrong = codes ^ set(texts("sdk/lib/error.c", "SYS_"))
     check(not wrong, "a code without a text, or the other way round:", wrong)
