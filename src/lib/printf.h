@@ -22,6 +22,8 @@ typedef void (*format_emit_fn)(char c, void *ctx);
 void vformat(format_emit_fn emit, void *ctx, const char *fmt, va_list ap);
 
 /* Formats into buf; always NUL-terminates. Returns the untruncated length, at most INT32_MAX. */
-int ksnprintf(char *buf, size_t size, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+int ksnprintf(char *buf, size_t size, const char *fmt, ...)
+    __attribute__((format(__printf__, 3, 4)));
+int kvsnprintf(char *buf, size_t size, const char *fmt, va_list ap);
 
 #endif

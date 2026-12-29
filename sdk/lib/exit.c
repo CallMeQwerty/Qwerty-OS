@@ -8,6 +8,7 @@
 #define AT_EXIT_MAX 32                          /* as many as the C standard asks for */
 
 char **__environ;
+int (*__flush_files)(void);
 
 static void (*at_exit[AT_EXIT_MAX])(void);
 static int at_exit_count;
@@ -24,6 +25,8 @@ void exit(int status)
 {
     while (at_exit_count > 0)                   /* one of them can add another */
         at_exit[--at_exit_count]();
+    if (__flush_files)
+        __flush_files();
     _Exit(status);
 }
 

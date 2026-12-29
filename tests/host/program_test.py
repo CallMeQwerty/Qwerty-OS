@@ -195,9 +195,9 @@ class Out:
 
 
 def run(path, args, env, steps, system=ABI["ERR_NO_ROOM"]):
-    """Runs a program that must make these calls: (name, result, arguments...). SYS_WRITE can come
-    at any time. Before them it asks which system this is, and gets that answer. Returns what it
-    wrote and its status."""
+    """Runs a program that must make these calls: (name, result, arguments...). SYS_WRITE to the
+    console can come at any time. Before them it asks which system this is, and gets that answer.
+    Returns what it wrote and its status."""
     program, output, steps = Program(path, args, env), "", list(steps)
     try:
         name, r = program.next_call()
@@ -206,8 +206,7 @@ def run(path, args, env, steps, system=ABI["ERR_NO_ROOM"]):
         while True:
             name, r = program.next_call()
             got = [r.rbx, r.rcx, r.rdx, r.rsi, r.rdi]
-            if name == "WRITE":
-                check(got[0] == ABI["HANDLE_OUT"], "written to", got[0])
+            if name == "WRITE" and got[0] == ABI["HANDLE_OUT"]:
                 output += program.read(got[1], got[2]).decode()
                 program.answer(r, got[2])
                 continue
@@ -232,6 +231,10 @@ def run(path, args, env, steps, system=ABI["ERR_NO_ROOM"]):
         program.end()
 
 
+# printf asks before its first text whether it goes to the console.
+IS_CONSOLE = ("FSTAT", 0, ABI["HANDLE_OUT"], Out(struct.pack("<II8x", ABI["TYPE_CONSOLE"], 0)))
+
+
 # ---------- tests ----------
 
 def filter_test(hello):
@@ -254,10 +257,13 @@ def filter_test(hello):
 
 
 def hello_test(hello):
-    check(run(hello, ["hello", "a", "b c"], [], []) == ("Hello from a program!\na\nb c\n", 0))
-    check(run(hello, [], [], []) == ("Hello from a program!\n", 0), "without arguments")
-    # A kernel without that call, and Linux, where it is getpid.
-    check(run(hello, [], [], [], ABI["ERR_BAD_CALL"]) == ("Hello from a program!\n", 0), "no call")
+    text = "Hello from a program!\n"
+    check(run(hello, ["hello", "a", "b c"], [], [IS_CONSOLE]) ==
+          (text + "Argument 1: a\nArgument 2: b c\n", 0), "with arguments")
+    check(run(hello, [], [], [IS_CONSOLE]) == (text, 0), "without arguments")
+    # A kernel without these calls, and Linux, where the first one is getpid.
+    no_call = ABI["ERR_BAD_CALL"]
+    check(run(hello, [], [], [("FSTAT", no_call)], no_call) == (text, 0), "no calls")
     for pid in (1, 4194304):
         check(run(hello, ["hello"], [], [], pid) == ("", 126), "it goes on with Linux")
 
@@ -296,10 +302,18 @@ def calls_test(calls):
         ("UNMAP", 0, 0xB0000000, 4096),
         ("MAP", 0, 65536, Out(struct.pack("<I", area))),
         ("MAP", -18, 102400),
+        IS_CONSOLE,
+        ("OPEN", 50, "/data", 3),
+        ("READ", 8, 50, Out(b"one\ntwo\n"), 4096),
+        ("SEEK", 0, 50, Out(struct.pack("<q", 8), bytes(8)), 1),
+        ("SEEK", 0, 50, Out(struct.pack("<q", 7), struct.pack("<q", -1)), 2),
+        ("WRITE", 4, 50, Out(b"", b"4294967295"), 10),
+        ("WRITE", 6, 50, Out(b"", b"967295"), 6),
+        ("CLOSE", 0, 50),
     ]
-    check({step[0] for step in steps} | {"EXIT", "WRITE"} == set(CALLS.values()), "calls missing")
+    check({step[0] for step in steps} | {"EXIT"} == set(CALLS.values()), "calls missing")
     result = run(calls, ["/bin/calls", "one", "", "with a space"], ["HOME=/disk", "EMPTY="], steps)
-    check(result == ("done\nfirst\nlast\n", -3), result)
+    check(result == ("to the console,    07%\ndone\nfirst\nlast", -3), result)
 
 
 def fault_test(calls):
@@ -474,7 +488,7 @@ def changes_test(sdk, hello):
     template = f"{sdk}/template", "SDK=..", f"BUILD={programs}"
     for sources, changed, *arguments in (
             (["sys.c", "error.c", "exit.c"], [header], f"{ROOT}/sdk"),
-            (["main.c"], [header, "../program.mk", "Makefile"], *template)):
+            (["main.c"], ["../include/stdio.h", "../program.mk", "Makefile"], *template)):
         # It is built already. But if the clock was set back, make goes on until it has caught up.
         end = time.monotonic() + 3
         while make(*arguments).returncode or make(*arguments, "-q").returncode:
@@ -499,7 +513,8 @@ def elsewhere_test(sdk):
         # make itself warns when the clock of the computer was set back.
         errors = [line for line in built.stderr.splitlines() if not line.startswith("make")]
         check(built.returncode == 0 and not errors, built.stderr)
-        check(run(f"{folder}/mine/build/mine", ["mine"], [], []) == ("Hello from a program!\n", 0))
+        check(run(f"{folder}/mine/build/mine", ["mine"], [], [IS_CONSOLE]) ==
+              ("Hello from a program!\n", 0), "it does something else")
         # A file for each: make compares times, and two versions of one file can have the same.
         for i, (code, message) in enumerate((
                 ("int x; __attribute__((constructor)) void f(void) { x = 1; }"

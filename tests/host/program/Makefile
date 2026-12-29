@@ -6,4 +6,7 @@ NAME := calls
 # Here both are the question.
 CFLAGS += $(addprefix -fno-builtin-,malloc calloc realloc free)
 
+# Nor does it know the result of snprintf, or complain about %f and %n, which ours leave out.
+CFLAGS += -fno-builtin-snprintf
+
 include $(SDK)/program.mk
