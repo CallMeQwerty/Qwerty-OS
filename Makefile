@@ -9,7 +9,7 @@ QEMU   ?= qemu-system-i386
 # For tests that run on this machine and not in Qwerty OS
 HOSTCC     ?= gcc
 HOSTCFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
-              -fno-sanitize-recover=all -Itests/host/include -Isrc
+              -fno-sanitize-recover=all -Itests/host/include -Isrc -Iinclude
 # For the tests of code with locks: the kernel's mutexes, and a scheduler with one thread.
 HOSTLOCKS  := tests/host/one_thread.c src/kernel/mutex.c
 VERSION := $(shell cat version.txt)
@@ -33,6 +33,7 @@ DISKFLAGS := -drive $(call quote,$(DRIVE))
 endif
 
 # -Isrc: headers are included by their path from src/, e.g. "drivers/keyboard.h"
+# -Iinclude: "qwerty/abi.h", which the programs include, too
 # -march sets the oldest supported CPU, a Pentium Pro. -mtune=generic keeps the code tuned
 # for current CPUs: -march=i686 alone would also tune for the Pentium Pro.
 # -Wframe-larger-than, -Wvla and -Walloca: a function that takes more than a page of the stack
@@ -43,7 +44,7 @@ CFLAGS := -m32 -march=i686 -mtune=generic -std=gnu11 -O2 -g -Wall -Wextra \
           -fno-stack-protector -fcf-protection=none \
           -fno-asynchronous-unwind-tables -fno-omit-frame-pointer \
           -mno-sse -mno-sse2 -mno-mmx -mno-80387 \
-          -Isrc -DQWERTY_VERSION='"$(VERSION)"'
+          -Isrc -Iinclude -DQWERTY_VERSION='"$(VERSION)"'
 LDFLAGS := -m elf_i386 -T linker.ld -nostdlib -z noexecstack
 ASFLAGS := -f elf32 -g
 
@@ -154,7 +155,7 @@ programs: sdk
 # the Text Editor's text with random edits and files that cannot be saved, the reader of programs
 # with damaged files, the FAT32 driver with disks that fail or are switched off, the script that
 # makes the image, and programs whose system calls the test answers.
-ELF_FILES := $(addprefix build/hosttest/elf/,static pie object 64-bit)
+ELF_FILES := $(addprefix build/hosttest/elf/,static pie object 64-bit debug)
 hosttest: build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyboard_test \
     build/hosttest/console_test build/hosttest/display_test build/hosttest/settings_test \
     build/hosttest/text_test build/hosttest/elf_test $(ELF_FILES) build/hosttest/fat32.so \
@@ -166,7 +167,7 @@ hosttest: build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyb
 	build/hosttest/display_test
 	build/hosttest/settings_test
 	build/hosttest/text_test
-	build/hosttest/elf_test build/hosttest/elf
+	build/hosttest/elf_test build/hosttest/elf build/programs
 	LD_PRELOAD="$$($(HOSTCC) -print-file-name=libasan.so)" \
 	    ASAN_OPTIONS=detect_leaks=0:detect_odr_violation=0:quarantine_size_mb=16 \
 	    python3 -B tests/host/fat32_test.py build/hosttest/fat32.so
@@ -229,18 +230,22 @@ build/hosttest/settings_test: tests/host/settings_test.c src/gui/settings_file.c
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
-build/hosttest/elf_test: tests/host/elf_test.c src/kernel/elf.c src/kernel/elf.h src/lib/kstring.h
+build/hosttest/elf_test: tests/host/elf_test.c src/kernel/elf.c src/kernel/elf.h src/lib/kstring.h \
+    include/qwerty/abi.h
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
-# One program, built in four ways, for that test to read. Nothing runs it.
+# One program, built in four ways, for that test to read, and what a debugger gets of the first one.
+# Nothing runs it.
 build/hosttest/elf/static: ELF_FLAGS := -m32 -static
 build/hosttest/elf/pie: ELF_FLAGS := -m32 -fPIE -static-pie
 build/hosttest/elf/object: ELF_FLAGS := -m32 -c
 build/hosttest/elf/64-bit: ELF_FLAGS := -m64 -static
-$(ELF_FILES): tests/host/elf_program.c
+$(filter-out %/debug,$(ELF_FILES)): tests/host/elf_program.c
 	@mkdir -p $(@D)
 	$(HOSTCC) -nostdlib $(ELF_FLAGS) -o $@ $<
+build/hosttest/elf/debug: build/hosttest/elf/static
+	objcopy --only-keep-debug $< $@
 
 # The FAT32 driver as a library, which the test in Python loads.
 build/hosttest/fat32.so: tests/host/fat32_lib.c $(wildcard src/fs/fat32/*.c) src/fs/vfs.c \

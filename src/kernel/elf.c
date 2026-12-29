@@ -39,7 +39,7 @@ _Static_assert(sizeof(struct header) == 52 && sizeof(struct part) == 32, "the fo
 
 enum { TYPE_PROGRAM = 2, TYPE_SHARED = 3 };     /* ET_EXEC, ET_DYN */
 enum { MACHINE_386 = 3 };
-enum { PART_LOAD = 1, PART_DYNAMIC = 2, PART_INTERPRETER = 3 };
+enum { PART_LOAD = 1, PART_DYNAMIC = 2, PART_INTERPRETER = 3, PART_THREAD = 7 };   /* PT_TLS */
 enum { FLAG_EXECUTE = 1, FLAG_WRITE = 2 };
 
 #define PAGE 4096u
@@ -94,7 +94,9 @@ static int add_segment(struct elf_program *program, const struct part *p, uint32
         return 0;
     /* Without PAE the CPU would run code in any page. But a program that is accepted has to work
      * for good, also once writable pages cannot be executed. ld makes such a segment only by
-     * mistake, and then the program could overwrite its own code. */
+     * mistake, and then the program could overwrite its own code. There is one exception: C with
+     * nested functions puts code on the stack, and only the mark for the stack tells. ld sets that
+     * mark for assembly without a .note.GNU-stack too, so it is no reason to refuse a program. */
     if ((p->flags & FLAG_WRITE) && (p->flags & FLAG_EXECUTE))
         return ELF_ERR_FOREIGN;
     if (p->address < ELF_LOWEST || (program->count == 0 && p->address >= ELF_LIMIT))
@@ -142,6 +144,10 @@ int elf_read(const void *start, uint32_t size, struct elf_program *program)
         memcpy(&p, (const uint8_t *)start + h.parts + i * sizeof(p), sizeof(p));
         if (p.type == PART_INTERPRETER || p.type == PART_DYNAMIC)
             return ELF_ERR_DYNAMIC;
+        /* Variables that each thread has for itself. The code finds them through GS, which nobody
+         * sets up. */
+        if (p.type == PART_THREAD)
+            return ELF_ERR_FOREIGN;
         /* The others are for debuggers and C libraries. The stack is the kernel's matter. */
         if (p.type == PART_LOAD && (r = add_segment(program, &p, size)) != 0)
             return r;
@@ -149,8 +155,12 @@ int elf_read(const void *start, uint32_t size, struct elf_program *program)
 
     for (uint32_t i = 0; i < program->count; i++) {
         const struct elf_segment *s = &program->segment[i];
-        if (s->executable && h.entry >= s->address && h.entry - s->address < s->bytes)
+        if (!s->executable || h.entry < s->address || h.entry - s->address >= s->size)
+            continue;
+        if (h.entry - s->address < s->bytes)
             return 0;
+        if (s->bytes == 0)                      /* only what a debugger wants to know */
+            return ELF_ERR_NOT_PROGRAM;
     }
     return ELF_ERR_DAMAGED;
 }

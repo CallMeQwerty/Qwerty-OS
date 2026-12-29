@@ -586,7 +586,9 @@ copy that ends where the file does, so AddressSanitizer sees every step beyond.
 - **Files that gcc makes.** `elf_program.c`, linked with `gcc -m32 -static -nostdlib`, is loaded into
   a model of the memory, where its code, its constant, its variable and its zeros must be in the
   right place with the right rights. It is also cut off after each byte. The same program as one
-  that can lie anywhere, as an object file and for 64 bits must be refused. None of them ever runs.
+  that can lie anywhere, as an object file, for 64 bits, and with nothing but what a debugger needs
+  must be refused, and the template of the [SDK](programs.md) must be accepted. None of them ever
+  runs.
 - **One thing wrong.** Over 50 files, each with its reason: sums that overflow, headers and
   segments that the file is too short for, segments that overlap or share a page, that lie in the
   kernel's half or in the stack, an entry that is not in the code. Files that only just fit must be
@@ -686,7 +688,7 @@ once. The test also looks at the files: the addresses, the segments and their ri
 of the FPU, MMX or SSE, and no name in the library that belongs to the programs. The error codes,
 their texts and the other numbers of the [system calls](programs.md#system-calls) must be those of
 `fs/vfs.h` and `fs/vfs.c`, and the reasons why a file cannot be started those of `kernel/elf.h` and
-`kernel/elf.c`, once the kernel has them.
+`kernel/elf.c`.
 
 After a change in `qwerty/abi.h`, `make` must compile the library and the programs again. Last,
 the test copies `build/sdk` to another folder and builds the template there, and tries some programs

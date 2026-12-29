@@ -61,7 +61,13 @@ static int width_of(uint32_t at)
 
 /* ---------- the rules, a second time ---------- */
 
-#define BIT(error) (1u << -(error))
+/* 0 for no error, then the errors in their order. */
+static int number_of(int error)
+{
+    return error == 0 ? 0 : ELF_ERR_NOT_PROGRAM - error + 1;
+}
+
+#define BIT(error) (1u << number_of(error))
 
 /* Everything that is wrong with a file, as bits; 0 if it can be loaded. In 64 bits no sum
  * overflows. start has its first 4096 bytes. */
@@ -89,7 +95,7 @@ static unsigned wrong_with(const uint8_t *start, uint64_t size)
         return wrong;                           /* the table makes no sense */
 
     uint64_t entry = get(start, ENTRY, 4);
-    int entry_found = 0;
+    int entry_found = 0, code_missing = 0;
     static struct { uint64_t from, to; } had[128];
     int loaded = 0;
     for (uint64_t i = 0; i < count; i++) {
@@ -99,6 +105,8 @@ static unsigned wrong_with(const uint8_t *start, uint64_t size)
         uint64_t from = get(start, at + P_VADDR, 4), to = from + get(start, at + P_MEMSZ, 4);
         if (type == 2 || type == 3)
             wrong |= BIT(ELF_ERR_DYNAMIC);
+        if (type == 7)
+            wrong |= BIT(ELF_ERR_FOREIGN);
         if (type != 1)
             continue;
         if (from + bytes > to || (bytes && offset + bytes > size))
@@ -119,11 +127,13 @@ static unsigned wrong_with(const uint8_t *start, uint64_t size)
         had[loaded++].to = to;
         if ((flags & X) && entry >= from && entry < from + bytes)
             entry_found = 1;
+        if ((flags & X) && entry >= from && entry < to && bytes == 0)
+            code_missing = 1;
     }
     if (loaded > 8)
         wrong |= BIT(ELF_ERR_FOREIGN);
     if (!entry_found)
-        wrong |= BIT(ELF_ERR_DAMAGED);
+        wrong |= BIT(code_missing ? ELF_ERR_NOT_PROGRAM : ELF_ERR_DAMAGED);
     return wrong;
 }
 
@@ -164,7 +174,7 @@ static int read_file(const uint8_t *start, uint64_t size, struct elf_program *pr
     free(copy);
 
     unsigned wrong = wrong_with(start, size);
-    CHECK(r <= 0 && r >= ELF_ERR_TOO_LARGE);
+    CHECK(r == 0 || (r <= ELF_ERR_NOT_PROGRAM && r >= ELF_ERR_TOO_LARGE));
     CHECK(r == 0 ? wrong == 0 : (wrong & BIT(r)) != 0);
     if (r == 0)
         check_program(start, size, program);
@@ -270,6 +280,7 @@ static void test_other_files(const char *folder)
     static const struct { const char *name; int error; } files[] = {
         { "pie", ELF_ERR_DYNAMIC },
         { "object", ELF_ERR_NOT_PROGRAM },
+        { "debug", ELF_ERR_NOT_PROGRAM },
         { "64-bit", ELF_ERR_OTHER_CPU },
     };
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
@@ -279,6 +290,17 @@ static void test_other_files(const char *folder)
         CHECK(read_file(file, size, &program) == files[i].error);
         free(file);
     }
+}
+
+/* What somebody gets who builds a program with the SDK. */
+static void test_sdk(const char *folder)
+{
+    uint32_t size;
+    uint8_t *file = load_file(folder, "hello", &size);
+    struct elf_program program;
+    CHECK(read_file(file, size, &program) == 0);
+    CHECK(program.segment[0].address == ELF_LOWEST);
+    free(file);
 }
 
 /* ---------- files with one thing wrong ---------- */
@@ -335,6 +357,7 @@ static const struct {
     { "no type", ELF_ERR_NOT_PROGRAM, 0, { { TYPE, 0 } } },
     { "an object file", ELF_ERR_NOT_PROGRAM, 0, { { TYPE, 1 } } },
     { "a core dump", ELF_ERR_NOT_PROGRAM, 0, { { TYPE, 4 } } },
+    { "code that is not in the file", ELF_ERR_NOT_PROGRAM, 0, { { P(0, FILESZ), 0 } } },
 
     { "64 bits", ELF_ERR_OTHER_CPU, 0, { { CLASS, 2 } } },
     { "the highest byte first", ELF_ERR_OTHER_CPU, 0, { { ORDER, 2 } } },
@@ -370,11 +393,14 @@ static const struct {
     { "segments in the wrong order", ELF_ERR_DAMAGED, 0, { { P(1, VADDR), 0x00500000 } } },
     { "an entry at 0", ELF_ERR_DAMAGED, 0, { { ENTRY, 0 } } },
     { "an entry behind the code", ELF_ERR_DAMAGED, 0, { { ENTRY, 0x00400173 } } },
+    { "an entry behind code that is not in the file", ELF_ERR_DAMAGED, 0,
+      { { P(0, FILESZ), 0 }, { ENTRY, 0x00400173 } } },
     { "an entry in the constants", ELF_ERR_DAMAGED, 0, { { ENTRY, 0x00401000 } } },
     { "an entry in the variables", ELF_ERR_DAMAGED, 0, { { ENTRY, 0x00402000 } } },
     { "an entry in zeros", ELF_ERR_DAMAGED, 0, { { P(0, MEMSZ), 0x200 }, { ENTRY, 0x00400180 } } },
     { "an entry in the kernel", ELF_ERR_DAMAGED, 0, { { ENTRY, 0xC0100000 } } },
 
+    { "with variables for each thread", ELF_ERR_FOREIGN, 0, { { P(3, TYPE), 7 } } },
     { "below the lowest address", ELF_ERR_FOREIGN, 0,
       { { P(0, VADDR), 0x003FFFFF }, { ENTRY, 0x00400000 } } },
     { "at the address of a kernel", ELF_ERR_FOREIGN, 0,
@@ -476,7 +502,7 @@ static uint32_t new_value(const uint8_t *start, uint32_t old, uint32_t parts)
 static void test_random_changes(void)
 {
     static uint8_t start[ELF_START];
-    static uint32_t results[-ELF_ERR_TOO_LARGE + 1];
+    static uint32_t results[ELF_ERR_NOT_PROGRAM - ELF_ERR_TOO_LARGE + 2];
     struct elf_program program;
     now = "random changes";
     for (int n = 0; n < RANDOM_FILES; n++) {
@@ -492,11 +518,12 @@ static void test_random_changes(void)
             int width = width_of(field);
             put(start, field, width, new_value(start, get(start, field, width), parts));
         }
-        results[-read_file(start, size, &program)]++;
+        results[number_of(read_file(start, size, &program))]++;
     }
     /* Otherwise the test would only seem to look at all of the rules. */
     for (size_t i = 0; i < sizeof(results) / sizeof(results[0]); i++) {
-        printf("      %7u  %s\n", results[i], elf_error_text(-(int)i));
+        printf("      %7u  %s\n", results[i],
+               elf_error_text(i == 0 ? 0 : ELF_ERR_NOT_PROGRAM - (int)i + 1));
         CHECK(results[i] > RANDOM_FILES / 1000);
     }
 }
@@ -505,20 +532,22 @@ static void test_texts(void)
 {
     now = "the texts";
     const char *unknown = elf_error_text(ELF_ERR_TOO_LARGE - 1);
-    for (int error = ELF_ERR_TOO_LARGE; error < 0; error++)
+    for (int error = ELF_ERR_TOO_LARGE; error <= ELF_ERR_NOT_PROGRAM; error++)
         CHECK(strcmp(elf_error_text(error), unknown) != 0);
 }
 
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        printf("Usage: elf_test <folder with the programs>\n");
+    if (argc != 3) {
+        printf("Usage: elf_test <folder with the programs> <folder with those of the SDK>\n");
         return 2;
     }
     test_real_program(argv[1]);
     printf("ok    a program that gcc made, whole and cut off after each byte\n");
     test_other_files(argv[1]);
-    printf("ok    a program that has to be moved, an object file, and one for 64 bits\n");
+    printf("ok    one that has to be moved, one for 64 bits, an object file, and debug data\n");
+    test_sdk(argv[2]);
+    printf("ok    the template of the SDK\n");
     test_cases();
     test_texts();
     printf("ok    files with one thing wrong, and files that only just fit\n");
