@@ -163,7 +163,8 @@ hosttest: build/hosttest/printf_test \
     build/hosttest/thread_test build/hosttest/ata_test build/hosttest/keyboard_test \
     build/hosttest/console_test build/hosttest/display_test build/hosttest/settings_test \
     build/hosttest/text_test build/hosttest/elf_test $(ELF_FILES) build/hosttest/fat32.so \
-    build/hosttest/libc_test build/hosttest/malloc_test programs hosttest-program
+    build/hosttest/libc_test build/hosttest/malloc_test build/hosttest/stdio_test \
+    programs hosttest-program
 	build/hosttest/printf_test
 	build/hosttest/thread_test
 	build/hosttest/ata_test
@@ -179,6 +180,7 @@ hosttest: build/hosttest/printf_test \
 	sh tests/host/make_disk_test.sh
 	build/hosttest/libc_test
 	build/hosttest/malloc_test
+	build/hosttest/stdio_test
 	$(HOSTCC) $(HOSTCFLAGS) -fsyntax-only include/qwerty/abi.h
 	python3 -B tests/host/program_test.py build/sdk build/programs/hello \
 	    build/hosttest/program/calls
@@ -275,12 +277,20 @@ build/hosttest/libc_test: tests/host/libc_test.c build/hosttest/libc.o
 build/hosttest/malloc_test: tests/host/malloc_test.c build/hosttest/malloc.o build/hosttest/libc.o
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $^
 
+# Without the checks that Ubuntu adds to its stdio: with them, fgets into one byte returns NULL.
+build/hosttest/stdio_test: HOSTCFLAGS += -U_FORTIFY_SOURCE
+build/hosttest/stdio_test: tests/host/stdio_test.c build/hosttest/stdio.o build/hosttest/malloc.o \
+    build/hosttest/libc.o
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $^
+
 # The library with its own headers, and with other names than the library of this machine has.
 LIBCHDR := tests/host/libc_names.h $(wildcard sdk/include/*.h sdk/include/*/*.h include/qwerty/*.h)
 build/hosttest/libc.o: $(addprefix sdk/lib/,string.c ctype.c numbers.c sort.c divide.c bits.c \
     error.c) src/lib/kstring.c src/lib/kstring.h
 build/hosttest/malloc.o: sdk/lib/malloc.c
-build/hosttest/libc.o build/hosttest/malloc.o: $(LIBCHDR)
+build/hosttest/stdio.o: sdk/lib/stdio.c sdk/lib/internal.h src/lib/printf.c src/lib/printf.h
+build/hosttest/stdio.o: HOSTCFLAGS += -Dvformat=__vformat -Dksnprintf=snprintf -Dkvsnprintf=vsnprintf
+build/hosttest/libc.o build/hosttest/malloc.o build/hosttest/stdio.o: $(LIBCHDR)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -include tests/host/libc_names.h -nostdinc -isystem sdk/include \
 	    -isystem include -isystem $$($(HOSTCC) -print-file-name=include) -r -o $@ $(filter %.c,$^)

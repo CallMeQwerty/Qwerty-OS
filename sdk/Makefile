@@ -10,11 +10,13 @@ include flags.mk
 
 # The library is the one place where the compiler must not count on the functions of the library,
 # nor turn a loop into a call to the function that the loop is in. From the kernel it takes
-# src/lib/kstring.c. The C standard leaves the name parse_uint in there to the programs.
-LIB_CFLAGS := $(PROGRAM_CFLAGS) -ffreestanding -fno-tree-loop-distribute-patterns \
-              -I../src -Dparse_uint=__parse_uint
+# src/lib/kstring.c and printf.c, some of it under another name: the C standard leaves names such as
+# parse_uint to the programs.
+LIB_CFLAGS := $(PROGRAM_CFLAGS) -ffreestanding -fno-tree-loop-distribute-patterns -I../src \
+              -Dparse_uint=__parse_uint -Dvformat=__vformat \
+              -Dksnprintf=snprintf -Dkvsnprintf=vsnprintf
 
-LIB_SRC := $(wildcard lib/*.c) ../src/lib/kstring.c
+LIB_SRC := $(wildcard lib/*.c) ../src/lib/kstring.c ../src/lib/printf.c
 LIB_OBJ := $(addprefix $(OBJ)/,$(notdir $(LIB_SRC:.c=.o)))
 HEADERS := $(patsubst include/%,$(SDK)/include/%,$(wildcard include/*.h include/*/*.h)) \
            $(SDK)/include/qwerty/abi.h

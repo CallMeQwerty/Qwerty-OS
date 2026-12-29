@@ -735,6 +735,12 @@ that nobody can use, fills them with other bytes than 0, and sometimes has no me
 calls check what is in the blocks each time, and at the end everything has to be back except for one
 area. Each mistake that `malloc` should notice is made in a process of its own.
 
+`tests/host/stdio_test.c` has a kernel with files in memory, which often reads and writes less than
+it was asked to. The same 200,000 random calls go to our `stdio` and to the one of the machine, with
+a real file, in all modes: the results, the position, the end and error marks and the files must be
+the same. Tests of their own look at when text reaches the console, and at a full disk, a disk that
+fails and the wrong direction.
+
 `tests/host/program_test.py` runs real programs, the template and `tests/host/program/`, which makes
 every system call once. The test plays the kernel: it puts the arguments on the stack, looks at the
 registers and the memory of each call, and answers. Linux must never see one of these calls, because

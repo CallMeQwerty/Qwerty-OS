@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -148,12 +149,32 @@ static void test_malloc(void)
     free(p);
 }
 
+/* The rest is in printf_test.c and stdio_test.c. Here the arguments are on a 32-bit stack, where a
+ * conversion that takes too few or too many of them spoils those behind it. */
+static void test_stdio(void)
+{
+    char s[100];
+    int n = snprintf(s, sizeof(s), "%lld %d %f %s %llx %n%ld %c %hhu %zu %p", -5000000000, 1, 2.5,
+                     "text", 0x123456789ABCDEFull, &(int){ 0 }, LONG_MIN, 'c', 257, sizeof(s),
+                     (void *)0xB0000000u);
+    CHECK(strcmp(s, "-5000000000 1 %f text 123456789abcdef %n-2147483648 c 1 100 0xb0000000") == 0);
+    CHECK(n == (int)strlen(s));
+
+    printf("%s %5.2d%%", "to the console,", 7);
+    CHECK(puts("") == 0);
+
+    FILE *f = fopen("/data", "r+");
+    CHECK(f && fgets(s, sizeof(s), f) && strcmp(s, "one\n") == 0);
+    CHECK(ftell(f) == 4 && fseek(f, -1, SEEK_END) == 0);
+    CHECK(fprintf(f, "%u", UINT32_MAX) == 10 && fclose(f) == 0);
+}
+
 static void last(void)
 {
     /* The compiler counts on a stack that is aligned at each call. In a function that is called so,
      * the frame begins 8 bytes below such a place. main aligns its own. */
     CHECK((uintptr_t)__builtin_frame_address(0) % 16 == 8);
-    say("last\n");
+    printf("last");                             /* exit writes it, after this */
 }
 
 static void first(void)
@@ -171,6 +192,7 @@ int main(int argc, char **argv, char **env)
     test_calls();
     test_library();
     test_malloc();
+    test_stdio();
     CHECK(atexit(last) == 0 && atexit(first) == 0);
     say("done\n");
     return -3;

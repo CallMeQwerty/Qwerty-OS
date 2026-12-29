@@ -276,14 +276,20 @@ static void emit_buffer(char c, void *ctx)
         b->len++;
 }
 
-int ksnprintf(char *buf, size_t size, const char *fmt, ...)
+int kvsnprintf(char *buf, size_t size, const char *fmt, va_list ap)
 {
     struct sbuf b = { buf, size, 0 };
-    va_list ap;
-    va_start(ap, fmt);
     vformat(emit_buffer, &b, fmt, ap);
-    va_end(ap);
     if (size > 0)
         buf[b.len < size ? b.len : size - 1] = '\0';
     return (int)b.len;
+}
+
+int ksnprintf(char *buf, size_t size, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int len = kvsnprintf(buf, size, fmt, ap);
+    va_end(ap);
+    return len;
 }
