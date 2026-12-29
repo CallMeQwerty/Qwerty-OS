@@ -153,7 +153,7 @@ self-test. Virtual addresses are `uintptr_t`, physical addresses `uint32_t`.
 Everything is mapped read/write, for ring 0 only. RAM and the heap are cached as usual; device
 memory is not. With `-m 4M`, `low_table` maps all of RAM. Less than 3 MiB of frames is free
 then, too little for the desktop's 3 MiB back buffer, so the kernel stays in text mode with the
-shell. The desktop needs about 5.1 MiB of RAM; `-m 5M` is just too little.
+shell. The desktop needs a little more than 5 MiB of RAM; `-m 5M` is just too little.
 
 - **Why 256 MiB.** The kernel has 1 GiB of addresses, too few to map 3 GiB of RAM and have room
   for the heap. What has to be in the direct map is little: the kernel image, what the boot
@@ -230,24 +230,27 @@ shell. The desktop needs about 5.1 MiB of RAM; `-m 5M` is just too little.
   page tables, printing each range of addresses that is mapped alike:
 
   ```text
-  Paging: on (CR0.PG = 1, CR4.PSE = 1), page directory at 0x001d3000
+  Paging: on (CR0.PG = 1, CR4.PSE = 1), page directory at 0x001cf000
     00000000-c0000fff  not mapped
-    c0001000-c0146fff -> 00001000  4 KiB pages, read/write
-    c0147000-c0147fff  not mapped
-    c0148000-c03fffff -> 00148000  4 KiB pages, read/write
+    c0001000-c014afff -> 00001000  4 KiB pages, read/write
+    c014b000-c014bfff  not mapped
+    c014c000-c03fffff -> 0014c000  4 KiB pages, read/write
     c0400000-cfffffff -> 00400000  4 MiB pages, read/write
-    d0000000-d0001fff -> 10000000  4 KiB pages, read/write
-    d0002000-d0300fff -> 10006000  4 KiB pages, read/write
+    d0000000-d0000fff -> 10000000  4 KiB pages, read/write
+    d0001000-d0300fff -> 10009000  4 KiB pages, read/write
     d0301000-fe7fffff  not mapped
     fe800000-feafffff -> fd000000  4 KiB pages, read/write, uncached
     feb00000-ff803fff  not mapped
     ff804000-ff807fff -> 10002000  4 KiB pages, read/write
-    ff808000-ffffffff  not mapped
+    ff808000-ff80bfff  not mapped
+    ff80c000-ff80cfff -> 10001000  4 KiB pages, read/write
+    ff80d000-ff80ffff -> 10006000  4 KiB pages, read/write
+    ff810000-ffffffff  not mapped
   ```
 
-  The page at `0xC0147000` is the boot stack's guard page. The runs at `0xD0000000` are the
-  heap, most of it the desktop's back buffer, and the one at `0xFF804000` is the idle thread's
-  stack. Their frames come from above 256 MiB, `0x10000000`.
+  The page at `0xC014B000` is the boot stack's guard page. The runs at `0xD0000000` are the
+  heap, most of it the desktop's back buffer. The one at `0xFF804000` is the idle thread's stack,
+  and the two at `0xFF80C000` are the shell's. Their frames come from above 256 MiB, `0x10000000`.
 
 - **Page faults.** Exception 14 panics with the address from `CR2`, the error code's bits in
   words, and the registers, `EIP` included:
@@ -393,12 +396,12 @@ aligned. It is a first-fit allocator with one free list, in its own part of the 
   It prints its counts and `heaptest: passed`, or what failed. 20,000 calls write and check
   about 60 MiB and take about a second under QEMU without KVM.
 - **Out of memory.** `heaptest oom` runs the heap out of memory. A `kmalloc` larger than the
-  free RAM must return `NULL` and give back every frame it mapped. A `krealloc` that large must
-  return `NULL` and leave its block as it was. Then 64 KiB blocks fill the heap until `kmalloc`
-  returns `NULL`, and freeing them must leave the thread's share as it was, the heap's size too
-  (trimmed before and after, as in the stress test), and as many frames free as before. It is
-  meant for a small `-m`, where frames run out before the window: the smoke test runs it with
-  `-m 16M`.
+  free RAM and what is free in the heap together must return `NULL` and give back every frame it
+  mapped. A `krealloc` that large must return `NULL` and leave its block as it was. Then 64 KiB
+  blocks fill the heap until `kmalloc` returns `NULL`, and freeing them must leave the thread's
+  share as it was, the heap's size too (trimmed before and after, as in the stress test), and as
+  many frames free as before. It is meant for a small `-m`, where frames run out before the
+  window: the smoke test runs it with `-m 16M`.
 
 - **Failing on purpose.** After `heap_fail_after(n)` the heap hands out `n` more blocks and then
   none, until `heap_fail_after(-1)`. Only the thread that called it is affected. The [file

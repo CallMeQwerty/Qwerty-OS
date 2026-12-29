@@ -1,8 +1,10 @@
 /* Runs the scheduler and the mutexes, src/kernel/thread.c and mutex.c, on the host, and with them
- * code that several threads use: the page frames, the page tables, the disks and the clock, and
- * what the boot loader left in memory. The threads are contexts of the C library. Interrupts come
- * at random, at any branch in the kernel's code while it has them on. That is far more often than
- * in QEMU, in places that a tick hardly ever finds there, and in another order with every seed.
+ * code that several threads use: the page frames, the page tables, the disks, the clock, the
+ * console, and what is between `main` and the shell. What the boot loader left in memory is here,
+ * too. The threads are contexts of the C library. Interrupts come at random, at any branch and
+ * before any access to memory in the kernel's code while it has them on. That is far more often
+ * than in QEMU, in places that a tick hardly ever finds there, and in another order with every
+ * seed.
  *
  * Each test runs in a process of its own, because the scheduler has no way to start over. */
 #include "arch/x86/boot.h"
@@ -12,7 +14,9 @@
 #include "drivers/block.h"
 #include "drivers/input.h"
 #include "drivers/rtc.h"
+#include "drivers/serial.h"
 #include "drivers/timer.h"
+#include "drivers/vga.h"
 #include "fs/initrd.h"
 #include "fs/ustar.h"
 #include "kernel/bootinfo.h"
@@ -26,6 +30,7 @@
 #include "kernel/request.h"
 #include "kernel/thread.h"
 #include "kernel/vmm.h"
+#include "shell/input.h"
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -112,6 +117,27 @@ void __sanitizer_cov_trace_pc(void)
     if (interrupts_on)
         anything();
 }
+
+/* And a call to one of these before every read and every write. */
+#define ACCESS(name, ...)           \
+    void name(__VA_ARGS__);         \
+    void name(__VA_ARGS__)          \
+    {                               \
+        __sanitizer_cov_trace_pc(); \
+    }
+ACCESS(__tsan_read1, void *)
+ACCESS(__tsan_read2, void *)
+ACCESS(__tsan_read4, void *)
+ACCESS(__tsan_read8, void *)
+ACCESS(__tsan_read_range, void *, long)
+ACCESS(__tsan_write1, void *)
+ACCESS(__tsan_write2, void *)
+ACCESS(__tsan_write4, void *)
+ACCESS(__tsan_write8, void *)
+ACCESS(__tsan_write_range, void *, long)
+ACCESS(__tsan_func_entry, void *)
+ACCESS(__tsan_func_exit, void *)
+ACCESS(__tsan_init, void)
 
 int irq_enabled(void)
 {
@@ -589,14 +615,6 @@ __asm__(".globl kernel_start, kernel_end, boot_stack_guard\n"
         ".set kernel_end, 0xC0080000\n"
         ".set boot_stack_guard, 0xC0081000\n");
 
-static const char *to_print;                    /* what the kernel has to print, once */
-
-void kprintf(const char *fmt, ...)
-{
-    CHECK(to_print && strcmp(fmt, to_print) == 0, "the kernel printed: %s", fmt);
-    to_print = NULL;
-}
-
 static void make_ram(uint32_t frames)
 {
     struct multiboot_info *info = phys_to_virt(BOOT_DATA);
@@ -1007,6 +1025,45 @@ static void test_requests_wake_main(void)
     serve();
 }
 
+static int turns_wanted, served;
+
+/* Takes long enough for the next request to come. */
+static void take_a_tick(void *arg)
+{
+    (void)arg;
+    CHECK(++served == 1, "main did not get back to its events between two requests");
+    thread_sleep(1);
+}
+
+static void keep_asking(void *arg)
+{
+    (void)arg;
+    while (turns_wanted > 0)
+        request_run(take_a_tick, NULL);
+    asking--;
+    input_arrived();
+}
+
+static void test_endless_requests(void)
+{
+    struct thread *t[WORKERS];
+    asking = WORKERS;
+    turns_wanted = 20;
+    for (int i = 0; i < WORKERS; i++)
+        t[i] = thread_create("asker", keep_asking, NULL);
+    while (asking) {
+        served = 0;
+        request_serve();
+        turns_wanted--;
+        uint32_t flags = irq_save();
+        if (!request_pending() && asking)
+            input_wait();
+        irq_restore(flags);
+    }
+    for (int i = 0; i < WORKERS; i++)
+        thread_join(t[i]);
+}
+
 static void ask_with_lock(void *arg)
 {
     (void)arg;
@@ -1018,6 +1075,286 @@ static void test_request_with_lock(void)
 {
     expected = "A thread waits for \"main\" with a lock\n\"worker\" holds the lock \"outer\".";
     run(ask_with_lock, 1);
+}
+
+/* ---------- the console ---------- */
+
+volatile uint16_t vga_text[VGA_TEXT_ROWS * VGA_TEXT_COLS];
+
+void vga_set_cursor(int row, int col)
+{
+    (void)row;
+    (void)col;
+}
+
+void serial_init(void)
+{
+}
+
+static int printing;                            /* threads */
+static const char *to_print;                    /* what the kernel has to print, once, or NULL */
+
+void serial_putchar(char c)
+{
+    if (to_print) {
+        CHECK(c == *to_print, "the kernel printed '%c', not \"%s\"", c, to_print);
+        if (*++to_print == 0)
+            to_print = NULL;
+        return;
+    }
+    CHECK(printing, "the kernel printed '%c'", c);
+}
+
+#define LINES 60                                /* that each thread prints */
+
+/* What the Terminal has on the screen: only the rows that console_take_dirty names are painted. */
+static uint16_t painted[CONSOLE_ROWS][CONSOLE_COLS];
+static int painted_cursor[CONSOLE_ROWS];        /* its column, or -1 */
+
+static void print_lines(void *arg)
+{
+    for (int i = 0; i < LINES; i++) {
+        kprintf("%d %d %d\n", (int)(intptr_t)arg, i, (int)(intptr_t)arg);
+        if (rnd(4) == 0)
+            thread_sleep(rnd(2));
+    }
+    printing--;
+}
+
+static void paint(void)
+{
+    int first, last, row, col;
+    if (!console_take_dirty(&first, &last))
+        return;
+    CHECK(first >= 0 && first <= last && last < CONSOLE_ROWS, "rows %d to %d", first, last);
+    for (int r = first; r <= last; r++) {
+        console_view_row(r, painted[r]);
+        console_cursor(&row, &col);
+        painted_cursor[r] = r == row ? col : -1;
+    }
+}
+
+/* Paints what is left, and then the painted rows must be what the console has. */
+static void check_painted(void)
+{
+    int row, col;
+    paint();
+    console_cursor(&row, &col);
+    for (int r = 0; r < CONSOLE_ROWS; r++) {
+        uint16_t cells[CONSOLE_COLS];
+        console_view_row(r, cells);
+        CHECK(memcmp(painted[r], cells, sizeof(cells)) == 0, "row %d was not painted again", r);
+        CHECK(painted_cursor[r] == (r == row ? col : -1), "the cursor in row %d", r);
+    }
+}
+
+/* Every line that was printed is there once, in one piece. */
+static void check_lines(void)
+{
+    int next[2] = { 0, 0 };
+    for (int i = 0; i < 2 * LINES; i++) {
+        uint16_t cells[CONSOLE_COLS];
+        char text[CONSOLE_COLS + 1] = "";
+        int before, line, after, end = 0;
+        int back = console_kept() - i;          /* so that line i is in the view's first row */
+        console_set_view(back);
+        console_view_row(back < 0 ? -back : 0, cells);
+        for (int c = 0; c < CONSOLE_COLS; c++)
+            text[c] = (char)cells[c];
+        CHECK(sscanf(text, "%d %d %d %n", &before, &line, &after, &end) == 3 &&
+                  end == CONSOLE_COLS && before == after && (before == 0 || before == 1) &&
+                  line == next[before],
+              "line %d is \"%s\"", i, text);
+        next[before]++;
+    }
+}
+
+/* Two threads print while main paints and scrolls. */
+static void test_console(void)
+{
+    struct thread *t[2];
+    printing = 2;
+    console_init();
+    console_use_memory();
+    for (int i = 0; i < 2; i++)
+        t[i] = thread_create("printer", print_lines, (void *)(intptr_t)i);
+    while (printing) {
+        paint();
+        if (rnd(4) == 0)
+            console_move_view((int)rnd(21) - 10);
+        if (rnd(4) == 0)
+            thread_sleep(1);
+    }
+    for (int i = 0; i < 2; i++)
+        thread_join(t[i]);
+    check_painted();
+    check_lines();
+}
+
+static int compared;                            /* characters */
+
+static void print_characters(void *arg)
+{
+    (void)arg;
+    for (int i = 0; i < 100; i++) {
+        kprintf(i % 10 == 9 ? "\n" : "x");
+        printing++;
+        while (compared <= i)
+            thread_yield();
+    }
+}
+
+/* Row by row, as the text comes. A row that is lost shows at once here, and not only until the
+ * next line scrolls all of them. */
+static void test_each_character(void)
+{
+    printing = 1;
+    console_init();
+    console_use_memory();
+    struct thread *t = thread_create("printer", print_characters, NULL);
+    for (; compared < 100; compared++) {
+        while (printing == compared + 1)
+            paint();
+        check_painted();
+    }
+    thread_join(t);
+}
+
+static void print_numbers(void *arg)
+{
+    (void)arg;
+    for (int i = 0; i < 300; i++)
+        kprintf("%d\n", i);
+    printing--;
+}
+
+static int first_number(void)
+{
+    uint16_t cells[CONSOLE_COLS];
+    char text[CONSOLE_COLS + 1] = "";
+    console_view_row(0, cells);
+    for (int c = 0; c < CONSOLE_COLS; c++)
+        text[c] = (char)cells[c];
+    return atoi(text);
+}
+
+/* Who has scrolled back stays at the same text while more is printed. */
+static void test_scrolled_back(void)
+{
+    printing = 1;
+    console_init();
+    console_use_memory();
+    struct thread *t = thread_create("printer", print_numbers, NULL);
+    while (console_kept() < 20)
+        thread_yield();
+    console_move_view(10);
+    int first = first_number();
+    while (printing) {
+        int up = first < 2 || (console_view() > 2 && rnd(2)) ? -1 : 1;
+        for (unsigned i = rnd(100); i > 0; i--)
+            thread_yield();                     /* the printer can be anywhere in its line */
+        console_move_view(up);
+        int now = first_number();
+        CHECK(now == first - up, "%d came first, and after one line %s %d", first,
+              up > 0 ? "up" : "down", now);
+        first = now;
+    }
+    thread_join(t);
+}
+
+/* ---------- keys for the shell ---------- */
+
+#define KEYS (5 * SHELL_INPUT_MAX)
+
+static int typed, taken;                        /* keys */
+
+static char key(int i)
+{
+    return (char)('!' + i % 90);
+}
+
+/* The serial port has all of the keys, but not at once. */
+int serial_getkey(void)
+{
+    return typed < KEYS && rnd(20) ? key(typed++) : -1;
+}
+
+static void take_keys(void *arg)
+{
+    (void)arg;
+    for (; taken < KEYS; taken++) {
+        char c = shell_input_next();
+        CHECK(c == key(taken), "key %d is '%c'", taken, c);
+        if (!quiet && rnd(100) == 0)
+            thread_sleep(rnd(1000));            /* a command runs */
+    }
+}
+
+/* Whether the queue is full or empty, all that comes from the serial port gets through. */
+static void test_keys(void)
+{
+    struct thread *t = thread_create("shell", take_keys, NULL);
+    int full = 0;
+    while (typed < KEYS) {
+        shell_input_serial();
+        full |= typed - taken >= SHELL_INPUT_MAX;
+        if (rnd(4) == 0)
+            thread_yield();
+    }
+    CHECK(full, "the queue was never full");
+    thread_join(t);
+}
+
+static void test_key_wakes_shell(void)
+{
+    quiet = 1;
+    struct thread *t = thread_create("shell", take_keys, NULL);
+    while (typed < KEYS) {
+        thread_yield();
+        CHECK(taken == typed, "a key did not wake the shell");
+        shell_input(key(typed++));
+    }
+    thread_join(t);
+}
+
+static void expect_keys(const char *expected_keys)
+{
+    for (const char *k = expected_keys; *k; k++) {
+        char c = shell_input_next();
+        CHECK(c == *k, "key %d is %d instead of %d", (int)(k - expected_keys), c, *k);
+    }
+}
+
+static void type(const char *text)
+{
+    while (*text)
+        shell_input(*text++);
+}
+
+/* Ctrl+C is 3. The line editor sees it either way. */
+static void test_ctrl_c(void)
+{
+    char name[SHELL_NAME_MAX];
+    uint32_t since;
+    type("ab\3c");
+    expect_keys("ab\3c");                       /* no command runs */
+    CHECK(!shell_running(name, &since), "a command runs");
+    ticks += 100;
+    uint32_t start = ticks;
+    quiet = 1;
+    shell_command_starts("a-very-long-name");
+    CHECK(shell_running(name, &since) && since >= start && strcmp(name, "a-very-long-nam") == 0,
+          "\"%s\" runs", name);
+    type("ab\3c");
+    shell_command_ended();
+    expect_keys("\3c");
+    CHECK(!shell_running(name, &since), "a command still runs");
+    for (int i = 0; i < SHELL_INPUT_MAX + 10; i++)
+        shell_input(key(i));                    /* the last ones have no room */
+    for (int i = 0; i < SHELL_INPUT_MAX; i++)
+        CHECK(shell_input_next() == key(i), "key %d of a full queue", i);
+    type("z");
+    expect_keys("z");
 }
 
 /* ---------- mistakes that must panic ---------- */
@@ -1415,6 +1752,13 @@ static const struct {
     { "the clock for several threads", test_clock, 10, 0 },
     { "requests to main", test_requests, SEEDS, 0 },
     { "a request wakes main", test_requests_wake_main, 10, 0 },
+    { "requests without an end", test_endless_requests, 10, 0 },
+    { "the console, printed to and painted", test_console, SEEDS, 0 },
+    { "the console, painted after each character", test_each_character, 10, 0 },
+    { "the console, scrolled back", test_scrolled_back, 10, 0 },
+    { "keys for the shell", test_keys, SEEDS, 0 },
+    { "a key wakes the shell", test_key_wakes_shell, 1, 0 },
+    { "Ctrl+C, and more keys than fit", test_ctrl_c, 1, 0 },
     { "panic: locks in the wrong order", test_wrong_order, 1, 1 },
     { "panic: a lock taken twice", test_locked_twice, 1, 1 },
     { "panic: a lock that another holds unlocked", test_unlocked_by_another, 1, 1 },

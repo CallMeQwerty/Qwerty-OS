@@ -19,11 +19,11 @@ system can be tested without a display:
    each one. The kernel clears the UART FIFO when it sets up COM1, so nothing is typed before
    the first prompt.
 3. Run `help`, `echo`, `mem`, `vm`, `free`, `heaptest`, `free` again, `fstest`, `fstest shell`,
-   `threadtest`, `threads`, a [session with files](#sessions), `help files`, `uptime`, a bad
-   `color`, switches of the theme and the accent, a bad `theme` and `accent`, a switch of the
-   wallpaper, a bad `wallpaper`, `clock 12`, `clock 24` and a bad `clock`, `mouse 8`, a bad
-   `mouse` and `mouse 5`, `widgets`, `disks`, an unknown command, a bad `halt` and `reboot`, and
-   `halt`, and wait for QEMU to power off.
+   `threadtest`, `threads`, a [session with files](#sessions), [typing during a
+   command](#sessions), `help files`, `uptime`, a bad `color`, switches of the theme and the
+   accent, a bad `theme` and `accent`, a switch of the wallpaper, a bad `wallpaper`, `clock 12`,
+   `clock 24` and a bad `clock`, `mouse 8`, a bad `mouse` and `mouse 5`, `widgets`, `disks`, an
+   unknown command, a bad `halt` and `reboot`, and `halt`, and wait for QEMU to power off.
 4. Check the serial log for the version, the init and graphics messages, each command's output,
    about 3 GiB of usable RAM below 4 GiB and none above (the test expects `-m 3G`) and the
    memory map entry at 1 MiB, and that there was no kernel panic. The `Page frames:` line must
@@ -33,26 +33,27 @@ system can be tested without a display:
    nothing up to `0xc0000000` and in the page after it, the first 256 MiB of RAM without the
    boot stack's guard page, the heap's pages from `0xd0000000` with frames from above those 256
    MiB, nothing up to the devices at `0xfe800000`, the framebuffer's 3 MiB, and above it only
-   the idle thread's stack, with nothing mapped around it. `heaptest` must print `heaptest:
-   passed`. Both `free` outputs must agree with the boot line: the same total, reserved and
-   allocated adding up to used and used and free to the total, in KiB and in MiB, reserved 768
-   to 896 KiB below what was in use at boot (the kernel's page tables take 768), free 2 to 16
-   MiB below what was free then (the desktop's back buffer), and the heap's bytes in use and
-   free adding up to its mapped size in whole pages, which must fit in the allocated memory.
-   `heaptest` must leave the reserved memory exactly as it was, and the heap as it was apart
-   from a short free end, less than 64 KiB, that it may trim before it starts: the heap's size
-   must be the one the run started from (A in `heaptest: heap grew from A KiB to B KiB`), its
-   bytes in use and allocations as before, and its free bytes lower by just what was trimmed.
-   It may keep no frame, not even for a page table. `wallpaper`, `clock` and `mouse` must not
-   say that the desktop is missing. `disks` must find none: QEMU's CD-ROM drive is not a disk.
-   `clock` must print the time from the RTC in the new format: an hour from 1 to 12 with AM or
-   PM, then an hour from 00 to 23 without. `fstest` and `fstest shell` must print `fstest:
-   passed`, and the `cat` of a binary file in `fstest shell` must print `?` for its control
-   characters. Its `cp` to a disk that fails for good must say that an unfinished copy may be
-   left, and its `mv` in a directory that is gone must say so. `threadtest` must print
-   `threadtest: passed`, and the line of each of its threads must come whole. `threads` must
-   list `main` and `idle`, and none of the threads of `threadtest`. The kernel boots without an
-   archive, so `fstest files` must find `/` empty, and there must be no message about it.
+   the stacks of the threads `idle` and `shell`, with nothing mapped around them. `heaptest`
+   must print `heaptest: passed`. Both `free` outputs must agree with the boot line: the same
+   total, reserved and allocated adding up to used and used and free to the total, in KiB and
+   in MiB, reserved 768 to 896 KiB below what was in use at boot (the kernel's page tables take
+   768), free 2 to 16 MiB below what was free then (the desktop's back buffer), and the heap's
+   bytes in use and free adding up to its mapped size in whole pages, which must fit in the
+   allocated memory. `heaptest` must leave the reserved memory exactly as it was, and the heap
+   as it was apart from a short free end, less than 64 KiB, that it may trim before it starts:
+   the heap's size must be the one the run started from (A in `heaptest: heap grew from A KiB
+   to B KiB`), its bytes in use and allocations as before, and its free bytes lower by just
+   what was trimmed. It may keep no frame, not even for a page table. `wallpaper`, `clock` and
+   `mouse` must not say that the desktop is missing. `disks` must find none: QEMU's CD-ROM
+   drive is not a disk. `clock` must print the time from the RTC in the new format: an hour
+   from 1 to 12 with AM or PM, then an hour from 00 to 23 without. `fstest` and `fstest shell`
+   must print `fstest: passed`, and the `cat` of a binary file in `fstest shell` must print `?`
+   for its control characters. Its `cp` to a disk that fails for good must say that an
+   unfinished copy may be left, and its `mv` in a directory that is gone must say so.
+   `threadtest` must print `threadtest: passed`, and the line of each of its threads must come
+   whole. `threads` must list `main`, `idle` and `shell`, and none of the threads of
+   `threadtest`. The kernel boots without an archive, so `fstest files` must find `/` empty,
+   and there must be no message about it.
 5. Boot a second time with a 64 KiB Multiboot module of zeros (`-initrd`). The allocator's
    self-test must pass with it, and the free frames must drop by the module's 16 frames (up to 2
    more for its list entry and command line). The kernel must say that the module is not an
@@ -192,6 +193,10 @@ transcript takes little time; QEMU hands them to the kernel's UART as fast as it
 difference the test prints the `diff`. To test a new command this way, add lines to the
 transcript.
 
+`typing_session` types while `sleep` runs, on the desktop and in text mode: first five long lines,
+more than the shell's queue holds, which must all run afterwards in their order, then a line, Ctrl+C
+and another line, of which only the last may run.
+
 ### Timeouts and CI
 
 Each wait gives up after `SMOKE_TIMEOUT` seconds (default 60) or as soon as QEMU exits. On a
@@ -258,7 +263,9 @@ input and compares parts of the screen pixel by pixel with the PNGs in
   `NAME.diff.png` the whole screen. The diff shows it dimmed, with a green line around each
   region, the masks hatched in blue, the changed pixels in magenta and a yellow frame around
   them. The end of the output lists all failures again. When the CI job fails, it uploads these
-  images as an artifact.
+  images as an artifact. If QEMU ends during a scenario, the error has its exit status or the
+  signal that ended it. Before the first prompt, it also has the last 10 lines of the output, in
+  which QEMU's own messages are, too; after it, the runner prints all of the output.
 
 Each scenario in `tests/gui/scenarios.py` boots the kernel once and runs its steps: `click`,
 `double_click` (two clicks about 0.1 seconds apart), `drag`, `press` and `release` (the
@@ -293,7 +300,13 @@ the last switch, because the answer may have been missed. A second check with th
 earlier one and `again=True` says that everything looks as it did then; `make guitest-update`
 compares it too, instead of writing the reference again. `remember_heap()` and `same_heap()`
 compare the bytes and blocks in use that the shell's `free` prints. `MACHINES` gives a scenario
-other QEMU options, such as less memory.
+other QEMU options, such as less memory, and `DRIVES` options for its disk, such as a limit for its
+speed.
+
+`printed(text)` waits until the serial output has a text, without typing anything: for the end of a
+command that a step before it started. A scenario whose checks need a command that still runs is in
+`RUNNING`: `make guitest-update` makes no list of uncompared changes for it, because that takes so
+long after every step that the command would be over.
 
 A scenario in `DISKS` has a hard disk, a new image in a temporary folder. `restart()` kills QEMU,
 as closing its window does, and boots again with the same disk; `restart(on=SMALL)` expects the
@@ -313,6 +326,9 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `left-edge` | `welcome-dragged-left-edge` after widening Welcome and dragging its title bar past the screen's left edge, where 60 pixels of title bar stay beside its buttons; `welcome-resized-left-edge` after widening it again and dragging its bottom right corner past that edge, where its right edge stops at the same place |
 | `title-buttons` | `close-hover` with the pointer on the close button of a window without the focus, `minimize-hover` on the focused Terminal's minimize button, `maximize-pressed` while System's maximize button is held down, `maximize-released-elsewhere` after letting go away from it, which does nothing |
 | `terminal-close` | `terminal-closed` after the Terminal's close button hides it and its taskbar button goes, `terminal-reopened` after the start menu shows it again |
+| `busy-desktop` | While `sleep` runs: `busy-desktop` after the start menu opened System and Welcome was dragged, with the command's name in the Terminal's title bar and no prompt; `busy-typed` after typing a command, of which nothing shows; `busy-over` after `sleep` ended: the typed command shows and has run |
+| `busy-files` | While `cp -r` writes a folder to a slow disk: `busy-files-kept` after Files deleted a file next to that folder, and then could not delete the folder, because "a command is still using it"; `busy-files-copy` after seven double clicks, which each opened a folder though Files read it again every second, and after it could not delete a file in the unfinished copy, for the same reason; `busy-files-over` after the command's end, when it could delete the folder |
+| `busy-terminal` | While `cat` prints 100,000 lines: `busy-closed` after the Terminal was closed; `busy-reopened` after the start menu opened it again, still with the command's name; `busy-800-dark` after it was minimized and shown again, with the dark theme and 800x600 chosen in Settings meanwhile. Then, after Page Up during the output and the command's end: `busy-scrolled-back`, the oldest lines that are kept, and `busy-printed`, the last ones |
 | `scrollback` | `scrollback-end`, the Terminal after a file of 100 lines, with no scrollbar; `scrollback-page-up` two pages back, after Page Up and Page Down, also with Shift and Ctrl; `scrollback-end` again after Escape, for which the shell prints nothing; `scrollback-text`, the text two pages back, and again after the shell printed 100 other lines and after a click into the text; `scrollback-output`, the scrollbar then, with its thumb shorter and higher; `scrollback-page-down` after Page Down; `scrollback-held-at-end` with the thumb dragged to the end and still held, where the scrollbar stays; `scrollback-dragged` after the same drag went back up; `scrollback-track` after a click on the track above the thumb; `scrollback-let-go` after the thumb was dragged to the end and let go, with no scrollbar; `scrollback-typed` after Page Up and a letter, which goes to the shell and shows the end; `scrollback-first-line` after Page Up ten times: the first line since `clear`; `scrollback-oldest-dark` after 1,100 more lines, which pushed that out: the oldest line that is left, in the dark theme, with the pointer on the thumb; `scrollback-cleared-dark` after `clear`, and again after Page Up, which finds nothing |
 | `scrollback-panic` | `scrollback-panic-held`, the scrollbar with its thumb held; `scrollback-panic`, the panic screen after `crash null` then: the end of the output, without the scrollbar |
 | `start-menu` | `start-hover` and `start-pressed`, the start button under the pointer and held down; `start-menu`, the menu open after the release; `start-menu-hover` with a row under the pointer; `start-menu-closed` after a click on Welcome's close button, which only closes the menu; `start-menu-launched` after Widgets is clicked in the menu, `start-menu-app-closed` after its close button, `start-menu-relaunched` after the menu opens it again, and the pointer goes over its OK button and out of the window |
@@ -346,6 +362,7 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `files-names` | `files-new-folder`, the question for a name, with Create disabled while there is none; `files-new-folder-typed` after Escape, the same question again with Space held down on New folder, which puts no spaces into the name, and a name; `files-new-folder-created` after Enter held down, with the new folder selected in its place and not opened; `files-rename-exists` after renaming a file to a name that another one has, which is refused; `files-renamed` after another name, with both files there; `files-rename-dark`, the question in the dark theme; `files-rename-escaped-dark` after Escape, which leaves the file its name |
 | `files-delete` | `files-delete`, the question for a folder with 4 items, two of them in a folder inside it, after the Delete key; `files-delete-cancelled` after Enter, which cancels; `files-delete-quick-clicks` after a click on another row right after Escape, which selects it, and a click on Cancel right after the question appears, which cancels; `files-delete-changed` after a click just below the Delete button and a quick second one on it, which asks, a file that the shell added while the question was open, and a click on Delete, which asks again; `files-deleted` after another click on Delete; `files-delete-dark`, the question for a file in the dark theme; `files-deleted-last-dark` after Shift+Tab and Enter, which delete it and leave the folder empty |
 | `files-delete-asks` | That Delete removes only what its question said, while the shell changes the folder: `files-delete-many-clicks` after two more files and three quick clicks on Delete, which ask again once and delete nothing; `files-delete-same-count` after one file went and another came, so that the number is the same, and a click, which asks again; `files-delete-held-button` after a change, with Enter held down on Delete, which asks again, while the mouse button is held down on it, and then their release, which does not answer; `files-delete-held-enter` after Enter held down on Delete, which deletes the folder and does not open the next one; `files-delete-double-click` after a double click on Delete, which deletes and does not press the button that is there afterwards |
+| `files-delete-replaced` | The same for a file, when the shell puts something else with its name in its place: `files-delete-longer` after a longer file and a click on Delete, which asks again; `files-delete-other-type` after an empty folder in the place of a file and a click, which asks about the folder |
 | `files-follow` | `files-follow-scrolled`, a folder with more files than rows, scrolled to its end; `files-follow` after the shell removed two files and added one: the selected file is still selected, in the same row; `files-follow-removed` after the shell removed the folder: the window shows the one above and says so |
 | `files-resize` | `files-maximized`; `files-min-size` after restoring it and dragging its corner past the smallest size, with the selected row still in view; `files-min-size-delete`, the question to delete in the smallest window; `files-min-size-dark`, the same in the dark theme |
 | `editor-new` | `editor`, the Text Editor as the start menu opens it, with an empty text; `editor-selected` after typing lines, a Tab and an empty line among them, and a selection over them with Shift; `editor-edited` after Ctrl+X, Ctrl+Home, Ctrl+V, typing, and Delete and Backspace; `editor-new-unsaved`, the question after the close button, as for a file; `editor-save-as` after Escape and Ctrl+S, which asks for a name, with Save disabled while there is none; `editor-save-refused` after a name in a folder that does not exist; `editor-saved` after another name and Enter held down, whose repeats do not go into the text; `editor-held-save` after more typing and Ctrl+S held down, while the shell puts something else into the file: the repeats do not save, nor ask. The file has what was typed, and then what the shell put there |
@@ -455,20 +472,22 @@ hardware.
 `tests/host/thread_test.c` runs `kernel/thread.c` and `kernel/mutex.c` with contexts of the C
 library in the place of the kernel's stacks. Interrupts come at random: a tick, or a device that
 wakes a thread. GCC calls a function of the test at every branch of the kernel's code
-(`-fsanitize-coverage=trace-pc`), and there one can come if the kernel has them on. That is far
-more often than in QEMU, and in another order with each of the 60 random seeds. An interrupt
-that wakes a thread must also end the turn of a busy one at once. Threads count under two
-mutexes, one inside the other, pass things on through wait queues, wait for the device, sleep
-while the ticks start again from 0, and start and end. One wake-up for all must wake each of
-three threads that wait, once. No switch may happen with interrupts on, no interrupt while they
-are off, and no thread may free the stack that it runs on. If every thread waits for 100,000
-ticks, a wake-up was lost. Then the test makes each mistake that must panic, such as locks in
-the wrong order, and compares the message. AddressSanitizer does not know threads that change
-stacks, so this test runs with the other sanitizer only.
+(`-fsanitize-coverage=trace-pc`) and before every access to memory (`-fsanitize=thread`, with
+the test in the place of ThreadSanitizer), and there one can come if the kernel has them on.
+That is far more often than in QEMU, and in another order with each of the 60 random seeds. An
+interrupt that wakes a thread must also end the turn of a busy one at once. Threads count under
+two mutexes, one inside the other, pass things on through wait queues, wait for the device,
+sleep while the ticks start again from 0, and start and end. One wake-up for all must wake each
+of three threads that wait, once. No switch may happen with interrupts on, no interrupt while
+they are off, and no thread may free the stack that it runs on. If every thread waits for
+100,000 ticks, a wake-up was lost. Then the test makes each mistake that must panic, such as
+locks in the wrong order, and compares the message. AddressSanitizer does not know threads that
+change stacks, so this test runs with the other sanitizer only.
 
 Five threads at once ask `main` for something (`kernel/request.c`), which waits as the event loop
 does. Each request must run there, one at a time, and be done when its thread goes on, and it must
-wake `main` at once and not only with the next tick.
+wake `main` at once and not only with the next tick. When they never stop asking, `main` must still
+get back to its events after each request.
 
 Five more parts run code that is only right with its lock, or with interrupts off: several
 threads take and free page frames (`kernel/pmm.c`), try to map the same pages, map device memory
@@ -487,6 +506,14 @@ a boot loader that puts its data out of the kernel's reach. A boot loader withou
 give any address for their list. A module that ends above the direct map must take no memory, and
 nobody may read it (`fs/initrd.c`); one beside it must be unpacked all the same, and one that
 leaves too little for the page tables must be named in the panic.
+
+For the desktop beside a command there are two more. Two threads print while `main` scrolls and
+paints like the Terminal, only the rows that the console names (`kernel/console.c`). In the end
+the painted rows must be what the console has, and every line must be there in one piece. The
+painted rows must also be right after each single character, and who has scrolled back must stay
+at the same line. And keys go from the serial port through the shell's queue (`shell/input.c`),
+which is often full or empty: none may be lost or change places, and each must wake the shell at
+once. Ctrl+C must empty the queue during a command, and only then.
 
 The other host tests have a single thread, but the kernel's own mutexes
 (`tests/host/one_thread.c`): a lock taken twice or in the wrong order, or still held at the end,
@@ -547,13 +574,15 @@ between, fill the history: it must take exactly the memory of the steps that fit
 typed in a row than fits into it, and memory gets short at each point of a run, also so that the
 text can only grow if the history gives its memory back.
 
-It fills a text up to the limit, loads and saves files with every byte but zero and every kind of
-line end, and saves while memory runs out at each point in turn, on a disk that gets full after each
-number of bytes, and on one that cannot rename: the old file must be whole after a save that
-failed, with nothing new left next to it, and a file that had the second name before must stay.
-Undoing must lead back to the text that counts as saved, after a save, one that failed, and one as
-another file. While a file is loaded or saved, another thread writes to it, after each of the
-unlocks in turn. If the file then has something else than the text, the editor must notice.
+It fills a text up to the limit, loads and saves files with every byte but zero and every kind
+of line end, and saves while memory runs out at each point in turn, on a disk that gets full
+after each number of bytes, and on one that cannot rename: the old file must be whole after a
+save that failed, with nothing new left next to it, and a file that had the second name before
+must stay. Undoing must lead back to the text that counts as saved, after a save, one that
+failed, and one as another file. While a file is loaded or saved, another thread writes to it,
+after each of the unlocks in turn. If the file then has something else than the text, the editor
+must notice. It also lists and counts a folder of 300 entries (`fs/tree.c`), more than Files
+reads at once.
 
 A save beside a full history gets more or less memory: it must work each time, and the history may
 be gone only if the save needed its memory. With too little even then, the save fails as above. A
@@ -575,15 +604,16 @@ pointer. A simulated clock, whose counter starts over, checks that a new mode th
 after exactly 15 seconds, and what becomes of the trial when another mode is chosen or a switch
 fails, there or back.
 
-`tests/host/settings_test.c` runs `gui/settings_file.c` with the real VFS and a RAM file system in
-the place of the disk. Every call to that disk, and every allocation, fails once in turn: the file
-must be the old one or the new one, never a part, and Settings must know which. It also checks
-what each kind of line means, that a save changes nothing else in the file, when it writes and
-when it does not, and files that cannot be read. The Settings window, with stand-ins for the
-widgets, must say why a save failed, and must not follow any more once it is closed. With
-`gui/display.c` it also asks whether to keep a new resolution: only the answer Keep may get one into
-the file. Then come
-thousands of files with random lines, whose meaning the test knows, and with random bytes.
+`tests/host/settings_test.c` runs `gui/settings_file.c` with the real VFS and a RAM file system
+in the place of the disk. Every call to that disk, and every allocation, fails once in turn: the
+file must be the old one or the new one, never a part, and Settings must know which. It also
+checks what each kind of line means, that a save changes nothing else in the file, when it
+writes and when it does not, and files that cannot be read. The Settings window, with stand-ins
+for the widgets, must say why a save failed, and must not follow any more once it is closed.
+While a command uses the disk nothing is saved, and right after it everything is. With
+`gui/display.c` it also asks whether to keep a new resolution: only the answer Keep may get one
+into the file. Then come thousands of files with random lines, whose meaning the test knows, and
+with random bytes.
 
 ### FAT32
 

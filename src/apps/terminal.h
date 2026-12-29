@@ -16,8 +16,8 @@ extern const struct app terminal_app;
 struct window *terminal_open(void);
 /* The Terminal, or NULL if it is not open. */
 struct window *terminal_window(void);
-/* Repaints the rows the console changed since the last call, and the scrollbar. The event loop
- * calls it before every wm_compose. */
+/* Repaints the rows the console changed since the last call, the scrollbar, and the title bar when
+ * a command takes long. The event loop calls it before every wm_compose. */
 void terminal_sync(void);
 /* Goes back to the end of the output, without a scrollbar: for the panic hook. It allocates
  * nothing and calls no window. */

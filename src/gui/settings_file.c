@@ -444,6 +444,10 @@ void settings_file_update(uint32_t settle)
     }
     if (waiting && timer_ticks() - changed_at >= settle)
         try_to_save(&now);
+    if (error == VFS_ERR_KEPT && !waiting) {    /* a command copies the disk: later, then */
+        changed_at = timer_ticks();
+        waiting = 1;
+    }
 }
 
 int settings_file_save(void)

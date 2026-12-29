@@ -182,16 +182,17 @@ build/hosttest/thread_test: tests/host/thread_test.c build/hosttest/thread_kerne
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -fno-pie -no-pie -o $@ \
 	    $(filter %.c %.o,$^)
 
-# The kernel's code in it calls a function of the test at every branch, where an interrupt can come.
-# -O0 keeps small functions, which count as branches too. The test puts the kernel's image at
-# 0xC0080000, further from the code than other memory models and position-independent code reach.
+# The kernel's code in it calls a function of the test at every branch and before every access to
+# memory, where an interrupt can come. The second kind of call is meant for ThreadSanitizer, whose
+# place the test takes. -O0 keeps small functions and all accesses. The test puts the kernel's image
+# at 0xC0080000, further from the code than other memory models and position-independent code reach.
 build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kernel/request.c \
-    src/kernel/pmm.c src/kernel/vmm.c src/kernel/bootinfo.c src/drivers/block.c \
-    src/drivers/input.c src/drivers/rtc.c src/fs/initrd.c \
-    $(THREADHDR)
+    src/kernel/pmm.c src/kernel/vmm.c src/kernel/bootinfo.c src/kernel/console.c \
+    src/drivers/block.c src/drivers/input.c src/drivers/rtc.c src/fs/initrd.c src/shell/input.c \
+    src/lib/printf.c $(THREADHDR)
 	@mkdir -p $(@D)
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 -fno-pie -mcmodel=large \
-	    -fsanitize-coverage=trace-pc -r -o $@ $(filter %.c,$^)
+	    -fsanitize-coverage=trace-pc -fsanitize=thread -r -o $@ $(filter %.c,$^)
 
 # The test includes printf.c, to reach what is static in there.
 build/hosttest/printf_test: tests/host/printf_test.c src/lib/printf.c src/lib/printf.h
@@ -215,7 +216,8 @@ build/hosttest/console_test: tests/host/console_test.c src/kernel/console.c src/
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
 
 build/hosttest/text_test: tests/host/text_test.c src/apps/text.c src/apps/text_file.c \
-    src/fs/vfs.c src/fs/ramfs.c src/fs/path.c $(HOSTLOCKS) src/apps/text.h src/apps/text_file.h \
+    src/fs/vfs.c src/fs/ramfs.c src/fs/path.c src/fs/tree.c $(HOSTLOCKS) src/apps/text.h \
+    src/apps/text_file.h \
     $(wildcard src/fs/*.h src/kernel/*.h src/lib/*.h tests/host/include/*/*/*.h)
 	@mkdir -p $(@D)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
