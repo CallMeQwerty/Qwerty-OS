@@ -1345,9 +1345,11 @@ SCENARIOS = {
     ],
     # The shell changes the folder that the Files window shows: the selected file stays in its
     # row while others go and come, and when the folder itself goes, the window shows the one
-    # above.
+    # above. In the end the number of entries stays the same, but first one gets another name, and
+    # then a file is in the place of a folder. Each time the list has new items: the row under the
+    # pointer is not lit any more, and a double click that began before would open nothing.
     "files-follow": [
-        shell("mkdir docs music", "cd docs",
+        shell("mkdir docs music", "touch x y", "cd docs",
               "touch a1 a2 a3 a4 a5 a6 a7 a8 a9 b1 b2 b3 b4 b5 b6 b7", "cd .."),
         click(START_BUTTON),
         click(menu_row(FILES)),
@@ -1357,6 +1359,13 @@ SCENARIOS = {
         check("files-follow", FILES),
         shell("rm -r docs"),
         check("files-follow-removed", FILES),   # says that /docs is gone
+        key("end"),                             # y, and not one of those that change
+        move(*files_row(1)),
+        shell("mv x w"),
+        check("files-follow-renamed", FILES),
+        move(*files_row(0)),
+        shell("rm -r music", "touch music"),
+        check("files-follow-other-type", FILES),
     ],
     # The Files window in other sizes: maximized, the smallest with a question in it, and in
     # the dark theme, where the whole screen is repainted.

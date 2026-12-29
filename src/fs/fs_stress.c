@@ -1096,8 +1096,13 @@ static int random_rename(struct model *m)
     struct target *from = &m->a, *to = &m->b;
     if (!random_target(m, from, 7) || !random_target(m, to, 2))
         return 0;
-    struct entry *e = find(m, from->path), *there = find(m, to->path);
-    int is_dir = e && e->object->type == VFS_DIR, want;
+    struct entry *e = find(m, from->path), *there = find(m, to->path), *known = NULL;
+    int is_dir = e && e->object->type == VFS_DIR, onto = rng() % 3, want;
+    if (onto == 2)                              /* vfs_rename_onto with a file, or none */
+        known = rng() % 2 ? there : &m->entries[rng() % ENTRIES];
+    if (known && !known->object)
+        known = NULL;
+    int replaces = there && !is_dir && there->object->type == VFS_FILE && (!onto || there == known);
     if (from->error)
         want = from->error;
     else if (!e)
@@ -1114,7 +1119,7 @@ static int random_rename(struct model *m)
         want = VFS_ERR_CROSS_FS;
     else if (same(to->dir, from->path, PATH_SIZE) || is_below(to->dir, from->path))
         want = VFS_ERR_INTO_ITSELF;
-    else if (there && there != e && (is_dir || there->object->type == VFS_DIR))
+    else if (there && there != e && !replaces)
         want = VFS_ERR_EXISTS;
     else
         want = 0;
@@ -1124,10 +1129,15 @@ static int random_rename(struct model *m)
         if (m->entries[i].object && is_below(m->entries[i].path, from->path) &&
             strlen(m->entries[i].path) - from_len + to_len >= PATH_SIZE)
             return 0;
-    int got = vfs_rename(from->text, to->text);
+    struct file *open = NULL;
+    if (known)
+        EXPECT(0, file_open(known->path, VFS_READ, &open));
+    int got = onto ? vfs_rename_onto(from->text, to->text, open) : vfs_rename(from->text, to->text);
+    if (open)
+        file_put(open);
     if (got != want)
         kprintf("fstest: renaming to %s\n", to->text);
-    if (expect(m, "vfs_rename", from, got, want) != 0)
+    if (expect(m, onto ? "vfs_rename_onto" : "vfs_rename", from, got, want) != 0)
         return -1;
     if (want || there == e)
         return 0;

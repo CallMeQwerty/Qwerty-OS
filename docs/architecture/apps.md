@@ -146,9 +146,11 @@ renames and deletes. How it looks and answers is in the
 - **Paths.** The folder is a `struct path` (`fs/path.h`), which has no limit. The path field
   takes 1,023 characters and shows the end of a longer path.
 - **Names.** The name for a new folder or for renaming must not have a `/`; every other rule is
-  the file system's. `vfs_rename` would replace a file without a word, so the app looks first,
-  and refuses a name that exists. `vfs_same` tells the one exception: on a file system that
-  ignores letter case, the new name can find the file itself, and then only its spelling changes.
+  the file system's. `vfs_rename` would replace a file without a word, so the app calls
+  `vfs_rename_onto` without a file to replace. That refuses a name that exists, also one that a
+  command has only just made.
+  There is one exception: on a file system that ignores letter case, the new name can find the
+  file itself, and then only its spelling changes.
 - **Deleting.** `tree_count` counts what is in a folder for the question, and `tree_remove`,
   which the shell's `rm -r` uses too, deletes it. A folder with another file system on it or in
   it is refused before the question. `tree_count` also returns a print of the names, the types

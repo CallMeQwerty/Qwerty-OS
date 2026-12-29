@@ -1,5 +1,6 @@
 #include "apps/files.h"
 #include "drivers/keyboard.h"
+#include "fs/file.h"
 #include "fs/path.h"
 #include "fs/tree.h"
 #include "fs/vfs.h"
@@ -656,25 +657,15 @@ static int path_of_new_name(struct path *p)
     return path_of(p, name_buf);
 }
 
-/* Gives the target the name that was typed, if nothing else has it. vfs_rename would replace a
- * file. The file system can find the target itself under the new name, where letter case does
- * not matter: then only the spelling changes. */
+/* Gives the target the name that was typed, if nothing else has it. */
 static int rename_target(void)
 {
-    struct vfs_stat st;
     struct path from, to;
     int r = path_of(&from, target);
     if (r == 0) {
         r = path_of_new_name(&to);
-        if (r == 0) {
-            r = vfs_stat(path_text(&to), &st);
-            if (r == 0)
-                r = vfs_same(path_text(&from), path_text(&to)) == 1 ? 0 : VFS_ERR_EXISTS;
-            else if (r == VFS_ERR_NOT_FOUND)
-                r = 0;
-        }
         if (r == 0)
-            r = vfs_rename(path_text(&from), path_text(&to));
+            r = vfs_rename_onto(path_text(&from), path_text(&to), NULL);
         path_free(&to);
     }
     path_free(&from);

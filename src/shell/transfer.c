@@ -1,3 +1,4 @@
+#include "fs/file.h"
 #include "fs/vfs.h"
 #include "kernel/heap.h"
 #include "kernel/thread.h"
@@ -14,11 +15,20 @@
 
 #define COPY_BUFFER 32768u                      /* bytes read and written at a time */
 
+/* What the command knows about the target of one source: see look_at_targets. */
+struct target {
+    struct file *known;                         /* the file that was there at the start, open, or
+                                                 * NULL */
+    int error;                                  /* why nobody knows whether there was one, or 0 */
+    int placed;                                 /* the source is there now */
+};
+
 /* One source of cp or mv, and where it goes. */
 struct transfer {
     int moving;                                 /* mv */
     int alone;                                  /* the command has no other source */
-    int placed;                                 /* it is there now */
+    struct target *target;                      /* followed by those of the sources after it, */
+    int later;                                  /* which are so many */
     const char *from_typed, *to_typed;
     struct path from, to;
     uint32_t to_top;                            /* in to, what follows the path as typed: the
@@ -29,6 +39,28 @@ struct transfer {
 static void fail_to(struct transfer *t, int error)
 {
     files_complain_inside(t->to_typed, path_text(&t->to) + t->to_top, vfs_error_text(error));
+}
+
+static void forget(struct target *target)
+{
+    if (target->known)
+        file_put(target->known);
+    target->known = NULL;
+}
+
+/* Gives what is at from the target's name, and lets go of the file that it replaced: the next copy
+ * may need the space. A later source can have the same target, and the same file open. */
+static int rename_to_target(struct transfer *t, struct path *from)
+{
+    struct target *own = t->target;
+    int r = vfs_rename_onto(path_text(from), path_text(&t->to), own->known);
+    if (r != 0)
+        return r;
+    own->placed = 1;
+    for (struct target *other = own + t->later; own->known && other >= own; other--)
+        if (other->known && file_same(other->known, own->known))
+            forget(other);                      /* own is the last one */
+    return 0;
 }
 
 /* Copies the contents of the file from to the file to, which it opens with flags. */
@@ -162,7 +194,8 @@ static int target_in_source(struct transfer *t)
 /* Copies the source to its new place, where there is nothing or, for a file, another file. The
  * copy is made under a temporary name next to it and renamed when it is complete. So what was
  * there stays until then, and a copy that fails, or that ends because QEMU is closed, never
- * looks like a whole one. Returns 0, or -1 after a message. */
+ * looks like a whole one. If something new has the target's name by then, that is a failure too.
+ * Returns 0, or -1 after a message. */
 static int copy(struct transfer *t)
 {
     struct vfs_stat st;
@@ -195,10 +228,9 @@ static int copy(struct transfer *t)
     path_text(&t->from)[t->from.len = top] = '\0';
     path_text(&temp)[temp.len = temp_top] = '\0';
     if (r == 0) {
-        r = vfs_rename(path_text(&temp), path_text(&t->to));
+        r = rename_to_target(t, &temp);
         if (r != 0)
             fail_to(t, r);
-        t->placed = r == 0;
     }
     if (r != 0) {
         /* The unfinished copy has to be there. If it is not found, something is wrong with the file
@@ -294,10 +326,8 @@ static void move(struct transfer *t)
     path_init(&moved);
     if (with_cwd > 0)
         r = moved_cwd(&moved, t);
-    if (r == 0) {
-        r = vfs_rename(path_text(&t->from), path_text(&t->to));
-        t->placed = r == 0;
-    }
+    if (r == 0)
+        r = rename_to_target(t, &t->from);
     if (r == 0 && with_cwd)
         path_set_cwd(&moved);                   /* it goes along */
     else if (r == VFS_ERR_CROSS_FS && with_cwd)
@@ -327,26 +357,27 @@ static int add_name(struct path *to, struct path *from)
 /* Would the source with that index land on another one? "mv a/x b/x dir" must not lose a/x, and
  * "mv a/x dir/x dir" not dir/x. A source that was placed is in the directory to now, and the
  * others are where they were. Returns 1 with the reason in *why, 0, or an error. */
-static int lands_on_source(const struct args *a, const char *placed, int index, struct path *to,
-                           struct transfer *t, const char **why)
+static int lands_on_source(const struct args *a, const struct target *targets, int index,
+                           struct path *to, struct transfer *t, const char **why)
 {
     int r = 0;
     for (int i = 0; i < a->count - 1 && r == 0; i++) {
         struct path source, went;
+        int placed = targets[i].placed;
         if (i == index)
             continue;
         r = path_resolve(&source, a->word[i]);
         path_init(&went);
-        if (r == 0 && placed[i]) {
+        if (r == 0 && placed) {
             r = path_copy(&went, to);
             if (r == 0)
                 r = add_name(&went, &source);
         }
         if (r == 0)
-            r = vfs_same(path_text(&t->to), path_text(placed[i] ? &went : &source));
+            r = vfs_same(path_text(&t->to), path_text(placed ? &went : &source));
         if (files_nowhere(r))
             r = 0;
-        *why = placed[i] ? "was just put there" : "is another source of this command";
+        *why = placed ? "was just put there" : "is another source of this command";
         path_free(&source);
         path_free(&went);
     }
@@ -356,13 +387,17 @@ static int lands_on_source(const struct args *a, const char *placed, int index, 
 /* May the source go to t->to? Checks what cp and mv have in common, and says what is wrong. */
 static int target_ok(struct transfer *t)
 {
-    struct vfs_stat st;
-    int same = 0, r = vfs_stat(path_text(&t->to), &st);
+    struct file *there;
+    int same = 0, r = t->target->error;
+    if (r == 0)
+        r = file_open(path_text(&t->to), VFS_READ, &there);
     if (r == 0) {
+        int known = t->target->known && file_same(there, t->target->known);
+        file_put(there);
         same = vfs_same(path_text(&t->from), path_text(&t->to));
         if (same < 0)
             r = same;
-        else if (!same && (t->type == VFS_DIR || st.type == VFS_DIR))
+        else if (!same && (t->type == VFS_DIR || !known))
             r = VFS_ERR_EXISTS;                 /* only a file replaces a file */
     } else if (r == VFS_ERR_NOT_FOUND && t->to.len > 0) {
         /* A new name. With a slash at its end it asks for a directory. */
@@ -378,14 +413,16 @@ static int target_ok(struct transfer *t)
 }
 
 /* cp or mv of the source with that index, to the path to or, with into, to its own name in that
- * directory. Sets placed[index] if it is there afterwards. */
-static void transfer(const struct args *a, char *placed, int index, struct path *to, int into,
-                     int moving)
+ * directory. */
+static void transfer(const struct args *a, struct target *targets, int index, struct path *to,
+                     int into, int moving)
 {
     const char *from_typed = a->word[index], *why = "";
     struct transfer t = {
         .moving = moving,
         .alone = a->count == 2,
+        .target = &targets[index],
+        .later = a->count - 2 - index,
         .from_typed = from_typed,
         .to_typed = a->word[a->count - 1],
         .to_top = to->len,
@@ -412,14 +449,13 @@ static void transfer(const struct args *a, char *placed, int index, struct path 
     if (to->len == 1 && t.to.len > 1)
         t.to_top = 0;                           /* to is "/": the name follows it without another */
     if (r == 0)
-        r = lands_on_source(a, placed, index, to, &t, &why);
+        r = lands_on_source(a, targets, index, to, &t, &why);
     if (r < 0)
         fail_to(&t, r);
     else if (r > 0)
         files_complain_inside(t.to_typed, path_text(&t.to) + t.to_top, why);
     else if (target_ok(&t))
         moving ? move(&t) : (void)copy(&t);
-    placed[index] = (char)t.placed;
     vfs_let_go(thread_current());
     path_free(&t.from);
     path_free(&t.to);
@@ -466,6 +502,37 @@ static int keeps_cwd(const struct args *a)
     return keeps;
 }
 
+/* Opens the files that are at the targets before the command changes anything. cp and mv replace
+ * those, but not one that gets a target's name while they run, even if another file had it at the
+ * start: the user may have put it there, and did not know when typing the command that it would go.
+ * An open file shows which one it is, also when it was removed or renamed. Each source lets go of
+ * its own when its turn is over. */
+static void look_at_targets(const struct args *a, struct target *targets, struct path *to, int into)
+{
+    for (int i = 0; i < a->count - 1; i++) {
+        struct target *t = &targets[i];
+        struct vfs_stat st;
+        struct path from, target;
+        *t = (struct target){ 0 };
+        path_init(&target);
+        int r = path_resolve(&from, a->word[i]);
+        if (r == 0)
+            r = path_copy(&target, to);
+        if (r == 0 && into)
+            r = add_name(&target, &from);
+        if (r == 0)
+            r = file_open(path_text(&target), VFS_READ, &t->known);
+        if (r == 0) {
+            file_stat(t->known, &st);
+            if (st.type == VFS_DIR)
+                forget(t);                      /* it is never replaced */
+        }
+        t->error = files_nowhere(r) ? 0 : r;
+        path_free(&from);
+        path_free(&target);
+    }
+}
+
 /* The target's path is worked out once, before anything changes. The current directory is there at
  * the start, if the sources need it, and this command does not move it before the last of them. But
  * Files can rename or delete it, or the target, between two sources. Then the paths of the others
@@ -473,7 +540,7 @@ static int keeps_cwd(const struct args *a)
 static void transfer_all(const struct args *a, int moving)
 {
     const char *typed = a->word[a->count - 1];
-    char placed[SHELL_LINE_MAX / 2] = { 0 };
+    struct target *targets = NULL;              /* on the heap: they are large for the stack */
     struct vfs_stat st;
     struct path to;
     if (!cwd_is_there(a))
@@ -486,14 +553,20 @@ static void transfer_all(const struct args *a, int moving)
         r = 0;                                  /* a new name */
     if (r == 0 && a->count > 2 && !into)
         r = VFS_ERR_NOT_DIR;
+    if (r == 0 && !(targets = kmalloc((uint32_t)a->count * sizeof(*targets))))
+        r = VFS_ERR_NO_MEMORY;
     if (r != 0) {
         files_fail(typed, r);
     } else if (!moving || a->count == 2 || keeps_cwd(a)) {
         if (into)
             path_normalize(&to);                /* "mv a b a/../dir" takes a away */
-        for (int i = 0; i < a->count - 1; i++)
-            transfer(a, placed, i, &to, into, moving);
+        look_at_targets(a, targets, &to, into);
+        for (int i = 0; i < a->count - 1; i++) {
+            transfer(a, targets, i, &to, into, moving);
+            forget(&targets[i]);
+        }
     }
+    kfree(targets);
     path_free(&to);
 }
 

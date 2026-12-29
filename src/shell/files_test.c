@@ -1,4 +1,5 @@
 #include "shell/files.h"
+#include "fs/file.h"
 #include "fs/filesystem.h"
 #include "fs/ramfs.h"
 #include "fs/vfs.h"
@@ -60,10 +61,13 @@ static int disk_keeps;                          /* removing fails */
 static int disk_dies;                           /* a write that fails takes the names along: */
 static int disk_dead;                           /* looking one up fails too from then on */
 static uint32_t disk_finds = NEVER;             /* so often it finds copy0.tmp, and then no more */
+static uint32_t disk_stumbles = NEVER;          /* looking up a name fails once, after so many */
+static struct vnode *disk_replaced;             /* by another file, and still open */
+static int disk_crowded;                        /* something was made while that was so */
 
 static void disk_repair(void)
 {
-    disk_space = disk_part = disk_bad = disk_finds = NEVER;
+    disk_space = disk_part = disk_bad = disk_finds = disk_stumbles = NEVER;
     disk_keeps = disk_dies = disk_dead = 0;
 }
 
@@ -76,7 +80,7 @@ static int disk_lookup(struct vnode *dir, const struct vfs_name *name, struct vn
 {
     static struct vfs_dirent e;
     uint64_t pos = 0;
-    if (disk_dead)
+    if (disk_dead || (disk_stumbles != NEVER && disk_stumbles-- == 0))     /* 0 becomes NEVER */
         return VFS_ERR_NO_MEMORY;
     while (ramfs->readdir(dir, &pos, &e) == 1) {
         uint32_t i = 0;
@@ -119,6 +123,29 @@ static int disk_remove(struct vnode *dir, struct vnode *node)
     return disk_keeps ? VFS_ERR_BUSY : ramfs->remove(dir, node);
 }
 
+static int disk_create(struct vnode *dir, const struct vfs_name *name, enum vfs_type type,
+                       struct vnode **out)
+{
+    disk_crowded |= disk_replaced != NULL;
+    return ramfs->create(dir, name, type, out);
+}
+
+static int disk_rename(struct vnode *node, struct vnode *from_dir, struct vnode *to_dir,
+                       const struct vfs_name *name, struct vnode *replaced)
+{
+    int r = ramfs->rename(node, from_dir, to_dir, name, replaced);
+    if (r == 0 && replaced)
+        disk_replaced = replaced;
+    return r;
+}
+
+static void disk_release(struct vnode *node)
+{
+    if (node == disk_replaced)
+        disk_replaced = NULL;
+    ramfs->release(node);
+}
+
 static int mount_new(const char *path, int disk)
 {
     struct filesystem *fs = ramfs_create();
@@ -131,6 +158,9 @@ static int mount_new(const char *path, int disk)
         disk_ops.write = disk_write;
         disk_ops.read = disk_read;
         disk_ops.remove = disk_remove;
+        disk_ops.create = disk_create;
+        disk_ops.rename = disk_rename;
+        disk_ops.release = disk_release;
         fs->ops = &disk_ops;
     }
     int r = vfs_mkdir(path);
@@ -741,6 +771,175 @@ static int test_copy_meanwhile(void)
     return 0;
 }
 
+/* cp stops if it cannot find out what is at the target. If it went on, it could say that something
+ * is there although nothing is, or replace a file that it does not know of. */
+static int test_look_fails(void)
+{
+    for (int old = 0; old < 2; old++) {
+        int r = -1;
+        for (uint32_t n = 0; r != 1; n++) {
+            CHECK(make("/fstest/f", 1) && (!old || make("/fstest/m/new", 2)));
+            disk_stumbles = n;
+            r = run("cp f m/new");
+            int failed = disk_stumbles == NEVER;
+            disk_stumbles = NEVER;
+            CHECK(r == (failed ? -1 : 1) && (r == 1 || count("/fstest/m") == old));
+            CHECK(r == -1 ? !old || is("/fstest/m/new", 2) : is("/fstest/m/new", 1));
+        }
+        WORKS("rm f m/new");
+    }
+    return 0;
+}
+
+/* A file that was replaced is let go of before the next copy is made, which may need its space,
+ * also if two sources have the same target. */
+static int test_replaced_space(void)
+{
+    WORKS("mkdir d");
+    CHECK(make("/fstest/f", 1) && make("/fstest/g", 1) && make("/fstest/d/f", 2));
+    CHECK(make("/fstest/m/f", 3) && make("/fstest/m/g", 3));
+    disk_crowded = 0;
+    FAILS("cp f g d/f m");                      /* m/f was just put there */
+    CHECK(!disk_crowded && is("/fstest/m/f", 1) && is("/fstest/m/g", 1));
+    FAILS("cp none d/f m");                     /* the first one did not take the target */
+    CHECK(is("/fstest/m/f", 2));
+    WORKS("rm -r d f g m/f m/g");
+    return 0;
+}
+
+/* A user who gives the file mine the name of a command's target while the command runs, so many
+ * turns after it has begun, and before that removes what was there at the start. result is 0 if
+ * mine has the name then. */
+static struct {
+    const char *kept;                           /* what mv keeps, or NULL for cp */
+    char copy[24], mine[24], old[24];
+    const char *target;
+    enum { NOTHING, A_FILE, A_FOLDER } was;     /* at the target */
+    int wait, result;
+} taker;
+
+/* Has the command looked at its targets? The first thing that mv does then is to keep its source,
+ * and cp makes its copy. */
+static int has_begun(void)
+{
+    if (!taker.kept)
+        return there(taker.copy);
+    int r = vfs_open(taker.kept, VFS_WRITE);
+    if (r >= 0)
+        vfs_close(r);
+    return r == VFS_ERR_KEPT;
+}
+
+/* Removes what was at the target, an empty file or folder, but not what the command put there. */
+static int make_way(void)
+{
+    struct vfs_stat st;
+    if (taker.was == NOTHING)
+        return 0;
+    if (taker.was == A_FOLDER)                  /* the command cannot replace it */
+        return __atomic_load_n(&stop_changing, __ATOMIC_RELAXED) ? VFS_ERR_EXISTS
+                                                                 : vfs_rmdir(taker.target);
+    int r = vfs_rename(taker.target, taker.old);
+    if (r != 0)
+        return r;
+    if (vfs_stat(taker.old, &st) == 0 && st.size == 0)
+        return vfs_unlink(taker.old);
+    vfs_rename(taker.old, taker.target);
+    return VFS_ERR_EXISTS;
+}
+
+static void take_name(void *arg)
+{
+    (void)arg;
+    while (!__atomic_load_n(&stop_changing, __ATOMIC_RELAXED) && !has_begun())
+        thread_yield();
+    for (int i = 0; i < taker.wait && !__atomic_load_n(&stop_changing, __ATOMIC_RELAXED); i++)
+        thread_yield();
+    taker.result = make_way();
+    if (taker.result == 0)
+        taker.result = vfs_rename_onto(taker.mine, taker.target, NULL);
+}
+
+/* cp and mv replace the files that were there when they began, and no other. One that gets the name
+ * later, at any moment until the command is over, stays: then the command fails, the source is
+ * whole, and the copy goes. That is so whether the name was free at the start or not. */
+static int test_name_taken(void)
+{
+    static const struct {
+        const char *line, *kept, *source, *target;
+        int was;
+    } takes[] = {
+        { "cp f m/new", NULL, "/fstest/f", "/fstest/m/NEW", NOTHING },
+        { "mv f m/new", "/fstest/f", "/fstest/f", "/fstest/m/New", NOTHING },
+        { "cp f t/new", NULL, "/fstest/f", "/fstest/t/new", NOTHING },
+        { "mv f t/new", "/fstest/f", "/fstest/f", "/fstest/t/new", NOTHING },
+        { "cp -r d m/new", "/fstest/d/f", "/fstest/d/f", "/fstest/m/neW", NOTHING },
+        { "mv d t/new", "/fstest/d/f", "/fstest/d/f", "/fstest/t/new", NOTHING },
+        { "cp g f m", NULL, "/fstest/f", "/fstest/m/F", NOTHING },  /* while it copies g, too */
+        { "mv g f t", "/fstest/g", "/fstest/f", "/fstest/t/f", NOTHING },
+        { "cp f m/new", NULL, "/fstest/f", "/fstest/m/New", A_FILE },
+        { "mv f m/new", "/fstest/f", "/fstest/f", "/fstest/m/new", A_FILE },
+        { "cp g f m", NULL, "/fstest/f", "/fstest/m/f", A_FILE },
+        { "mv g f t", "/fstest/g", "/fstest/f", "/fstest/t/f", A_FILE },
+        { "cp g f m", NULL, "/fstest/f", "/fstest/m/F", A_FOLDER },
+        { "mv g f t", "/fstest/g", "/fstest/f", "/fstest/t/f", A_FOLDER },
+    };
+    int refused = 0, losses = 0;
+    for (unsigned i = 0; i < sizeof(takes) / sizeof(takes[0]); i++) {
+        const char *line = takes[i].line, *source = takes[i].source;
+        int moving = line[0] == 'm', dir = strcmp(source, "/fstest/d/f") == 0, before = refused;
+        taker.kept = takes[i].kept;
+        taker.target = takes[i].target;
+        taker.was = takes[i].was;
+        ksnprintf(taker.copy, sizeof(taker.copy), "/fstest/%c/copy0.tmp", taker.target[8]);
+        ksnprintf(taker.mine, sizeof(taker.mine), "/fstest/%c/mine", taker.target[8]);
+        ksnprintf(taker.old, sizeof(taker.old), "/fstest/%c/old", taker.target[8]);
+        /* Later by a turn each time, until the command is quicker. On a busy PC it can be that in
+         * the first round already: then once more. */
+        int late = 0;
+        for (taker.wait = 0; refused == before || !late; ) {
+            WORKS("mkdir d t");
+            CHECK(make("/fstest/f", 1) && make("/fstest/g", 2) && make("/fstest/d/f", 1) &&
+                  make(taker.mine, 3));
+            CHECK(taker.was != A_FILE || make_empty(taker.target, 0));
+            CHECK(taker.was != A_FOLDER || vfs_mkdir(taker.target) == 0);
+            stop_changing = 0;
+            files_quiet(refused > 0);           /* the smoke test looks for one message */
+            mutex_yield_always(1);
+            struct thread *t = thread_create("user", take_name, NULL);
+            int r = t ? run(line) : 0;
+            __atomic_store_n(&stop_changing, 1, __ATOMIC_RELAXED);
+            mutex_yield_always(0);
+            files_quiet(1);
+            if (t)
+                thread_join(t);
+            late = taker.result != 0;
+            CHECK(r != 0 && !there(taker.copy));
+            if (!late) {
+                CHECK(r == -1 && is(taker.target, 3) && is(source, 1));
+                refused++;
+                CHECK(++taker.wait < 1000);
+            } else {
+                CHECK(++losses < 200);
+                CHECK(is(taker.mine, 3));
+                CHECK(taker.result == VFS_ERR_EXISTS ||
+                      (taker.result == VFS_ERR_KEPT && taker.was == A_FILE));
+                if (r == -1 && taker.was == A_FOLDER) {
+                    CHECK(count(taker.target) == 0 && there(taker.target) && is(source, 1));
+                } else {
+                    CHECK(r == 1 && there(source) == !moving);
+                    CHECK(dir ? count(taker.target) == 1 : is(taker.target, 1));
+                }
+            }
+            run("rm -r d f g t m/mine m/new m/f m/g");  /* some of them are there */
+            CHECK(count("/fstest/m") == 0 && count("/fstest") == 1);
+        }
+    }
+    kprintf("fstest: cp and mv left another file alone that took a target's name %d times\n",
+            refused);
+    return 0;
+}
+
 /* As soon as rm has begun, moves its directory away and another one to the same path. */
 static void replace_directory(void *arg)
 {
@@ -816,8 +1015,9 @@ int files_test(void)
         r = mount_new(BASE "/m", 1);
     heap_get_stats(&before);
     if (r != 0 || test_same_file() != 0 || test_failures() != 0 || test_directories() != 0 ||
-        test_cwd() != 0 || test_deep(path) != 0 || test_meanwhile() != 0 ||
-        test_copy_meanwhile() != 0 || test_rm_meanwhile() != 0 || test_cat() != 0)
+        test_cwd() != 0 || test_deep(path) != 0 || test_look_fails() != 0 ||
+        test_replaced_space() != 0 || test_meanwhile() != 0 || test_copy_meanwhile() != 0 ||
+        test_name_taken() != 0 || test_rm_meanwhile() != 0 || test_cat() != 0)
         r = -1;
     heap_get_stats(&after);
     files_quiet(0);
