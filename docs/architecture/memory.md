@@ -227,10 +227,10 @@ about 5.1 MiB of RAM; `-m 5M` is just too little.
   these ranges `uncached`.
 - **Self-test.** `vmm_self_test()` runs right after `vmm_init`. In the last 4 MiB it maps a
   frame at a second address and checks that both addresses reach the same memory, that
-  `vmm_translate` finds it, and that pages below `0xC0000000`, unaligned addresses, a second
-  mapping of the page and an address in the direct map's highest 4 MiB page are refused. With
-  RAM up to 4 MiB (`-m 4M`) the direct map has no 4 MiB page, and that last check is left out.
-  Then it unmaps the page, checks that it is gone, and gives back the frame. A failure panics.
+  `vmm_translate` finds it, and that pages below `0xC0000000`, in the direct map and in the
+  guard below a thread's stack, unaligned addresses and a second mapping of the page are
+  refused. Then it unmaps the page, checks that it is gone, and gives back the frame. A failure
+  panics.
 - **`vm`** prints whether paging is on, read from `CR0` and `CR4` when it runs, and walks the
   page tables, printing each range of addresses that is mapped alike:
 

@@ -772,6 +772,9 @@ static void test_page_tables(void)
               vmm_map(slot + KSTACK_SIZE, RAM_START, VMM_WRITE) == 0 &&
               vmm_map(slot + 2 * KSTACK_SIZE - VMM_PAGE_SIZE, RAM_START, VMM_WRITE) == 0,
               "the stack at %lx has no guard, or is one", (unsigned long)slot);
+    CHECK(vmm_map(VMM_STACKS_START - 2 * KSTACK_SIZE, RAM_START, VMM_WRITE) == 0 &&
+          vmm_map(VMM_STACKS_END, RAM_START, VMM_WRITE) == 0,
+          "a page beside the stacks' part counts as a guard");
     CHECK(pmm_used_frames() == used, "the page tables changed");
     check_kernel_entries();
 }
@@ -1196,6 +1199,17 @@ static void test_module_list_out_of_reach(void)
     bootinfo_init(BOOT_DATA);
 }
 
+/* One more than fit into the direct map. With a few more the size of the list would overflow. */
+static void test_too_many_modules(void)
+{
+    make_ram(RAM_FRAMES);
+    struct multiboot_info *info = phys_to_virt(BOOT_DATA);
+    info->flags = MB_INFO_MODS;
+    info->mods_count = DIRECT_MAP_SIZE / sizeof(struct multiboot_module) + 1;
+    expected = "The boot loader reports 16777217 modules.";
+    bootinfo_init(BOOT_DATA);
+}
+
 static void test_loader_name_out_of_reach(void)
 {
     make_ram(RAM_FRAMES);
@@ -1292,6 +1306,14 @@ static void test_module_too_large(void)
     initrd_unpack(info, 0);
     CHECK(unpacked == phys_to_virt(mods[1].mod_start), "the archive was not unpacked");
     CHECK(pmm_free_frames() == MUCH_RAM, "%u page frames are free", pmm_free_frames());
+    CHECK(pmm_release_module(1) == 0 && pmm_free_frames() == MUCH_RAM,
+          "a module's memory was given back twice");
+
+    /* If the other one is no archive, the message is about the one that is out of reach. */
+    *(char *)phys_to_virt(mods[1].mod_start) = 'x';
+    to_print = "Initial files: a boot module ends above 256 MiB, out of reach\n";
+    initrd_unpack(info, 0);
+    CHECK(!to_print, "no message about the first of two modules");
 
     /* Alone it gets a message. It begins in reserved memory here, which must stay reserved. */
     info->mods_count = 1;
@@ -1325,6 +1347,14 @@ static void test_module_leaves_too_little(void)
     expected = "No RAM left below 256 MiB for the kernel's page tables.\n"
                "Boot modules, such as the initial files, take 260356 KiB of it.";
     end_with_direct_map(TABLES - 1);
+}
+
+/* Without modules it is the machine that has too little. */
+static void test_too_little_ram(void)
+{
+    make_ram(4);
+    expected = "The machine has too little RAM for the kernel's page tables.";
+    vmm_init();
 }
 
 /* The self-test needs one more. */
@@ -1432,11 +1462,13 @@ static const struct {
     { "a module that is too large", test_module_too_large, 1, 0 },
     { "panic: a module takes the page tables' memory", test_module_leaves_too_little, 1, 1 },
     { "panic: a module leaves one page too little", test_module_leaves_no_test_page, 1, 1 },
+    { "panic: too little RAM for the page tables", test_too_little_ram, 1, 1 },
     { "the boot loader's name", test_loader_name, 1, 0 },
     { "panic: the boot information out of reach", test_boot_info_out_of_reach, 1, 1 },
     { "panic: boot data out of the kernel's reach", test_boot_data_out_of_reach, 1, 1 },
     { "panic: the memory map out of reach", test_memory_map_out_of_reach, 1, 1 },
     { "panic: the list of modules out of reach", test_module_list_out_of_reach, 1, 1 },
+    { "panic: too many modules", test_too_many_modules, 1, 1 },
     { "panic: the boot loader's name out of reach", test_loader_name_out_of_reach, 1, 1 },
     { "panic: a module's command line out of reach", test_module_out_of_reach, 1, 1 },
     { "panic: a pointer for RAM above the direct map", test_phys_to_virt_out_of_range, 1, 1 },
