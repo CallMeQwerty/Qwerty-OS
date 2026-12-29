@@ -147,7 +147,7 @@ In the order in which they may be locked:
 | Mutex | Where | What it protects |
 | --- | --- | --- |
 | `thread test` | `kernel/thread_stress.c` | Only what `threadtest` counts |
-| `file systems` | `fs/vfs.c` | The tree, the mounts, the descriptors, and all file systems below them. Every public function holds it from start to end |
+| `file systems` | `fs/vfs.c` | The tree, the mounts, the open files, and all file systems below them. Every public function holds it from start to end |
 | `disks` | `drivers/block.c` | The IDE channels and their drives, for one transfer or flush |
 | `kernel heap` | `kernel/heap.c` | All of the heap |
 | `page tables` | `kernel/vmm.c` | The page directory and the page tables |
@@ -196,6 +196,7 @@ What has no lock belongs to one thread, or needs none:
 | The ticks | Any thread and any handler reads them. Only the timer's handler writes them, a whole 32-bit word at once |
 | What the boot loader reported | Any thread: nothing changes it after the boot |
 | The scheduler's data, wait queues | Any thread and any handler: interrupts are off |
+| Handle tables, and how often an object is held (`kernel/handles.c`) | Any thread: interrupts are off. No handler, because the end of an object can wait |
 | `heap_fail_after` | One thread at a time, and only that one's allocations fail |
 | `tree_list` and `tree_count` | `main` only: their buffer is there once |
 

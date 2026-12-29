@@ -22,15 +22,15 @@
  * damaged.
  *
  * Any thread may call it. One call runs at a time, whichever file system it is for, so a call sees
- * the others as a whole or not at all. The descriptors are shared, and so is the position of each:
- * two threads that read from one descriptor each get a part. Interrupt handlers must never call
- * the VFS. */
+ * the others as a whole or not at all. All threads share the descriptors, and the position of each:
+ * two threads that read from one descriptor each get a part. fs/file.h is for who needs open files
+ * of its own. Interrupt handlers must never call the VFS. */
 
 struct thread;
 
 #define VFS_NAME_MAX  255                       /* bytes in one name of a path, at most */
 #define VFS_SIZE_MAX  0xFFFFFFFFu               /* bytes in one file, at most, as on FAT32 */
-#define VFS_OPEN_MAX  64                        /* descriptors in a table */
+#define VFS_OPEN_MAX  64                        /* descriptors open at once */
 #define VFS_MOUNT_MAX 8                         /* file systems mounted at once */
 
 enum vfs_error {

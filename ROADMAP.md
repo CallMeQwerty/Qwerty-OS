@@ -153,6 +153,8 @@ release of its own. Its first three items make every later change faster to test
 - [#23] User-space C library and SDK
 - [#24] Window server API for programs
 - [#64] Move the kernel to the higher half
+- [#155] Stop a running command with Ctrl+C
+- [#160] Save the FPU state of each thread
 
 The milestone starts with a short polish round, without a release of its own:
 
@@ -316,3 +318,5 @@ updates this file too. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 [#139]: https://github.com/CallMeQwerty/Qwerty-OS/issues/139
 [#140]: https://github.com/CallMeQwerty/Qwerty-OS/issues/140
 [#141]: https://github.com/CallMeQwerty/Qwerty-OS/issues/141
+[#155]: https://github.com/CallMeQwerty/Qwerty-OS/issues/155
+[#160]: https://github.com/CallMeQwerty/Qwerty-OS/issues/160

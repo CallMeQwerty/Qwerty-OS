@@ -1,9 +1,9 @@
 /* Runs the scheduler and the mutexes, src/kernel/thread.c and mutex.c, on the host, and with them
- * code that several threads use: the page frames, the page tables, the disks, the clock, the
- * console, and what is between `main` and the shell. The threads are contexts of the C library.
- * Interrupts come at random, at any branch and before any access to memory in the kernel's code
- * while it has them on. That is far more often than in QEMU, in places that a tick hardly ever
- * finds there, and in another order with every seed.
+ * code that several threads use: the handles, the page frames, the page tables, the disks, the
+ * clock, the console, and what is between `main` and the shell. The threads are contexts of the C
+ * library. Interrupts come at random, at any branch and before any access to memory in the
+ * kernel's code while it has them on. That is far more often than in QEMU, in places that a tick
+ * hardly ever finds there, and in another order with every seed.
  *
  * Each test runs in a process of its own, because the scheduler has no way to start over. */
 #include "arch/x86/boot.h"
@@ -18,6 +18,7 @@
 #include "drivers/timer.h"
 #include "drivers/vga.h"
 #include "kernel/console.h"
+#include "kernel/handles.h"
 #include "kernel/heap.h"
 #include "kernel/kstack.h"
 #include "kernel/mutex.h"
@@ -661,6 +662,81 @@ static void test_page_frames(void)
     }
 }
 
+/* All threads open, use, copy and close the same few handles. */
+#define HANDLES 4                               /* so few that the threads always meet */
+#define THINGS  (WORKERS * ROUNDS)
+
+static struct handle_table handles;
+static struct thing {
+    struct object object;
+    int ended;
+} things[THINGS];
+static int made;
+
+static void end_thing(struct object *o)
+{
+    struct thing *t = (struct thing *)o;
+    CHECK(o->holds == 0 && !t->ended, "an object ended twice, or while it is held");
+    t->ended = 1;
+}
+
+static const struct object_type thing_type = { end_thing }, other_type = { end_thing };
+
+static void use_handles(void *arg)
+{
+    (void)arg;
+    for (int i = 0; i < ROUNDS; i++) {
+        int handle = handle_reserve(&handles);
+        if (handle >= 0) {
+            struct thing *new = &things[made++];
+            object_init(&new->object, &thing_type);
+            handle_set(&handles, handle, &new->object);
+        }
+
+        struct object *o = handle_get(&handles, (int)rnd(HANDLES), rnd(2) ? &thing_type : NULL);
+        if (o) {
+            thread_yield();                     /* others may close it, and it must stay */
+            CHECK(!((struct thing *)o)->ended, "an object ended while a thread used it");
+            handle = handle_reserve(&handles);
+            if (handle >= 0) {                  /* a second handle for the same */
+                object_hold(o);
+                handle_set(&handles, handle, o);
+            }
+            object_put(o);
+        }
+        handle_close(&handles, (int)rnd(HANDLES));
+    }
+}
+
+static void test_handles(void)
+{
+    struct object filler;
+    object_init(&filler, &other_type);
+    for (int i = 0; i < HANDLE_MAX; i++)
+        CHECK(handle_reserve(&handles) == i, "handle %d is not free", i);
+    CHECK(handle_reserve(&handles) == -1, "a full table has a free handle");
+    CHECK(!handle_get(&handles, 0, NULL) && handle_close(&handles, 0) == -1,
+          "a handle that is only reserved is open");
+    for (int i = 0; i < HANDLES; i++)
+        handle_cancel(&handles, i);
+    for (int i = HANDLES; i < HANDLE_MAX; i++) {
+        object_hold(&filler);
+        handle_set(&handles, i, &filler);
+    }
+    CHECK(!handle_get(&handles, HANDLES, &thing_type), "a handle leads to another type");
+    CHECK(!handle_get(&handles, -1, NULL) && !handle_get(&handles, HANDLE_MAX, NULL) &&
+          handle_close(&handles, -1) == -1 && handle_close(&handles, HANDLE_MAX) == -1,
+          "a number outside the table is a handle");
+
+    run(use_handles, WORKERS);
+    CHECK(filler.holds == HANDLE_MAX - HANDLES + 1, "%u holds on what nobody used", filler.holds);
+    handle_close_all(&handles);
+    CHECK(filler.holds == 1, "%u holds after all handles were closed", filler.holds);
+    for (int i = 0; i < made; i++)
+        CHECK(things[i].ended, "an object is left, held %u times", things[i].object.holds);
+    CHECK(made > ROUNDS, "only %d objects", made);
+}
+
 /* All threads map a page in the same 4 MiB, where there is no page table yet, and go on with the
  * next 4 MiB. */
 #define AREAS     50
@@ -1296,6 +1372,22 @@ static void test_unlocked_in_wrong_order(void)
     mutex_unlock(&outer);
 }
 
+static void test_put_too_often(void)
+{
+    expected = "An object was put back more often than it was held";
+    struct thing *t = &things[0];
+    object_init(&t->object, &thing_type);
+    object_put(&t->object);
+    object_put(&t->object);
+}
+
+static void test_set_without_reserve(void)
+{
+    expected = "A handle is set that is not reserved";
+    object_init(&things[0].object, &thing_type);
+    handle_set(&handles, 0, &things[0].object);
+}
+
 static void end_with_lock(void *arg)
 {
     (void)arg;
@@ -1389,6 +1481,7 @@ static const struct {
     { "a wait with a limit", test_limits, 1, 0 },
     { "one tick each, in turn", test_turns, 1, 0 },
     { "threads end and leave nothing", test_exit, 10, 0 },
+    { "handles for several threads", test_handles, SEEDS, 0 },
     { "page frames for several threads", test_page_frames, SEEDS, 0 },
     { "page tables for several threads", test_page_tables, SEEDS, 0 },
     { "device memory for several threads", test_devices, SEEDS, 0 },
@@ -1407,6 +1500,8 @@ static const struct {
     { "panic: a lock taken twice", test_locked_twice, 1, 1 },
     { "panic: a lock that another holds unlocked", test_unlocked_by_another, 1, 1 },
     { "panic: locks unlocked in the wrong order", test_unlocked_in_wrong_order, 1, 1 },
+    { "panic: an object put back too often", test_put_too_often, 1, 1 },
+    { "panic: a handle set that is not reserved", test_set_without_reserve, 1, 1 },
     { "panic: a thread ends with a lock", test_exit_with_lock, 1, 1 },
     { "panic: a join with a lock", test_join_with_lock, 1, 1 },
     { "panic: a thread joins itself", test_join_itself, 1, 1 },

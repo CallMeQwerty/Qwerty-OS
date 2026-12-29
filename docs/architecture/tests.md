@@ -473,13 +473,14 @@ does. Each request must run there, one at a time, and be done when its thread go
 wake `main` at once and not only with the next tick. When they never stop asking, `main` must still
 get back to its events after each request.
 
-Five more parts run code that is only right with its lock, or with interrupts off: several
-threads take and free page frames (`kernel/pmm.c`), map pages where there is no page table yet,
-map device memory (both `kernel/vmm.c`), use two disks whose driver counts its callers
-(`drivers/block.c`), and read the clock (`drivers/rtc.c`). No frame may be handed out twice or get
-lost, each page must lead to its own frame, and the clock must always say the same time. The part
-with the devices also checks where one can grow, and that a full area refuses the next one and
-keeps the others.
+Six more parts run code that is only right with its lock, or with interrupts off: several threads
+open, use and close the same few handles (`kernel/handles.c`), take and free page frames
+(`kernel/pmm.c`), map pages where there is no page table yet, map device memory (both
+`kernel/vmm.c`), use two disks whose driver counts its callers (`drivers/block.c`), and read the
+clock (`drivers/rtc.c`). What a handle leads to must end once, and not while a thread uses it. No
+frame may be handed out twice or get lost, each page must lead to its own frame, and the clock
+must always say the same time. The part with the devices also checks where one can grow, and that
+a full area refuses the next one and keeps the others.
 
 For the desktop beside a command there are two more. Two threads print while `main` scrolls and
 paints like the Terminal, only the rows that the console names (`kernel/console.c`). In the end

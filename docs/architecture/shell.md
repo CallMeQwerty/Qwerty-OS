@@ -117,8 +117,9 @@ nothing is in the way. Closing the QEMU window asks nobody.
 `shell/files.c` has the commands for files, on top of `fs/vfs.h`
 ([File systems](filesystem.md)). They have a table of their own, with how many arguments each
 takes and whether it knows `-r`; `files_run` checks both before it calls the command. `cp` and
-`mv` are in `shell/transfer.c`, and `shell/path.c` has the current directory. What the apps can
-use too is in `fs/`: `struct path` in `path.c`, and removing a whole tree in `tree.c`.
+`mv` are in `shell/transfer.c`, and `shell/path.c` has the shell's current directory. What others
+can use too is in `fs/`: `struct path` in `path.c`, current directories in `cwd.c`, and removing a
+whole tree in `tree.c`.
 
 ```text
 > mkdir docs "my files"
