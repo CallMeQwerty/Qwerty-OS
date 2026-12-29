@@ -19,10 +19,14 @@
 #define PAGES    16u
 #define BYTES    (PAGES * VMM_PAGE_SIZE)
 #define TICKS    20u
+#define LIMIT    (10 * TIMER_HZ)                /* the way out if something else went wrong */
 #define AT       (0x40000000u - 8 * VMM_PAGE_SIZE)  /* the pages need two page tables */
 
 static const char *failure;                     /* the first one, or NULL */
-static volatile int first_has_pages;            /* the first program does */
+/* The first program keeps its pages until the thread without an address space has looked for them,
+ * and that one goes on until it has. So nothing depends on who gets how much time. */
+static volatile enum { NOT_YET, HAS_PAGES, OVER } first;
+static volatile int looked;
 
 static void expect(int ok, const char *what)
 {
@@ -30,11 +34,12 @@ static void expect(int ok, const char *what)
         failure = what;
 }
 
-/* Copies all pages out and in again until some ticks have passed. */
+/* Copies all pages out and in again, at least once, and until some ticks have passed. */
 static void copy_a_lot(uint32_t number, uint32_t *mine, uint32_t *found)
 {
     const uint32_t begin = timer_ticks();
-    for (uint32_t round = 0; timer_ticks() - begin < TICKS; round++) {
+    uint32_t round = 0;
+    do {
         for (uint32_t i = 0; i < BYTES / 4; i++)
             mine[i] = (number << 28) + (round << 16) + i;
         expect(copy_out(AT, mine, BYTES) == 0, "a program's pages could not be written");
@@ -42,7 +47,8 @@ static void copy_a_lot(uint32_t number, uint32_t *mine, uint32_t *found)
             thread_yield();
         expect(copy_in(found, AT, BYTES) == 0, "a program's pages could not be read");
         expect(memcmp(mine, found, BYTES) == 0, "a program's pages have other contents");
-    }
+        round++;
+    } while (timer_ticks() - begin < TICKS);
 }
 
 /* What a program may name, and the kernel must refuse. */
@@ -81,25 +87,29 @@ static void use_pages(uint32_t number, uint32_t *mine, uint32_t *found)
     expect(copy_in(found, AT, BYTES) == 0 && memcmp(mine, found, BYTES) == 0,
            "new pages are not zeros");
     if (number == 0)
-        first_has_pages = 1;
+        first = HAS_PAGES;
     copy_a_lot(number, mine, found);
-    if (number == 0)
-        first_has_pages = 0;
+    const uint32_t begin = timer_ticks();
+    while (number == 0 && !looked && timer_ticks() - begin < LIMIT)
+        thread_yield();
     name_bad_addresses(mine, found);
 }
 
 static void be_a_program(void *arg)
 {
+    const uint32_t number = (uint32_t)(uintptr_t)arg;
     struct space space;
     uint32_t *mine = kmalloc(BYTES), *found = kmalloc(BYTES);
     if (mine && found && space_create(&space) == 0) {
         thread_use_space(&space);
-        use_pages((uint32_t)(uintptr_t)arg, mine, found);
+        use_pages(number, mine, found);
         thread_use_space(NULL);
         space_destroy(&space);
     } else {
         expect(0, "no memory for an address space");
     }
+    if (number == 0)
+        first = OVER;
     kfree(found);
     kfree(mine);
 }
@@ -107,9 +117,10 @@ static void be_a_program(void *arg)
 const char *space_stress_test(void)
 {
     struct thread *program[PROGRAMS];
-    uint32_t made = 0, looks = 0, word;
+    uint32_t made = 0, word;
     failure = NULL;
-    first_has_pages = 0;
+    first = NOT_YET;
+    looked = 0;
     for (; made < PROGRAMS; made++) {
         program[made] = thread_create("program", be_a_program, (void *)(uintptr_t)made);
         if (!program[made]) {
@@ -119,14 +130,16 @@ const char *space_stress_test(void)
     }
     /* This thread has no address space, so it must not see theirs. */
     const uint32_t begin = timer_ticks();
-    while (timer_ticks() - begin < TICKS) {
+    while (made > 0 && first != OVER && timer_ticks() - begin < LIMIT) {
         thread_yield();
-        looks += first_has_pages;
+        const int there = first == HAS_PAGES;
         expect(copy_in(&word, AT, sizeof(word)) == -1, "a thread sees a program's page");
+        if (there)
+            looked = 1;
     }
     for (uint32_t i = 0; i < made; i++)
         thread_join(program[i]);
-    expect(looks > 0, "no program ran beside a thread without an address space");
+    expect(looked, "no program ran beside a thread without an address space");
     if (!failure)
         kprintf("threadtest: %u threads used the same addresses, each with its own memory\n",
                 PROGRAMS);
