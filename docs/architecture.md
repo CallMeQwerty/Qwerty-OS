@@ -35,6 +35,8 @@ updates that file.
 - [Widget toolkit](architecture/widgets.md): the controls that windows are built from
 - [Apps and settings](architecture/apps.md): the app registry, the start menu, the apps'
   windows, and the settings with their change listeners
+- [Programs and the SDK](architecture/programs.md): the system calls, the C library and how a
+  program is built. Nothing can run one yet
 - [Test harness](architecture/tests.md): the smoke test, the GUI tests and the host tests
 
 A new subsystem gets a new file there and a line in this list.

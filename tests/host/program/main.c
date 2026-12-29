@@ -1,0 +1,109 @@
+/* Runs on Linux under tests/host/program_test.py, which plays the kernel, and only there: to Linux
+ * the numbers of our system calls mean something else, such as chmod.
+ *
+ * It makes every call once, with arguments that the test knows, and looks at the results. */
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <qwerty/sys.h>
+
+static uint32_t zeros[2000];
+static uint32_t data[3] = { 1, 2, 3 };
+static const char text[] = "constant";
+
+static void say(const char *s)
+{
+    sys_write(SYS_HANDLE_OUT, s, strlen(s));
+}
+
+static void check(int ok, const char *what)
+{
+    if (ok)
+        return;
+    say("FAIL ");
+    say(what);
+    say("\n");
+    sys_exit(1);
+}
+#define CHECK(what) check(what, #what)
+
+static void test_start(int argc, char **argv, char **env)
+{
+    uint32_t flags;
+    __asm__ ("pushf; pop %0" : "=r"(flags));
+    CHECK(!(flags & 0x400));                    /* the direction flag */
+    for (int i = 0; i < 2000; i++)
+        CHECK(zeros[i] == 0);
+    CHECK(data[0] == 1 && data[2] == 3 && strcmp(text, "constant") == 0);
+    CHECK(argc == 4 && strcmp(argv[0], "/bin/calls") == 0 && strcmp(argv[1], "one") == 0);
+    CHECK(argv[2][0] == '\0' && strcmp(argv[3], "with a space") == 0 && !argv[4]);
+    CHECK(strcmp(env[0], "HOME=/disk") == 0 && strcmp(env[1], "EMPTY=") == 0 && !env[2]);
+    CHECK(strcmp(getenv("HOME"), "/disk") == 0 && strcmp(getenv("EMPTY"), "") == 0);
+    CHECK(!getenv("HOM") && !getenv("HOME=") && !getenv("NONE"));
+}
+
+/* The results and what the test puts into memory are other values for each call. */
+static void test_calls(void)
+{
+    static char *const args[] = { "a", "b", NULL };
+    static char *const env[] = { "C=d", NULL };
+    char buf[16];
+    uint64_t now = 0;
+    int64_t offset = -5000000000;
+    int32_t status = 0;
+    void *address = NULL;
+    struct sys_stat st;
+    struct sys_date date;
+    static struct sys_dirent entries[3];
+
+    CHECK(sys_sleep(4000000000u) == 0);
+    CHECK(sys_time(&now) == 0 && now == 0x123456789ABCull);
+    CHECK(sys_date(&date) == 0 && date.year == 2026 && date.month == 12 && date.day == 29 &&
+          date.hour == 13 && date.minute == 14 && date.second == 15);
+    CHECK(sys_spawn("/bin/x", args, env, (int32_t[3]){ 0, -1, 7 }) == 40);
+    CHECK(sys_wait(40, &status) == SYS_ENDED_FAULT && status == 14);
+    CHECK(sys_wait(41, NULL) == SYS_ENDED_EXIT);
+    CHECK(sys_open("/file", SYS_OPEN_READ | SYS_OPEN_WRITE | SYS_OPEN_CREATE) == 42);
+    memset(buf, 'x', sizeof(buf));
+    CHECK(sys_read(42, buf, 10) == 5 && memcmp(buf, "bytesx", 6) == 0);
+    CHECK(sys_seek(42, &offset, SYS_SEEK_END) == 0 && offset == 6000000000);
+    CHECK(sys_truncate(42, 3000000000u) == 0);
+    CHECK(sys_stat("/there", &st) == 0 && st.type == SYS_TYPE_FILE && st.size == 4000000001u);
+    CHECK(sys_fstat(1, &st) == 0 && st.type == SYS_TYPE_CONSOLE && st.size == 0);
+    CHECK(sys_readdir(43, entries, 3) == 2 && entries[0].type == SYS_TYPE_DIR &&
+          strcmp(entries[0].name, "first") == 0 && entries[1].size == 77 &&
+          strcmp(entries[1].name, "second") == 0 && entries[2].name[0] == '\0');
+    CHECK(sys_close(42) == 0);
+    CHECK(sys_mkdir("/made") == 0);
+    CHECK(sys_unlink("/gone") == SYS_ERR_NOT_FOUND);
+    CHECK(sys_rmdir("/full") == SYS_ERR_NOT_EMPTY);
+    CHECK(sys_rename("/old", "/new") == 0);
+    CHECK(sys_same("/a.txt", "/A.TXT") == 1);
+    CHECK(sys_chdir("..") == 0);
+    CHECK(sys_getcwd(buf, sizeof(buf)) == 5 && strcmp(buf, "/disk") == 0);
+    CHECK(sys_map(8192, &address) == 0 && address == (void *)0xB0000000u);
+    CHECK(sys_unmap(address, 4096) == 0);
+}
+
+static void last(void)
+{
+    /* The compiler counts on a stack that is aligned at each call. In a function that is called so,
+     * the frame begins 8 bytes below such a place. main aligns its own. */
+    CHECK((uintptr_t)__builtin_frame_address(0) % 16 == 8);
+    say("last\n");
+}
+
+static void first(void)
+{
+    say("first\n");
+}
+
+int main(int argc, char **argv, char **env)
+{
+    test_start(argc, argv, env);
+    test_calls();
+    CHECK(atexit(last) == 0 && atexit(first) == 0);
+    say("done\n");
+    return -3;
+}

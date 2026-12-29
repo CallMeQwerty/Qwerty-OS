@@ -5,7 +5,7 @@ unless they say otherwise.
 
 There are three suites: the smoke test (`make test`) checks the shell's output over the serial
 port, the [GUI tests](#gui-tests) (`make guitest`) check what is on the screen, and the
-[host tests](#host-tests) (`make hosttest`) run kernel code without the kernel.
+[host tests](#host-tests) (`make hosttest`) run kernel code, and programs, without the kernel.
 
 ## Smoke test
 
@@ -646,3 +646,31 @@ the mark that lets the kernel format it. An image that exists must stay as it is
 one of zeros too, and the scripts must not read it: one has 1 TiB, in a sparse file. The mark must
 be the same in the kernel and in both scripts. `run-windows.ps1` runs in PowerShell, without its
 QEMU; if there is no `pwsh`, the test says that it skips it. CI has it.
+
+### Programs
+
+`tests/host/program_test.py` runs real programs, the template and `tests/host/program/`, which makes
+every system call once. The test plays the kernel: it puts the arguments on the stack, looks at the
+registers and the memory of each call, and answers. Linux must never see one of these calls, because
+the numbers mean something else to it. Three things keep them apart, and the test fails if one of
+them is not to be had. It never runs a program without them, and not as root.
+
+- `PTRACE_SYSEMU` stops the program at each `int 0x80` and does not carry it out.
+- Below that, a filter (`seccomp`) ends the program at every 32-bit call that gets through. The
+  first test makes one, number 1, which only ends a program in Linux too, and expects the filter.
+- `PTRACE_O_EXITKILL` ends the program together with the test, which has a minute.
+
+The program starts with a stack that is not aligned, wrong registers and the direction flag set,
+none of which may matter to it. When the answer to its first call is that of Linux, it must end at
+once. The test also looks at the files: the addresses, the segments and their rights, no instruction
+of the FPU, MMX or SSE, and no name in the library that belongs to the programs. The error codes,
+their texts and the other numbers of the [system calls](programs.md#system-calls) must be those of
+`fs/vfs.h` and `fs/vfs.c`, and the reasons why a file cannot be started those of `kernel/elf.h` and
+`kernel/elf.c`, once the kernel has them.
+
+After a change in `qwerty/abi.h`, `make` must compile the library and the programs again. Last,
+the test copies `build/sdk` to another folder and builds the template there, and tries some programs
+that must not link.
+
+The header of the system calls is also compiled for 64 bits, where the compiler aligns some fields
+in another way: its own checks must find the same structs there.
