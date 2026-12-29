@@ -55,6 +55,8 @@ uint32_t read_cr3(void)
 
 void write_cr3(uint32_t v)
 {
+    if (v != cr3 && irq_enabled())
+        broken("another page directory with interrupts on", v);
     while (tlb_size)
         munmap((void *)tlb[--tlb_size], PAGE);
     cr3 = v;

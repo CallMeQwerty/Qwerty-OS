@@ -97,10 +97,11 @@ static void tick(void)
     interrupt(0);
 }
 
-/* Interrupts can come here. */
+/* Interrupts can come here: often, or with every second seed so rarely that a thread also does a lot
+ * before the next switch, which would repair a flush that is missing. */
 static void anything(void)
 {
-    if (!quiet && rnd(8) == 0)
+    if (!quiet && rnd(seed % 2 ? 8 : 1000) == 0)
         interrupt(device && rnd(2));
 }
 

@@ -26,7 +26,9 @@ struct space {
     uint32_t directory;                         /* its frame, in the direct map */
     uint32_t frames;                            /* all that it costs: the pages, their page tables
                                                  * and the directory */
-    uint32_t threads;                           /* how many use it */
+    /* How many use it. A thread can enter the space of another one for a copy, while that one
+     * waits, as main will for the windows of a program. But whoever changes it must be alone. */
+    uint32_t threads;
 };
 
 /* An empty space. Returns 0, or -1 without memory. */
@@ -34,8 +36,8 @@ int space_create(struct space *s);
 /* Gives back everything that it has. Panics if a thread still uses it. */
 void space_destroy(struct space *s);
 
-/* These change the calling thread's space, and panic if it has none, and with a lock held. start and
- * pages may come from a program: they return -1, and nothing has changed, if start is not on a page
+/* These change the calling thread's space. They panic if it has none, if another thread uses it too,
+ * and with a lock held. start and pages may come from a program: they return -1, and nothing has changed, if start is not on a page
  * boundary or the range is not all between SPACE_START and SPACE_END. No pages are no mistake. */
 
 /* Maps new pages, all zeros, for ring 3 too, and read-only unless flags has VMM_WRITE. Also returns

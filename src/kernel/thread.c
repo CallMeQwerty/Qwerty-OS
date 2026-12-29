@@ -309,6 +309,8 @@ void thread_join(struct thread *t)
 
 void thread_use_space(struct space *s)
 {
+    if (s && !s->directory)
+        panic("\"%s\" cannot use an address space that is gone", current->name);
     uint32_t flags = irq_save();
     if (current->space)
         current->space->threads--;

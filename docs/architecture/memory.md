@@ -305,7 +305,8 @@ in every space, and interrupts can come in any of them.
   changes, because that empties the TLB. In QEMU without KVM a switch between two threads takes
   0.3 µs, and 4 µs if the page directory changes.
 - **Changing one.** `space_map(start, pages, flags)`, `space_unmap` and `space_protect` change
-  the space of the calling thread, so they need no lock. New pages are zeros, and read-only
+  the space of the calling thread, so they need no lock. They panic if a second thread uses it:
+  one can enter only for a copy, while the other waits. New pages are zeros, and read-only
   without `VMM_WRITE`. The range can come from a program: if a page is outside the program's
   addresses, is mapped already, or is not mapped and should be, they return -1 and change
   nothing. `space_map` first compares what it needs with the free frames, so a program that
@@ -323,8 +324,8 @@ in every space, and interrupts can come in any of them.
   the middle of the copy. The addresses of the copying instructions are in a list that
   `linker.ld` puts together, and the page fault handler looks there: it lets the copy go on
   behind the instruction, which returns -1. Every other fault is a panic, also one in a copy on
-  the kernel's side. So is a copy with a lock held, in an interrupt handler, or with a kernel's
-  pointer below `0xC0000000`.
+  the kernel's side. So is a copy with a lock held, in an interrupt handler, in a thread
+  without a space, or with a kernel's pointer below `0xC0000000`.
 
 ## Kernel heap
 

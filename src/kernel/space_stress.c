@@ -65,8 +65,16 @@ static void name_bad_addresses(uint32_t *mine, uint32_t *found)
                copy_string(text, bad[i], sizeof(text)) == -1, "a bad address was no error");
     expect(copy_in(found, AT + BYTES - 6, 7) == -1 && copy_out(AT + BYTES - 6, mine, 7) == -1,
            "a byte behind the last page was no error");
-    expect(copy_in(found, AT, 0xFFFFFFFFu) == -1 && copy_out(AT, mine, 0u - AT) == -1,
-           "a size that overflows was no error");
+    /* Sums that overflow. The host test has 64 bits, so only this one can see them. */
+    found[0] = 1;
+    expect(copy_in(found, AT, 0xFFFFFFFFu) == -1 && copy_in(found, AT + BYTES - 4, 0u - AT) == -1 &&
+           found[0] == 1, "a copy with a size that overflows was begun");
+    expect(space_map(0u - VMM_PAGE_SIZE, 1, 0) == -1, "the last page of all was mapped");
+
+    const uint32_t flags = irq_save();
+    expect(copy_in(found, AT + BYTES, 1) == -1 && !irq_enabled(),
+           "interrupts are on after a page fault");
+    irq_restore(flags);
 
     memcpy(mine, "abcd", 4);
     expect(copy_out(AT, mine, 4) == 0 && space_protect(AT, 1, 0) == 0 &&
@@ -117,7 +125,7 @@ static void be_a_program(void *arg)
 const char *space_stress_test(void)
 {
     struct thread *program[PROGRAMS];
-    uint32_t made = 0, word;
+    uint32_t made = 0;
     failure = NULL;
     first = NOT_YET;
     looked = 0;
@@ -128,12 +136,12 @@ const char *space_stress_test(void)
             break;
         }
     }
-    /* This thread has no address space, so it must not see theirs. */
+    /* This thread has no address space, so the CPU must never have one of theirs here. */
     const uint32_t begin = timer_ticks();
     while (made > 0 && first != OVER && timer_ticks() - begin < LIMIT) {
         thread_yield();
         const int there = first == HAS_PAGES;
-        expect(copy_in(&word, AT, sizeof(word)) == -1, "a thread sees a program's page");
+        expect(read_cr3() == vmm_directory(), "a thread sees a program's pages");
         if (there)
             looked = 1;
     }

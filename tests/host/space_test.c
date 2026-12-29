@@ -67,7 +67,9 @@ void test_mmu(void)
         *(uint32_t *)phys_to_virt(frame[i]) = 100 + i;
 
     *pte = frame[0] | PG_PRESENT | PG_WRITE | PG_USER;
+    irq_disable();
     write_cr3(directory);
+    irq_enable();
     CHECK(*p == 100 && (*pte & PG_ACCESSED), "the page is not there");
     *pte = frame[1] | PG_PRESENT | PG_USER;
     CHECK(*p == 100, "a page changed without a flush");
@@ -149,7 +151,7 @@ static void live_in_a_space(void *arg)
         }
         CHECK(thread_space() == &s, "the thread has another space");
         thread_use_space(NULL);
-        CHECK(copy_in(found, SPACE_START, 1) == -1, "a page without a space");
+        CHECK(read_cr3() == vmm_directory(), "a page directory without a space");
         space_destroy(&s);
     }
 }
@@ -168,10 +170,10 @@ static int stop;
 
 static void just_run(void *arg)
 {
-    char buffer[4];
     (void)arg;
+    CHECK(!thread_space(), "a new thread has a space");
     for (int i = 0; i < 200; i++) {
-        CHECK(copy_in(buffer, SPACE_START, 4) == -1, "a thread sees another one's page");
+        CHECK(read_cr3() == vmm_directory(), "a thread has another one's page directory");
         thread_yield();
     }
 }
@@ -195,6 +197,8 @@ void test_space_loads(void)
     const uint32_t value = 77;
     CHECK(space_map(SPACE_START, 1, VMM_WRITE) == 0 && copy_out(SPACE_START, &value, 4) == 0,
           "no page");
+    run(just_run, 1);                           /* started by a thread that has one */
+    CHECK(space.threads == 1, "%u threads use the space", space.threads);
     thread_use_space(NULL);
     const unsigned before = mmu_loads;
     run(just_run, WORKERS);
@@ -245,6 +249,8 @@ void test_space_ranges(void)
     /* Read-only and back, each time after the page was used. */
     uint32_t value = 5;
     CHECK(copy_out(SPACE_START, &value, 4) == -1, "a read-only page was written");
+    CHECK(copy_in(&value, SPACE_START, 4) == 0 && value == 0, "a read-only page is not zeros");
+    value = 5;
     CHECK(space_protect(SPACE_START, 1, VMM_WRITE) == 0 && copy_out(SPACE_START, &value, 4) == 0,
           "a page did not become writable");
     CHECK(space_protect(SPACE_START, 1, 0) == 0 && copy_out(SPACE_START, &value, 4) == -1 &&
@@ -461,6 +467,25 @@ static void map_without(void) { thread_use_space(NULL); space_map(SPACE_START, 1
 static void unmap_without(void) { thread_use_space(NULL); space_unmap(SPACE_START, 1); }
 static void protect_without(void) { thread_use_space(NULL); space_protect(SPACE_START, 1, 0); }
 
+static void in_without(void) { char c; thread_use_space(NULL); copy_in(&c, SPACE_START, 1); }
+static void out_without(void) { char c = 0; thread_use_space(NULL); copy_out(SPACE_START, &c, 1); }
+static void string_without(void) { char c; thread_use_space(NULL); copy_string(&c, SPACE_START, 1); }
+
+static void map_too(void *arg)
+{
+    (void)arg;
+    thread_use_space(&space);
+    space_map(SPACE_START + PAGE, 1, 0);
+}
+static void map_together(void) { run(map_too, 1); }
+
+static void use_destroyed(void)
+{
+    thread_use_space(NULL);
+    space_destroy(&space);
+    thread_use_space(&space);
+}
+
 static void other_kernel(void)
 {
     ((uint32_t *)phys_to_virt(space.directory))[pde_index(VMM_HEAP_START)] ^= PG_USER;
@@ -502,6 +527,11 @@ void test_space_mistakes(void)
         { map_without, "space_map: the thread \"main\" has no address space" },
         { unmap_without, "space_unmap: the thread \"main\" has no address space" },
         { protect_without, "space_protect: the thread \"main\" has no address space" },
+        { in_without, "copy_in: the thread \"main\" has no address space" },
+        { out_without, "copy_out: the thread \"main\" has no address space" },
+        { string_without, "copy_string: the thread \"main\" has no address space" },
+        { map_together, "space_map: 2 threads use the address space" },
+        { use_destroyed, "\"main\" cannot use an address space that is gone" },
         { other_kernel, "The kernel's part of an address space is not the kernel's\nEntry 832 " },
         { in_with_lock, "copy_in with a lock\n\"main\" holds the lock \"some lock\"." },
         { out_with_lock, "copy_out with a lock" },

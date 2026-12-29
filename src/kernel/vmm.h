@@ -45,7 +45,7 @@
  * if the CPU has no 4 MiB pages (PSE). */
 void vmm_init(void);
 
-/* The physical address of the kernel's page directory. Programs have others: see kernel/space.h. */
+/* The physical address of the kernel's page directory. */
 uint32_t vmm_directory(void);
 
 /* Maps the 4 KiB page at virt to the frame at phys. Returns 0, or -1 if an address is not 4 KiB

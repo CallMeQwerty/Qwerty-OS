@@ -51,6 +51,8 @@ void usercopy_check(const char *function)
         panic("%s in an interrupt handler", function);
     if (t->held)
         panic("%s with a lock\n\"%s\" holds the lock \"%s\".", function, t->name, t->held->name);
+    if (!t->space)
+        panic("%s: the thread \"%s\" has no address space", function, t->name);
 }
 
 /* A null pointer or a physical address on the kernel's side would look like the program's mistake,

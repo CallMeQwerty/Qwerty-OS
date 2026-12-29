@@ -12,6 +12,9 @@
  * - an interrupt can come before the first access to a page, also in the middle of a copy;
  * - the CPU sets the accessed and dirty bits of the entries that it uses.
  *
+ * Another page directory in CR3 while interrupts are on fails the test: a switch could come before
+ * the scheduler knows of it.
+ *
  * Any other access that faults goes to usercopy_fault(), as in the kernel's page fault handler,
  * and panics if that does not know it. With 0 in CR3, as at the start, the kernel's directory is
  * loaded, which has nothing there. */
