@@ -8,11 +8,11 @@
 
 #include <stdint.h>
 
-/* Is the module in the direct map, and an archive? The direct map ends where RAM ends, or after
- * 256 MiB. */
+/* Is the module still there, in the direct map, and an archive? The direct map ends where RAM ends,
+ * or after 256 MiB. */
 static int is_archive(const struct multiboot_module *m)
 {
-    return m->mod_end > m->mod_start && m->mod_end <= DIRECT_MAP_SIZE &&
+    return pmm_keeps_module(m) &&
            (m->mod_end - 1) / PMM_FRAME_SIZE < pmm_ram_end_frame() &&
            ustar_detect(phys_to_virt(m->mod_start), m->mod_end - m->mod_start);
 }
@@ -27,7 +27,7 @@ void initrd_unpack(const struct multiboot_info *mbi, uint32_t keep_free)
     while (i < mbi->mods_count && !is_archive(&mods[i]))
         out_of_reach |= mods[i++].mod_end > DIRECT_MAP_SIZE;
     if (i == mbi->mods_count) {
-        kprintf(out_of_reach ? "Initial files: a boot module is above 256 MiB, out of reach\n"
+        kprintf(out_of_reach ? "Initial files: a boot module ends above 256 MiB, out of reach\n"
                              : "Initial files: the boot module is not a ustar archive\n");
         return;
     }

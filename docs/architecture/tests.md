@@ -160,7 +160,14 @@ system can be tested without a display:
     The heap can get to that address, and the desktop must start all the same.
 32. Boot a twenty-ninth time, and run `crash low`, which reads the physical address of the kernel,
     `0x100000`. It must end in the page-fault panic, because nothing is mapped there.
-33. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
+33. Boot a thirtieth time with an archive of 256 MiB, which ends where the kernel cannot read it. It
+    must say so and start the desktop without the files, with as much memory reserved as without
+    an archive.
+34. Boot a thirty-first time with that file as the second module, after the usual archive, whose
+    files must be there.
+35. Boot a thirty-second time with an archive that ends exactly at 256 MiB, so that no memory is
+    left below for page tables. The panic must say how much the modules take.
+36. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
     a flush return an error (the first of these disks has a file system, away from the bad
     sector), and a `null-co` disk takes 12 seconds for each read, longer than the
     driver waits. Each must end in the right error, and the other disk on the slow one's channel
@@ -473,7 +480,10 @@ must come from above the direct map first, but those for page tables from inside
 when that is used up. The addresses for programs must stay empty. Among the mistakes that must
 panic are a page of the kernel's that has no page table, a pointer for a physical address behind
 the direct map or the other way round, and a boot loader that puts its data out of the kernel's
-reach. A boot loader without modules may give any address for their list.
+reach. A boot loader without modules may give any address for their list. A module that ends
+above the direct map must take no memory, and nobody may read it (`fs/initrd.c`); one beside it
+must be unpacked all the same, and one that leaves too little for the page tables must be named
+in the panic.
 
 The other host tests have a single thread, but the kernel's own mutexes
 (`tests/host/one_thread.c`): a lock taken twice or in the wrong order, or still held at the end,

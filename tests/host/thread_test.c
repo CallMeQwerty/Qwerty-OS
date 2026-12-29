@@ -1,8 +1,8 @@
 /* Runs the scheduler and the mutexes, src/kernel/thread.c and mutex.c, on the host, and with them
- * code that several threads use: the page frames, the page tables, the disks and the clock. The
- * threads are contexts of the C library. Interrupts come at random, at any branch in the kernel's
- * code while it has them on. That is far more often than in QEMU, in places that a tick hardly ever
- * finds there, and in another order with every seed.
+ * code that several threads use: the page frames, the page tables, the disks and the clock, and what
+ * the boot loader left in memory. The threads are contexts of the C library. Interrupts come at
+ * random, at any branch in the kernel's code while it has them on. That is far more often than in
+ * QEMU, in places that a tick hardly ever finds there, and in another order with every seed.
  *
  * Each test runs in a process of its own, because the scheduler has no way to start over. */
 #include "arch/x86/boot.h"
@@ -13,6 +13,8 @@
 #include "drivers/input.h"
 #include "drivers/rtc.h"
 #include "drivers/timer.h"
+#include "fs/initrd.h"
+#include "fs/ustar.h"
 #include "kernel/bootinfo.h"
 #include "kernel/console.h"
 #include "kernel/heap.h"
@@ -586,9 +588,12 @@ __asm__(".globl kernel_start, kernel_end\n"
         ".set kernel_start, 0xC0080000\n"
         ".set kernel_end, 0xC0080000\n");
 
+static const char *to_print;                    /* what the kernel has to print, once */
+
 void kprintf(const char *fmt, ...)
 {
-    CHECK(0, "the kernel printed: %s", fmt);
+    CHECK(to_print && strcmp(fmt, to_print) == 0, "the kernel printed: %s", fmt);
+    to_print = NULL;
 }
 
 static void make_ram(uint32_t frames)
@@ -1158,6 +1163,104 @@ static void test_no_modules(void)
     CHECK(pmm_free_frames() == RAM_FRAMES, "%u page frames", pmm_free_frames());
 }
 
+/* Archives are what begins with a u here. */
+static const uint8_t *unpacked;
+
+int ustar_detect(const uint8_t *data, uint32_t size)
+{
+    return size && *data == 'u';
+}
+
+void ustar_unpack(const uint8_t *archive, uint32_t size)
+{
+    CHECK(!unpacked && ustar_detect(archive, size), "something else was unpacked");
+    unpacked = archive;
+}
+
+void heap_trim(void)
+{
+}
+
+/* 3 GiB of RAM and two modules, which the caller places. */
+#define MUCH_RAM (3 * 1024 * MIB / PMM_FRAME_SIZE - REAL_FRAMES)
+static struct multiboot_info *make_modules(struct multiboot_module **mods)
+{
+    make_ram(MUCH_RAM);
+    struct multiboot_info *info = phys_to_virt(BOOT_DATA);
+    info->flags = MB_INFO_MEMORY | MB_INFO_MODS;
+    info->mods_count = 2;
+    info->mods_addr = BOOT_DATA + PMM_FRAME_SIZE;
+    *mods = phys_to_virt(info->mods_addr);
+    return info;
+}
+
+/* A module that ends above the direct map is as good as not there: it takes no RAM, and nobody
+ * reads it. Most of its memory does not exist here, so that would end the test. */
+static void test_module_too_large(void)
+{
+    struct multiboot_module *mods;
+    struct multiboot_info *info = make_modules(&mods);
+    mods[0].mod_start = DIRECT_MAP_SIZE - 16 * MIB;
+    mods[0].mod_end = DIRECT_MAP_SIZE + 1;
+    mods[1].mod_start = RAM_START + 5 * PMM_FRAME_SIZE;
+    mods[1].mod_end = mods[1].mod_start + 2 * PMM_FRAME_SIZE + 1;
+    *(char *)phys_to_virt(mods[1].mod_start) = 'u';
+    pmm_init(info);
+    CHECK(pmm_free_frames() == MUCH_RAM - 3 && pmm_kept_module_frames() == 3,
+          "%u page frames are free, %u have modules", pmm_free_frames(), pmm_kept_module_frames());
+    const char *error = pmm_self_test();
+    CHECK(!error, "%s", error);
+    CHECK(pmm_module_frames(0) == 0 && pmm_release_module(0) == 0 && pmm_module_frames(1) == 3,
+          "the modules have %u and %u page frames", pmm_module_frames(0), pmm_module_frames(1));
+
+    /* The archive after it is unpacked all the same, and gives its memory back. */
+    initrd_unpack(info, 0);
+    CHECK(unpacked == phys_to_virt(mods[1].mod_start), "the archive was not unpacked");
+    CHECK(pmm_free_frames() == MUCH_RAM, "%u page frames are free", pmm_free_frames());
+
+    /* Alone it gets a message. It begins in reserved memory here, which must stay reserved. */
+    info->mods_count = 1;
+    mods[0].mod_start = BOOT_DATA;
+    pmm_init(info);
+    CHECK(pmm_free_frames() == MUCH_RAM && pmm_release_module(0) == 0 &&
+          pmm_free_frames() == MUCH_RAM, "%u page frames are free", pmm_free_frames());
+    to_print = "Initial files: a boot module ends above 256 MiB, out of reach\n";
+    initrd_unpack(info, 0);
+    CHECK(!to_print, "no message about the module");
+}
+
+/* A module that ends with the direct map is kept, and the page tables get what is left. */
+static void end_with_direct_map(uint32_t frames_left)
+{
+    struct multiboot_module *mods;
+    struct multiboot_info *info = make_modules(&mods);
+    info->mods_count = 1;
+    mods[0].mod_start = RAM_START + frames_left * PMM_FRAME_SIZE;
+    mods[0].mod_end = DIRECT_MAP_SIZE;
+    pmm_init(info);
+    CHECK(pmm_free_frames() == MUCH_RAM - (DIRECT_MAP_SIZE - mods[0].mod_start) / PMM_FRAME_SIZE,
+          "%u page frames are free", pmm_free_frames());
+    vmm_init();
+}
+
+#define TABLES ((VMM_DEVICES_END - VMM_HEAP_START) / (4 * MIB) + 2)
+
+static void test_module_leaves_too_little(void)
+{
+    expected = "No RAM left below 256 MiB for the kernel's page tables.\n"
+               "Boot modules, such as the initial files, take 260356 KiB of it.";
+    end_with_direct_map(TABLES - 1);
+}
+
+/* The self-test needs one more. */
+static void test_module_leaves_no_test_page(void)
+{
+    end_with_direct_map(TABLES);
+    expected = "No RAM left below 256 MiB for the kernel's page tables.\n"
+               "Boot modules, such as the initial files, take 260352 KiB of it.";
+    vmm_self_test();
+}
+
 /* A name at address 0 is none, although that address has a pointer. */
 static void test_loader_name(void)
 {
@@ -1251,6 +1354,9 @@ static const struct {
     { "panic: waiting with interrupts on", test_wait_with_interrupts_on, 1, 1 },
     { "panic: a new page table for the kernel", test_no_new_kernel_table, 1, 1 },
     { "a list of no modules", test_no_modules, 1, 0 },
+    { "a module that is too large", test_module_too_large, 1, 0 },
+    { "panic: a module takes the page tables' memory", test_module_leaves_too_little, 1, 1 },
+    { "panic: a module leaves one page too little", test_module_leaves_no_test_page, 1, 1 },
     { "the boot loader's name", test_loader_name, 1, 0 },
     { "panic: the boot information out of reach", test_boot_info_out_of_reach, 1, 1 },
     { "panic: boot data out of the kernel's reach", test_boot_data_out_of_reach, 1, 1 },

@@ -67,13 +67,23 @@ static uint32_t *entry_of(uintptr_t virt)
     return &table[pte_index(virt)];
 }
 
+/* A frame in the direct map, without which the kernel cannot start. Modules can take that much of
+ * it, if they end right below its end. */
+static uint32_t low_frame(void)
+{
+    uint32_t frame = pmm_alloc_low_frame();
+    if (!frame)
+        panic("No RAM left below 256 MiB for the kernel's page tables.\n"
+              "Boot modules, such as the initial files, take %u KiB of it.",
+              pmm_kept_module_frames() * (VMM_PAGE_SIZE / 1024));
+    return frame;
+}
+
 /* Gives count times 4 MiB of addresses, from start on, an empty page table each. */
 static void add_tables(uintptr_t start, uint32_t count)
 {
     for (uint32_t i = 0; i < count; i++) {
-        uint32_t table = pmm_alloc_low_frame();
-        if (!table)
-            panic("No memory for the kernel's page tables");
+        uint32_t table = low_frame();
         memset(phys_to_virt(table), 0, VMM_PAGE_SIZE);
         /* Read/write here; each page's own entry decides. */
         page_directory[pde_index(start) + i] = table | PG_PRESENT | PG_WRITE;
@@ -276,9 +286,7 @@ static const char *map_test(uint32_t frame)
 const char *vmm_self_test(void)
 {
     const uint32_t free_before = pmm_free_frames();
-    uint32_t frame = pmm_alloc_low_frame();     /* the test writes to it through the direct map */
-    if (!frame)
-        return "no frame for the test page";
+    uint32_t frame = low_frame();               /* the test writes to it through the direct map */
     const char *error = map_test(frame);
     if (pmm_free_frame(frame) != 0 && !error)
         error = "the test frame could not be freed";

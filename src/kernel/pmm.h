@@ -40,8 +40,17 @@ void pmm_keep_free(uint32_t frames);
  * the bitmap stays as it was and the error is printed. */
 int pmm_free_frame(uint32_t addr);
 
-/* How many frames pmm_release_module(index) would free. 0 if the boot loader did not put every
- * module in RAM and in frames of its own, or if the module was released already. */
+/* Did pmm_init() keep the module where the boot loader put it? Not if it is empty, nor if it ends
+ * above the direct map, where nobody can read it: then its frames are free RAM from the start, and
+ * something else can be in them by now. */
+int pmm_keeps_module(const struct multiboot_module *m);
+
+/* How many frames pmm_init() reserved for the modules that it keeps. */
+uint32_t pmm_kept_module_frames(void);
+
+/* How many frames pmm_release_module(index) would free. 0 if the module is not kept, or was
+ * released already, or if the boot loader did not put every module that is kept in RAM and in
+ * frames of its own. */
 uint32_t pmm_module_frames(uint32_t index);
 
 /* Makes the frames of boot module number index free RAM, once nobody needs the module any more,

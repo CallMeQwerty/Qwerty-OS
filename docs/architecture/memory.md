@@ -86,7 +86,7 @@ the CPU cannot reach RAM above 4 GiB, so the allocator ignores it (with `-m 4G` 
   | 0 to 1 MiB | Real-mode IVT, BIOS data, EBDA, VGA memory and ROMs |
   | `kernel_start` to `kernel_end` | The kernel image with its `.bss`, which holds the bitmaps themselves |
   | Multiboot information, memory map, command line, boot loader name | The kernel reads them in place long after boot: `mem`, `about`, the System window |
-  | Modules, their list and their command lines | A module is the archive with the [initial files](filesystem.md#initial-files) |
+  | Modules that end below 256 MiB, the list of modules and all their command lines | A module is the archive with the [initial files](filesystem.md#initial-files). One that ends above cannot be read, so its frames are free RAM |
 
 - **`pmm_alloc_frame()`** marks a free frame used and returns its address. It takes the lowest
   one above 256 MiB, and only when there is none left the lowest one below. The direct map ends
@@ -166,8 +166,13 @@ shell. The desktop needs about 5.1 MiB of RAM; `-m 5M` is just too little.
   about 1 MiB behind the kernel. QEMU puts the modules right behind the kernel. `mem` shows
   both places, and `make iso-test` checks them with GRUB and 3 GiB of RAM. Should another boot
   loader put its data above 256 MiB, the kernel panics and says which part is out of reach
-  (`bootinfo_init`). An archive with the initial files that does not end below 256 MiB is left
-  out, with a message; the rest of the system starts.
+  (`bootinfo_init`).
+- **A module that ends above 256 MiB** is a different matter. That takes an archive with the
+  initial files of over 253 MiB. The kernel cannot read it, says so and starts without the
+  files. `pmm_init` does not even reserve its memory (`pmm_keeps_module`), because it can cover
+  all of the direct map, where the page tables have to be. If an archive ends just below 256
+  MiB and leaves less than the page tables need, 768 KiB with 3 GiB of RAM, the kernel panics
+  and says how much memory the modules take.
 - **Page tables.** `vmm_init` makes all page tables that the kernel will ever have: two for the
   stacks and the last 4 MiB, four for the devices, and one for each 4 MiB of RAM for the heap,
   which can never need more addresses than that, up to 186. That is 768 KiB with 3 GiB of RAM

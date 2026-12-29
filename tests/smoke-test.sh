@@ -1737,6 +1737,53 @@ check "^Address 0x00100000: page not present, read, kernel mode"
 check "^System halted\. Thread: main"
 [ "$boot_failed" -eq 0 ] || dump_log "twenty-ninth boot"
 
+# Thirtieth boot: the archive ends above the first 256 MiB of RAM, which are all that the kernel can
+# read. It must say so, start without the files, and have all of that memory for itself. The archive
+# is a small one with zeros after it, in a sparse file.
+cp "$INITRD" "$WORK/huge.tar"
+truncate -s 256M "$WORK/huge.tar"
+boot huge -initrd "$WORK/huge.tar"
+wait_for_shell &&
+    run 'mem' &&
+    run 'fstest files' &&
+    run 'free'
+stop_qemu
+
+check "^Initial files: a boot module ends above 256 MiB, out of reach"
+check "^Boot module:  0x00[0-9a-f]* - 0x10"
+check "^fstest: 0 files"
+check "Graphics: 1024x768, 32-bit"
+reserved=$(free_row "$(free_output 1)" reserved)
+if [ -n "$reserved" ] && [ "$reserved" = "$first_reserved" ]; then
+    echo "ok    the archive takes no memory: $reserved KiB reserved, as without it"
+else
+    error "${reserved:-no} KiB reserved with a huge archive, ${first_reserved:-no} KiB without it"
+fi
+archive_start=$(tr -d '\r' < "$LOG" | sed -n 's/^Boot module:  0x\([0-9a-f]*\) - .*/\1/p')
+[ "$boot_failed" -eq 0 ] || dump_log "thirtieth boot"
+
+# Thirty-first boot: the same file as the second module. The first one must be unpacked.
+boot huge-second -initrd "$INITRD,$WORK/huge.tar"
+wait_for_shell &&
+    run 'fstest files'
+stop_qemu
+
+check_files "$ROOT/initrd"
+no_complaint
+[ "$boot_failed" -eq 0 ] || dump_log "thirty-first boot"
+
+# Thirty-second boot: the archive ends exactly at 256 MiB. The kernel can read it, but nothing is
+# left there for its page tables. The panic must say what took the memory.
+truncate -s $((0x10000000 - 0x${archive_start:-0})) "$WORK/huge.tar"
+boot exact -initrd "$WORK/huge.tar"
+wait_until "the panic screen" null_read_done
+stop_qemu
+
+check "KERNEL PANIC: No RAM left below 256 MiB for the kernel's page tables\. \*\*\*"
+check "^Boot modules, such as the initial files, take 26[0-9]* KiB of it\."
+[ "$boot_failed" -eq 0 ] || dump_log "thirty-second boot"
+rm "$WORK/huge.tar"
+
 # The boot with the bad disks, which ran beside the others.
 wait "$BAD_DISKS_PID" || failed=1
 BAD_DISKS_PID=

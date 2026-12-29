@@ -16,7 +16,7 @@ static void check(const char *what, uint32_t phys, uint32_t size)
 }
 
 /* The kernel reads what the boot loader left in place, so all of it must be in the direct map. The
- * modules themselves need not be: see initrd.c. */
+ * modules themselves need not be: see pmm_keeps_module(). */
 const struct multiboot_info *bootinfo_init(uint32_t info)
 {
     check("its information", info, sizeof(struct multiboot_info));

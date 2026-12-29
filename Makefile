@@ -169,7 +169,7 @@ build/hosttest/thread_test: tests/host/thread_test.c build/hosttest/thread_kerne
 # 0xC0080000, further from the code than other memory models and position-independent code reach.
 build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kernel/request.c \
     src/kernel/pmm.c src/kernel/vmm.c src/kernel/bootinfo.c src/drivers/block.c \
-    src/drivers/input.c src/drivers/rtc.c \
+    src/drivers/input.c src/drivers/rtc.c src/fs/initrd.c \
     $(THREADHDR)
 	@mkdir -p $(@D)
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 -fno-pie -mcmodel=large \

@@ -259,7 +259,7 @@ could be unpacked in `/`. The boot messages in the Terminal say what went wrong:
 | Not enough memory for a file | The file is left out. Smaller ones after it may still fit |
 | A wrong checksum, a size past the end of the module, no end mark | Unpacking stops, because the next header cannot be found. The files before it stay |
 | No module is a ustar archive | `/` stays empty |
-| The archive does not end below 256 MiB, where the kernel [cannot read it](memory.md#paging) | `/` stays empty |
+| The archive ends above 256 MiB, where the kernel [cannot read it](memory.md#paging) | `/` stays empty, with a message, and the archive's memory is free |
 
 The first five entries that are left out get a line each, and then come the totals: the files
 that are now there, and the entries that were left out.

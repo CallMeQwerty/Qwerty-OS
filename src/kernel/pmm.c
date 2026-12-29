@@ -34,6 +34,7 @@ static struct part {
     uint32_t end;                               /* both count words of the bitmaps */
 } low, high;
 static uint32_t kept_frames;                    /* pmm_keep_free() */
+static uint32_t module_frames;                  /* reserved for modules at boot */
 static int modules_apart;                       /* the modules share no frame with anything */
 
 static const struct multiboot_info *boot_info;
@@ -166,6 +167,7 @@ void pmm_init(const struct multiboot_info *mbi)
     ram_end_frame = 0;
     low = (struct part){ 0, DIRECT_MAP_SIZE / PMM_FRAME_SIZE / 32 };
     high = (struct part){ low.end, BITMAP_WORDS };
+    module_frames = 0;
     modules_apart = 0;
 
     if (mbi->flags & MB_INFO_MEM_MAP) {
@@ -198,16 +200,19 @@ void pmm_init(const struct multiboot_info *mbi)
         for (uint32_t i = 0; i < mbi->mods_count; i++)
             reserve_string(mods[i].string);
         /* The modules come last. If they reserve as many frames as they touch, each of those
-         * was free RAM that nothing else is in. */
+         * was free RAM that nothing else is in. Those that are not kept reserve none: an archive
+         * that ends above the direct map can cover all of it, and the kernel's page tables need
+         * frames there. */
         uint32_t before = reserved_frames, touched = 0;
         for (uint32_t i = 0; i < mbi->mods_count; i++) {
             uint32_t start = mods[i].mod_start, end = mods[i].mod_end;
-            if (end > start) {
+            if (pmm_keeps_module(&mods[i])) {
                 reserve_bytes(start, end - start);
                 touched += frame_up(end) - frame_down(start);
             }
         }
-        modules_apart = reserved_frames - before == touched;
+        module_frames = reserved_frames - before;
+        modules_apart = module_frames == touched;
     }
 }
 
@@ -295,28 +300,38 @@ int pmm_free_frame(uint32_t addr)
     return give_frame(addr);
 }
 
+int pmm_keeps_module(const struct multiboot_module *m)
+{
+    return m->mod_end > m->mod_start && m->mod_end <= DIRECT_MAP_SIZE;
+}
+
+uint32_t pmm_kept_module_frames(void)
+{
+    return module_frames;
+}
+
 /* The frames that pmm_release_module(index) can free: returns how many, and the first in *first. */
-static uint32_t module_frames(uint32_t index, uint32_t *first)
+static uint32_t frames_of_module(uint32_t index, uint32_t *first)
 {
     if (!modules_apart || index >= boot_info->mods_count)
         return 0;
     const struct multiboot_module *mods = phys_to_virt(boot_info->mods_addr), *m = &mods[index];
     *first = frame_down(m->mod_start);
-    if (m->mod_end <= m->mod_start || !test_bit(reserved, *first))
-        return 0;                               /* empty, or released before */
+    if (!pmm_keeps_module(m) || !test_bit(reserved, *first))
+        return 0;                               /* never reserved, or released before */
     return frame_up(m->mod_end) - *first;
 }
 
 uint32_t pmm_module_frames(uint32_t index)
 {
     uint32_t first;
-    return module_frames(index, &first);
+    return frames_of_module(index, &first);
 }
 
 uint32_t pmm_release_module(uint32_t index)
 {
     MUTEX_HOLD(&lock);
-    uint32_t first, n = module_frames(index, &first);
+    uint32_t first, n = frames_of_module(index, &first);
     for (uint32_t i = 0; i < n; i++) {
         clear_bit(reserved, first + i);
         clear_bit(used, first + i);
@@ -372,15 +387,15 @@ static int string_reserved(uint32_t addr)
     return !addr || bytes_reserved(addr, strlen(phys_to_virt(addr)) + 1);
 }
 
-/* Are the module list, every module and every module's command line reserved? */
+/* Are the module list, every module that is kept and every module's command line reserved? */
 static int modules_reserved(const struct multiboot_info *mbi)
 {
     const struct multiboot_module *mods = phys_to_virt(mbi->mods_addr);
     if (!bytes_reserved(mbi->mods_addr, (uint64_t)mbi->mods_count * sizeof(*mods)))
         return 0;
     for (uint32_t i = 0; i < mbi->mods_count; i++) {
-        uint32_t start = mods[i].mod_start, end = mods[i].mod_end;
-        if (!bytes_reserved(start, end > start ? end - start : 0) ||
+        if ((pmm_keeps_module(&mods[i]) &&
+             !bytes_reserved(mods[i].mod_start, mods[i].mod_end - mods[i].mod_start)) ||
             !string_reserved(mods[i].string))
             return 0;
     }
