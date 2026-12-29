@@ -9,6 +9,7 @@
 
 static uint32_t *backbuf;                       /* width * height pixels, from the heap */
 static uint8_t *lfb;
+static uint32_t lfb_phys;
 static uint32_t pitch;                          /* bytes per screen row */
 static int width, height;                       /* 0 in text mode */
 static struct rect clip;                        /* screen coordinates */
@@ -40,7 +41,8 @@ enum gfx_result gfx_set_mode(int w, int h)
     /* Map the framebuffer and get the back buffer first, so that running out of memory leaves
      * the adapter alone. Its virtual width is the width we set, so a row is w * 4 bytes. */
     uint32_t bytes = (uint32_t)w * (uint32_t)h * 4;
-    uintptr_t fb = vmm_map_device(bga_framebuffer(), bytes);
+    uint32_t fb_phys = bga_framebuffer();
+    uintptr_t fb = vmm_map_device(fb_phys, bytes);
     uint32_t *buf = fb ? kmalloc(bytes) : NULL;
     if (fb && !buf && bytes <= (uint32_t)width * (uint32_t)height * 4)
         buf = backbuf;                          /* large enough, so there is always a way down */
@@ -62,6 +64,7 @@ enum gfx_result gfx_set_mode(int w, int h)
     height = h;
     pitch  = (uint32_t)bga_virtual_width() * 4;
     lfb    = (uint8_t *)fb;
+    lfb_phys = fb_phys;                         /* for the boot message */
     clip   = rect_make(0, 0, w, h);
     if (cursor_x > w - 1)
         cursor_x = w - 1;
@@ -77,7 +80,7 @@ enum gfx_result gfx_set_mode(int w, int h)
 
 int gfx_width(void)  { return width; }
 int gfx_height(void) { return height; }
-uint32_t gfx_framebuffer(void) { return (uint32_t)(uintptr_t)lfb; }
+uint32_t gfx_framebuffer(void) { return lfb_phys; }
 
 void gfx_set_font(const uint8_t *font8x16)
 {

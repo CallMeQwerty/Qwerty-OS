@@ -31,15 +31,15 @@ system can be tested without a display:
    `mem` reports, with between 512 KiB and 64 MiB of it in use at boot. The heap must report a
    passed self-test at `0xc0000000`. `vm` must report `CR0.PG = 1` and the expected map: the
    first page unmapped, RAM up to `0xc0000000`, the heap's pages from there, nothing up to the
-   framebuffer, the framebuffer's 4 MiB, and above it only the stacks of the threads `idle` and
-   `shell`, with nothing mapped around them. `heaptest` must print `heaptest: passed`. Both
-   `free` outputs must agree with the boot line: the same total, reserved and allocated adding
-   up to used and used and free to the total, in KiB and in MiB, reserved at most 128 KiB below
-   what was in use at boot, free 2 to 16 MiB below what was free then (the desktop's back
+   devices at `0xfb800000`, the framebuffer's 4 MiB, and above it only the stacks of the threads
+   `idle` and `shell`, with nothing mapped around them. `heaptest` must print `heaptest: passed`.
+   Both `free` outputs must agree with the boot line: the same total, reserved and allocated
+   adding up to used and used and free to the total, in KiB and in MiB, reserved at most 128 KiB
+   below what was in use at boot, free 2 to 16 MiB below what was free then (the desktop's back
    buffer), and the heap's bytes in use and free adding up to its mapped size in whole pages,
    which must fit in the allocated memory. `heaptest` must leave the reserved memory exactly as
-   it was, and the heap as it was apart from a short free end, less than 64 KiB, that it may
-   trim before it starts: the heap's size must be the one the run started from (A in
+   it was, and the heap as it was apart from a short free end, less than 64 KiB, that it may trim
+   before it starts: the heap's size must be the one the run started from (A in
    `heaptest: heap grew from A KiB to B KiB`), its bytes in use and allocations as before, and
    its free bytes lower by just what was trimmed. It may keep allocated frames only as page
    tables, one for each 4 MiB span the heap grew into (the heap starts on a 4 MiB boundary), and
@@ -50,10 +50,9 @@ system can be tested without a display:
    `fstest: passed`, and the `cat` of a binary file in `fstest shell` must print `?` for its
    control characters. Its `cp` to a disk that fails for good must say that an unfinished copy
    may be left, and its `mv` in a directory that is gone must say so. `threadtest` must print
-   `threadtest: passed`, and the line of each of its threads must come whole. `threads` must
-   list `main`, `idle` and `shell`, and none of the threads of `threadtest`. The kernel boots
-   without an archive, so `fstest files` must find `/` empty, and there must be no message about
-   it.
+   `threadtest: passed`, and the line of each of its threads must come whole. `threads` must list
+   `main`, `idle` and `shell`, and none of the threads of `threadtest`. The kernel boots without
+   an archive, so `fstest files` must find `/` empty, and there must be no message about it.
 5. Boot a second time with a 64 KiB Multiboot module of zeros (`-initrd`). The allocator's
    self-test must pass with it, and the free frames must drop by the module's 16 frames (up to 2
    more for its list entry and command line). The kernel must say that the module is not an
@@ -157,7 +156,10 @@ system can be tested without a display:
     page. It must end in the panic `Double fault`, which must not claim a stack overflow.
 30. Boot a twenty-seventh time, and run `crash lock`, which fails in the middle of a `kprintf`. The
     panic must print although the thread holds the console's lock.
-31. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
+31. Boot a twenty-eighth time with RAM up to 3.5 GiB and a display adapter whose framebuffer
+    comes right behind it, at `0xE0000000` (`-m 3583M -device VGA,vgamem_mb=256`), as in VirtualBox.
+    The heap starts at that address, and the desktop must start all the same.
+32. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
     a flush return an error (the first of these disks has a file system, away from the bad
     sector), and a `null-co` disk takes 12 seconds for each read, longer than the
     driver waits. Each must end in the right error, and the other disk on the slow one's channel
@@ -471,11 +473,13 @@ does. Each request must run there, one at a time, and be done when its thread go
 wake `main` at once and not only with the next tick. When they never stop asking, `main` must still
 get back to its events after each request.
 
-Four more parts run code that is only right with its lock, or with interrupts off: several
-threads take and free page frames (`kernel/pmm.c`), map pages where there is no page table yet
-(`kernel/vmm.c`), use two disks whose driver counts its callers (`drivers/block.c`), and read
-the clock (`drivers/rtc.c`). No frame may be handed out twice or get lost, each page must lead
-to its own frame, and the clock must always say the same time.
+Five more parts run code that is only right with its lock, or with interrupts off: several
+threads take and free page frames (`kernel/pmm.c`), map pages where there is no page table yet,
+map device memory (both `kernel/vmm.c`), use two disks whose driver counts its callers
+(`drivers/block.c`), and read the clock (`drivers/rtc.c`). No frame may be handed out twice or get
+lost, each page must lead to its own frame, and the clock must always say the same time. The part
+with the devices also checks where one can grow, and that a full area refuses the next one and
+keeps the others.
 
 For the desktop beside a command there are two more. Two threads print while `main` scrolls and
 paints like the Terminal, only the rows that the console names (`kernel/console.c`). In the end

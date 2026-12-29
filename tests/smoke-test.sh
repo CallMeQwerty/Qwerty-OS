@@ -939,25 +939,26 @@ check "GDT, IDT, PIC, paging, timer, keyboard and mouse ready."
 check "^Page frames: [0-9]* of [0-9]* free, self-test passed\."
 # The heap starts at the first 4 MiB boundary above RAM; its self-test runs at boot.
 check "^Kernel heap at 0xc0000000, self-test passed\."
-# 'vm' reads CR0 and CR4 when it runs and walks the page tables. With -m 3G, RAM ends
-# just below 0xc0000000. The heap's pages follow, the desktop's back buffer among them,
-# then nothing up to QEMU's framebuffer at 0xfd000000, which is mapped uncached. In the last
-# 8 MiB are the stacks of the idle thread and of the shell's, with nothing mapped around them.
-# The last 4 MiB must be free again after the paging self-test, which borrows them. In the first
-# 4 MiB two pages are left out: the first one, and the guard page below the boot stack.
+# 'vm' reads CR0 and CR4 when it runs and walks the page tables. With -m 3G, RAM ends just
+# below 0xc0000000. The heap's pages follow, the desktop's back buffer among them, then
+# nothing up to 0xfb800000, where the devices are: QEMU's framebuffer, at 0xfd000000 in
+# physical memory, is mapped there, uncached. Below the last 4 MiB are the stacks of the idle
+# thread and of the shell's, with nothing mapped around them. The last 4 MiB must be free
+# again after the paging self-test, which borrows them. In the first 4 MiB two pages are left
+# out: the first one, and the guard page below the boot stack.
 check "^Paging: on (CR0.PG = 1, CR4.PSE = 1)"
 check "^  00000000-00000fff  not mapped"
 check_stack_guard
 check "^  00400000-bfffffff -> 00400000  4 MiB pages, read/write"
 check "^  c0000000-c0[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
-check "^  c0[0-9a-f]*-fcffffff  not mapped"
-check "^  fd000000-fd3fffff -> fd000000  4 MiB pages, read/write, uncached"
-check "^  fd400000-ff803fff  not mapped"
+check "^  c0[0-9a-f]*-fb7fffff  not mapped"
+check "^  fb800000-fbbfffff -> fd000000  4 MiB pages, read/write, uncached"
+check "^  fbc00000-ff803fff  not mapped"
 check "^  ff804000-ff80[4-7]fff -> [0-9a-f]*  4 KiB pages, read/write"
 check "^  ff808000-ff80bfff  not mapped"
 check "^  ff80c000-ff80[c-f]fff -> [0-9a-f]*  4 KiB pages, read/write"
 check "^  ff810000-ffffffff  not mapped"
-check "Graphics: 1024x768, 32-bit"
+check "Graphics: 1024x768, 32-bit, framebuffer at 0xfd000000"
 check "Type 'help' for a list of commands."
 check "^CMOS clock, 1024x768 desktop with windows"
 check "^  uptime  *- time since boot"
@@ -1732,6 +1733,28 @@ check "KERNEL PANIC: Page fault (exception 14) \*\*\*"
 check "^Address 0x00000010: page not present, read, kernel mode"
 check "^System halted\. Thread: printer"
 [ "$boot_failed" -eq 0 ] || dump_log "twenty-seventh boot"
+
+# Twenty-eighth boot: a PC like VirtualBox, with RAM up to 3.5 GiB and the framebuffer right behind
+# it, at 0xe0000000: a display adapter with 256 MiB of memory leaves QEMU no other place. The heap
+# is at that address, so the framebuffer must be mapped somewhere else, and the desktop must start.
+boot framebuffer-behind-ram -m 3583M -vga none -device VGA,vgamem_mb=256
+wait_for_shell &&
+    run 'vm' &&
+    run 'heaptest' &&
+    run 'about'
+stop_qemu
+
+check "^Kernel heap at 0xe0000000, self-test passed\."
+check "^Graphics: 1024x768, 32-bit, framebuffer at 0xe0000000"
+check "^  00400000-dfffffff -> 00400000  4 MiB pages, read/write"
+check "^  e0000000-e0[0-9a-f]* -> [0-9a-f]*  4 KiB pages, read/write"
+check "^  fb800000-fbbfffff -> e0000000  4 MiB pages, read/write, uncached"
+check "^heaptest: passed"
+check "^CMOS clock, 1024x768 desktop with windows"
+if seen "KERNEL PANIC"; then
+    error "kernel panicked"
+fi
+[ "$boot_failed" -eq 0 ] || dump_log "twenty-eighth boot"
 
 # The boot with the bad disks, which ran beside the others.
 wait "$BAD_DISKS_PID" || failed=1

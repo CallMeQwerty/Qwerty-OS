@@ -79,6 +79,7 @@ enum gfx_result gfx_set_mode(int w, int h);
 /* The size of the screen, 0 in text mode. */
 int  gfx_width(void);
 int  gfx_height(void);
+/* The framebuffer's physical address. */
 uint32_t gfx_framebuffer(void);
 
 void gfx_set_font(const uint8_t *font8x16);

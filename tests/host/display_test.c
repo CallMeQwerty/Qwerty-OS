@@ -5,6 +5,7 @@
  * The clock is simulated, too: a mode that nobody keeps goes after 15 seconds.
  *
  * Each test runs in a process of its own, because the modules have no way to start over. */
+#define _GNU_SOURCE                             /* memfd_create */
 #include "arch/x86/io.h"
 #include "drivers/bga.h"
 #include "drivers/pci.h"
@@ -19,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -65,6 +67,7 @@ static struct {
 } adapter;
 
 static uint8_t *video;                          /* adapter.memory bytes, and as many after them */
+static int video_file;                          /* the same bytes, to be mapped once more */
 
 static void enable(uint16_t value)
 {
@@ -169,11 +172,22 @@ void *krealloc(void *p, size_t size)
     return realloc(p, size);
 }
 
+/* Whenever more of the framebuffer is needed than before, it gets a new address, as in a kernel
+ * that has mapped another device after it. */
 uintptr_t vmm_map_device(uint32_t phys, uint32_t size)
 {
+    static void *mapped;
+    static uint32_t mapped_size;
     CHECK(phys == 0xFD000000u, "the framebuffer is mapped at %#x", phys);
     CHECK(size <= 2 * adapter.memory, "%u bytes of video memory are mapped", size);
-    return cannot_map ? 0 : (uintptr_t)video;
+    if (cannot_map)
+        return 0;
+    if (size > mapped_size) {
+        mapped = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, video_file, 0);
+        CHECK(mapped != MAP_FAILED, "no memory for the test");
+        mapped_size = size;
+    }
+    return (uintptr_t)mapped;
 }
 
 /* ---------- the screen ---------- */
@@ -191,8 +205,10 @@ static void plug_in(uint16_t id, int max_w, int max_h, uint32_t memory)
     adapter.max_w = max_w;
     adapter.max_h = max_h;
     adapter.memory = memory;
-    video = malloc(2 * memory);
-    CHECK(video, "no memory for the test");
+    video_file = memfd_create("video", 0);
+    CHECK(video_file >= 0 && ftruncate(video_file, 2 * memory) == 0, "no memory for the test");
+    video = mmap(NULL, 2 * memory, PROT_READ | PROT_WRITE, MAP_SHARED, video_file, 0);
+    CHECK(video != MAP_FAILED, "no memory for the test");
     memset(video, GUARD, 2 * memory);
     CHECK(display_add_listener(count_call) == 0, "no room for a listener");
 }
@@ -447,6 +463,16 @@ static void fail_to_1920(void)
     check_painted(0xABCDEF);
     CHECK(adapter.writes == writes, "the adapter was touched");
     CHECK(calls == 1, "%d calls of the listener", calls);
+}
+
+/* The desktop then stays in text mode, with the memory as it was. */
+static void test_no_mapping_at_start(void)
+{
+    plug_in(0xB0C5, 16000, 12000, 16 * MIB);
+    cannot_map = 1;
+    CHECK(!display_start(), "the display started");
+    CHECK(gfx_width() == 0 && adapter.switches == 0, "the adapter was switched");
+    CHECK(blocks == 0, "%d blocks are in use", blocks);
 }
 
 static void test_no_memory(void)
@@ -824,6 +850,7 @@ static const struct {
     { "a mode chosen before the start that is not offered", test_chosen_not_offered },
     { "sizes that are not in the list", test_chosen_nonsense },
     { "no memory at the start", test_no_memory_at_start },
+    { "no room to map the screen at the start", test_no_mapping_at_start },
     { "no memory for a back buffer", test_no_memory },
     { "from 1920x1080 down without memory for a second back buffer", test_way_down },
     { "the same with memory for a small one", test_way_down_some_room },
