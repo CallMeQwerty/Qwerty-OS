@@ -7,6 +7,7 @@
 #include "kernel/kstack.h"
 #include "kernel/mutex.h"
 #include "kernel/panic.h"
+#include "kernel/space.h"
 #include "lib/kstring.h"
 
 #include <stddef.h>
@@ -83,7 +84,9 @@ static void run_next(void)
         to = idle;
     to->state = THREAD_RUNNING;
     current = to;
-    /* A thread of a process will also need its page directory and the esp0 of its stack here. */
+    /* Both stacks are in the kernel's part, which is the same in every space. A thread of a program
+     * will also need the esp0 of its stack here. */
+    space_load(to->space);
     context_switch(&from->context, to->context);
 }
 
@@ -274,6 +277,8 @@ void thread_exit(void)
     if (current->held)
         panic("A thread ended with a lock\n\"%s\" holds the lock \"%s\".", current->name,
               current->held->name);
+    if (current->space)
+        panic("A thread ended in an address space\n\"%s\" still uses one.", current->name);
     current->state = THREAD_EXITED;
     thread_wake_all(&current->joiners);
     run_next();
@@ -300,6 +305,25 @@ void thread_join(struct thread *t)
     current->heap_changes += t->heap_changes;
     kstack_free(t->stack);
     kfree(t);
+}
+
+void thread_use_space(struct space *s)
+{
+    if (s && !s->directory)
+        panic("\"%s\" cannot use an address space that is gone", current->name);
+    uint32_t flags = irq_save();
+    if (current->space)
+        current->space->threads--;
+    if (s)
+        s->threads++;
+    current->space = s;
+    space_load(s);
+    irq_restore(flags);
+}
+
+struct space *thread_space(void)
+{
+    return current->space;
 }
 
 struct thread *thread_current(void)

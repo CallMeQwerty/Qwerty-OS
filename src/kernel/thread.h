@@ -11,6 +11,7 @@
  * threads share. Most code needs kernel/mutex.h and not the wait queues here. */
 
 struct mutex;
+struct space;
 struct thread;
 
 /* Threads that wait for the same thing, the first one first. All zeros is an empty queue. */
@@ -41,6 +42,7 @@ struct thread {
     int timed_out;                              /* the last wait ended because of that */
     uint32_t wake_at;
     struct mutex *held;                         /* the one that it locked last */
+    struct space *space;                        /* a program's, or NULL */
     /* Blocks and bytes that it took from the heap, less those that it gave back, and how often it
      * did either. Whoever joins it takes them over. */
     int32_t heap_blocks, heap_bytes;
@@ -61,6 +63,12 @@ struct thread *thread_create(const char *name, void (*entry)(void *arg), void *a
 void thread_join(struct thread *t);
 /* Ends the calling thread. */
 __attribute__((noreturn)) void thread_exit(void);
+
+/* From now on the calling thread runs in the address space of a program (kernel/space.h), or with
+ * NULL in none, as at the start: then a program's addresses fault. It must be in none when it
+ * ends. */
+void thread_use_space(struct space *s);
+struct space *thread_space(void);
 
 struct thread *thread_current(void);
 /* Is the calling thread "main"? */

@@ -4,7 +4,8 @@
 #include <stdint.h>
 
 /* Takes the place of src/arch/x86/cpu.h in thread_test.c, which has the functions about interrupts.
- * Paging is never on there, so the rest does nothing, but the CPU has 4 MiB pages. */
+ * The page directory that CR3 names counts only for the addresses of programs: see mmu.h. The CPU
+ * has 4 MiB pages. */
 
 struct regs;
 
@@ -26,24 +27,13 @@ static inline uint32_t read_cr0(void)
     return 0;
 }
 
-static inline uint32_t read_cr3(void)
-{
-    return 0;
-}
-
-static inline void write_cr3(uint32_t v)
-{
-    (void)v;
-}
+uint32_t read_cr3(void);
+void write_cr3(uint32_t v);
+void invlpg(uintptr_t addr);
 
 static inline uint32_t read_cr4(void)
 {
     return 0;
-}
-
-static inline void invlpg(uintptr_t addr)
-{
-    (void)addr;
 }
 
 static inline void cpuid(uint32_t leaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx)

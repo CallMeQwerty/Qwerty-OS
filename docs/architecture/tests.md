@@ -53,9 +53,10 @@ system can be tested without a display:
    unfinished copy may be left, its `mv` in a directory that is gone must say so, and its `cp` to
    a name that another file takes meanwhile must say that it already exists.
    `threadtest` must print `threadtest: passed`, and the line of each of its threads must come
-   whole. `threads` must list `main`, `idle` and `shell`, and none of the threads of
-   `threadtest`. The kernel boots without an archive, so `fstest files` must find `/` empty,
-   and there must be no message about it.
+   whole. Four of them must have used the same addresses with memory of their own. `threads`
+   must list `main`, `idle` and `shell`, and none of the threads of `threadtest`. The kernel
+   boots without an archive, so `fstest files` must find `/` empty, and there must be no
+   message about it.
 5. Boot a second time with a 64 KiB Multiboot module of zeros (`-initrd`). The allocator's
    self-test must pass with it, and the free frames must drop by the module's 16 frames (up to 2
    more for its list entry and command line). The kernel must say that the module is not an
@@ -476,17 +477,18 @@ hardware.
 `tests/host/thread_test.c` runs `kernel/thread.c` and `kernel/mutex.c` with contexts of the C
 library in the place of the kernel's stacks. Interrupts come at random: a tick, or a device that
 wakes a thread. GCC calls a function of the test at every branch of the kernel's code
-(`-fsanitize-coverage=trace-pc`) and before every access to memory (`-fsanitize=thread`, with
-the test in the place of ThreadSanitizer), and there one can come if the kernel has them on.
-That is far more often than in QEMU, and in another order with each of the 60 random seeds. An
-interrupt that wakes a thread must also end the turn of a busy one at once. Threads count under
-two mutexes, one inside the other, pass things on through wait queues, wait for the device,
-sleep while the ticks start again from 0, and start and end. One wake-up for all must wake each
-of three threads that wait, once. No switch may happen with interrupts on, no interrupt while
-they are off, and no thread may free the stack that it runs on. If every thread waits for
-100,000 ticks, a wake-up was lost. Then the test makes each mistake that must panic, such as
-locks in the wrong order, and compares the message. AddressSanitizer does not know threads that
-change stacks, so this test runs with the other sanitizer only.
+(`-fsanitize-coverage=trace-pc`) and before every access to memory (`-fsanitize=thread`, with the
+test in the place of ThreadSanitizer), and there one can come if the kernel has them on. That is
+far more often than in QEMU, and in another order with each of the 60 random seeds. With every
+second seed they are rare, because a switch can also repair a mistake. An interrupt that wakes a
+thread must also end the turn of a busy one at once. Threads count under two mutexes, one inside
+the other, pass things on through wait queues, wait for the device, sleep while the ticks start
+again from 0, and start and end. One wake-up for all must wake each of three threads that wait,
+once. No switch may happen with interrupts on, no interrupt while they are off, and no thread may
+free the stack that it runs on. If every thread waits for 100,000 ticks, a wake-up was lost. Then
+the test makes each mistake that must panic, such as locks in the wrong order, and compares the
+message. AddressSanitizer does not know threads that change stacks, so this test runs with the
+other sanitizer only.
 
 Five threads at once ask `main` for something (`kernel/request.c`), which waits as the event loop
 does. Each request must run there, one at a time, and be done when its thread goes on, and it must
@@ -520,6 +522,18 @@ reports more modules than can be, and a machine with too little RAM for the page
 loader without modules may give any address for their list. A module that ends above the direct
 map must take no memory, and nobody may read it (`fs/initrd.c`); one beside it must be unpacked
 all the same, and one that leaves too little for the page tables must be named in the panic.
+
+The address spaces of programs (`kernel/space.c`, `kernel/usercopy.c`) have their tests in
+`tests/host/space_test.c`, and `tests/host/mmu.c` plays the part of the CPU's paging for them.
+What reads or writes an address of a program gets the page that the page tables in the simulated
+RAM name. A page that was used stays as it was until `invlpg` or a new `CR3`, so a flush that is
+missing shows, also in `vmm_init`. `CR3` may get another page directory only while interrupts are
+off. Several threads have different contents at the same addresses, take frames that others gave
+back, and must find zeros in new pages. The memory runs out at every step of a mapping, the
+memory below 256 MiB also alone, and no frame may get lost. Copies and strings end right before a
+page that is missing or read-only, and right before the end of a program's addresses. Behind that
+end the test has real pages, which nothing may read or write. Each mistake of the kernel with a
+space or a copy must panic, in a process of its own.
 
 For the desktop beside a command there are two more. Two threads print while `main` scrolls and
 paints like the Terminal, only the rows that the console names (`kernel/console.c`). In the end

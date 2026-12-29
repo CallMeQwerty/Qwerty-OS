@@ -29,6 +29,11 @@ SECTIONS
     .rodata BLOCK(4K) : AT(ADDR(.rodata) - KERNEL_OFFSET) ALIGN(4K)
     {
         *(.rodata .rodata.*)
+        /* The instructions in kernel/usercopy.c that may fault. */
+        . = ALIGN(4);
+        __start_may_fault = .;
+        KEEP(*(may_fault))
+        __stop_may_fault = .;
     }
 
     /* vmm_init makes everything from kernel_start up to here read-only. */

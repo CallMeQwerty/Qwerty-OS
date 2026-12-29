@@ -187,19 +187,21 @@ hosttest: build/hosttest/printf_test \
 # tests. AddressSanitizer does not know threads that switch stacks, so this test does without.
 THREADHDR := $(wildcard src/*/*.h src/arch/x86/*.h tests/host/include/*/*/*.h \
                         tests/host/threads/*/*/*.h)
-build/hosttest/thread_test: tests/host/thread_test.c build/hosttest/thread_kernel.o $(THREADHDR)
-	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -fno-pie -no-pie -o $@ \
-	    $(filter %.c %.o,$^)
+# It lies at 0x70000000, because what is usual, 0x00400000, belongs to the programs of Qwerty OS.
+build/hosttest/thread_test: tests/host/thread_test.c tests/host/space_test.c \
+    tests/host/mmu.c build/hosttest/thread_kernel.o $(wildcard tests/host/*.h) $(THREADHDR)
+	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -fno-pie -no-pie \
+	    -Wl,-Ttext-segment=0x70000000 -o $@ $(filter %.c %.o,$^)
 
 # The kernel's code in it calls a function of the test at every branch and before every access to
 # memory, where an interrupt can come. The second kind of call is meant for ThreadSanitizer, whose
 # place the test takes. -O0 keeps small functions and all accesses. The test puts the kernel's image
 # at 0xC0080000, further from the code than other memory models and position-independent code reach.
 build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kernel/request.c \
-    src/kernel/handles.c src/kernel/pmm.c src/kernel/vmm.c src/kernel/bootinfo.c \
-    src/kernel/console.c src/drivers/block.c src/drivers/input.c src/drivers/rtc.c \
-    src/fs/vfs.c src/fs/descriptors.c src/fs/ramfs.c src/fs/initrd.c src/shell/input.c \
-    src/lib/printf.c $(THREADHDR)
+    src/kernel/handles.c src/kernel/pmm.c src/kernel/vmm.c src/kernel/space.c \
+    src/kernel/usercopy.c src/kernel/bootinfo.c src/kernel/console.c src/drivers/block.c \
+    src/drivers/input.c src/drivers/rtc.c src/fs/vfs.c src/fs/descriptors.c src/fs/ramfs.c \
+    src/fs/initrd.c src/shell/input.c src/lib/printf.c $(THREADHDR)
 	@mkdir -p $(@D)
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 -fno-pie -mcmodel=large \
 	    -fsanitize-coverage=trace-pc -fsanitize=thread -r -o $@ $(filter %.c,$^)

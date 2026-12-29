@@ -15,7 +15,7 @@ the others wait. Tests start more.
 | `kernel/request.c` | What other threads have `main` do for them |
 | `kernel/kstack.c` | The threads' stacks, with their guard pages |
 | `arch/x86/switch.asm`, `context.h` | The switch from one stack to another |
-| `kernel/thread_stress.c` | The test behind `threadtest` |
+| `kernel/thread_stress.c`, `space_stress.c` | The test behind `threadtest` |
 | `drivers/input.c` | Waiting for the keyboard and the mouse |
 | `shell/input.c` | The keys on their way from `main` to the shell |
 
@@ -59,11 +59,13 @@ ends or calls `thread_yield`, or at the next tick of the timer, at most 10 ms la
 priorities. `idle` runs when no other thread is ready, and halts the CPU until the next interrupt.
 
 - **Switching.** `run_next` takes the first thread of the ready queue and calls `context_switch`,
-  which pushes the four registers that a C function must preserve, stores the stack pointer in the
-  old thread, loads the new thread's, pops its registers and returns: into the `run_next` that the
-  new thread called when it gave up the CPU. A new thread's stack is prepared so that it returns
-  into its first function. Segment registers and paging are the same for all threads, and the
-  kernel does not use the FPU.
+  which pushes the four registers that a C function must preserve, stores the stack pointer in
+  the old thread, loads the new thread's, pops its registers and returns: into the `run_next`
+  that the new thread called when it gave up the CPU. A new thread's stack is prepared so that it
+  returns into its first function. If the new thread uses another [address
+  space](memory.md#address-spaces), `run_next` loads its page directory before the switch: both
+  stacks are in the kernel's part, which all of them have. Segment registers are the same for all
+  threads, and the kernel does not use the FPU.
 - **Interrupts are off** during a switch, and whenever the scheduler's own data is touched, which
   on one CPU keeps everybody else out. The new thread turns them on again, or not, as it had them:
   `EFLAGS` belongs to the code that saved it. `run_next` panics if they are on.
@@ -188,6 +190,7 @@ What has no lock belongs to one thread, or needs none:
 | --- | --- |
 | Heap, page frames, page tables, file systems, disks, console output | Any thread, through the locks above. No interrupt handler |
 | Windows, widgets, drawing, theme, wallpaper, clock format, resolution, settings file, the apps, change listeners | `main` only. Others [ask it](#requests-to-main) |
+| A program's [address space](memory.md#address-spaces), and the copies from and to it | Only the thread that uses it |
 | The shell: its line, its current directory, its commands | `shell` only |
 | The keys that wait for the shell, and which command runs (`shell/input.c`) | `main` puts keys in, `shell` takes them out: interrupts are off |
 | Reading the keyboard, the mouse and the serial port, and the mouse speed | `main` only. The interrupt handlers fill the queues |
@@ -211,16 +214,18 @@ that is out of date by then, and nothing worse.
   `thread_yield` in the middle, pass numbers through a small buffer, sleep, wait with a limit,
   compute without ever waiting while they compare every register, and write, read, rename and
   remove files with blocks from the heap. Then 100 threads start and end. The turns of a thread
-  among busy ones must come in time. All of them ask `main` to count for them. Two more parts
-  run with `mutex_yield_always`, which ends a thread's turn at every unlock: large blocks, for
-  which the heap maps and unmaps pages, and a line from each thread. Both take many locks one
-  after the other, so the other threads are in the middle of them every time, and a missing lock
-  around them shows at once. At the end the threads must have given back all that they took from
-  the heap. If no other thread used it meanwhile, its size and the number of free page frames
-  must be what they were, too. It prints `threadtest: passed`, or what failed. A lost wake-up
-  shows as a test that does not end. Whether the lines are whole is for the smoke test to see.
-  The threads of a part begin together, once all of them exist. If there is no memory for one of
-  them, the others end without doing anything, and the test is over; it also tries that out.
+  among busy ones must come in time. All of them ask `main` to count for them. Four more have an
+  address space each, with different contents at the same addresses. They copy 64 KiB in and out
+  while ticks come, and name addresses that are no program's. Two more parts run with
+  `mutex_yield_always`, which ends a thread's turn at every unlock: large blocks, for which the
+  heap maps and unmaps pages, and a line from each thread. Both take many locks one after the
+  other, so the other threads are in the middle of them every time, and a missing lock around
+  them shows at once. At the end the threads must have given back all that they took from the
+  heap. If no other thread used it meanwhile, its size and the number of free page frames must be
+  what they were, too. It prints `threadtest: passed`, or what failed. A lost wake-up shows as a
+  test that does not end. Whether the lines are whole is for the smoke test to see. The threads
+  of a part begin together, once all of them exist. If there is no memory for one of them, the
+  others end without doing anything, and the test is over; it also tries that out.
 - **The [host test](tests.md#threads)** runs `thread.c` and `mutex.c` with interrupts at random
   places, and makes every mistake that must panic. The handles, the descriptors, the page frames,
   the page tables, the disks, the clock, the console and the keys for the shell are in it too: a
@@ -230,5 +235,4 @@ that is out of date by then, and nothing worse.
 
 ## Later
 
-User mode will need two more things in `run_next`: the page directory of the thread's process, and
-the end of its stack in the TSS (`esp0`). Both have their place there.
+User mode will need one more thing in `run_next`: the end of the thread's stack in the TSS (`esp0`).

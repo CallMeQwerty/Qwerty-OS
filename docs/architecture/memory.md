@@ -139,14 +139,15 @@ them into physical ones ([Paging](#paging)).
 
 ## Paging
 
-`kernel/vmm.c` has one page directory, the kernel's. It is 32-bit paging without PAE, with 4
-MiB pages (PSE) for most of the direct map. `_start` turns it on before any C code runs ([Boot
-flow](boot.md#boot-flow)), and `vmm_init` completes it right after the page frame allocator's
-self-test. Virtual addresses are `uintptr_t`, physical addresses `uint32_t`.
+`kernel/vmm.c` has one page directory, the kernel's; [programs](#address-spaces) have others.
+It is 32-bit paging without PAE, with 4 MiB pages (PSE) for most of the direct map. `_start`
+turns it on before any C code runs ([Boot flow](boot.md#boot-flow)), and `vmm_init` completes
+it right after the page frame allocator's self-test. Virtual addresses are `uintptr_t`,
+physical addresses `uint32_t`.
 
 | Virtual addresses | Mapped to | How |
 | --- | --- | --- |
-| `0x00000000`-`0xBFFFFFFF` | Not mapped, for programs later. A null pointer faults, and so does a physical address used as a pointer | |
+| `0x00000000`-`0xBFFFFFFF` | Not mapped here, for [programs](#address-spaces). A null pointer faults, and so does a physical address used as a pointer | |
 | `0xC0000000`-`0xC03FFFFF` | The first 4 MiB of RAM, with the kernel. The first page and the one below the boot stack are not mapped | 4 KiB pages in `low_table`, a page table in `.bss` |
 | `0xC0400000`-`0xCFFFFFFF` | RAM from 4 MiB up to 256 MiB, or up to its end, rounded up to 4 MiB | 4 MiB pages, one page directory entry each and no page tables |
 | `0xD0000000`-`0xFE7FFFFF` | The kernel heap's pages from the bottom up, each backed by any free frame; up to 744 MiB | 4 KiB pages through `vmm_map` |
@@ -181,9 +182,9 @@ a little more than 5 MiB of RAM; `-m 5M` is just too little.
 - **Page tables.** `vmm_init` makes all page tables that the kernel will ever have: two for the
   stacks and the last 4 MiB, four for the devices, and one for each 4 MiB of RAM for the heap,
   which can never need more addresses than that, up to 186. That is 768 KiB with 3 GiB of RAM
-  and 28 KiB with 4 MiB. So the kernel's part of the page directory never changes again. The
-  page directory of each process will be able to hold a copy of it, and no copy can become out
-  of date. `vmm_map` panics if a page above `0xC0000000` has no page table.
+  and 28 KiB with 4 MiB. So the kernel's part of the page directory never changes again. Each
+  program's page directory has a copy of it, and no copy can become out of date. `vmm_map`
+  panics if a page above `0xC0000000` has no page table.
 - **Null guard.** Nothing is mapped at address 0. `crash null` reads address 0 to show the
   result, `crash low` the address `0x100000`, where the kernel is in physical memory. The first
   page of the direct map is left out as well, for a physical address of 0 that became a
@@ -201,12 +202,12 @@ a little more than 5 MiB of RAM; `-m 5M` is just too little.
   `_start` sets with `CR0.PG`, makes read-only pages read-only for ring 0 too.
 - **Mapping pages.** `vmm_map(virt, phys, flags)` maps one 4 KiB page, read-only unless `flags`
   has `VMM_WRITE`. It refuses unaligned addresses, a page that is mapped already, and
-  everything below the heap. Up to `0xC0000000` those addresses are for programs, which will
-  have page directories of their own, and stay empty in the kernel's. Then comes the direct
-  map, where the pages that are not mapped are left out on purpose. It also refuses the guard
-  below each thread's stack. `vmm_unmap(virt)` removes a 4 KiB page; freeing the frame behind
-  it is the caller's job. Both flush their page from the TLB with `invlpg`; `vmm_flush_tlb()`
-  flushes it all. `vmm_translate(virt, &phys)` looks an address up.
+  everything below the heap. Up to `0xC0000000` those addresses are for programs, which have
+  page directories of their own, and stay empty in the kernel's. Then comes the direct map,
+  where the pages that are not mapped are left out on purpose. It also refuses the guard below
+  each thread's stack. `vmm_unmap(virt)` removes a 4 KiB page; freeing the frame behind it is
+  the caller's job. Both flush their page from the TLB with `invlpg`; `vmm_flush_tlb()` flushes
+  it all. `vmm_translate(virt, &phys)` looks an address up.
 - **The heap's addresses.** `vmm_heap_window(&start, &end)` returns the kernel heap's part of
   the address space: `0xD0000000` to `0xFE7FFFFF`, or as many addresses from there as there is
   RAM. Nothing else may map pages there, or the heap would stop growing at them without a
@@ -288,6 +289,43 @@ the place in the code that asked: right behind the direct map is the heap, which
 pointer would overwrite. A frame from `pmm_alloc_frame` is usually above it. Whoever wants to
 use a frame without mapping it takes it from `pmm_alloc_low_frame`. For the heap, the stacks
 and the devices, `vmm_translate` finds the physical address.
+
+## Address spaces
+
+`kernel/space.c` makes the address spaces for programs. There are no programs yet
+([#21](https://github.com/CallMeQwerty/Qwerty-OS/issues/21)), only the tests use it. Each space
+has a page directory of its own. The addresses from `0x00400000` to `0xBFFFF000`
+(`SPACE_START`, `SPACE_END`) belong to the program. The entries from `0xC0000000` on are a copy
+of the kernel's, which never change, so the kernel's code, its data and all stacks are the same
+in every space, and interrupts can come in any of them.
+
+- **Using one.** `thread_use_space(s)` puts the calling thread into a space, and every
+  [switch](threads.md#scheduler) to the thread loads its page directory. A thread without a
+  space has the kernel's, where a program's addresses fault. `CR3` is written only if it
+  changes, because that empties the TLB. In QEMU without KVM a switch between two threads takes
+  0.3 µs, and 4 µs if the page directory changes.
+- **Changing one.** `space_map(start, pages, flags)`, `space_unmap` and `space_protect` change
+  the space of the calling thread, so they need no lock. They panic if a second thread uses it:
+  one can enter only for a copy, while the other waits. New pages are zeros, and read-only
+  without `VMM_WRITE`. The range can come from a program: if a page is outside the program's
+  addresses, is mapped already, or is not mapped and should be, they return -1 and change
+  nothing. `space_map` first compares what it needs with the free frames, so a program that
+  asks for 3 GiB does not take, and clear, all of the memory before it gets its error.
+- **Frames.** The pages can have any frames, also those above 256 MiB. The page tables and the
+  page directory need `pmm_alloc_low_frame`. Page tables stay until the space ends, also after
+  `space_unmap`, or when `space_map` runs out of memory halfway. So a program can hold up to 3
+  MiB of the memory below 256 MiB with them, and next to no pages. `frames` in `struct space`
+  counts all of them. `space_destroy` gives them back, and panics if the count is not 0 then,
+  if a thread still uses the space, or if the kernel's entries in it are not the kernel's.
+- **Copies.** `kernel/usercopy.c` has the only code that touches a program's memory: `copy_in`,
+  `copy_out` and `copy_string`. The address comes from the program and can be anything. They
+  compare it with `SPACE_START` and `SPACE_END` before the first access, because in ring 0 an
+  address of the kernel's would not fault. If a page is missing or read-only, the CPU faults in
+  the middle of the copy. The addresses of the copying instructions are in a list that
+  `linker.ld` puts together, and the page fault handler looks there: it lets the copy go on
+  behind the instruction, which returns -1. Every other fault is a panic, also one in a copy on
+  the kernel's side. So is a copy with a lock held, in an interrupt handler, in a thread
+  without a space, or with a kernel's pointer below `0xC0000000`.
 
 ## Kernel heap
 

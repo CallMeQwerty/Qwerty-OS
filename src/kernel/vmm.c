@@ -1,6 +1,7 @@
 #include "kernel/vmm.h"
 #include "arch/x86/boot.h"
 #include "arch/x86/cpu.h"
+#include "arch/x86/paging.h"
 #include "kernel/console.h"
 #include "kernel/kstack.h"
 #include "kernel/mutex.h"
@@ -12,20 +13,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Page directory and page table entries, 32-bit paging (Intel SDM vol. 3, 4.3). */
-#define PG_PRESENT    (1u << 0)
-#define PG_WRITE      (1u << 1)                 /* the same bit as VMM_WRITE */
-#define PG_PCD        (1u << 4)                 /* cache disabled: UC- with the default PAT */
-#define PG_LARGE      (1u << 7)                 /* PDE only: a 4 MiB page, no page table */
-#define PG_ADDR       0xFFFFF000u               /* frame of a page or page table */
-#define PG_LARGE_ADDR 0xFFC00000u               /* frame of a 4 MiB page */
-
-#define ENTRIES         1024
-#define LARGE_PAGE_SIZE 0x400000u               /* 4 MiB: what one PDE covers */
-
-uint32_t page_directory[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
+uint32_t page_directory[PG_ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
 /* The first 4 MiB of RAM in 4 KiB pages, so that single pages can stay unmapped. */
-uint32_t low_table[ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
+uint32_t low_table[PG_ENTRIES] __attribute__((aligned(VMM_PAGE_SIZE)));
+static uint32_t kernel_directory;               /* its physical address */
 /* The heap's part of the address space has page tables up to here. */
 static uintptr_t heap_limit;
 /* Pages in use for devices, from VMM_DEVICES_START on. */
@@ -43,16 +34,6 @@ void phys_panic(const char *function, uintptr_t address)
      * can be another function. */
     panic("%s: %p is not in the direct map,\ncalled from %p.", function, (void *)address,
           (void *)((uintptr_t)__builtin_return_address(0) - 1));
-}
-
-static uint32_t pde_index(uintptr_t virt)
-{
-    return (uint32_t)(virt >> 22);
-}
-
-static uint32_t pte_index(uintptr_t virt)
-{
-    return (uint32_t)(virt >> 12) % ENTRIES;
 }
 
 static int is_large(uint32_t pde)
@@ -115,8 +96,8 @@ void vmm_init(void)
 
     /* So is what is above the end of RAM. Firmware areas there that share a 4 MiB page with RAM
      * stay mapped. 1024 frames make 4 MiB. */
-    const uint32_t ram_pdes = (pmm_ram_end_frame() + ENTRIES - 1) / ENTRIES;
-    for (uint32_t i = ram_pdes; i < DIRECT_MAP_SIZE / LARGE_PAGE_SIZE; i++)
+    const uint32_t ram_pdes = (pmm_ram_end_frame() + PG_ENTRIES - 1) / PG_ENTRIES;
+    for (uint32_t i = ram_pdes; i < DIRECT_MAP_SIZE / PG_LARGE_SIZE; i++)
         page_directory[pde_index(KERNEL_OFFSET) + i] = 0;
 
     /* The kernel's code and constants are read-only, also for the kernel (CR0.WP). */
@@ -127,24 +108,30 @@ void vmm_init(void)
     /* All page tables that the kernel will ever have, so that its part of the page directory
      * never changes again. The heap needs no more addresses than there is RAM. */
     const uint32_t heap_pdes = min(ram_pdes, pde_index(VMM_HEAP_END - VMM_HEAP_START));
-    heap_limit = VMM_HEAP_START + heap_pdes * LARGE_PAGE_SIZE;
+    heap_limit = VMM_HEAP_START + heap_pdes * PG_LARGE_SIZE;
     add_tables(VMM_HEAP_START, heap_pdes);
-    add_tables(VMM_DEVICES_START, ENTRIES - pde_index(VMM_DEVICES_START));
+    add_tables(VMM_DEVICES_START, PG_ENTRIES - pde_index(VMM_DEVICES_START));
     vmm_flush_tlb();
+    kernel_directory = read_cr3();
+}
+
+uint32_t vmm_directory(void)
+{
+    return kernel_directory;
 }
 
 int vmm_map(uintptr_t virt, uint32_t phys, uint32_t flags)
 {
     MUTEX_HOLD(&lock);
-    /* The first addresses are for programs, which will have page directories of their own. In this
-     * one they stay empty, also so that a null pointer faults. Then comes the direct map: what is
+    /* The first addresses are for programs, which have page directories of their own. In this one
+     * they stay empty, also so that a null pointer faults. Then comes the direct map: what is
      * not mapped there is left out for good. A guard page that got mapped would guard nothing. */
     if (virt < VMM_HEAP_START || kstack_is_guard(virt) || virt % VMM_PAGE_SIZE ||
         phys % VMM_PAGE_SIZE)
         return -1;
 
     uint32_t pde = page_directory[pde_index(virt)];
-    /* Every page directory will have a copy of the kernel's entries, so there are no new ones. */
+    /* Every page directory has a copy of the kernel's entries, so there are no new ones. */
     if (!(pde & PG_PRESENT))
         panic("vmm_map: %p is in no part of the kernel's address space", (void *)virt);
 
@@ -178,7 +165,7 @@ int vmm_translate(uintptr_t virt, uint32_t *phys)
     if (!(pde & PG_PRESENT))
         return -1;
     if (is_large(pde)) {
-        *phys = (pde & PG_LARGE_ADDR) | (uint32_t)(virt % LARGE_PAGE_SIZE);
+        *phys = (pde & PG_LARGE_ADDR) | (uint32_t)(virt % PG_LARGE_SIZE);
         return 0;
     }
     uint32_t pte = *entry_of(virt);
@@ -319,7 +306,7 @@ static void print_run(const struct run *r)
         kprintf("  %08x-%08x  not mapped\n", r->start, r->last);
     else
         kprintf("  %08x-%08x -> %08x  %s pages, %s%s\n", r->start, r->last, r->phys,
-                r->page_size == LARGE_PAGE_SIZE ? "4 MiB" : "4 KiB",
+                r->page_size == PG_LARGE_SIZE ? "4 MiB" : "4 KiB",
                 r->write ? "read/write" : "read-only", r->uncached ? ", uncached" : "");
 }
 
@@ -329,7 +316,7 @@ static void add_page(struct run *r, int *have_run, uint32_t virt, uint32_t entry
 {
     struct run page = { .start = virt, .last = virt + (page_size - 1) };
     if (entry & PG_PRESENT) {
-        page.phys = entry & (page_size == LARGE_PAGE_SIZE ? PG_LARGE_ADDR : PG_ADDR);
+        page.phys = entry & (page_size == PG_LARGE_SIZE ? PG_LARGE_ADDR : PG_ADDR);
         page.page_size = page_size;
         page.write = entry & PG_WRITE;
         page.uncached = entry & PG_PCD;
@@ -358,15 +345,15 @@ void vmm_print_map(void)
 
     struct run r = { 0 };
     int have_run = 0;
-    for (uint32_t i = 0; i < ENTRIES; i++) {
+    for (uint32_t i = 0; i < PG_ENTRIES; i++) {
         uint32_t pde = page_directory[i];
-        uint32_t virt = i * LARGE_PAGE_SIZE;
+        uint32_t virt = i * PG_LARGE_SIZE;
         if (!(pde & PG_PRESENT) || is_large(pde)) {
-            add_page(&r, &have_run, virt, pde, LARGE_PAGE_SIZE);
+            add_page(&r, &have_run, virt, pde, PG_LARGE_SIZE);
             continue;
         }
         const uint32_t *table = phys_to_virt(pde & PG_ADDR);
-        for (uint32_t j = 0; j < ENTRIES; j++)
+        for (uint32_t j = 0; j < PG_ENTRIES; j++)
             add_page(&r, &have_run, virt + j * VMM_PAGE_SIZE, table[j], VMM_PAGE_SIZE);
     }
     print_run(&r);

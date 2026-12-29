@@ -229,8 +229,9 @@ Step by step:
 4. **`isr_handler`** (`arch/x86/idt.c`) dispatches on `int_no`:
    - Below 32, a CPU exception: `exception_panic` calls `panic_regs` with the exception name
      and number; for a page fault also with the address and the cause (see
-     [Paging](memory.md#paging)). No exception is recovered from yet. A double fault comes
-     here from its own task, not through a stub.
+     [Paging](memory.md#paging)). Only one exception is recovered from: a page fault in a
+     [copy from or to a program](memory.md#address-spaces), which returns an error then. A
+     double fault comes here from its own task, not through a stub.
 
      `panic(fmt, ...)` and `panic_regs(regs, fmt, ...)` in `kernel/panic.c` stop the kernel
      for any reason; the self-tests at boot use `panic` too. They turn interrupts off and

@@ -1001,6 +1001,7 @@ fi
 # 'threadtest' prints "passed" only if locks, waits, sleeps, turns, the heap and the files were
 # right with several threads at once, and all their memory is back. Each thread's line comes whole.
 check "^threadtest: 4 threads counted to 800"
+check "^threadtest: 4 threads used the same addresses, each with its own memory"
 for n in 1 2 3 4; do
     check "^threadtest: thread $n of 4 wrote and read 200 files, 3000 bytes each.\?$"
 done

@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 /* Virtual memory: 32-bit x86 paging with one page directory, the kernel's.
+ * Programs have others: see kernel/space.h.
  *
  * The kernel has the addresses from KERNEL_OFFSET (0xC0000000) on. Below it nothing is mapped, so
  * a null pointer faults, and so does a physical address that is used as a pointer. First comes the
@@ -43,6 +44,9 @@
  * constants read-only. Call after pmm_init(): what is mapped depends on pmm_ram_end_frame(). Panics
  * if the CPU has no 4 MiB pages (PSE). */
 void vmm_init(void);
+
+/* The physical address of the kernel's page directory. */
+uint32_t vmm_directory(void);
 
 /* Maps the 4 KiB page at virt to the frame at phys. Returns 0, or -1 if an address is not 4 KiB
  * aligned, or if virt is mapped already, is below VMM_HEAP_START, where programs and the direct map
