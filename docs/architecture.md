@@ -6,8 +6,8 @@ and the shell fit together. File paths are relative to `src/` unless they say ot
 
 Qwerty OS is a single 32-bit kernel image. Everything runs in ring 0 on one CPU, in threads that
 share the kernel's memory; there are no processes yet. Physical memory is tracked in 4 KiB
-frames, paging identity-maps RAM with the first page left out, so a null pointer faults, and the
-kernel heap lives in the free address space above RAM. The [roadmap](../ROADMAP.md) adds the
+frames. The kernel, its heap and the devices have the addresses from `0xC0000000` on, and nothing is
+mapped below, so a null pointer faults. The [roadmap](../ROADMAP.md) adds the
 rest; this guide will change with it.
 
 ## Parts
@@ -35,6 +35,8 @@ updates that file.
 - [Widget toolkit](architecture/widgets.md): the controls that windows are built from
 - [Apps and settings](architecture/apps.md): the app registry, the start menu, the apps'
   windows, and the settings with their change listeners
+- [Programs and the SDK](architecture/programs.md): the system calls, the C library and how a
+  program is built. Nothing can run one yet
 - [Test harness](architecture/tests.md): the smoke test, the GUI tests and the host tests
 
 A new subsystem gets a new file there and a line in this list.

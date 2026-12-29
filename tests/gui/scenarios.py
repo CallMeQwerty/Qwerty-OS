@@ -158,6 +158,11 @@ def shell(*lines):
     return steps
 
 
+def take_disk_away():
+    """The disk fails from now on, as one that is unplugged. The scenario must be in DISKS."""
+    return lambda desktop: desktop.monitor("drive_del ide0-hd0")
+
+
 def holds(path, data):
     """Waits until the file at path has these bytes, no others, by the line that the shell prints
     for it: the checksum of the cksum command, the size and the path. Put a check that shows that
@@ -344,6 +349,9 @@ FILES_AT_BOOT = {
     "editor-unsaved": {"/one.txt": b"The first file\n", "/two.txt": b"The second file\n"},
     "editor-changed": {"/one.txt": b"The first file\n", "/three.txt": b"The third file\n",
                        "/two.txt": b"The second file\n"},
+    "editor-gone": {"/one.txt": b"The first file\n", "/two.txt": b"The second file\n",
+                    "/zero.txt": b""},
+    "editor-disk-gone": {"/one.txt": b"The first file\n", "/seven": b"x" * 7 * 512},
     "editor-resize": {"/long.txt": LONG_TEXT.encode()},
     "editor-halt": {"/one.txt": b"The first file\n"},
     "editor-undo": {"/one.txt": b"The first file\n"},
@@ -1412,6 +1420,102 @@ SCENARIOS = {
         check("editor-overwritten-dark", EDITOR),
         holds("/two.txt", b"New, The first file\n"),
     ],
+    # The editor has the only copy of a text once its file is gone, also without a change: halt
+    # names it, right after the shell has deleted the file, and the close button and another file
+    # ask. Save makes the file again. One that was moved counts as gone, too, until it is back. A
+    # file with other contents that gets the name does not bring the text back: the question says
+    # so, and Save asks before it overwrites it. If the file goes while the question is about the
+    # changes, Don't save asks once more, about the whole text. The last halt goes on only if an
+    # empty text whose file is gone does not count.
+    "editor-gone": [
+        plain_terminal(),
+        *OPEN_FIRST_FILE,
+        pause(),
+        serial("rm one.txt"),
+        serial("halt", until=UNSAVED.format("one.txt", "halt")),
+        check("editor-gone", EDITOR),
+        click(FILES_BUTTON),
+        double_click(*files_row(0)),            # two.txt
+        move(EDITOR.close),                     # where the pointer is the next time
+        check("editor-gone-question", EDITOR),
+        key("esc"),
+        click(EDITOR.close),
+        check("editor-gone-question", EDITOR, again=True),
+        click(*EDITOR_YES),                     # Save
+        pause(),
+        holds("/one.txt", b"The first file\n"),
+        key("home", "ret"),                     # one.txt again, from Files
+        move(512, 384),                         # where the pointer was the first time
+        shell("mv one.txt three.txt"),
+        check("editor-gone", EDITOR, again=True),   # without a key or a press
+        shell("mv three.txt one.txt"),
+        check("editor-there-again", EDITOR),
+        shell("rm one.txt"),
+        check("editor-gone", EDITOR, again=True),   # it has seen that the file is gone
+        shell("cp two.txt one.txt"),
+        pause(1.5),                             # and looks again
+        check("editor-gone", EDITOR, again=True),
+        serial("halt", until=UNSAVED.format("one.txt", "halt")),
+        click(EDITOR.close),
+        check("editor-other-question", EDITOR),
+        click(*EDITOR_YES),                     # Save
+        check("editor-other-overwrite", EDITOR),
+        holds("/one.txt", b"The second file\n"),
+        click(*EDITOR_YES),                     # Overwrite, and close
+        pause(),
+        holds("/one.txt", b"The first file\n"),
+        key("home", "ret"),                     # one.txt again, from Files
+        pause(),
+        keys("New, "),
+        click(EDITOR.close),
+        pause(),
+        shell("rm one.txt"),
+        click(*EDITOR_OTHER),                   # Don't save
+        check("editor-gone-asked-again", EDITOR),
+        click(*EDITOR_OTHER),
+        pause(),
+        key("end", "ret"),                      # zero.txt, the last file
+        pause(),
+        shell("rm zero.txt"),
+        check("editor-gone-empty", EDITOR),     # it is there, or halt would prove nothing
+        leave("halt"),
+    ],
+    # The disk is taken away. Nothing has changed the tree, but once the cache has forgotten the
+    # folder of the file, nobody knows whether it is still there: halt names the text, and the close
+    # button and another file ask, although nothing was typed. Save fails, and the text stays. Don't
+    # save closes the window. The cache has 32 pieces of 4 KiB. A folder and a file of seven sectors
+    # fill one, so reading 40 such folders replaces them all. The file's own folder comes after
+    # them: next to the root directory, which is always in use, it would stay.
+    "editor-disk-gone": [
+        plain_terminal(),
+        shell(*[line for i in range(40)
+                for line in (f"mkdir /disk/b{i}", f"cp seven /disk/b{i}/seven")],
+              "mkdir /disk/a", "cp one.txt /disk/a/one.txt"),
+        key("meta_l", "down", "ret"),           # Files
+        key("ret", "ret", "ret"),               # disk, a and one.txt, each the first one
+        pause(),
+        click(FILES_BUTTON),
+        click(*FILES_UP),                       # to /, which needs no disk
+        click(*FILES_UP),
+        click(taskbar_button(EDITOR, [*OPEN_AT_BOOT, FILES])),
+        shell(*[f"ls /disk/b{i}" for i in range(40)]),
+        take_disk_away(),
+        serial("halt", until=UNSAVED.format("one.txt", "halt")),
+        check("editor-disk-gone", EDITOR),      # not "(not saved)": it was so when it last looked
+        click(EDITOR.close),
+        check("editor-disk-gone-question", EDITOR),
+        key("esc"),
+        click(FILES_BUTTON),
+        double_click(*files_row(1)),            # the other one.txt, below the folder disk
+        move(EDITOR.close),                     # where the pointer was
+        check("editor-disk-gone-question", EDITOR, again=True),
+        click(*EDITOR_YES),                     # Save
+        check("editor-disk-gone-not-saved", EDITOR),
+        click(EDITOR.close),
+        pause(),
+        click(*EDITOR_OTHER),                   # Don't save
+        check("editor-disk-gone-closed", taskbar_button(EDITOR, [*OPEN_AT_BOOT, FILES])),
+    ],
     # Undo and redo: a paste over a selection is one step, which brings the selection back, and what
     # was typed is another. The keys do nothing to the text while the editor asks something. Held
     # down, they go on to the end, and say so. Back at the text of the file, nothing is unsaved any
@@ -1844,4 +1948,4 @@ MACHINES = {
 }
 
 # The scenarios with a disk. The others have none.
-DISKS = {"settings-saved", "resolution-not-saved", "editor-halt"}
+DISKS = {"settings-saved", "resolution-not-saved", "editor-halt", "editor-disk-gone"}

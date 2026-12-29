@@ -88,16 +88,18 @@ static void forget_undone(struct text *t)
     }
 }
 
-static void forget_all(struct text *t)
+int text_forget(struct text *t)
 {
+    int any = t->oldest != NULL;
     t->done = NULL;
     forget_undone(t);
     t->run = NO_RUN;
+    return any;
 }
 
 void text_free(struct text *t)
 {
-    forget_all(t);
+    text_forget(t);
     kfree(t->bytes);
     text_init(t);
 }
@@ -359,7 +361,7 @@ static void remember(struct text *t, uint32_t from, uint32_t to, const char *byt
         e = kmalloc(edit_size(room));
     }
     if (!e) {
-        forget_all(t);
+        text_forget(t);
         return;
     }
     e->older = t->done;
@@ -406,7 +408,7 @@ static int replace(struct text *t, uint32_t from, uint32_t to, const char *bytes
         uint32_t room = rest + len + (rest + len) / 4 + 256;
         char *moved = krealloc(t->bytes, room);
         if (!moved) {                           /* the edit counts more than the history */
-            forget_all(t);
+            text_forget(t);
             moved = krealloc(t->bytes, room);
         }
         if (!moved)

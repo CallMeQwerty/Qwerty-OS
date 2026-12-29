@@ -49,15 +49,11 @@ void tss_init(void)
     cpu_tss.io_map = sizeof(cpu_tss);
 
     struct tss *t = &double_fault_tss;
+    t->cr3 = read_cr3();
     t->eip = (uint32_t)(uintptr_t)double_fault;
     t->esp = (uint32_t)(uintptr_t)(panic_stack + sizeof(panic_stack));
     t->eflags = 1u << 1;                        /* always set; interrupts are off */
     t->cs = GDT_KERNEL_CODE;
     t->ss = t->ds = t->es = t->fs = t->gs = GDT_KERNEL_DATA;
     t->io_map = sizeof(*t);
-}
-
-void tss_set_page_directory(uint32_t phys)
-{
-    double_fault_tss.cr3 = phys;
 }
