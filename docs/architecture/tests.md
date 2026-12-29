@@ -630,11 +630,16 @@ them is not to be had. It never runs a program without them, and not as root.
 - `PTRACE_O_EXITKILL` ends the program together with the test, which has a minute.
 
 The program starts with a stack that is not aligned, wrong registers and the direction flag set,
-none of which may matter to it. The test also looks at the files: the addresses, the segments and
-their rights, no instruction of the FPU, MMX or SSE, and no name in the library that belongs to the
-programs. The error codes, their texts and the flags of the [system calls](programs.md#system-calls)
-must be those of `fs/vfs.h` and `fs/vfs.c`. Last, it copies `build/sdk` to another folder and builds
-the template there, and tries some programs that must not link.
+none of which may matter to it. When the answer to its first call is that of Linux, it must end at
+once. The test also looks at the files: the addresses, the segments and their rights, no instruction
+of the FPU, MMX or SSE, and no name in the library that belongs to the programs. The error codes,
+their texts and the other numbers of the [system calls](programs.md#system-calls) must be those of
+`fs/vfs.h` and `fs/vfs.c`, and the reasons why a file cannot be started those of `kernel/elf.h` and
+`kernel/elf.c`, once the kernel has them.
+
+After a change in `qwerty/abi.h`, `make` must compile the library and the programs again. Last,
+the test copies `build/sdk` to another folder and builds the template there, and tries some programs
+that must not link.
 
 The header of the system calls is also compiled for 64 bits, where the compiler aligns some fields
 in another way: its own checks must find the same structs there.

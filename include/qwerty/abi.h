@@ -8,9 +8,10 @@
  * kernel includes this header too, so nothing in it needs the C library.
  *
  * A program puts the number of the call into eax and its arguments into ebx, ecx, edx, esi and edi,
- * in this order, and executes int 0x80. The result comes back in eax, and every other register
- * keeps its value. A negative result is one of the SYS_ERR_ codes. What does not fit into 31 bits
- * goes to memory that the program names: a uint64_t, or an address.
+ * in this order, and executes int 0x80. The kernel ignores the registers that a call does not use,
+ * and always will. The result comes back in eax, and every other register keeps its value. A
+ * negative result is one of the SYS_ERR_ codes. What does not fit into 31 bits goes to memory that
+ * the program names: a uint64_t, or an address.
  *
  * A program keeps the numbers that it was built with. So what the kernel has never changes again:
  * a new call gets the next number, and a struct keeps its layout.
@@ -42,10 +43,13 @@ enum sys_call {
     SYS_RMDIR = 17,                             /* path of an empty directory */
     SYS_RENAME = 18,                            /* old path, new path */
     SYS_CHDIR = 19,                             /* path */
-    SYS_GETCWD = 20,                            /* buffer, uint32_t size; length without the NUL */
+    /* buffer, uint32_t size; length without the NUL. With a size of 0 it is always an error: so the
+     * first instructions of a program find out that they are not on Linux. */
+    SYS_GETCWD = 20,
     SYS_MAP = 21,                               /* uint32_t size, void **address */
     SYS_UNMAP = 22,                             /* address, uint32_t size */
     SYS_DATE = 23,                              /* struct sys_date * */
+    SYS_SAME = 24,                              /* two paths; 1 if they are one file, or 0 */
 };
 
 enum sys_error {
@@ -78,8 +82,16 @@ enum sys_error {
     SYS_ERR_BAD_CALL = -100,                    /* the kernel has no call with that number */
     SYS_ERR_BAD_POINTER = -101,                 /* an address that the program cannot use */
     SYS_ERR_STOPPED = -102,                     /* only in the kernel: the program has to end */
-    SYS_ERR_NOT_PROGRAM = -103,                 /* SYS_SPAWN of a file that is no program */
+    SYS_ERR_NO_ROOM = -103,                     /* for the path, or for the arguments */
     SYS_ERR_TOO_MANY = -104,                    /* SYS_SPAWN while too many programs run */
+
+    /* Why SYS_SPAWN cannot start a file. */
+    SYS_ERR_NOT_PROGRAM = -110,                 /* no ELF file, or one that nobody can start */
+    SYS_ERR_PROGRAM_OTHER_CPU = -111,
+    SYS_ERR_PROGRAM_DYNAMIC = -112,             /* has to be linked or moved when it starts */
+    SYS_ERR_PROGRAM_FOREIGN = -113,             /* correct, but not laid out for Qwerty OS */
+    SYS_ERR_PROGRAM_DAMAGED = -114,             /* against the format, or cut off */
+    SYS_ERR_PROGRAM_TOO_LARGE = -115,           /* would reach its stack */
 };
 
 /* The handles that a program finds open: whoever starts it chooses what they are. */
@@ -116,16 +128,21 @@ enum sys_ended {
 };
 
 /* The structs look the same to every compiler: they have fields of a fixed width only, a field of
- * 64 bits would stand at a multiple of 8, and nothing is left for the compiler to fill. */
+ * 64 bits would stand at a multiple of 8, and nothing is left for the compiler to fill. None of
+ * them can grow once a program uses it, so two have room for what FAT32 knows and the kernel does
+ * not tell yet. */
 
 struct sys_stat {
     uint32_t type;                              /* a sys_type */
     uint32_t size;                              /* bytes in a file; 0 for everything else */
+    /* 0; room for the time of the last change, where 0 will mean that it is not known. */
+    uint32_t reserved[2];
 };
 
 struct sys_dirent {
-    uint32_t type;                              /* as in sys_stat */
+    uint32_t type;                              /* these three as in sys_stat */
     uint32_t size;
+    uint32_t reserved[2];
     char name[SYS_NAME_MAX + 1];
 };
 
@@ -140,9 +157,10 @@ struct sys_date {
 
 #define SYS_LAYOUT(what) _Static_assert(what, "programs rely on this layout")
 SYS_LAYOUT(offsetof(struct sys_stat, type) == 0 && offsetof(struct sys_stat, size) == 4);
-SYS_LAYOUT(sizeof(struct sys_stat) == 8);
+SYS_LAYOUT(offsetof(struct sys_stat, reserved) == 8 && sizeof(struct sys_stat) == 16);
 SYS_LAYOUT(offsetof(struct sys_dirent, type) == 0 && offsetof(struct sys_dirent, size) == 4);
-SYS_LAYOUT(offsetof(struct sys_dirent, name) == 8 && sizeof(struct sys_dirent) == 264);
+SYS_LAYOUT(offsetof(struct sys_dirent, reserved) == 8 && offsetof(struct sys_dirent, name) == 16);
+SYS_LAYOUT(sizeof(struct sys_dirent) == 272);
 SYS_LAYOUT(offsetof(struct sys_date, year) == 0 && offsetof(struct sys_date, month) == 4);
 SYS_LAYOUT(offsetof(struct sys_date, day) == 8 && offsetof(struct sys_date, hour) == 12);
 SYS_LAYOUT(offsetof(struct sys_date, minute) == 16 && offsetof(struct sys_date, second) == 20);

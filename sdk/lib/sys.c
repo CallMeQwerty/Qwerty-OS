@@ -114,6 +114,11 @@ int sys_rename(const char *from, const char *to)
     return call(SYS_RENAME, at(from), at(to), 0, 0);
 }
 
+int sys_same(const char *a, const char *b)
+{
+    return call(SYS_SAME, at(a), at(b), 0, 0);
+}
+
 int sys_chdir(const char *path)
 {
     return call(SYS_CHDIR, at(path), 0, 0, 0);

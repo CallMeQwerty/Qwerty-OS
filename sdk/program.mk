@@ -16,9 +16,10 @@ RUNTIME := $(SDK)/lib/crt0.o $(OBJ) $(SDK)/lib/libc.a
 $(PROGRAM): $(RUNTIME) $(SDK)/program.ld
 	$(LD) $(PROGRAM_LDFLAGS) -o $@ $(RUNTIME)
 
-$(BUILD)/%.o: %.c $(SDK)/flags.mk
+# -MD, not -MMD, which would leave out the headers of the SDK.
+$(BUILD)/%.o: %.c $(SDK)/program.mk $(SDK)/flags.mk
 	@mkdir -p $(@D)
-	$(CC) $(PROGRAM_CFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(PROGRAM_CFLAGS) $(CFLAGS) -MD -MP -c $< -o $@
 
 clean:
 	rm -f $(PROGRAM) $(OBJ) $(OBJ:.o=.d)

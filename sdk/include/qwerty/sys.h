@@ -25,7 +25,9 @@ int sys_date(struct sys_date *out);
 
 /* Starts the program at path and returns a handle for sys_wait, once it is loaded. argv and env end
  * with a NULL, and can be NULL if there are none. The new program gets handles[0] to handles[2] of
- * this one as its own 0 to 2, and no others. With -1 that number stays closed. */
+ * this one as its own 0 to 2, and no others. With -1 that number stays closed. It begins in the
+ * current directory of this one. Arguments and environment of more than SYS_ARGS_MAX bytes are
+ * SYS_ERR_NO_ROOM. */
 int sys_spawn(const char *path, char *const argv[], char *const env[], const int32_t handles[3]);
 /* Waits until the program has ended, and gives the handle back. Returns how it ended, a sys_ended,
  * and puts its status into *status, unless status is NULL. After an error the handle is still
@@ -48,8 +50,12 @@ int sys_mkdir(const char *path);
 int sys_unlink(const char *path);
 int sys_rmdir(const char *path);
 int sys_rename(const char *from, const char *to);
+/* Returns 1 if both paths lead to the same file or directory, and 0 if not. a.txt and A.TXT are one
+ * file on a FAT32 disk, so a program that copies has to ask before it empties the target. */
+int sys_same(const char *a, const char *b);
 int sys_chdir(const char *path);
-/* Returns the length of the path. A buffer of SYS_PATH_MAX bytes is always large enough. */
+/* Returns the length of the path, or SYS_ERR_NO_ROOM if it does not fit with its NUL. A buffer of
+ * SYS_PATH_MAX bytes is always large enough. */
 int sys_getcwd(char *buf, uint32_t size);
 
 /* Asks for size bytes, in whole pages of 4 KiB and filled with zeros, and puts their address into

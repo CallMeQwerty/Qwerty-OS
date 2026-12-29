@@ -25,8 +25,8 @@ extern int errno;
 #define ENOSYS       100
 #define EFAULT       101
 #define EINTR        102
-#define ENOEXEC      103
 #define EAGAIN       104
+#define ENOEXEC      110
 
 /* These never come from a call. */
 #define EDOM         1001

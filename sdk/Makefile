@@ -36,7 +36,7 @@ $(SDK)/lib/crt0.o: lib/crt0.asm
 vpath %.c lib ../src/lib
 $(OBJ)/%.o: %.c Makefile flags.mk | $(HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(LIB_CFLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(LIB_CFLAGS) -MD -MP -c $< -o $@
 
 $(SDK)/include/qwerty/abi.h: ../include/qwerty/abi.h
 	@mkdir -p $(@D)

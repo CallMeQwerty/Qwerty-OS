@@ -37,6 +37,8 @@ def numbers(text, prefix="SYS_"):
 
 HEADER = source("include/qwerty/abi.h")
 ABI = numbers(HEADER)
+# Where a program must end: a page that stays free, and the stack, come after it.
+TOP = ABI["PROGRAM_END"] - ABI["STACK_SIZE"] - 4096
 CALLS = {value: name for name, value in
          numbers(re.search(r"enum sys_call \{(.*?)\};", HEADER, re.S)[1]).items()}
 
@@ -89,10 +91,12 @@ class Program:
     """A program before its first instruction, with the stack that Qwerty OS gives it."""
     def __init__(self, path, args, env):
         check(os.geteuid() != 0, "do not run this test as root")
+        parent = os.getpid()
         self.pid = os.fork()
         if self.pid == 0:
             try:
                 must(libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0))
+                check(os.getppid() == parent, "the test has ended already")
                 must(libc.ptrace(PTRACE_TRACEME, 0, None, None))
                 no_calls()
                 os.execve(path, [path], {})
@@ -189,11 +193,15 @@ class Out:
         self.data, self.before = data, before
 
 
-def run(path, args, env, steps):
+def run(path, args, env, steps, system=ABI["ERR_NO_ROOM"]):
     """Runs a program that must make these calls: (name, result, arguments...). SYS_WRITE can come
-    at any time. Returns what it wrote and its status."""
+    at any time. Before them it asks which system this is, and gets that answer. Returns what it
+    wrote and its status."""
     program, output, steps = Program(path, args, env), "", list(steps)
     try:
+        name, r = program.next_call()
+        check((name, r.rbx, r.rcx) == ("GETCWD", 0, 0), name, r.rbx, r.rcx, "at the start")
+        program.answer(r, system)
         while True:
             name, r = program.next_call()
             got = [r.rbx, r.rcx, r.rdx, r.rsi, r.rdi]
@@ -247,12 +255,16 @@ def filter_test(hello):
 def hello_test(hello):
     check(run(hello, ["hello", "a", "b c"], [], []) == ("Hello from a program!\na\nb c\n", 0))
     check(run(hello, [], [], []) == ("Hello from a program!\n", 0), "without arguments")
+    # A kernel without that call, and Linux, where it is getpid.
+    check(run(hello, [], [], [], ABI["ERR_BAD_CALL"]) == ("Hello from a program!\n", 0), "no call")
+    for pid in (1, 4194304):
+        check(run(hello, ["hello"], [], [], pid) == ("", 126), "it goes on with Linux")
 
 
 def calls_test(calls):
     """Every call, with its arguments in the right registers, and the start and end of a program."""
     def entry(kind, size, name):
-        return struct.pack("<II256s", kind, size, name)
+        return struct.pack("<II8x256s", kind, size, name)
 
     steps = [
         ("SLEEP", 0, 4000000000),
@@ -265,14 +277,15 @@ def calls_test(calls):
         ("READ", 5, 42, Out(b"bytes", b"x" * 10), 10),
         ("SEEK", 0, 42, Out(struct.pack("<q", 6000000000), struct.pack("<q", -5000000000)), 2),
         ("TRUNCATE", 0, 42, 3000000000),
-        ("STAT", 0, "/there", Out(struct.pack("<II", 0, 4000000001))),
-        ("FSTAT", 0, 1, Out(struct.pack("<II", 2, 0))),
+        ("STAT", 0, "/there", Out(struct.pack("<II8x", 0, 4000000001))),
+        ("FSTAT", 0, 1, Out(struct.pack("<II8x", 2, 0))),
         ("READDIR", 2, 43, Out(entry(1, 0, b"first") + entry(0, 77, b"second")), 3),
         ("CLOSE", 0, 42),
         ("MKDIR", 0, "/made"),
         ("UNLINK", -1, "/gone"),
         ("RMDIR", -5, "/full"),
         ("RENAME", 0, "/old", "/new"),
+        ("SAME", 1, "/a.txt", "/A.TXT"),
         ("CHDIR", 0, ".."),
         ("GETCWD", 5, Out(b"/disk\0"), 16),
         ("MAP", 0, 8192, Out(struct.pack("<I", 0xB0000000))),
@@ -349,22 +362,67 @@ def names_test(sdk):
     check(not more, "names that belong to the programs:", sorted(more))
 
 
-def errors_test():
-    """The programs have the error codes, the texts and the flags of the kernel's file system."""
+def kernel_test():
+    """The programs have the numbers and the texts of the kernel."""
     def texts(path, prefix):
         found = re.findall(rf"case {prefix}(\w+):\s+return (\".*?\");", source(path))
         return dict(found)
 
-    kernel = numbers(source("src/fs/vfs.h"), "VFS_")
-    errors = {name: value for name, value in kernel.items() if name.startswith("ERR_")}
-    words, ours = texts("src/fs/vfs.c", "VFS_"), texts("sdk/lib/error.c", "SYS_")
-    check(len(errors) >= 22 and set(errors) == set(words), "cannot read fs/vfs.h and fs/vfs.c")
-    for name, value in errors.items():
-        same = name.replace("BAD_FD", "BAD_HANDLE")
-        check(ABI.get(same) == value, name, "is", ABI.get(same))
-        check(ours.get(same) == words[name], name, "is", ours.get(same))
+    def compare(path, prefix, at_least, name_here):
+        """The errors of the kernel's path.h and path.c are those of the programs."""
+        errors = {name: value for name, value in numbers(source(f"{path}.h"), prefix).items()
+                  if name.startswith("ERR_")}
+        words, ours = texts(f"{path}.c", prefix), texts("sdk/lib/error.c", "SYS_")
+        check(len(errors) >= at_least and set(errors) == set(words), "cannot read", path)
+        for name, value in errors.items():
+            same = name_here(name)
+            check(ABI.get(same) == value, name, "is", ABI.get(same))
+            check(ours.get(same) == words[name], name, "is", ours.get(same))
+
+    compare("src/fs/vfs", "VFS_", 22, lambda name: name.replace("BAD_FD", "BAD_HANDLE"))
+    if os.path.exists(f"{ROOT}/src/kernel/elf.h"):      # not there before #164
+        compare("src/kernel/elf", "ELF_", 6, lambda name: name if name == "ERR_NOT_PROGRAM"
+                else name.replace("ERR_", "ERR_PROGRAM_"))
+    codes = {name for name in ABI if name.startswith("ERR_")}
+    wrong = codes ^ set(texts("sdk/lib/error.c", "SYS_"))
+    check(not wrong, "a code without a text, or the other way round:", wrong)
+    header = source("src/fs/vfs.h")
+    kernel = numbers(header, "VFS_")
     for name in ("READ", "WRITE", "CREATE", "EXCLUSIVE", "TRUNCATE", "APPEND"):
         check(ABI[f"OPEN_{name}"] == kernel[name], "the flag", name)
+    for enum, prefix in (("type", "TYPE_"), ("whence", "")):
+        names = re.search(rf"enum vfs_{enum} \{{(.*?)\}}", header)[1].replace("VFS_", prefix)
+        for value, name in enumerate(names.split(",")):
+            check(ABI[name.strip()] == value, name.strip(), "is", ABI[name.strip()])
+    # The linker cannot read the header.
+    limits = re.findall(r"\. (?:=|<=) (0x\w+)", source("sdk/program.ld"))
+    check([int(n, 0) for n in limits] == [ABI["PROGRAM_START"], TOP], "program.ld has", limits)
+
+
+def make(folder, *arguments, **more):
+    """Runs make as somebody would who is not in the middle of another make."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("MAKE", "MFLAGS"))}
+    return subprocess.run(["make", "-C", folder, *arguments], env={**env, **more},
+                          capture_output=True, text=True)
+
+
+def changes_test(sdk, hello):
+    """What a change reaches without make clean. -n only says what make would do, and -W says that a
+    file has changed."""
+    header = "../include/qwerty/abi.h"          # seen from both folders
+    # The folder as the Makefile writes it, because the lists of headers have it like that.
+    programs = os.path.relpath(os.path.dirname(hello), f"{sdk}/template")
+    template = f"{sdk}/template", "SDK=..", f"BUILD={programs}"
+    for sources, *arguments in ((["sys.c", "error.c", "exit.c"], f"{ROOT}/sdk"),
+                                (["main.c"], *template)):
+        make(*arguments)                        # it is built, unless the clock was set back
+        check(make(*arguments, "-q").returncode == 0, "make does not come to an end:", arguments)
+        plan = make(*arguments, "-n", "-W", header).stdout
+        for name in sources:
+            check(re.search(rf"-c (\S+/)?{name} ", plan), "abi.h does not reach", name)
+    # The flags of the kernel stay with the kernel.
+    plan = make(ROOT, "-n", "-B", "programs", CFLAGS="-O1").stdout
+    check("main.c" in plan and "-Isrc" not in plan, "the template gets the kernel's flags")
 
 
 def elsewhere_test(sdk):
@@ -372,22 +430,21 @@ def elsewhere_test(sdk):
     with tempfile.TemporaryDirectory() as folder:
         shutil.copytree(sdk, f"{folder}/sdk")
         shutil.copytree(f"{sdk}/template", f"{folder}/mine")
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("MAKE", "MFLAGS"))}
-
-        def make(*goals):
-            return subprocess.run(["make", "-C", f"{folder}/mine", "SDK=../sdk", *goals], env=env,
-                                  capture_output=True, text=True)
-
-        built = make("NAME=mine")
-        check(built.returncode == 0 and not built.stderr, built.stderr)
+        mine = f"{folder}/mine", "SDK=../sdk"
+        built = make(*mine, "NAME=mine")
+        # make itself warns when the clock of the computer was set back.
+        errors = [line for line in built.stderr.splitlines() if not line.startswith("make")]
+        check(built.returncode == 0 and not errors, built.stderr)
         check(run(f"{folder}/mine/build/mine", ["mine"], [], []) == ("Hello from a program!\n", 0))
         # A file for each: make compares times, and two versions of one file can have the same.
         for i, (code, message) in enumerate((
                 ("int x; __attribute__((constructor)) void f(void) { x = 1; }"
                  "int main(void) { return x; }", "Constructors"),
+                ("int x; __attribute__((destructor)) void f(void) { x = 1; }"
+                 "int main(void) { return x; }", "destructors"),
                 ("_Thread_local int x = 1; int main(void) { return x; }", "_Thread_local"),
                 # Up to the page that stays free below the stack, and the library's variables.
-                ("char a[0x60000000], b[0xBFFBE000 - 0x401000 - 0x60000000];"
+                (f"char a[0x60000000], b[{TOP} - 0x401000 - 0x60000000];"
                  "int main(void) { return a[5] + b[6]; }", "too large"),
                 ("#include <unistd.h>\nint main(void) { return 0; }",
                  "unistd.h: No such file"),
@@ -397,7 +454,7 @@ def elsewhere_test(sdk):
                  "trampoline"))):
             with open(f"{folder}/mine/no{i}.c", "w", encoding="utf-8") as f:
                 f.write(code + "\n")
-            built = make(f"NAME=no{i}", f"SRC=no{i}.c")
+            built = make(*mine, f"NAME=no{i}", f"SRC=no{i}.c")
             check(built.returncode != 0 and message in built.stderr, code, built.stderr)
             check(not os.path.exists(f"{folder}/mine/build/no{i}"), "it built", code)
 
@@ -414,7 +471,8 @@ def main():
             ("no FPU or SSE in the library", instructions_test, f"{sdk}/lib/libc.a"),
             ("no FPU or SSE in a program", instructions_test, calls),
             ("the names in the library", names_test, sdk),
-            ("the errors and flags of the kernel", errors_test),
+            ("the numbers and texts of the kernel", kernel_test),
+            ("what a change reaches", changes_test, sdk, hello),
             ("the SDK in another folder", elsewhere_test, sdk)):
         try:
             test(*arguments)

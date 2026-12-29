@@ -34,9 +34,11 @@ SECTIONS
     .missing :
     {
         KEEP(*(.preinit_array .init_array .init_array.* .ctors .ctors.*))
+        KEEP(*(.fini_array .fini_array.* .dtors .dtors.*))
         KEEP(*(.tdata .tdata.* .tbss .tbss.*))
     }
-    ASSERT(SIZEOF(.missing) == 0, "Constructors and _Thread_local do not work in Qwerty OS yet")
+    ASSERT(SIZEOF(.missing) == 0,
+           "Constructors, destructors and _Thread_local do not work in Qwerty OS yet")
     /* SYS_PROGRAM_END - SYS_STACK_SIZE, and a page that stays free: a stack that grows too large
      * faults there and does not write into the variables. */
     ASSERT(. <= 0xBFFBE000, "The program is too large: it would reach its stack")

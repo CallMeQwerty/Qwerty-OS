@@ -135,6 +135,9 @@ test: $(KERNEL) $(INITRD)
 iso-test: iso
 	QEMU=$(QEMU) QEMUFLAGS="$(QEMUFLAGS)" sh tests/smoke-test.sh --iso build/qwerty-os.iso
 
+# If the environment has a CFLAGS, make would hand on the kernel's, and program.mk would take it.
+unexport CFLAGS
+
 # The C library for programs, with all that it takes to build one, in a folder that can be copied to
 # anywhere: build/sdk. sdk/Makefile has the rules.
 sdk:

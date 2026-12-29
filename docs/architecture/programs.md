@@ -11,7 +11,8 @@ template with it, `build/programs/hello`.
 
 > **Never start such a program on Linux.** It is an ELF file that Linux would run, but the numbers
 > of the system calls mean something else there: 15 is `mkdir` in Qwerty OS and `chmod` in Linux.
-> The [host tests](tests.md#programs) run programs in a way that keeps their calls from Linux.
+> The [host tests](tests.md#programs) run programs in a way that keeps their calls from Linux. As a
+> last net, a program asks at its start whether it is on Linux, and ends with status 126 if it is.
 
 | Path | Contents |
 | --- | --- |
@@ -24,33 +25,37 @@ template with it, `build/programs/hello`.
 ## System calls
 
 A program puts the number of a call into `eax` and its arguments into `ebx`, `ecx`, `edx`, `esi` and
-`edi`, and executes `int 0x80`. The result is in `eax` afterwards, and all other registers are as
-before. A negative result is an error. `include/qwerty/abi.h` has the list.
+`edi`, and executes `int 0x80`. The kernel ignores those that the call does not use. The result is
+in `eax` afterwards, and all other registers are as before. A negative result is an error.
+`include/qwerty/abi.h` has the list.
 
 - **The kernel has none of the calls yet.** Until it has one, its number and arguments are a plan. A
   call that the kernel does not know returns `SYS_ERR_BAD_CALL`, so a program can try.
 - **After that nothing changes.** A program keeps the numbers that it was built with. A new call
-  gets the next number, and a struct keeps its layout.
+  gets the next number, and a struct keeps its layout. So `sys_stat` and `sys_dirent` have 8 bytes
+  left for the time of the last change, which the kernel sets to 0 until it tells it.
 - **Every compiler sees the same structs.** They have fields of a fixed width, and `_Static_assert`
   checks where each one is, for 32 bits in every program and for 64 bits in the host tests.
   Only a `uint64_t` that a call writes to can be at an address that is no multiple of 8, because the
   compiler puts one at a multiple of 4 for the i386.
 - **Errors.** Down from -1 they are those of `src/fs/vfs.h`, with the same words. The ones that only
-  the calls have start at -100, so that both can grow.
+  the calls have start at -100, and the reasons why a file cannot be started at -110, so that all of
+  them can grow.
 
 ## How a program starts and ends
 
 The kernel puts the arguments and the environment on the stack, as the System V ABI for the i386
 says: `argc`, the pointers of `argv`, a NULL, the pointers of the environment, a NULL. `_start` in
-`sdk/lib/crt0.asm` clears the direction flag, aligns the stack to 16 bytes and calls `__start`,
-which calls `main` and gives its result to `exit`.
+`sdk/lib/crt0.asm` first makes the call `SYS_GETCWD` with a size of 0, which is always an error in
+Qwerty OS and `getpid` in Linux. Then it clears the direction flag, aligns the stack to 16 bytes and
+calls `__start`, which calls `main` and gives its result to `exit`.
 
 A program lies between 0x00400000 and 0xBFFFF000, with 256 KiB of stack at the end and a free page
 below it, where a stack that grows too large faults. The code, the constants and the variables each
 start on a page of their own, so the kernel can keep the program from writing to the first two. The
-linker refuses constructors and `_Thread_local`, which nobody would set up, and a program that would
-reach its stack. The compiler refuses a pointer to a nested function that uses variables of the
-outer one, because that needs code on the stack.
+linker refuses constructors, destructors and `_Thread_local`, which nobody would set up or call, and
+a program that would reach its stack. The compiler refuses a pointer to a nested function that uses
+variables of the outer one, because that needs code on the stack.
 
 ## The C library
 
@@ -73,8 +78,9 @@ compiler's own.
 
 ## Building a program
 
-`build/sdk` needs nothing else from the repository, so it can be copied to anywhere. A program needs
-`gcc`, `ld` and `make`, and a Makefile with two settings:
+`build/sdk` needs nothing else from the repository, so it can be copied to anywhere. Its path must
+have no space, because `make` cannot include a file from there then. A program needs `gcc`, `ld` and
+`make`, and a Makefile with two settings:
 
 ```make
 SDK  ?= /path/to/sdk

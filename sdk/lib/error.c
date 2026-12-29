@@ -5,6 +5,30 @@
 
 int errno;
 
+#define SAME(name, code) _Static_assert(name == -(code), "errno.h has another " #name)
+SAME(ENOENT, SYS_ERR_NOT_FOUND);
+SAME(EEXIST, SYS_ERR_EXISTS);
+SAME(ENOTDIR, SYS_ERR_NOT_DIR);
+SAME(EISDIR, SYS_ERR_IS_DIR);
+SAME(ENOTEMPTY, SYS_ERR_NOT_EMPTY);
+SAME(EBUSY, SYS_ERR_BUSY);
+SAME(EXDEV, SYS_ERR_CROSS_FS);
+SAME(ENAMETOOLONG, SYS_ERR_NAME_TOO_LONG);
+SAME(EINVAL, SYS_ERR_INVALID);
+SAME(EBADF, SYS_ERR_BAD_HANDLE);
+SAME(EACCES, SYS_ERR_ACCESS);
+SAME(EMFILE, SYS_ERR_TOO_MANY_OPEN);
+SAME(EFBIG, SYS_ERR_TOO_BIG);
+SAME(ENOMEM, SYS_ERR_NO_MEMORY);
+SAME(ENOSPC, SYS_ERR_NO_SPACE);
+SAME(EROFS, SYS_ERR_READ_ONLY);
+SAME(EIO, SYS_ERR_IO);
+SAME(ENOSYS, SYS_ERR_BAD_CALL);
+SAME(EFAULT, SYS_ERR_BAD_POINTER);
+SAME(EINTR, SYS_ERR_STOPPED);
+SAME(EAGAIN, SYS_ERR_TOO_MANY);
+SAME(ENOEXEC, SYS_ERR_NOT_PROGRAM);
+
 /* The words are those of vfs_error_text() in the kernel, where it has the code too. */
 const char *sys_error_text(int error)
 {
@@ -62,10 +86,22 @@ const char *sys_error_text(int error)
         return "a bad address";
     case SYS_ERR_STOPPED:
         return "the program was stopped";
-    case SYS_ERR_NOT_PROGRAM:
-        return "not a program for Qwerty OS";
+    case SYS_ERR_NO_ROOM:
+        return "there is not enough room";
     case SYS_ERR_TOO_MANY:
         return "too many programs are running";
+    case SYS_ERR_NOT_PROGRAM:
+        return "not a program";
+    case SYS_ERR_PROGRAM_OTHER_CPU:
+        return "the program is for another processor";
+    case SYS_ERR_PROGRAM_DYNAMIC:
+        return "the program needs a dynamic linker";
+    case SYS_ERR_PROGRAM_FOREIGN:
+        return "the program was not built for Qwerty OS";
+    case SYS_ERR_PROGRAM_DAMAGED:
+        return "the program is damaged";
+    case SYS_ERR_PROGRAM_TOO_LARGE:
+        return "the program is too large";
     }
     return error >= 0 ? "no error" : "unknown error";
 }

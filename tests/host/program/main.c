@@ -79,6 +79,7 @@ static void test_calls(void)
     CHECK(sys_unlink("/gone") == SYS_ERR_NOT_FOUND);
     CHECK(sys_rmdir("/full") == SYS_ERR_NOT_EMPTY);
     CHECK(sys_rename("/old", "/new") == 0);
+    CHECK(sys_same("/a.txt", "/A.TXT") == 1);
     CHECK(sys_chdir("..") == 0);
     CHECK(sys_getcwd(buf, sizeof(buf)) == 5 && strcmp(buf, "/disk") == 0);
     CHECK(sys_map(8192, &address) == 0 && address == (void *)0xB0000000u);
