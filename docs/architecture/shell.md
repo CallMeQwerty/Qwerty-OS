@@ -93,6 +93,8 @@ so, they name it and do nothing else:
 one.txt is not saved in the Text Editor. Save it, or use "halt now".
 ```
 
+A text whose file is no longer there counts too, because the editor has the only copy of it.
+
 `halt now` and `reboot now` go on in any case. Then both save the
 [settings](apps.md#saved-settings), wait until no other thread is in the middle of a change to a
 file, and flush the disks (`vfs_stop`). All of it is one request to `main`, so nothing can

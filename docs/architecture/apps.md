@@ -167,7 +167,7 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
 | File | What it does |
 | --- | --- |
 | `apps/text` | `struct text`: the text in memory, the caret, the selection, every edit, the history to undo, and what was copied (`struct clip`) |
-| `apps/text_file` | Loading and saving, and finding out whether a file has changed |
+| `apps/text_file` | Loading and saving, and finding out whether a file has changed or is gone |
 | `apps/editor` | The window: it draws the text in a [view](widgets.md), passes on keys and presses, and asks the questions |
 
 - **One block of bytes.** The text is what the file is: its bytes, one after the other in a single
@@ -190,7 +190,8 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
   zero byte, which no text has, is refused too. The message says which, and the text that was open
   stays. An edit takes the memory it needs before it changes anything, so without memory it does
   nothing but say so. Deleting always works, and saving needs only what the file system takes and
-  the path of the new file.
+  the path of the new file. If even that is not there, saving empties the history and tries once
+  more.
 - **Undo and redo.** Ctrl+Z takes back the last step and Ctrl+Y does it again. The history is a
   part of `struct text`, below every edit, so that no edit can go past it. A step (`struct
   text_edit`) is a place, the bytes that were removed there, the bytes that took their place, and
@@ -205,8 +206,9 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
   them, not the heap's own headers, so many tiny steps take up to 1.8 MiB in memory. When it is
   full, the oldest steps go. An edit that is larger than that works, but neither it nor what came
   before it can be undone. The same goes for an edit without memory for its step. If the text
-  itself has to grow and cannot, the history gives up its memory first. It is always emptied as a
-  whole, because with a gap it would give back a wrong text. A key in a text of 1 MiB takes as long
+  itself has to grow and cannot, or a save finds no memory, the history gives up its memory first
+  (`text_forget`). It is always emptied as a whole, because with a gap it would give back a wrong
+  text. A key in a text of 1 MiB takes as long
   as without a history, also when that is full: about 3 ms at the start of the text, in the same
   QEMU, without the repaint.
 - **What counts as saved.** Every edit gives the text a new number, and undo and redo bring the
@@ -228,14 +230,27 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
   file was read or renamed, so a write of another thread in the middle of that is not missed. If
   something else is in it, it asks before it overwrites it. A file that is there already under a
   new name gets a question too. The answer counts only for what was in the file when it was
-  asked; after another change it asks again. If the file is gone, it is written again without a
+  asked; after another change it asks again. If the file is gone, Save writes it again without a
   question.
+- **The only copy.** A text whose file is gone counts as not saved, also without a change.
+  `text_file_gone` looks for the file, and only if `vfs_changes` has moved since the last look. The
+  editor calls it once a second, and before it closes the window, opens another file, gives up
+  changes, or answers `halt`. A key looks for nothing: it only reads what the last look has found.
+  In a FAT32 folder with 200 long names a look took less than 1 ms, in the same QEMU.
+
+  | What happened to the file | Does it count as gone? |
+  | --- | --- |
+  | It was deleted, renamed or moved, or a folder above it was | Yes. The editor does not follow it to its new name |
+  | A folder has its name now | Yes. Saving fails with the reason, and "Save as" remains |
+  | It was made again | No, whatever is in it. If that is something else than the text had, Save asks before it overwrites it |
+  | The look fails, for example because the disk gives an error | Nobody knows, so the last answer stays. The next look is after the next change in the tree, or when the window closes or `halt` asks, because each try on a disk that has failed can take seconds |
 - **Changes that are not saved.** Closing the window and opening another file ask first, with Save,
   Don't save and Cancel. What waits for the answer (`then`) goes on only once the text is saved or
-  given up; if saving fails, it does not. A new text that is empty again is not asked about,
-  nor is a text without changes whose file was removed meanwhile: it counts as saved. The shell's
-  `halt` and `reboot` name the text instead of going on (`editor_unsaved`,
-  [Leaving](shell.md#leaving)).
+  given up; if saving fails, it does not. If the file is gone, the question says so, because Don't
+  save then gives up the whole text. If it went only after the question, Don't save asks once more.
+  A new text that is empty again is not asked about, nor is an empty text without changes whose
+  file is gone. The shell's `halt` and `reboot` name the text instead of going on
+  (`editor_unsaved`, [Leaving](shell.md#leaving)).
 - **Opening the same file again** (`vfs_same`) only raises the window, so nothing is lost. If the
   file has changed on the disk, and the text has not, it is loaded again.
 - **Not there yet.** Search, and copying between apps: what was copied stays in the editor, also

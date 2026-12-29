@@ -27,13 +27,14 @@ static uint64_t hash_on(uint64_t hash, const char *bytes, uint32_t len)
  * noticed. */
 static struct text_print print_of(const struct text *t, uint32_t seen)
 {
-    return (struct text_print){ t->len, hash_on(HASH_START, t->bytes, t->len), seen };
+    return (struct text_print){ t->len, hash_on(HASH_START, t->bytes, t->len), seen, 0, seen };
 }
 
 int text_print_file(const char *path, struct text_print *print)
 {
     static char chunk[CHUNK];                   /* not on the stack: it is large */
-    struct text_print now = { 0, HASH_START, vfs_changes() };
+    uint32_t seen = vfs_changes();
+    struct text_print now = { 0, HASH_START, seen, 0, seen };
     struct vfs_stat st;
     int32_t n = 0;
     int fd = vfs_open(path, VFS_READ);
@@ -68,6 +69,20 @@ int text_file_differs(const char *path, struct text_print *print)
         return 1;
     print->seen = now.seen;                     /* what changed was something else */
     return 0;
+}
+
+int text_file_gone(const char *path, struct text_print *print)
+{
+    struct vfs_stat st;
+    uint32_t now = vfs_changes();               /* from before the look, as in print_of */
+    if (now == print->looked)
+        return print->gone;
+    int r = vfs_stat(path, &st);
+    if (r != 0 && r != VFS_ERR_NOT_FOUND && r != VFS_ERR_NOT_DIR)
+        return r;
+    print->gone = r != 0 || st.type != VFS_FILE;
+    print->looked = now;
+    return print->gone;
 }
 
 /* ---------- loading ---------- */
@@ -159,7 +174,7 @@ static int write_all(int fd, const char *bytes, uint32_t len)
     return 0;
 }
 
-int text_save(const struct text *t, const char *path, struct text_print *print)
+static int save_once(const struct text *t, const char *path, struct text_print *print)
 {
     struct path temp;
     int fd;
@@ -177,5 +192,13 @@ int text_save(const struct text *t, const char *path, struct text_print *print)
             vfs_unlink(path_text(&temp));
     }
     path_free(&temp);
+    return r;
+}
+
+int text_save(struct text *t, const char *path, struct text_print *print)
+{
+    int r = save_once(t, path, print);
+    if (r == VFS_ERR_NO_MEMORY && text_forget(t))
+        r = save_once(t, path, print);
     return r;
 }

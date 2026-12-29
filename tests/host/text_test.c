@@ -708,6 +708,8 @@ static struct fs_ops disk;
 static int64_t disk_left = -1;                  /* bytes until it is full; -1: never */
 static uint32_t disk_piece = UINT32_MAX;        /* bytes that one write takes, at most */
 static int rename_error;                        /* what every rename returns, unless 0 */
+static int lookup_error;                        /* the same for every lookup */
+static int lookups;
 
 static int32_t disk_write(struct vnode *node, uint32_t offset, const void *buf, uint32_t len)
 {
@@ -727,6 +729,12 @@ static int disk_rename(struct vnode *node, struct vnode *from_dir, struct vnode 
                        const struct vfs_name *name, struct vnode *replaced)
 {
     return rename_error ? rename_error : ram->rename(node, from_dir, to_dir, name, replaced);
+}
+
+static int disk_lookup(struct vnode *dir, const struct vfs_name *name, struct vnode **out)
+{
+    lookups++;
+    return lookup_error ? lookup_error : ram->lookup(dir, name, out);
 }
 
 static void write_file(const char *path, const char *bytes, uint32_t len)
@@ -856,6 +864,61 @@ static void test_failed_save(void)
     text_free(&t);
 }
 
+/* The same with a full history, which has taken the memory: it makes room for the file, and is
+ * there after the save only if that did not need it. */
+static void test_save_beside_history(void)
+{
+    static char big[50000];
+    struct text t;
+    struct text_print print;
+    int kept = 0, dropped = 0;
+    text_init(&t);
+    memset(big, 'x', sizeof(big));
+    for (uint32_t more = 0; more < 2 * sizeof(big); more += 500) {
+        write_file("/dir/in", "old", 3);
+        CHECK(text_load(&t, "/dir/in", &print) == 0);
+        for (int i = 0; i < 12; i++) {
+            text_select_all(&t);
+            CHECK(text_insert(&t, big, sizeof(big)) == 0);
+        }
+        CHECK(t.history > TEXT_HISTORY_MAX - 2 * sizeof(big) - 1000);   /* no room for one more */
+        heap_max = heap_bytes + more;
+        CHECK(text_save(&t, "/dir/in", &print) == 0);
+        heap_max = SIZE_MAX;
+        CHECK(t.len == sizeof(big) && memcmp(t.bytes, big, sizeof(big)) == 0);
+        CHECK(text_file_differs("/dir/in", &print) == 0 && entries("/dir") == 1);
+        CHECK(text_changed(&t));                /* until the caller says that this one counts */
+        text_mark_saved(&t);
+        if (text_undo(&t) == 0) {
+            kept++;
+            CHECK(text_changed(&t) && text_redo(&t) == 0);
+        } else {
+            dropped++;
+        }
+        CHECK(!text_changed(&t));
+        CHECK(vfs_unlink("/dir/in") == 0);
+    }
+    CHECK(kept > 0 && dropped > 0);
+
+    write_file("/dir/in", "old", 3);            /* too little even without a history */
+    CHECK(text_type(&t, 'y') == 0);
+    heap_max = heap_bytes - t.history + 1000;
+    CHECK(text_save(&t, "/dir/in", &print) == VFS_ERR_NO_MEMORY);
+    heap_max = SIZE_MAX;
+    CHECK(file_is("/dir/in", "old", 3) && entries("/dir") == 1);
+    CHECK(t.len == sizeof(big) + 1 && text_changed(&t));
+
+    static const int others[] = { VFS_ERR_IO, VFS_ERR_NO_SPACE, VFS_ERR_READ_ONLY };
+    for (int i = 0; i < 3; i++) {               /* no memory would help with these */
+        CHECK(text_type(&t, 'z') == 0);
+        rename_error = others[i];
+        CHECK(text_save(&t, "/dir/in", &print) == others[i]);
+        rename_error = 0;
+        CHECK(text_undo(&t) == 0 && text_redo(&t) == 0);
+    }
+    text_free(&t);
+}
+
 /* A disk that gets full after each number of bytes, and one that fails at the end: the same. A
  * write that takes only a part is no error by itself. */
 static void test_full_disk(void)
@@ -924,9 +987,9 @@ static void test_saved(void)
     CHECK(text_redo(&t) == 0 && !text_changed(&t));
     CHECK(text_redo(&t) == 0 && text_changed(&t));
 
-    disk_left = 0;                              /* a save that fails: "one file" still counts */
+    rename_error = VFS_ERR_IO;                  /* a save that fails: "one file" still counts */
     CHECK(text_save(&t, "/dir/in", &print) != 0 && text_changed(&t));
-    disk_left = -1;
+    rename_error = 0;
     CHECK(text_undo(&t) == 0 && !text_changed(&t) && file_is("/dir/in", t.bytes, t.len));
     CHECK(text_redo(&t) == 0 && text_is(&t, "one two file"));
 
@@ -1000,12 +1063,79 @@ static void test_differs(void)
     text_free(&t);
 }
 
+/* Does text_file_gone say so, now and when it is asked again? */
+static int gone_is(int gone, const char *path, struct text_print *print)
+{
+    if (text_file_gone(path, print) != gone || print->gone != gone)
+        return 0;
+    lookups = 0;                                /* nothing has changed, so it need not look */
+    return text_file_gone(path, print) == gone && lookups == 0;
+}
+
+/* Somebody else removes the file, moves it or makes it again. */
+static void test_gone(void)
+{
+    static const int errors[] = { VFS_ERR_IO, VFS_ERR_DAMAGED, VFS_ERR_NO_MEMORY };
+    struct text t;
+    struct text_print print;
+    text_init(&t);
+    CHECK(vfs_mkdir("/dir/sub") == 0);
+    write_file("/dir/sub/in", "mine", 4);
+    CHECK(text_load(&t, "/dir/sub/in", &print) == 0 && gone_is(0, "/dir/sub/in", &print));
+    write_file("/dir/other", "x", 1);
+    CHECK(gone_is(0, "/dir/sub/in", &print));
+    write_file("/dir/sub/in", "theirs", 6);     /* changed, and not gone */
+    CHECK(gone_is(0, "/dir/sub/in", &print));
+
+    CHECK(vfs_rename("/dir/sub/in", "/dir/sub/new name") == 0);
+    CHECK(gone_is(1, "/dir/sub/in", &print));
+    CHECK(vfs_rename("/dir/sub/new name", "/dir/sub/in") == 0);
+    CHECK(gone_is(0, "/dir/sub/in", &print));
+    CHECK(vfs_rename("/dir/sub/in", "/dir/in") == 0 && gone_is(1, "/dir/sub/in", &print));
+    CHECK(vfs_unlink("/dir/in") == 0 && gone_is(1, "/dir/sub/in", &print));
+    write_file("/dir/sub/in", "again", 5);      /* there, whatever is in it: then it has changed */
+    CHECK(gone_is(0, "/dir/sub/in", &print));
+    CHECK(text_file_differs("/dir/sub/in", &print) == 1);
+
+    CHECK(vfs_unlink("/dir/sub/in") == 0 && vfs_mkdir("/dir/sub/in") == 0);
+    CHECK(gone_is(1, "/dir/sub/in", &print));   /* a folder has the name now */
+    CHECK(vfs_rmdir("/dir/sub/in") == 0);
+    CHECK(text_save(&t, "/dir/sub/in", &print) == 0 && gone_is(0, "/dir/sub/in", &print));
+
+    CHECK(vfs_rename("/dir/sub", "/dir/moved") == 0);   /* the folder above it */
+    CHECK(gone_is(1, "/dir/sub/in", &print));
+    write_file("/dir/sub", "a file", 6);
+    CHECK(gone_is(1, "/dir/sub/in", &print));
+    CHECK(vfs_unlink("/dir/sub") == 0 && vfs_rename("/dir/moved", "/dir/sub") == 0);
+    CHECK(gone_is(0, "/dir/sub/in", &print));
+
+    /* An error does not say that the file is gone, nor that it is there. Once the disk works again
+     * it is found out, without another change. */
+    for (int i = 0; i < 6; i++) {
+        int gone = i % 2;                       /* before the change that the error hides */
+        if (gone)
+            write_file("/dir/sub/in", "back", 4);
+        else
+            CHECK(vfs_unlink("/dir/sub/in") == 0);
+        lookup_error = errors[i / 2];
+        CHECK(text_file_gone("/dir/sub/in", &print) == errors[i / 2] && print.gone == gone);
+        lookup_error = 0;
+        CHECK(gone_is(!gone, "/dir/sub/in", &print));
+    }
+    text_free(&t);
+}
+
 /* Another thread, which has its turn after the unlock number write_at, and once. */
 static int unlocks, write_at;
+static int removes;                             /* it removes the file, and does not write to it */
 
 void thread_yield(void)
 {
-    if (++unlocks == write_at)
+    if (++unlocks != write_at)
+        return;
+    if (removes)
+        vfs_unlink("/dir/in");
+    else
         write_file("/dir/in", "theirs", 6);
 }
 
@@ -1049,6 +1179,37 @@ static void test_differs_meanwhile(void)
     text_free(&t);
 }
 
+/* The same if it removes the file, also while the editor looks whether it is gone. */
+static void test_gone_meanwhile(void)
+{
+    struct text t;
+    struct text_print print;
+    struct vfs_stat st;
+    int gone[3] = { 0, 0, 0 };
+    text_init(&t);
+    for (int call = 0; call < 3; call++) {
+        for (write_at = 1; write_at == 1 || unlocks >= write_at - 1; write_at++) {
+            write_file("/dir/in", "one", 3);
+            CHECK(text_load(&t, "/dir/in", &print) == 0);
+            write_file("/dir/other", "x", 1);
+            unlocks = 0;
+            removes = 1;
+            mutex_yield_always(1);
+            int r = call == 0   ? text_load(&t, "/dir/in", &print)
+                    : call == 1 ? text_save(&t, "/dir/in", &print)
+                                : text_file_gone("/dir/in", &print);
+            mutex_yield_always(0);
+            removes = 0;
+            CHECK(r == 0 || (call == 0 && r == VFS_ERR_NOT_FOUND) || (call == 2 && r == 1));
+            int now = vfs_stat("/dir/in", &st) == VFS_ERR_NOT_FOUND;
+            CHECK(text_file_gone("/dir/in", &print) == now);
+            gone[call] += now && r == 0;
+        }
+    }
+    CHECK(gone[0] > 0 && gone[1] > 0 && gone[2] > 0);   /* it did come too late to be seen */
+    text_free(&t);
+}
+
 /* Before the power goes: from then on no other thread gets in. */
 static void test_stop(void)
 {
@@ -1068,6 +1229,7 @@ static void on_new_files(const char *name, void (*test)(void))
     disk = *ram;
     disk.write = disk_write;
     disk.rename = disk_rename;
+    disk.lookup = disk_lookup;
     fs->ops = &disk;
     CHECK(vfs_mount("/", fs) == 0 && vfs_mkdir("/dir") == 0);
     test();
@@ -1090,10 +1252,13 @@ int main(void)
     on_new_files("loading and saving gives the same bytes", test_round_trip);
     on_new_files("files that are refused", test_refused);
     on_new_files("saving without memory", test_failed_save);
+    on_new_files("saving beside a history that has the memory", test_save_beside_history);
     on_new_files("saving on a full disk", test_full_disk);
     on_new_files("undoing back to what was saved", test_saved);
     on_new_files("files that somebody else changes", test_differs);
+    on_new_files("files that somebody else removes", test_gone);
     on_new_files("files that somebody else changes meanwhile", test_differs_meanwhile);
+    on_new_files("files that somebody else removes meanwhile", test_gone_meanwhile);
     on_new_files("file systems that are stopped", test_stop);
     printf("All text tests passed.\n");
     return 0;

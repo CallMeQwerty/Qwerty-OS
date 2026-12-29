@@ -344,6 +344,7 @@ FILES_AT_BOOT = {
     "editor-unsaved": {"/one.txt": b"The first file\n", "/two.txt": b"The second file\n"},
     "editor-changed": {"/one.txt": b"The first file\n", "/three.txt": b"The third file\n",
                        "/two.txt": b"The second file\n"},
+    "editor-gone": {"/one.txt": b"The first file\n"},
     "editor-resize": {"/long.txt": LONG_TEXT.encode()},
     "editor-halt": {"/one.txt": b"The first file\n"},
     "editor-undo": {"/one.txt": b"The first file\n"},
@@ -1411,6 +1412,39 @@ SCENARIOS = {
         serial("theme dark"),
         check("editor-overwritten-dark", EDITOR),
         holds("/two.txt", b"New, The first file\n"),
+    ],
+    # The editor has the only copy of a text once its file is gone, also without a change: halt
+    # names it, right after the shell has deleted the file, and the close button asks. Save makes
+    # the file again. One that was moved counts as gone, too, until it is back. If it goes while the
+    # question is about the changes, Don't save asks once more, about the whole text. The last halt
+    # goes on only if the window is closed.
+    "editor-gone": [
+        plain_terminal(),
+        *OPEN_FIRST_FILE,
+        pause(),
+        serial("rm one.txt"),
+        serial("halt", until=UNSAVED.format("one.txt", "halt")),
+        check("editor-gone", EDITOR),
+        click(EDITOR.close),
+        check("editor-gone-question", EDITOR),
+        click(*EDITOR_YES),                     # Save
+        pause(),
+        holds("/one.txt", b"The first file\n"),
+        key("ret"),                             # one.txt again, from Files
+        move(512, 384),                         # where the pointer was the first time
+        shell("mv one.txt three.txt"),
+        check("editor-gone", EDITOR, again=True),   # without a key or a press
+        shell("mv three.txt one.txt"),
+        check("editor-there-again", EDITOR),
+        keys("New, "),
+        click(EDITOR.close),
+        pause(),
+        shell("rm one.txt"),
+        click(*EDITOR_OTHER),                   # Don't save
+        check("editor-gone-asked-again", EDITOR),
+        click(*EDITOR_OTHER),
+        pause(),
+        leave("halt"),
     ],
     # Undo and redo: a paste over a selection is one step, which brings the selection back, and what
     # was typed is another. The keys do nothing to the text while the editor asks something. Held

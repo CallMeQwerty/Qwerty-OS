@@ -64,10 +64,30 @@ static struct text_print asked;
 static enum { NOTHING, CLOSE, OPEN } then;
 static struct path next;                        /* the file to open */
 
-/* Would the text be lost if it were gone now? */
+/* Whether the file is gone is known from the last look at it, because every key asks unsaved(). The
+ * editor looks once a second, and before it lets go of the text. If a look fails, as on a disk with
+ * an error, what was known still counts. */
+static uint32_t looked;                         /* vfs_changes() at the last look of a second */
+static int shown_unsaved;                       /* does the path say "(not saved)"? */
+static int asked_gone;                          /* does the question say that the file is gone? */
+
+static void look_for_file(void)
+{
+    if (file.len > 0)
+        text_file_gone(path_text(&file), &print);
+}
+
+static int file_gone(void)
+{
+    return file.len > 0 && print.gone;
+}
+
+/* Would the text be lost if it were gone now? Without its file, it is the only copy. */
 static int unsaved(void)
 {
-    return text_changed(&text) && (file.len > 0 || text.len > 0);
+    if (text_changed(&text))
+        return file.len > 0 || text.len > 0;
+    return file_gone() && text.len > 0;
 }
 
 /* ---------- lines of text ---------- */
@@ -110,8 +130,9 @@ static void say(struct path *p, const char *what)
 static void show_path(void)
 {
     static char line[WIDGET_LINE_MAX + 1];
+    shown_unsaved = unsaved();
     widget_compose(line, path_label.r.w, "", file.len ? path_text(&file) : "New file",
-                   unsaved() ? " (not saved)" : "");
+                   shown_unsaved ? " (not saved)" : "");
     widget_set_text(&path_label, line);
 }
 
@@ -281,9 +302,13 @@ static void show_prompt(void)
         widget_set_text(&prompt, "Save as:");
         return;
     case UNSAVED:
-        before = file.len ? "Save the changes to \"" : "Save the new file?";
         name = file.len ? name_of(&file) : "";
-        after = file.len ? "\"?" : "";
+        if (asked_gone) {
+            after = "\" is no longer there. Save it again?";
+        } else {
+            before = file.len ? "Save the changes to \"" : "Save the new file?";
+            after = file.len ? "\"?" : "";
+        }
         break;
     case CHANGED:
         after = "\" has changed on the disk. Overwrite it?";
@@ -361,6 +386,7 @@ static void set_mode(int new_mode)
 static void ask(int question)
 {
     message = NULL;
+    asked_gone = file_gone();
     set_mode(question);
     widget_panel_ask(&panel, &no);
 }
@@ -428,9 +454,14 @@ static void go_on(void)
         open_next();
 }
 
-/* A name that cannot be used stays in the field, to be changed. */
-static void save_failed(int error)
+/* What tried to save has failed. Without memory it tries again if the history can give some back.
+ * A name that cannot be used stays in the field, to be changed. */
+static void save_failed(int error, void (*again)(void))
 {
+    if (error == VFS_ERR_NO_MEMORY && text_forget(&text)) {
+        again();
+        return;
+    }
     if (error == VFS_ERR_NOT_FOUND || error == VFS_ERR_NOT_DIR)
         path_cut(&target);                      /* it is the folder that is wrong */
     if (mode == REPLACE) {
@@ -446,7 +477,7 @@ static void write_target(void)
 {
     int r = text_save(&text, path_text(&target), &print);
     if (r != 0) {
-        save_failed(r);
+        save_failed(r, write_target);
         return;
     }
     path_normalize(&target);                    /* it leads somewhere now */
@@ -483,7 +514,7 @@ static void save_to_target(void)
     if (r == 0 || r == VFS_ERR_NOT_FOUND)
         write_target();
     else
-        save_failed(r);
+        save_failed(r, save_to_target);
 }
 
 /* Overwrite and Replace: only what the question was about. */
@@ -502,7 +533,7 @@ static void overwrite_target(void)
     if (r == 0 || r == VFS_ERR_NOT_FOUND)
         write_target();
     else
-        save_failed(r);
+        save_failed(r, overwrite_target);
 }
 
 /* Save, wherever it was chosen: a new text needs a name first. */
@@ -517,7 +548,7 @@ static void save_text(void)
     if (r == 0)
         save_to_target();
     else
-        save_failed(r);
+        save_failed(r, save_text);
 }
 
 /* Save in the question for a name. */
@@ -536,7 +567,7 @@ static void name_given(void)
     if (r == 0)
         save_to_target();
     else
-        save_failed(r);
+        save_failed(r, name_given);
 }
 
 /* ---------- the window ---------- */
@@ -567,15 +598,21 @@ static void yes_clicked(struct widget *wd, void *user)
         overwrite_target();
 }
 
-/* Don't save, or Save as for a file that has changed. */
+/* Don't save, or Save as for a file that has changed. If the file went away since the question, it
+ * is about the whole text now and not only about the changes, so it is asked again. */
 static void other_clicked(struct widget *wd, void *user)
 {
     (void)wd;
     (void)user;
-    if (mode == UNSAVED)
-        go_on();
-    else
+    if (mode != UNSAVED) {
         ask_name(0);
+        return;
+    }
+    look_for_file();
+    if (file_gone() && !asked_gone)
+        ask(UNSAVED);
+    else
+        go_on();
 }
 
 static void cancelled(struct widget *wd, void *user)
@@ -608,8 +645,23 @@ static void editor_resize(struct window *w)
     arrange();
 }
 
+/* The path says so when the file goes away or comes back. After an error this looks again only
+ * after the next change: each try on a disk that has failed can take seconds. */
+static void editor_every_second(struct window *w)
+{
+    uint32_t now = vfs_changes();
+    (void)w;
+    if (now != looked) {
+        looked = now;
+        look_for_file();
+    }
+    if (unsaved() != shown_unsaved)
+        show_path();
+}
+
 static void editor_close(struct window *w)
 {
+    look_for_file();
     if (unsaved()) {
         then = CLOSE;
         ask(UNSAVED);
@@ -621,6 +673,7 @@ static void editor_close(struct window *w)
 static const char *editor_unsaved(struct window *w)
 {
     (void)w;
+    look_for_file();
     return unsaved() ? name_of(&file) : NULL;
 }
 
@@ -639,6 +692,7 @@ static const struct window_class editor_class = {
     .draw = widget_window_draw,
     .mouse = widget_window_mouse,
     .key = editor_key,
+    .every_second = editor_every_second,
     .close = editor_close,
     .unsaved = editor_unsaved,
     .resize = editor_resize,
@@ -699,6 +753,7 @@ static struct window *editor_open_file(const char *path)
 {
     if (!editor_open())
         return NULL;
+    look_for_file();
     if (file.len > 0 && vfs_same(path, path_text(&file)) == 1) {
         if (mode == UNSAVED)
             cancelled(NULL, NULL);              /* it need not go for another one now */
