@@ -113,7 +113,8 @@ struct thread_info {
 int thread_get_info(unsigned index, struct thread_info *out);
 
 /* The test behind the shell's threadtest command (kernel/thread_stress.c). Prints what it did and
- * "threadtest: passed", or what failed. Returns 0 if it passed. */
+ * "threadtest: passed", or what failed. Returns 0 if it passed. Not in `main`, which it needs to
+ * answer requests. */
 int thread_stress_test(uint32_t rounds);
 
 #endif

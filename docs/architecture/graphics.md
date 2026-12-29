@@ -60,17 +60,15 @@ widgets' check mark: each row is `(w + 7) / 8` bytes, the leftmost pixel in the 
   in a sentence for the user: "Not enough memory for 1920x1080." Settings clears it with
   `display_clear_error` when its page opens. `display_current` is always
   the mode on the screen, not the one that was asked for.
-- **On trial.** The monitor may not show a new mode, and then nobody can change it back. So each one
-  is on trial for `DISPLAY_TRIAL_SECONDS` (15) after the switch, until `display_keep`. When the time
-  is over, `display_update` goes back to `display_kept`: the mode that the desktop started in, or
-  the last one that was kept, which is also the one to save. `display_go_back` does the same at
-  once. This does not need the Settings window, which only
-  [asks the question](apps.md#settings-and-change-listeners) and shows `display_seconds_left`.
-  Another mode that is chosen during the trial gets the whole time again, and the way back stays the
-  same. The time is only looked at between two events, so a shell command that is still running
-  delays the way back until it is over. If another mode fails, the time of the one on the screen
-  goes on. If the way back fails, the trial is over and the screen stays as it is, so that it is
-  not tried again and again.
+- **On trial.** The monitor may not show a new mode, and then nobody can change it back. So each
+  one is on trial for `DISPLAY_TRIAL_SECONDS` (15) after the switch, until `display_keep`. When
+  the time is over, `display_update` goes back to `display_kept`: the mode that the desktop
+  started in, or the last one that was kept, which is also the one to save. `display_go_back`
+  does the same at once. This does not need the Settings window, which only [asks the
+  question](apps.md#settings-and-change-listeners) and shows `display_seconds_left`. Another
+  mode that is chosen during the trial gets the whole time again, and the way back stays the
+  same. If another mode fails, the time of the one on the screen goes on. If the way back fails,
+  the trial is over and the screen stays as it is, so that it is not tried again and again.
 
 A switch needs both back buffers for a moment. If there is no memory for that and the new screen
 is not larger, it uses the old buffer, and gives back what is too much once the adapter has

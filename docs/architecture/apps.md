@@ -109,6 +109,9 @@ The Terminal can scroll back to the lines that the [console](shell.md#console) k
 - **Repainting.** The console keeps the view, so a scroll only sets it. `terminal_sync`, which
   the event loop calls after the input, repaints the rows that changed and moves the thumb. At
   the end of the output nothing is repainted for the scrollbar.
+- **Busy.** `terminal_sync` also puts the name of a command that has run for half a second into the
+  title bar, and takes it away when it is over. See [While a command
+  runs](shell.md#while-a-command-runs).
 - **Panic.** Before the panic screen is painted, `terminal_show_end` returns the view to the end
   and hides the scrollbar. `halt` on a machine that cannot power off does the same.
 
@@ -352,11 +355,12 @@ while Qwerty OS runs, too, but is only read at the start.
   since the last save are replaced. Everything else stays byte for byte: comments, the order, the
   lines of a newer Qwerty OS, and `display=1920x1080` on a display that does not offer it, until
   the user keeps another resolution. Without a file, a new one gets all the settings.
-- **Safely.** The new text goes to `/disk/settings.new`, which then
-  [takes the place](filesystem.md#using-files) of the old file in one step. If anything fails,
-  the old file stays as it was and the choice stays in effect. The Settings window says why:
-  "Not saved. /disk/settings.txt: read-only." Nothing asks or tries again by itself; the next
-  change, `halt` and `reboot` do.
+- **Safely.** The new text goes to `/disk/settings.new`, which then [takes the
+  place](filesystem.md#using-files) of the old file in one step. If anything fails, the old file
+  stays as it was and the choice stays in effect. The Settings window says why: "Not saved.
+  /disk/settings.txt: read-only." Nothing asks or tries again by itself; the next change, `halt`
+  and `reboot` do. The one exception is a command that [still
+  uses](shell.md#while-a-command-runs) the disk: then it tries again every half a second.
 - **A file that cannot be read** is never replaced, because its other lines would be lost: one
   larger than 4 KiB, a directory with that name, or a disk that fails. Every setting then has its
   default, and Settings says why. Only when there is no file, or an empty one, a new one is made.

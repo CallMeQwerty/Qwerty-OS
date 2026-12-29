@@ -42,20 +42,20 @@ messages appear in the Terminal window. `console_use_vga` switches back.
 - **Formatted output.** `kprintf` passes its arguments to `vformat` in `lib/printf.c`, which
   hands each character to an emit function. `ksnprintf` uses the same engine to write into a
   string. Both support `%c %s %d %i %u %x %p %%` with the `0` flag and a width.
-- **Input.** `console_getkey` (text mode only) returns the next key from the keyboard queue or
-  the serial port. If there is none, it turns interrupts off, checks the keyboard queue again,
-  [waits](threads.md#waiting) for input or the next tick (`input_wait`), and returns -1, so that
-  the loop in `kernel_main` gets to its other work. The serial port has no IRQ, so it is polled
-  100 times a second.
 - **Flush hook.** `console_flush` calls a hook that the GUI sets to repaint the screen. The
   panic screen and `halt` call it, so their last words reach the screen before the CPU stops.
 
 ## Shell
 
-`shell/shell.c` is a kernel-mode command interpreter. It does not read input itself:
-`shell_input(c)` takes one character at a time, from the GUI event loop or from
-`console_getkey` in text mode.
+`shell/shell.c` is a kernel-mode command interpreter with a [thread](threads.md) of its own,
+`shell`. It edits the line, echoes what is typed and runs the commands, all in that thread, on
+the desktop as in text mode.
 
+- **Input.** `main` reads the keyboard and the serial port, and puts the keys for the shell into
+  a queue of 256 (`shell/input.c`): `shell_input(c)` a key that was typed in the Terminal, and
+  `shell_input_serial` all that the serial port has. That port has no interrupt, so it is polled
+  100 times a second. With a full queue, a key from the keyboard is lost, but the serial port
+  waits. The shell takes the next key with `shell_input_next`, which waits for one.
 - **Line editor.** Printable ASCII is appended to a 128-byte line buffer (127 characters)
   and echoed. Backspace deletes, Ctrl+C drops the line, Ctrl+L clears the screen and reprints
   the line, Enter runs it. Other control characters are ignored.
@@ -70,11 +70,24 @@ messages appear in the Terminal window. `console_use_vga` switches back.
   because it can scroll back. The file commands still take one line of it and have `help files`
   for the rest, so that the list stays easy to read, also in text mode, which cannot scroll
   back.
-- **Blocking.** A command runs inside the event loop, in the thread `main`, so the desktop stops
-  until it returns: nothing is repainted, the pointer stands still, and the command's output appears
-  at the end. Keys typed meanwhile wait in the keyboard's queue of 128 and are handled after
-  it. That is why `sleep` is capped at 60 seconds. The next step of v0.5.0 is a thread for
-  the commands.
+
+### While a command runs
+
+One command runs at a time, and the desktop goes on beside it. The Terminal shows the output as it
+comes, and has no prompt until the command is over. After half a second its title bar names the
+command, as in `Terminal: cp` (`wm_set_note`), so that it does not look stuck.
+
+| The user | What happens |
+| --- | --- |
+| types in the Terminal | It waits in the queue. When the command is over, it shows after the prompt and runs, as if it was typed then |
+| presses Ctrl+C | What waits in the queue is thrown away. The command goes on: nothing can stop one yet, which is why `sleep` is capped at 60 seconds |
+| types `halt` or `reboot` | It waits like any other line. So neither ever finds another command running, and the check for unsaved text needs to know only about windows |
+| scrolls back | The view stays on its lines while the command prints below them |
+| closes or minimizes the Terminal | The command goes on, and its output is there when the Terminal is back |
+| changes the theme or the resolution | It happens at once. The question whether to keep a resolution gets its answer, or runs out, on time |
+| deletes or replaces a file that the command reads | The command reads the old file [to its end](filesystem.md#in-use-moved-removed) |
+| changes, adds, renames or deletes something in what `cp -r` or `mv` takes | Files and the Text Editor say "a command is still using it", and nothing changes ([`vfs_keep`](filesystem.md#in-use-moved-removed)). A text stays in the editor, and can be saved once the command is over. So a copy is complete, and `mv` to another file system removes only what it has copied |
+| deletes something else in Files | It goes, though the command changes files all the time ([Files](apps.md#files)) |
 
 Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `threads`,
 `heaptest`, `threadtest`, `fstest`, `color`, `theme`, `accent`, `wallpaper`, `clock`, `mouse`,
@@ -187,9 +200,9 @@ rm: ../papers: is the current directory or contains it
   is in that file system.
 - **Memory.** `rm` of a file with a path of up to 255 bytes needs no memory, so files that
   filled it can always be removed.
-- **Long copies.** `cp`, `mv` and `rm -r` stop the desktop like every command. In the RAM file
-  system a copy only moves memory, but with a disk it can take seconds. They cannot be
-  interrupted, and neither can `cat`: only the line editor reads Ctrl+C, after the command.
+- **Long copies.** In the RAM file system a copy only moves memory, but with a disk it can take
+  seconds. The desktop [goes on](#while-a-command-runs) meanwhile, and waits only when it needs
+  a file itself, for [some milliseconds](threads.md#locks).
 
 There are no wildcards, redirection or tab completion.
 

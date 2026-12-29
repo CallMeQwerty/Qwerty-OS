@@ -193,27 +193,29 @@ for the desktop's 3 MiB back buffer, so the kernel stays in text mode with the s
   page tables, printing each range of addresses that is mapped alike:
 
   ```text
-  Paging: on (CR0.PG = 1, CR4.PSE = 1), page directory at 0x001c1000
+  Paging: on (CR0.PG = 1, CR4.PSE = 1), page directory at 0x001cc000
     00000000-00000fff  not mapped
-    00001000-00143fff -> 00001000  4 KiB pages, read/write
-    00144000-00144fff  not mapped
-    00145000-003fffff -> 00145000  4 KiB pages, read/write
+    00001000-00146fff -> 00001000  4 KiB pages, read/write
+    00147000-00147fff  not mapped
+    00148000-003fffff -> 00148000  4 KiB pages, read/write
     00400000-bfffffff -> 00400000  4 MiB pages, read/write
-    c0000000-c0000fff -> 001c4000  4 KiB pages, read/write
-    c0001000-c0001fff -> 001c6000  4 KiB pages, read/write
-    c0002000-c0300fff -> 001cc000  4 KiB pages, read/write
+    c0000000-c0000fff -> 001cf000  4 KiB pages, read/write
+    c0001000-c0300fff -> 001da000  4 KiB pages, read/write
     c0301000-fcffffff  not mapped
     fd000000-fd3fffff -> fd000000  4 MiB pages, read/write, uncached
     fd400000-ff803fff  not mapped
-    ff804000-ff804fff -> 001c7000  4 KiB pages, read/write
-    ff805000-ff807fff -> 001c9000  4 KiB pages, read/write
-    ff808000-ffffffff  not mapped
+    ff804000-ff804fff -> 001d2000  4 KiB pages, read/write
+    ff805000-ff807fff -> 001d4000  4 KiB pages, read/write
+    ff808000-ff80bfff  not mapped
+    ff80c000-ff80cfff -> 001d1000  4 KiB pages, read/write
+    ff80d000-ff80ffff -> 001d7000  4 KiB pages, read/write
+    ff810000-ffffffff  not mapped
   ```
 
-  The page at `0x00144000` is the boot stack's guard page. The runs at `0xC0000000` are the
-  heap, most of it the desktop's back buffer, and the two at `0xFF804000` are the idle thread's
-  stack. The frames between them, `0x001C5000` and `0x001C8000`, are the page tables that
-  `vmm_map` took when it mapped the first page of each.
+  The page at `0x00147000` is the boot stack's guard page. The runs at `0xC0000000` are the heap,
+  most of it the desktop's back buffer. The two at `0xFF804000` are the idle thread's stack, and
+  the two at `0xFF80C000` the shell's. The frames `0x001D0000` and `0x001D3000` are the page
+  tables that `vmm_map` took when it mapped the first page of the heap and of the stacks.
 
 - **Page faults.** Exception 14 panics with the address from `CR2`, the error code's bits in
   words, and the registers, `EIP` included:

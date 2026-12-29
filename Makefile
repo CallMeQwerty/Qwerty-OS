@@ -163,14 +163,15 @@ THREADHDR := $(wildcard src/*/*.h src/arch/x86/*.h tests/host/include/*/*/*.h \
 build/hosttest/thread_test: tests/host/thread_test.c build/hosttest/thread_kernel.o $(THREADHDR)
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -o $@ $(filter %.c %.o,$^)
 
-# The kernel's code in it calls a function of the test at every branch, where an interrupt can come.
-# -O0 keeps small functions, which count as branches too.
+# The kernel's code in it calls a function of the test at every branch and before every access to
+# memory, where an interrupt can come. The second kind of call is meant for ThreadSanitizer, whose
+# place the test takes. -O0 keeps small functions and all accesses.
 build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kernel/request.c \
-    src/kernel/pmm.c src/kernel/vmm.c src/drivers/block.c src/drivers/input.c src/drivers/rtc.c \
-    $(THREADHDR)
+    src/kernel/pmm.c src/kernel/vmm.c src/kernel/console.c src/drivers/block.c \
+    src/drivers/input.c src/drivers/rtc.c src/shell/input.c src/lib/printf.c $(THREADHDR)
 	@mkdir -p $(@D)
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 \
-	    -fsanitize-coverage=trace-pc -r -o $@ $(filter %.c,$^)
+	    -fsanitize-coverage=trace-pc -fsanitize=thread -r -o $@ $(filter %.c,$^)
 
 build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/block.c \
     $(HOSTLOCKS) $(wildcard src/drivers/*.h src/kernel/*.h tests/host/include/*/*/*.h)

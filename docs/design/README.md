@@ -434,7 +434,8 @@ themes.
   terminal, where cells touch as in VGA text mode: 80 x 25 cells, 640 x 400 px.
 - **Title bars.** The title starts 8 px inside the frame (x = 10) and is centered
   on the 24 px title bar height (y = 4). It is clipped 4 px before the first title-bar
-  button.
+  button. A window that is busy for more than half a second says with what after a colon:
+  "Terminal: cp". Its taskbar button keeps the title alone.
 - **Buttons.** Labels are centered vertically: (height - 16) / 2, which is 4 px on a
   24 px button. Taskbar labels are left-aligned 12 px in; widget buttons center the
   label.

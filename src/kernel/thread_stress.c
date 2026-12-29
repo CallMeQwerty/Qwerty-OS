@@ -6,6 +6,7 @@
 #include "kernel/heap.h"
 #include "kernel/mutex.h"
 #include "kernel/pmm.h"
+#include "kernel/request.h"
 #include "kernel/thread.h"
 #include "lib/kstring.h"
 #include "lib/printf.h"
@@ -224,6 +225,27 @@ static void compute_or_stop(void *arg)
     stop = 1;
 }
 
+/* ---------- requests to main ---------- */
+
+static uint32_t answers;                        /* no lock: only `main` counts */
+
+static void answer(void *arg)
+{
+    expect(thread_is_main(), "a request to main ran in another thread");
+    answers++;
+    *(uint32_t *)arg += 1;
+}
+
+static void ask_main(void *arg)
+{
+    struct worker *w = arg;
+    uint32_t mine = 0;
+    for (uint32_t i = 0; i < w->rounds; i++) {
+        request_run(answer, &mine);
+        expect(mine == i + 1, "a request to main was not done in time");
+    }
+}
+
 /* ---------- what the kernel shares ---------- */
 
 static uint8_t pattern(const struct worker *w, uint32_t i)
@@ -377,6 +399,10 @@ int thread_stress_test(uint32_t rounds)
 
     stop = 0;
     run(compute_or_stop, WORKERS, 0);
+
+    answers = 0;
+    run(ask_main, WORKERS, rounds);
+    expect(answers == WORKERS * rounds, "a request to main was lost");
 
     int made = vfs_mkdir(DIRECTORY);
     expect(made == 0, "the directory " DIRECTORY " could not be made");

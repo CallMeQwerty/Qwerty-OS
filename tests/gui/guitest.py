@@ -182,7 +182,8 @@ class Desktop:
         self.changing = [*ALWAYS_CHANGING, *mode.clock.masks]   # and the masks of the checks so far
         self.keys_sent = 0                              # when the keys in the queue are through
         sock_path = os.path.join(self.dir, "qmp.sock")
-        disk = ["-drive", f"if=ide,index=0,media=disk,format=raw,file={self.disk}"]
+        disk = ["-drive", ",".join([f"if=ide,index=0,media=disk,format=raw,file={self.disk}",
+                                    *scenarios.DRIVES.get(self.tester.name, "").split()])]
         files = scenarios.FILES_AT_BOOT.get(self.tester.name)
         self.proc = self.tester.machines.start(
             [self.tester.qemu, "-kernel", self.tester.kernel, *QEMU_OPTIONS,
@@ -425,6 +426,10 @@ class Desktop:
         if until:
             self._wait(repr(until), lambda: self.log_text().count(until) > seen)
 
+    def printed(self, text):
+        """Waits until the serial output has that text, wherever it is."""
+        self._wait(repr(text), lambda: text in self.log_text())
+
     def switched_to(self, mode, seconds=TIMEOUT):
         """Waits until the screen has this resolution. The pointer is where it was, or at the
         nearest edge."""
@@ -578,7 +583,8 @@ class Tester:
         self.tmp = tmp
         self.kernel = os.path.join(tmp, "kernel.elf")
         self.update = args.update
-        self.listing = args.update and args.scenario    # what the checks do not compare
+        self.listing = (args.update and args.scenario and   # what the checks do not compare
+                        name not in scenarios.RUNNING)
         self.out = args.out
         self.lines = []
         self.took = 0.0

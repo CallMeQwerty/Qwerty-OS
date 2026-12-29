@@ -30,13 +30,14 @@ flowchart TD
     drivers --> sti["sti"]
     sti --> ata["ata_init: find the IDE disks"]
     ata --> messages["Print the boot messages"]
-    messages --> initrd["initrd_unpack: the initial files into /"]
+    messages --> shell["shell_start: the shell's thread"]
+    shell --> initrd["initrd_unpack: the initial files into /"]
     initrd --> storage["storage_init: the first FAT32 disk at /disk"]
     storage --> settings["settings_file_load: the saved settings"]
     settings --> gui["gui_run"]
     gui --> bga{"Bochs display adapter?"}
     bga -->|yes| desktop["Desktop and event loop, never returns"]
-    bga -->|no| text["Text mode: shell_init, then read keys forever"]
+    bga -->|no| text["Text mode: shell_greet, then read keys for the shell forever"]
 ```
 
 1. **Multiboot header.** `arch/x86/boot.asm` puts a Multiboot v1 header in the `.multiboot`
@@ -76,11 +77,12 @@ flowchart TD
    | `sti` | Interrupts on |
    | `ata_init()` | Finds the IDE disks; see [Disks](drivers.md#disks). Its time limits need the timer, so it runs after `sti`. It prints nothing, and no disk is not an error |
    | `kprintf` | Prints the version, `GDT, IDT, PIC, paging, timer, keyboard and mouse ready.`, the usable memory below 4 GiB (and on a line of its own any above it, which the kernel cannot use), `Page frames: <free> of <total> free, self-test passed.` and `Kernel heap at <address>, self-test passed.` |
+   | `shell_start()` | Creates the shell's [thread](shell.md#shell), which waits for its first key. It comes before the initial files, which could take the memory for its stack. If there is none all the same, `shell_greet` says so in the place of the first prompt |
    | `initrd_unpack(mbi, ...)` | Unpacks the archive that the boot loader loaded as a module, if there is one, into `/` and frees its memory; see [Initial files](filesystem.md#initial-files). It prints only what goes wrong, and never stops the boot |
    | `storage_init()` | Mounts the first FAT32 disk at `/disk`, and before that formats a disk that a script has just made; see [FAT32 disks](fat32.md). It runs after `initrd_unpack`, so that no initial file lands on a disk. It prints nothing; `disks` does |
    | `settings_file_load()` | Reads `/disk/settings.txt` and applies it, so that the desktop starts with the [saved settings](apps.md#saved-settings). It prints nothing |
    | `gui_run(mbi)` | Starts the desktop; returns only if the desktop cannot run |
-   | fallback | Prints that it stays in text mode, and why: no display adapter, or an adapter whose framebuffer, back buffer or mode switch failed. Then starts the shell and feeds it the keys from `console_getkey()` forever |
+   | fallback | Prints that it stays in text mode, and why: no display adapter, or an adapter whose framebuffer, back buffer or mode switch failed. Then `shell_greet` prints the first prompt, and `run_text_mode` reads the keys for the shell forever |
 
 5. **`gui_run`** (`gui/gui.c`) checks for the Bochs display adapter. If there is one, it moves
    the console into a RAM buffer (keeping the boot messages), copies the 8x16 font out of VGA
@@ -90,7 +92,7 @@ flowchart TD
    fails, it moves the console back to the VGA text screen and returns. Otherwise it applies
    the theme (cursor colors), registers the apps and opens the Terminal and Welcome
    windows, installs the repaint hooks for theme switches and for panics, prints the
-   `Graphics:` line, starts the shell, paints the whole screen and enters the event loop.
+   `Graphics:` line and the shell's first prompt, paints the whole screen and enters the event loop.
 
 ## CPU setup
 
