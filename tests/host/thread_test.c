@@ -243,6 +243,7 @@ void kfree(void *p)
         return;
     allocations--;
     memset(p, 0xDD, malloc_usable_size(p));
+    __asm__ volatile ("" : : "r"(p) : "memory");    /* or gcc leaves the memset out */
     free(p);
 }
 
