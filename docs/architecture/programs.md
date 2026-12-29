@@ -35,6 +35,9 @@ in `eax` afterwards, and all other registers are as before. A negative result is
 - **After that nothing changes.** A program keeps the numbers that it was built with. A new call
   gets the next number, and a struct keeps its layout. So `sys_stat` and `sys_dirent` have 8 bytes
   left for the time of the last change, which the kernel sets to 0 until it tells it.
+- **Waiting has a limit.** A program has one thread. So that it can do something else while another
+  program runs, `SYS_WAIT` returns at the latest after the time that it is given: at once with 0,
+  and with `SYS_WAIT_FOREVER` only when the other program has ended.
 - **Every compiler sees the same structs.** They have fields of a fixed width, and `_Static_assert`
   checks where each one is, for 32 bits in every program and for 64 bits in the host tests.
   Only a `uint64_t` that a call writes to can be at an address that is no multiple of 8, because the

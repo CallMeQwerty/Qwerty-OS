@@ -29,7 +29,8 @@ enum sys_call {
     SYS_TIME = 4,                               /* uint64_t *milliseconds since the start */
 
     SYS_SPAWN = 5,                              /* path, argv, env, int32_t handles[3]; a handle */
-    SYS_WAIT = 6,                               /* handle, int32_t *status; a sys_ended */
+    SYS_WAIT = 6,                               /* handle, int32_t *status, uint32_t milliseconds;
+                                                 * a sys_ended */
     SYS_OPEN = 7,                               /* path, SYS_OPEN_ flags; a handle */
     SYS_READ = 8,                               /* handle, buffer, uint32_t len; how many */
     SYS_CLOSE = 9,                              /* handle */
@@ -127,7 +128,10 @@ enum sys_ended {
     SYS_ENDED_EXIT = 0,                         /* by itself: what it gave to SYS_EXIT */
     SYS_ENDED_FAULT = 1,                        /* by a mistake: the number of the exception */
     SYS_ENDED_STOPPED = 2,                      /* somebody stopped it */
+    SYS_ENDED_NOT_YET = 3,                      /* it still runs: the time of SYS_WAIT was over */
 };
+
+#define SYS_WAIT_FOREVER 0xFFFFFFFFu            /* as the milliseconds of SYS_WAIT: no limit */
 
 /* The structs look the same to every compiler: they have fields of a fixed width only, a field of
  * 64 bits would stand at a multiple of 8, and nothing is left for the compiler to fill. None of

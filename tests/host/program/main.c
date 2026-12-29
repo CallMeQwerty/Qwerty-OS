@@ -53,7 +53,7 @@ static void test_calls(void)
     char buf[16];
     uint64_t now = 0;
     int64_t offset = -5000000000;
-    int32_t status = 0;
+    int32_t status = -7;
     void *address = NULL;
     struct sys_stat st;
     struct sys_date date;
@@ -64,8 +64,9 @@ static void test_calls(void)
     CHECK(sys_date(&date) == 0 && date.year == 2026 && date.month == 12 && date.day == 29 &&
           date.hour == 13 && date.minute == 14 && date.second == 15);
     CHECK(sys_spawn("/bin/x", args, env, (int32_t[3]){ 0, -1, 7 }) == 40);
-    CHECK(sys_wait(40, &status) == SYS_ENDED_FAULT && status == 14);
-    CHECK(sys_wait(41, NULL) == SYS_ENDED_EXIT);
+    CHECK(sys_wait(40, &status, 0) == SYS_ENDED_NOT_YET && status == -7);
+    CHECK(sys_wait(40, &status, SYS_WAIT_FOREVER) == SYS_ENDED_FAULT && status == 14);
+    CHECK(sys_wait(41, NULL, 1500) == SYS_ENDED_EXIT);
     CHECK(sys_open("/file", SYS_OPEN_READ | SYS_OPEN_WRITE | SYS_OPEN_CREATE) == 42);
     memset(buf, 'x', sizeof(buf));
     CHECK(sys_read(42, buf, 10) == 5 && memcmp(buf, "bytesx", 6) == 0);
