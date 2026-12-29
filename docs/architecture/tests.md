@@ -5,7 +5,7 @@ unless they say otherwise.
 
 There are three suites: the smoke test (`make test`) checks the shell's output over the serial
 port, the [GUI tests](#gui-tests) (`make guitest`) check what is on the screen, and the
-[host tests](#host-tests) (`make hosttest`) run kernel code without the kernel.
+[host tests](#host-tests) (`make hosttest`) run kernel code, and programs, without the kernel.
 
 ## Smoke test
 
@@ -29,30 +29,30 @@ system can be tested without a display:
    memory map entry at 1 MiB, and that there was no kernel panic. The `Page frames:` line must
    report a passed allocator self-test and a frame total within 1 MiB below the usable RAM that
    `mem` reports, with between 512 KiB and 64 MiB of it in use at boot. The heap must report a
-   passed self-test at `0xc0000000`. `vm` must report `CR0.PG = 1` and the expected map: the
-   first page unmapped, RAM up to `0xc0000000`, the heap's pages from there, nothing up to the
-   devices at `0xfb800000`, the framebuffer's 4 MiB, and above it only the idle thread's stack,
-   with nothing mapped around it. `heaptest` must print `heaptest: passed`. Both `free` outputs
-   must agree with the boot line: the same total, reserved and allocated adding up to used and
-   used and free to the total, in KiB and in MiB, reserved at most 128 KiB below what was in use at
-   boot, free 2 to 16 MiB below what was free then (the desktop's back buffer), and the heap's bytes
-   in use and free adding up to its mapped size in whole pages, which must fit in the allocated
-   memory. `heaptest` must leave the reserved memory exactly as it was, and the heap as it was
-   apart from a short free end, less than 64 KiB, that it may trim before it starts: the heap's
-   size must be the one the run started from (A in `heaptest: heap grew from A KiB to B KiB`),
-   its bytes in use and allocations as before, and its free bytes lower by just what was
-   trimmed. It may keep allocated frames only as page tables, one for each 4 MiB span the heap
-   grew into (the heap starts on a 4 MiB boundary), and free must drop by just as much, after
-   the trimmed pages came back. `wallpaper`, `clock` and `mouse` must not say that the desktop
-   is missing. `disks` must find none: QEMU's CD-ROM drive is not a disk. `clock` must print the
-   time from the RTC in the new format: an hour from 1 to 12 with AM or PM, then an hour from 00
-   to 23 without. `fstest` and `fstest shell` must print `fstest: passed`, and the `cat` of a
-   binary file in `fstest shell` must print `?` for its control characters. Its `cp` to a disk
-   that fails for good must say that an unfinished copy may be left, and its `mv` in a directory
-   that is gone must say so. `threadtest` must print `threadtest: passed`, and the line of each
-   of its threads must come whole. `threads` must list `main` and `idle`, and none of the
-   threads of `threadtest`. The kernel boots without an archive, so `fstest files` must find `/`
-   empty, and there must be no message about it.
+   passed self-test at `0xd0000000`. `vm` must report `CR0.PG = 1` and the expected map:
+   nothing up to `0xc0000000` and in the page after it, the first 256 MiB of RAM without the
+   boot stack's guard page, the heap's pages from `0xd0000000` with frames from above those 256
+   MiB, nothing up to the devices at `0xfe800000`, the framebuffer's 3 MiB, and above it only
+   the idle thread's stack, with nothing mapped around it. `heaptest` must print `heaptest:
+   passed`. Both `free` outputs must agree with the boot line: the same total, reserved and
+   allocated adding up to used and used and free to the total, in KiB and in MiB, reserved 768
+   to 896 KiB below what was in use at boot (the kernel's page tables take 768), free 2 to 16
+   MiB below what was free then (the desktop's back buffer), and the heap's bytes in use and
+   free adding up to its mapped size in whole pages, which must fit in the allocated memory.
+   `heaptest` must leave the reserved memory exactly as it was, and the heap as it was apart
+   from a short free end, less than 64 KiB, that it may trim before it starts: the heap's size
+   must be the one the run started from (A in `heaptest: heap grew from A KiB to B KiB`), its
+   bytes in use and allocations as before, and its free bytes lower by just what was trimmed.
+   It may keep no frame, not even for a page table. `wallpaper`, `clock` and `mouse` must not
+   say that the desktop is missing. `disks` must find none: QEMU's CD-ROM drive is not a disk.
+   `clock` must print the time from the RTC in the new format: an hour from 1 to 12 with AM or
+   PM, then an hour from 00 to 23 without. `fstest` and `fstest shell` must print `fstest:
+   passed`, and the `cat` of a binary file in `fstest shell` must print `?` for its control
+   characters. Its `cp` to a disk that fails for good must say that an unfinished copy may be
+   left, and its `mv` in a directory that is gone must say so. `threadtest` must print
+   `threadtest: passed`, and the line of each of its threads must come whole. `threads` must
+   list `main` and `idle`, and none of the threads of `threadtest`. The kernel boots without an
+   archive, so `fstest files` must find `/` empty, and there must be no message about it.
 5. Boot a second time with a 64 KiB Multiboot module of zeros (`-initrd`). The allocator's
    self-test must pass with it, and the free frames must drop by the module's 16 frames (up to 2
    more for its list entry and command line). The kernel must say that the module is not an
@@ -78,16 +78,15 @@ system can be tested without a display:
    panic `Kernel heap: double free` with the `kfree(...)` line naming the block and the
    caller's address. If the heap missed it, the command would say so and return.
 10. Boot a seventh time with `-m 16M` and run `heaptest oom` and `fstest oom`. The heap must
-    start at `0x01000000`, right above RAM, and the out-of-memory test must pass: failed
+    start at `0xd0000000`, and the out-of-memory test must pass: failed
     allocations give their frames back, and filling and freeing the heap leaves it as it
     was. The same must hold for files that fill the memory
     ([File systems](filesystem.md#tests)).
-11. Boot an eighth time with `-m 4M`, where the RAM map has no 4 MiB page, and run `vm`,
+11. Boot an eighth time with `-m 4M`, where the direct map has no 4 MiB page, and run `vm`,
     `free`, `heaptest oom`, `wallpaper dusk`, `clock 12` and `mouse 8`. The paging
-    self-test must pass and the heap must start at `0x00400000`. The back buffer does not
+    self-test must pass and the heap must start at `0xd0000000`. The back buffer does not
     fit, so the kernel must say that setting up graphics failed and start the shell in text
-    mode. `vm` must show 4 KiB pages right above the first 4 MiB, where the heap is, not a
-    4 MiB page of RAM. `free`
+    mode. `vm` must show nothing between the first 4 MiB of the direct map and the heap. `free`
     must show as much free as the `Page frames:` line did, so the failed back buffer gave
     back every frame it took. Then `heaptest oom` must pass. The heap has the short free end
     that the root file system leaves of its first 64 KiB, so this checks that the test trims
@@ -116,7 +115,7 @@ system can be tested without a display:
 17. Boot a fourteenth time with the same archive and `-m 4M`, too little for the desktop. All the
     files must be there in text mode, the second `note` too.
 18. Boot a fifteenth time with two modules, of which the second is the archive. Its files must be
-    there, and only the first module's 64 KiB may stay reserved.
+    there, only the first module's 64 KiB may stay reserved, and `mem` must list both.
 19. Boot a sixteenth time with three disks and a CD. `disks` must list the disks and not the CD
     drive. [`disktest`](shell.md#disk-commands) writes to two of them. The images must then hold
     what the kernel says it wrote, compared with the same pattern made by the test script, and
@@ -158,8 +157,17 @@ system can be tested without a display:
     panic must print although the thread holds the console's lock.
 31. Boot a twenty-eighth time with RAM up to 3.5 GiB and a display adapter whose framebuffer
     comes right behind it, at `0xE0000000` (`-m 3583M -device VGA,vgamem_mb=256`), as in VirtualBox.
-    The heap starts at that address, and the desktop must start all the same.
-32. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
+    The heap can get to that address, and the desktop must start all the same.
+32. Boot a twenty-ninth time, and run `crash low`, which reads the physical address of the kernel,
+    `0x100000`. It must end in the page-fault panic, because nothing is mapped there.
+33. Boot a thirtieth time with an archive of 256 MiB, which ends where the kernel cannot read it. It
+    must say so and start the desktop without the files, with as much memory reserved as without
+    an archive.
+34. Boot a thirty-first time with that file as the second module, after the usual archive, whose
+    files must be there.
+35. Boot a thirty-second time with an archive that ends exactly at 256 MiB, so that no memory is
+    left below for page tables. The panic must say how much the modules take.
+36. Boot once with four disks that fail: QEMU's `blkdebug` makes a read, a write and
     a flush return an error (the first of these disks has a file system, away from the bad
     sector), and a `null-co` disk takes 12 seconds for each read, longer than the
     driver waits. Each must end in the right error, and the other disk on the slow one's channel
@@ -171,7 +179,9 @@ system can be tested without a display:
 The test disks are in the script's temporary folder; `disk.img` is never used.
 
 `make iso-test` boots the CD image instead, with the same script (`--iso`). GRUB must start the
-kernel and load the archive: `fstest files` must show the files of `initrd/` there too.
+kernel and load the archive: `fstest files` must show the files of `initrd/` there too. `mem`
+must show that GRUB put its own data below 1 MiB and the archive below 16 MiB, where the [kernel
+can read them](memory.md#paging).
 
 ### Sessions
 
@@ -344,6 +354,8 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `editor-bytes` | `editor-bytes`, a file with CR LF and LF, no line end at its end, and bytes that the font has no characters for, with some of them selected; `editor-bytes-saved` after Ctrl+S, which writes the same bytes; `editor-bytes-edited` after two Enters, a Backspace and a letter, with the line end of the file; `editor-not-text` after a double click on a file with a zero byte, which is refused; `editor-too-large` after one on a file of 1 MiB and one byte |
 | `editor-unsaved` | `editor-held-enter` after Enter held down on a file, which opens it and types nothing into it; `editor-unsaved`, the question after typing and the close button; `editor-unsaved-cancelled` after Enter, which cancels, and Ctrl+S, which saves and does not close the window; `editor-not-saved` after more typing, a double click on another file and Don't save, which opens it and leaves the first one as it was saved; `editor-closed` after typing, the close button and Save, which saves and closes |
 | `editor-changed` | With changes by the shell: `editor-changed`, the question after Save, because the file is another one now; `editor-changed-again` after another change and Overwrite, which asks again; `editor-replace` after Save as with the name of a file that exists; `editor-replace-cancelled` after Escape, back at the name; `editor-replaced-file` after Replace; `editor-overwritten-dark` after another change, Ctrl+S, and Shift+Tab twice and Enter, which overwrite it, in the dark theme. No file changes before the answer |
+| `editor-gone` | With a file that has no changes in the editor: `editor-gone`, the Text Editor after `rm` and at once `halt`, which must name the file, and again after `mv` without a key or a press; `editor-gone-question` after another file was opened in Files, and after the close button, where Save makes the file again and closes; `editor-there-again` after `mv` back; `editor-other-question` after the close button when another file has got the name, and `editor-other-overwrite` after Save, which must ask before it overwrites that file; `editor-gone-asked-again` after typing, the close button, `rm` and Don't save, which asks once more because the file is gone now; `editor-gone-empty`, an empty text whose file is gone, with which `halt` must power off |
+| `editor-disk-gone` | With a disk that is taken away while a file on it is open, without changes: `editor-disk-gone` after `halt`, which must name the file, because nobody can tell whether it is still there; `editor-disk-gone-question` after the close button, and after another file was opened in Files; `editor-disk-gone-not-saved` after Save, which fails and keeps the text; `editor-disk-gone-closed`, the taskbar after Don't save |
 | `editor-halt` | With a disk on which the settings cannot be saved: `editor-halt`, the Text Editor with a changed file after `halt` and `reboot`, which must name the file and do nothing, not even try to save the settings; `editor-halt-saved` after Ctrl+S, when `halt` must power off; `editor-halt-minimized`, the Terminal after `halt` with a new text in a minimized Text Editor. Then `halt now` must power off. In the next start `reboot` must name a new text while the Text Editor asks where to save it, and `reboot now` must restart. In the last one, `halt` must name a file whose save failed, because its folder is gone, and power off with a new text that is empty again |
 | `editor-undo` | `editor-undo-pasted` after typing, a paste over a selection, and Ctrl+Z and Ctrl+Y during the question of the close button and in the field for a name, where they do nothing to the text; `editor-undone` after Ctrl+Z, with the selection back; `editor-redone` after Ctrl+Y held down, which goes on until there is nothing to redo; `editor-undone-all` after Ctrl+Z held down: the text of the file, which is not unsaved any more. Then the close button must ask nothing. Opened again and closed with Don't save, with steps to undo and to redo, the window must give back all its memory. Last, `halt` must power off after a letter was typed and undone |
 | `editor-resize` | `editor-maximized`; `editor-min-size` after restoring it and dragging its corner past the smallest size, with the caret still in view; `editor-min-size-question`, the question about unsaved changes in the smallest window; `editor-min-size-dark`, the same in the dark theme |
@@ -459,12 +471,22 @@ does. Each request must run there, one at a time, and be done when its thread go
 wake `main` at once and not only with the next tick.
 
 Five more parts run code that is only right with its lock, or with interrupts off: several
-threads take and free page frames (`kernel/pmm.c`), map pages where there is no page table yet,
-map device memory (both `kernel/vmm.c`), use two disks whose driver counts its callers
-(`drivers/block.c`), and read the clock (`drivers/rtc.c`). No frame may be handed out twice or
-get lost, those that `pmm_keep_free` keeps must stay free, each page must lead to its own frame,
-and the clock must always say the same time. The part with the devices also checks where one can
-grow, and that a full area refuses the next one and keeps the others.
+threads take and free page frames (`kernel/pmm.c`), try to map the same pages, map device memory
+(both `kernel/vmm.c`), use two disks whose driver counts its callers (`drivers/block.c`), and
+read the clock (`drivers/rtc.c`). No frame may be handed out twice or get lost, those that
+`pmm_keep_free` keeps must stay free, each page must go to one thread and lead to its frame, and
+the clock must always say the same time. The part with the devices also checks where one can
+grow, and that a full area refuses the next one and keeps the others. Another part starts paging
+on a machine with 3 GiB: the heap must have all its addresses, up to the devices, and page frames
+must come from above the direct map first, but those for page tables from inside it, and none
+when that is used up. The addresses for programs must stay empty, and so must the guard pages.
+The kernel's entries in the page directory must stay as `vmm_init` made them, because every
+process will have a copy. Among the mistakes that must panic are a page of the kernel's that has
+no page table, a pointer for a physical address behind the direct map or the other way round, and
+a boot loader that puts its data out of the kernel's reach. A boot loader without modules may
+give any address for their list. A module that ends above the direct map must take no memory, and
+nobody may read it (`fs/initrd.c`); one beside it must be unpacked all the same, and one that
+leaves too little for the page tables must be named in the panic.
 
 The other host tests have a single thread, but the kernel's own mutexes
 (`tests/host/one_thread.c`): a lock taken twice or in the wrong order, or still held at the end,
@@ -521,6 +543,15 @@ failed, with nothing new left next to it, and a file that had the second name be
 Undoing must lead back to the text that counts as saved, after a save, one that failed, and one as
 another file. While a file is loaded or saved, another thread writes to it, after each of the
 unlocks in turn. If the file then has something else than the text, the editor must notice.
+
+A save beside a full history gets more or less memory: it must work each time, and the history may
+be gone only if the save needed its memory. With too little even then, the save fails as above. A
+file that is deleted, renamed, moved, or replaced by a folder must count as gone, also if that
+happened to the folder above it, and not any more once it is there again. A file with other contents
+that has the name then must count as another one, and must not be read if its size already says so.
+An error of the disk, in the look or while the file is read, must change nothing, and the next look
+must find out. Another thread removes the file after each unlock of a load, a save and a look, and
+the next look must notice.
 
 `tests/host/display_test.c` runs `gui/display.c`, `gui/gfx.c` and `drivers/bga.c` with a simulated
 display adapter, whose framebuffer it looks at. It has what QEMU's adapter does not do: little
@@ -635,3 +666,31 @@ the mark that lets the kernel format it. An image that exists must stay as it is
 one of zeros too, and the scripts must not read it: one has 1 TiB, in a sparse file. The mark must
 be the same in the kernel and in both scripts. `run-windows.ps1` runs in PowerShell, without its
 QEMU; if there is no `pwsh`, the test says that it skips it. CI has it.
+
+### Programs
+
+`tests/host/program_test.py` runs real programs, the template and `tests/host/program/`, which makes
+every system call once. The test plays the kernel: it puts the arguments on the stack, looks at the
+registers and the memory of each call, and answers. Linux must never see one of these calls, because
+the numbers mean something else to it. Three things keep them apart, and the test fails if one of
+them is not to be had. It never runs a program without them, and not as root.
+
+- `PTRACE_SYSEMU` stops the program at each `int 0x80` and does not carry it out.
+- Below that, a filter (`seccomp`) ends the program at every 32-bit call that gets through. The
+  first test makes one, number 1, which only ends a program in Linux too, and expects the filter.
+- `PTRACE_O_EXITKILL` ends the program together with the test, which has a minute.
+
+The program starts with a stack that is not aligned, wrong registers and the direction flag set,
+none of which may matter to it. When the answer to its first call is that of Linux, it must end at
+once. The test also looks at the files: the addresses, the segments and their rights, no instruction
+of the FPU, MMX or SSE, and no name in the library that belongs to the programs. The error codes,
+their texts and the other numbers of the [system calls](programs.md#system-calls) must be those of
+`fs/vfs.h` and `fs/vfs.c`, and the reasons why a file cannot be started those of `kernel/elf.h` and
+`kernel/elf.c`, once the kernel has them.
+
+After a change in `qwerty/abi.h`, `make` must compile the library and the programs again. Last,
+the test copies `build/sdk` to another folder and builds the template there, and tries some programs
+that must not link.
+
+The header of the system calls is also compiled for 64 bits, where the compiler aligns some fields
+in another way: its own checks must find the same structs there.

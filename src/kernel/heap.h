@@ -4,9 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The kernel heap: a first-fit free-list allocator in the free window of the address
- * space above the RAM map (vmm_free_window). It grows by mapping new frames from the
- * page frame allocator and gives pages at its end back when enough of them are free.
+/* The kernel heap: a first-fit free-list allocator in its part of the address space
+ * (vmm_heap_window). It grows by mapping new frames from the page frame allocator and gives
+ * pages at its end back when enough of them are free.
  *
  * Every block starts with a 16-byte header and every pointer handed out is 16-byte
  * aligned. The heap checks itself as it goes: a header magic tells blocks in use from
@@ -19,8 +19,8 @@
 
 #define HEAP_ALIGN 16
 
-/* Finds the heap's place in the address space. Call once, after vmm_init(). Panics if
- * the address space has no free window. The heap maps nothing until it is used. */
+/* Finds the heap's place in the address space. Call once, after vmm_init(). The heap maps
+ * nothing until it is used. */
 void heap_init(void);
 
 /* Returns size bytes, 16-byte aligned and not cleared, or NULL if size is 0 or no

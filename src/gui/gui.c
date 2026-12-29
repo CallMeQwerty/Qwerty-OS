@@ -152,8 +152,8 @@ static void panic_repaint(void)
 
 uint32_t gui_heap_bytes(void)
 {
-    /* The back buffer, and a few pages for its header, a page table and the windows that open
-     * at boot, which take less than 1 KiB. */
+    /* The back buffer, and a few pages for its header and the windows that open at boot, which
+     * take less than 1 KiB. */
     return gfx_detect() ? DISPLAY_DEFAULT_W * DISPLAY_DEFAULT_H * 4 + 16 * 1024 : 0;
 }
 
