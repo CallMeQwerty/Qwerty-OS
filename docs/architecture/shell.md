@@ -93,6 +93,12 @@ so, they name it and do nothing else:
 one.txt is not saved in the Text Editor. Save it, or use "halt now".
 ```
 
+A text whose file is no longer there counts too, because the editor has the only copy of it. After
+`mv one.txt better.txt` nothing would be lost, but the editor does not follow a file to its new
+name, so `halt` names `one.txt` then as well. Saving would make a second file with the old name:
+close the window with Don't save, or use `halt now`. If the disk with the file has failed, the text
+counts too, because nobody can tell whether the file is still there.
+
 `halt now` and `reboot now` go on in any case. Then both save the
 [settings](apps.md#saved-settings), wait until no other thread is in the middle of a change to a
 file, and flush the disks (`vfs_stop`). All of it is one request to `main`, so nothing can
