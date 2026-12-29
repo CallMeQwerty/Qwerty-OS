@@ -1146,6 +1146,37 @@ static void check_noticed(const struct text *t, struct text_print *print)
     CHECK(text_file_differs("/dir/in", print) == !file_is("/dir/in", t->bytes, t->len));
 }
 
+/* Another thread removes the file while it is loaded, saved or looked for, at each place in turn. */
+static void test_gone_meanwhile(void)
+{
+    struct text t;
+    struct text_print print;
+    struct vfs_stat st;
+    int gone[3] = { 0, 0, 0 };
+    text_init(&t);
+    for (int call = 0; call < 3; call++) {
+        for (write_at = 1; write_at == 1 || unlocks >= write_at - 1; write_at++) {
+            write_file("/dir/in", "one", 3);
+            CHECK(text_load(&t, "/dir/in", &print) == 0);
+            write_file("/dir/other", "x", 1);
+            unlocks = 0;
+            removes = 1;
+            mutex_yield_always(1);
+            int r = call == 0   ? text_load(&t, "/dir/in", &print)
+                    : call == 1 ? text_save(&t, "/dir/in", &print)
+                                : text_file_gone("/dir/in", &print);
+            mutex_yield_always(0);
+            removes = 0;
+            CHECK(r == 0 || (call == 0 && r == VFS_ERR_NOT_FOUND) || (call == 2 && r == 1));
+            int now = vfs_stat("/dir/in", &st) == VFS_ERR_NOT_FOUND;
+            CHECK(text_file_gone("/dir/in", &print) == now);
+            gone[call] += now && r == 0;
+        }
+    }
+    CHECK(gone[0] > 0 && gone[1] > 0 && gone[2] > 0);   /* it did come too late to be seen */
+    text_free(&t);
+}
+
 /* Another thread writes to the file while it is loaded or saved, at every place in turn. */
 static void test_differs_meanwhile(void)
 {
@@ -1176,37 +1207,6 @@ static void test_differs_meanwhile(void)
         after_save += !file_is("/dir/in", t.bytes, t.len);
     }
     CHECK(after_load > 0 && after_save > 0);    /* it did come at the bad moment */
-    text_free(&t);
-}
-
-/* The same if it removes the file, also while the editor looks whether it is gone. */
-static void test_gone_meanwhile(void)
-{
-    struct text t;
-    struct text_print print;
-    struct vfs_stat st;
-    int gone[3] = { 0, 0, 0 };
-    text_init(&t);
-    for (int call = 0; call < 3; call++) {
-        for (write_at = 1; write_at == 1 || unlocks >= write_at - 1; write_at++) {
-            write_file("/dir/in", "one", 3);
-            CHECK(text_load(&t, "/dir/in", &print) == 0);
-            write_file("/dir/other", "x", 1);
-            unlocks = 0;
-            removes = 1;
-            mutex_yield_always(1);
-            int r = call == 0   ? text_load(&t, "/dir/in", &print)
-                    : call == 1 ? text_save(&t, "/dir/in", &print)
-                                : text_file_gone("/dir/in", &print);
-            mutex_yield_always(0);
-            removes = 0;
-            CHECK(r == 0 || (call == 0 && r == VFS_ERR_NOT_FOUND) || (call == 2 && r == 1));
-            int now = vfs_stat("/dir/in", &st) == VFS_ERR_NOT_FOUND;
-            CHECK(text_file_gone("/dir/in", &print) == now);
-            gone[call] += now && r == 0;
-        }
-    }
-    CHECK(gone[0] > 0 && gone[1] > 0 && gone[2] > 0);   /* it did come too late to be seen */
     text_free(&t);
 }
 
@@ -1257,8 +1257,8 @@ int main(void)
     on_new_files("undoing back to what was saved", test_saved);
     on_new_files("files that somebody else changes", test_differs);
     on_new_files("files that somebody else removes", test_gone);
-    on_new_files("files that somebody else changes meanwhile", test_differs_meanwhile);
     on_new_files("files that somebody else removes meanwhile", test_gone_meanwhile);
+    on_new_files("files that somebody else changes meanwhile", test_differs_meanwhile);
     on_new_files("file systems that are stopped", test_stop);
     printf("All text tests passed.\n");
     return 0;
