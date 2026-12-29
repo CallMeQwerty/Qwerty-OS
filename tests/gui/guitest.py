@@ -572,12 +572,12 @@ class Desktop:
         """Takes the step, and waits until part of the screen shows something else. The kernel can
         still be in the middle of the repaint then: so also until whole is the same in the next
         screenshot. A busy desktop changes nothing for a while, so that alone would not do."""
-        def shown():
-            return images.cropped(self.screenshot(), [part])
-        before = shown()
+        def shown(region, screen):
+            return images.cropped(screen, [region]).rgb
+        before = shown(part, self.screenshot())
         step(self)
-        self._wait(what, lambda: shown() != before)
-        self.settle(lambda shot: images.cropped(shot, [whole]), POLL)
+        self._wait(what, lambda: shown(part, self.screenshot()) != before)
+        self.settle(lambda screen: shown(whole, screen), POLL)
 
     def record(self):
         """Keeps what the screen shows after a step, or at boot."""
