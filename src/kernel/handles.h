@@ -53,7 +53,10 @@ struct object *handle_get(struct handle_table *t, int handle, const struct objec
 /* Frees the handle and puts back what it led to. Returns -1 if it is not open. Whoever still uses
  * the object holds it, so that can go on. */
 int handle_close(struct handle_table *t, int handle);
-/* The same for all of them. Nobody else may use the table any more. */
+/* The same for all of them. Nobody else may use the table any more. Interrupts must be on: the end
+ * of a removed file writes to its disk, which refuses that otherwise, and nobody would notice that
+ * the space stays taken. So a process closes its handles before thread_exit, which turns them off,
+ * and turns them on first if a fault ended it. */
 void handle_close_all(struct handle_table *t);
 
 #endif

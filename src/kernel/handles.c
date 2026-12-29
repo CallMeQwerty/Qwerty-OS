@@ -102,6 +102,8 @@ int handle_close(struct handle_table *t, int handle)
 
 void handle_close_all(struct handle_table *t)
 {
+    if (!irq_enabled())
+        panic("The handles of a table are closed with interrupts off");
     for (int i = 0; i < HANDLE_MAX; i++)
         handle_close(t, i);
 }

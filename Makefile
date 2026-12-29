@@ -173,7 +173,7 @@ build/hosttest/thread_test: tests/host/thread_test.c build/hosttest/thread_kerne
 build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kernel/request.c \
     src/kernel/handles.c src/kernel/pmm.c src/kernel/vmm.c src/kernel/console.c \
     src/drivers/block.c src/drivers/input.c src/drivers/rtc.c src/shell/input.c \
-    src/lib/printf.c $(THREADHDR)
+    src/fs/vfs.c src/fs/descriptors.c src/fs/ramfs.c src/lib/printf.c $(THREADHDR)
 	@mkdir -p $(@D)
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 \
 	    -fsanitize-coverage=trace-pc -fsanitize=thread -r -o $@ $(filter %.c,$^)

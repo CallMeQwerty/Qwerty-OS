@@ -168,7 +168,7 @@ only absolute paths.
 
 | What happens | Result |
 | --- | --- |
-| A file is removed, or replaced by `vfs_rename`, while it is open | Its name goes at once. Its descriptors keep working, and its contents go when the last one is closed |
+| A file is removed, or replaced by `vfs_rename`, while it is open | Its name goes at once. Its descriptors keep working, and its contents go when the last one is closed and no call uses it any more |
 | A file or directory is renamed while it is open | Its descriptors follow it |
 | An empty directory is removed while it is open | It goes. Its descriptors list no more entries, and no path leads into it, so nothing can be added |
 | An entry is added, removed or renamed during a listing | That entry may be listed or not. If it goes and another gets its name, the name may be listed twice. Every other entry is listed once |
@@ -178,7 +178,7 @@ only absolute paths.
 | A directory, or anything onto a directory, is moved to a path that exists | `VFS_ERR_EXISTS`. Only a file replaces a file |
 | The root or a mount point is removed or renamed | `VFS_ERR_BUSY` |
 | A directory above a mount point is renamed | The mounted file system moves along: the mount table points at the vnode, not at a path |
-| A file system with open files, or with another one mounted in it, is unmounted | `VFS_ERR_BUSY` |
+| A file system with open files, or with another one mounted in it, is unmounted | `VFS_ERR_BUSY`. A file whose descriptor was closed during a call of another thread is open until that call is over |
 
 **A command that takes many calls** for one tree, such as `cp -r`, would go wrong if the tree
 changed in between: it could miss a file, and `mv` to another file system, which copies and then

@@ -90,10 +90,11 @@ struct vfs_dirent {
 /* Opens a file and returns its descriptor, 0 or more. A directory opens with VFS_READ alone,
  * for vfs_readdir. The descriptor stays with the file, not with its path: it goes on working
  * after the file was renamed, replaced or removed, and a removed file's contents go when its
- * last descriptor is closed. */
+ * last descriptor is closed and no call uses it any more. */
 int vfs_open(const char *path, int flags);
 /* Fails only if fd is not an open descriptor. Everything written is with the device already, so
- * closing cannot lose data and the result needs no check. */
+ * closing cannot lose data and the result needs no check. It does not wait for a call that another
+ * thread is making with fd: that goes on to its end, and the file stays open until then. */
 int vfs_close(int fd);
 /* Returns a second descriptor for the same open file: both share its position. */
 int vfs_dup(int fd);
@@ -182,7 +183,8 @@ struct filesystem;
  * If it fails, fs still belongs to the caller. */
 int vfs_mount(const char *path, struct filesystem *fs);
 /* Takes the file system mounted at path out of the tree and frees it. VFS_ERR_BUSY while it
- * has open files or another file system is mounted in it. */
+ * has open files, also one that was closed during a call that still goes on, or another file system
+ * is mounted in it. */
 int vfs_unmount(const char *path);
 /* Has every disk write out its own cache. All changes are with the disks already, so this matters
  * only if their power goes too. Returns 0 or the first error, after trying them all. */

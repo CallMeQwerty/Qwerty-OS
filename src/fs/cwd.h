@@ -5,8 +5,9 @@
 
 /* A current directory. Each owner has one of its own, in a struct path: the shell, and with user
  * mode every process. It is an absolute path without ".", ".." and slashes to spare, and not a
- * hold on the directory, so it can lead nowhere, if somebody else removes or renames that. A new
- * owner starts with a copy of another one's (path_copy).
+ * hold on the directory. If somebody else removes or renames that, it leads nowhere, or to another
+ * directory that has got the same path since. A new owner starts with a copy of another one's
+ * (path_copy).
  *
  * The functions that return an int return 0 or a VFS_ERR_ code. */
 

@@ -486,6 +486,12 @@ page must lead to its own frame, and the clock must always say the same time. Th
 devices also checks where one can grow, and that a full area refuses the next one and keeps the
 others.
 
+The descriptors (`fs/descriptors.c`) are in it with the real VFS and the RAM file system. Five
+threads read, copy and close the same three, whose files are removed already, so that the last
+hold on one takes its contents along. Memory that is given back is overwritten at once. So a call
+that goes on with a file that another thread has closed, without a hold of its own, reads nonsense
+or crashes. At the end no memory may be missing, and the file system must let itself be unmounted.
+
 For the desktop beside a command there are two more. Two threads print while `main` scrolls and
 paints like the Terminal, only the rows that the console names (`kernel/console.c`). In the end
 the painted rows must be what the console has, and every line must be there in one piece. The
