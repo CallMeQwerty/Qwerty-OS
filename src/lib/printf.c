@@ -6,6 +6,8 @@
 
 enum { LEFT = 1, ZEROS = 2, PLUS = 4, SPACE = 8, ALTERNATE = 16 };
 
+#define LONGEST 100000000                       /* width and precision; a sum of them fits an int */
+
 static const char lower[] = "0123456789abcdef", upper[] = "0123456789ABCDEF";
 
 /* One conversion, such as %-8.3d, and where its output goes. It has to stay small on the stack: a
@@ -108,17 +110,21 @@ static int parse_flags(const char **fmt)
     }
 }
 
-/* A width or a precision. A * takes it from the arguments. */
+/* A width or a precision, cut to LONGEST. A * takes it from the arguments. */
 static int parse_number(struct spec *s, const char **fmt)
 {
-    unsigned n = 0;
+    int n = 0;
     if (**fmt == '*') {
         (*fmt)++;
-        return va_arg(s->ap, int);
+        n = va_arg(s->ap, int);
+        return n > LONGEST ? LONGEST : n < -LONGEST ? -LONGEST : n;
     }
-    while (**fmt >= '0' && **fmt <= '9')
-        n = n * 10 + (unsigned)(*(*fmt)++ - '0');
-    return (int)n;
+    for (; **fmt >= '0' && **fmt <= '9'; (*fmt)++) {
+        n = n * 10 + (**fmt - '0');
+        if (n > LONGEST)
+            n = LONGEST;
+    }
+    return n;
 }
 
 static size_t parse_size(const char **fmt)
@@ -155,7 +161,10 @@ static uint64_t number_arg(struct spec *s, int is_signed)
     return is_signed ? (uint64_t)((int64_t)v >> unused) : v >> unused;
 }
 
-static void convert(struct spec *s, char type)
+/* What convert has done with the argument. */
+enum converted { PRINTED, SKIPPED, UNKNOWN };
+
+static enum converted convert(struct spec *s, char type)
 {
     const char *text;
     uint64_t v;
@@ -198,11 +207,20 @@ static void convert(struct spec *s, char type)
         s->precision = 8;
         emit_number(s, (uintptr_t)va_arg(s->ap, void *), 16, lower, "0x");
         break;
-    default:
+    case '%':
         s->emit('%', s->ctx);
-        if (type != '%')                        /* not known: it shows as it is */
-            s->emit(type, s->ctx);
+        break;
+    /* Not for us, but the next conversion must find its own argument. */
+    case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
+        (void)va_arg(s->ap, double);            /* needs no FPU: it only goes past it */
+        return SKIPPED;
+    case 'n':
+        (void)va_arg(s->ap, void *);
+        return SKIPPED;
+    default:
+        return UNKNOWN;
     }
+    return PRINTED;
 }
 
 void vformat(format_emit_fn emit, void *ctx, const char *fmt, va_list ap)
@@ -214,7 +232,7 @@ void vformat(format_emit_fn emit, void *ctx, const char *fmt, va_list ap)
             emit(*fmt++, ctx);
             continue;
         }
-        fmt++;
+        const char *start = fmt++;
         s.flags = parse_flags(&fmt);
         s.width = parse_number(&s, &fmt);
         if (s.width < 0) {
@@ -227,8 +245,16 @@ void vformat(format_emit_fn emit, void *ctx, const char *fmt, va_list ap)
             s.precision = parse_number(&s, &fmt);
         }
         s.size = parse_size(&fmt);
-        if (*fmt)                               /* nothing for a lone % at the end */
-            convert(&s, *fmt++);
+        if (!*fmt)                              /* nothing for a lone % at the end */
+            break;
+        enum converted result = convert(&s, *fmt++);
+        if (result == PRINTED)
+            continue;
+        /* It comes out as it stands in the format. Nobody knows what an unknown letter takes, so
+         * the rest does too, or it would read the wrong arguments. */
+        int len = result == SKIPPED ? (int)(fmt - start) : length(start, -1);
+        emit_text(&s, start, len);
+        fmt = start + len;
     }
     va_end(s.ap);
 }
@@ -246,7 +272,8 @@ static void emit_buffer(char c, void *ctx)
     struct sbuf *b = ctx;
     if (b->len + 1 < b->size)
         b->buf[b->len] = c;
-    b->len++;
+    if (b->len < INT32_MAX)                     /* or it would begin again at 0 one day */
+        b->len++;
 }
 
 int ksnprintf(char *buf, size_t size, const char *fmt, ...)

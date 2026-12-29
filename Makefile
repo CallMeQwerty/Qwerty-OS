@@ -177,9 +177,10 @@ build/hosttest/thread_kernel.o: src/kernel/thread.c src/kernel/mutex.c src/kerne
 	$(HOSTCC) -Itests/host/threads $(HOSTCFLAGS) -fno-sanitize=address -O0 \
 	    -fsanitize-coverage=trace-pc -r -o $@ $(filter %.c,$^)
 
+# The test includes printf.c, to reach what is static in there.
 build/hosttest/printf_test: tests/host/printf_test.c src/lib/printf.c src/lib/printf.h
 	@mkdir -p $(@D)
-	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $<
 
 build/hosttest/ata_test: tests/host/ata_test.c src/drivers/ata.c src/drivers/block.c \
     $(HOSTLOCKS) $(wildcard src/drivers/*.h src/kernel/*.h tests/host/include/*/*/*.h)
