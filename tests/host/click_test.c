@@ -872,6 +872,12 @@ static void click_free_part(void)
     click_in(win, BUTTON_X, 190);
 }
 
+static void click_title(void)
+{
+    struct rect r = wm_content_rect(win);
+    click(r.x + 100, r.y - 10);
+}
+
 static void close_it(void)
 {
     wm_close(cover);
@@ -919,6 +925,12 @@ static void cover_upper_half(void)
     wm_resize(cover, 400, 100);
 }
 
+static void cover_content(void)
+{
+    cover = open_window();
+    wm_move(cover, 100, 130);
+}
+
 /* It is at (550, 100), beside the question, once it is restored. */
 static void cover_maximized(void)
 {
@@ -946,6 +958,7 @@ static const struct {
     { "a click beside a menu closes it", cover_menu, click_beside_menu, NULL },
     { "a click in a menu closes it", cover_menu, click_in_menu, NULL },
     { "a click raises the question", cover_upper_half, click_free_part, NULL },
+    { "a click on its title bar does", cover_content, click_title, NULL },
     { "a key closes the window above", cover_all, NULL, close_it },
     { "a key hides it", cover_all, NULL, hide_it },
     { "a key moves it", cover_all, NULL, move_it },

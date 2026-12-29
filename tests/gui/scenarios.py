@@ -314,6 +314,7 @@ WIDGETS_CANCEL = Region(274, 256, 80, 24)
 # In the Files window, with its content at (254, 156): the way up; below it the buttons, or the
 # answers to a question in their place; and the list, with rows 20 high from y 233.
 FILES_UP = (306, 180)
+FILES_PATH = Region(354, 168, 408, 24)
 FILES_NEW_FOLDER, FILES_RENAME, FILES_DELETE = (318, 212), (418, 212), (506, 212)
 DELETE_YES, DELETE_NO = (306, 212), (394, 212)
 DELETE_LOW = (306, 220)                 # also on it, but not the same place for a double click
@@ -330,6 +331,14 @@ BESIDE_ANSWERS, ON_DESKTOP, ON_TASKBAR = (700, 212), (100, 600), (800, 752)
 def files_row(i):
     """Row i of the Files window's list, from 0."""
     return 500, 243 + 20 * i
+
+
+def open_folder(i, gap=0):
+    """Double-clicks row i in Files, a folder, and waits until the screen shows that folder: its path
+    is another one. The next click on the list may come only then. One that came before was not
+    for what is there now, and does nothing."""
+    return lambda desktop: desktop.until_other(double_click(*files_row(i), gap),
+                                               "Files to show the folder", FILES_PATH, FILES)
 
 
 # In the Text Editor, with its content at (282, 108): the buttons, or the answers to a question in
@@ -732,7 +741,8 @@ SCENARIOS = {
     # can be deleted, though files change all the time. What it copies cannot, nor can a file in the
     # unfinished copy, though that one is complete already, and Files says why. On the way there
     # each double click has to open a folder: Files reads the folder again every second, and a
-    # double click in which it does that must not get lost. The Terminal's title bar shows that the
+    # double click in which it does that must not get lost. The next one waits until the folder is
+    # on the screen, or it would do nothing. The Terminal's title bar shows that the
     # command still runs. When it is over, its source can be deleted.
     "busy-files": [
         plain_terminal(),
@@ -747,7 +757,7 @@ SCENARIOS = {
         pause(),
         click(*DELETE_YES),
         check("busy-files-kept", TERMINAL.title_bar, FILES),
-        *[double_click(*files_row(0), 0.2)] * 7,    # disk/copy0.tmp/1/2/3/4/5
+        *[open_folder(0, 0.2)] * 7,             # disk/copy0.tmp/1/2/3/4/5
         click(*files_row(0)),                   # a.txt
         click(*FILES_DELETE),
         pause(),
@@ -1265,7 +1275,7 @@ SCENARIOS = {
         click(*FILES_UP),
         check("files-up", FILES),
         # A double click, with another folder in the list at its second press, only selects
-        double_click(*files_row(0)),            # docs
+        open_folder(0),                         # docs
         click(*files_row(0)),                   # old, in docs
         pause(0.1),
         key("backspace"),
