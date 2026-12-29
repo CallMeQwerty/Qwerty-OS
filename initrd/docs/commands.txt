@@ -67,6 +67,7 @@ These stop the system on purpose. Restart the machine afterwards.
 
   crash             divide by zero
   crash null        read from address 0
+  crash low         read a low address where nothing is mapped
   crash heap        free the same memory twice
 
 7. Leaving

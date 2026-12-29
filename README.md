@@ -30,15 +30,16 @@ try it outside QEMU.
 
 ### Kernel
 
-- Multiboot v1 kernel, loaded at 1 MiB by GRUB or `qemu -kernel`
+- Multiboot v1 kernel, loaded at 1 MiB by GRUB or `qemu -kernel`, and running in the higher half,
+  from `0xC0000000` on
 - Flat GDT, and an IDT for the 32 CPU exceptions and the 16 hardware IRQs, with the 8259 PIC
   remapped to vectors 32-47
 - Panic screen with the exception name and the CPU registers; page faults also show the
   address and the cause
 - Usable RAM and the memory map from the boot loader
 - Physical page frame allocator: a bitmap of 4 KiB frames, checked by a self-test at boot
-- Paging: RAM identity-mapped with 4 MiB pages, the first page unmapped so a null pointer
-  faults, and nothing mapped outside RAM, the heap, the threads' stacks and the framebuffer
+- Paging: nothing mapped in the lower 3 GiB, which are for programs, so a null pointer faults; the
+  first 256 MiB of RAM, the heap, the framebuffer and the threads' stacks above
 - Kernel heap: `kmalloc`, `kzalloc`, `krealloc` and `kfree` with 16-byte alignment, growing
   and shrinking with use; it panics on a double free or a damaged block, and a self-test
   runs at boot
@@ -82,9 +83,9 @@ try it outside QEMU.
   or the keyboard (arrows, Enter, Backspace, Delete). A double click or Enter opens a text file
   in the Text Editor
 - Text Editor: text files up to 1 MiB, with a selection (Shift or the mouse), cut, copy and paste
-  (Ctrl+X, Ctrl+C, Ctrl+V), undo and redo (Ctrl+Z, Ctrl+Y). It asks before changes would be lost, or
-  before it writes over a file that something else has changed, and keeps every byte that it cannot
-  show
+  (Ctrl+X, Ctrl+C, Ctrl+V), undo and redo (Ctrl+Z, Ctrl+Y). It asks before changes, or the only
+  copy of a text, would be lost, and before it writes over a file that something else has changed,
+  and keeps every byte that it cannot show
 - Settings: the theme, the accent color, the wallpaper (with a preview), the resolution, the
   mouse speed and a 12- or 24-hour clock, applied as they change and
   [saved](docs/architecture/apps.md#saved-settings) in `/disk/settings.txt`. A new resolution goes
@@ -110,7 +111,7 @@ try it outside QEMU.
 | `clear` | Clear the screen and the lines kept above it (also Ctrl+L) |
 | `echo <text>` | Print the text |
 | `uptime` | Time since boot |
-| `mem` | Memory reported by the boot loader, with the memory map. RAM above 4 GiB, which the kernel cannot use, is on a line of its own |
+| `mem` | Memory reported by the boot loader, with the memory map and the places of its data and modules. RAM above 4 GiB, which the kernel cannot use, is on a line of its own |
 | `free` | Total, used and free memory from the page frame allocator, with the used memory split into reserved at boot and allocated since; then the kernel heap's mapped size, bytes in use and bytes free |
 | `vm` | Whether paging is on, and which addresses are mapped where |
 | `heaptest [n\|oom]` | Stress-test the kernel heap with n random calls, 20,000 by default, or with `oom` run it out of memory |
@@ -136,7 +137,7 @@ try it outside QEMU.
 | `sleep <ms>` | Wait, at most 60 seconds |
 | `disks` | List the disks with their model and size, and the space on the one at `/disk` |
 | `disktest <disk>` | Check that a disk can be read, and how fast; `write <n>` and `check <n>` after it work only on [test disks](docs/architecture/shell.md#disk-commands) |
-| `crash [null\|heap\|stack\|full\|lost\|lock]` | Show the panic screen: divide by zero, with `null` read address 0, with `heap` free a block twice, with `stack` use up a thread's stack, with `full` fail when the stack is almost used up, with `lost` use a stack pointer that leads nowhere, or with `lock` fail while a lock is held |
+| `crash [null\|low\|heap\|stack\|full\|lost\|lock]` | Show the panic screen: divide by zero, with `null` read address 0, with `low` read a low address that is not mapped, with `heap` free a block twice, with `stack` use up a thread's stack, with `full` fail when the stack is almost used up, with `lost` use a stack pointer that leads nowhere, or with `lock` fail while a lock is held |
 | `reboot [now]` | Restart the machine. While a window holds unsaved text, only say which; with `now`, restart in any case |
 | `halt [now]` | Power off (QEMU and Bochs) or stop the CPU, with the same rule |
 
@@ -222,7 +223,7 @@ troubleshooting.
 | `.github/` | CI and release workflows, issue and pull request templates |
 | `.githooks/` | Commit message check for Conventional Commits |
 | `Makefile` | Build, run, test, SDK and ISO targets |
-| `linker.ld` | Kernel memory layout: loaded at 1 MiB |
+| `linker.ld` | Kernel memory layout: loaded at 1 MiB, running at `0xC0100000` |
 | `run-windows.ps1` | Starts the kernel in QEMU for Windows |
 | `version.txt` | Current version, compiled into the kernel |
 
@@ -261,8 +262,9 @@ Later milestones add networking and an HTTPS web browser, on the way to v1.0.0. 
   one, Qwerty OS stays in 80x25 text mode with the shell. Most real PCs have no such adapter;
   booting real hardware is planned for v1.0.0.
 - **Little protection.** Everything runs in ring 0. Paging catches null pointers and stray
-  pointers outside RAM, but all of RAM, the kernel included, is writable, so a bug anywhere
-  can take the whole system down. Do not use it for anything that matters.
+  pointers to where nothing is mapped, but all that is mapped, the kernel's code included, is
+  writable, so a bug anywhere can take the whole system down. Do not use it for anything that
+  matters.
 - **Pentium Pro or newer.** The kernel is built for i686 and its paging uses 4 MiB pages, so
   a Pentium or older CPU cannot run it.
 - **One of everything.** One CPU core, one screen, a US keyboard layout, and only PS/2 input:

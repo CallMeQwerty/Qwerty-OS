@@ -21,12 +21,18 @@
  * allocates. */
 void pmm_init(const struct multiboot_info *mbi);
 
-/* Marks the lowest free frame used and returns its address, or 0 if no frame is
- * free. The frame's contents are whatever was there before. */
+/* Marks a free frame used and returns its address, or 0 if no frame is free. The frame's contents
+ * are whatever was there before. It comes from above the direct map (kernel/phys.h) as long as
+ * there is one, so the caller has to map it. */
 uint32_t pmm_alloc_frame(void);
 
-/* From now on pmm_alloc_frame() leaves this many frames free, for something that needs them
- * later: it returns 0 when no more than these are left. pmm_keep_free(0) ends that. */
+/* The same for a frame inside the direct map, so that phys_to_virt() reaches it: for page tables
+ * and page directories, and for whatever else cannot be mapped first. Returns 0 if none of those
+ * is free, also when there are others. */
+uint32_t pmm_alloc_low_frame(void);
+
+/* From now on these two leave this many frames free, for something that needs them later: they
+ * return 0 when no more than these are left. pmm_keep_free(0) ends that. */
 void pmm_keep_free(uint32_t frames);
 
 /* Gives back a frame from pmm_alloc_frame(). Returns 0, or -1 if addr is not an
@@ -34,8 +40,17 @@ void pmm_keep_free(uint32_t frames);
  * the bitmap stays as it was and the error is printed. */
 int pmm_free_frame(uint32_t addr);
 
-/* How many frames pmm_release_module(index) would free. 0 if the boot loader did not put every
- * module in RAM and in frames of its own, or if the module was released already. */
+/* Did pmm_init() keep the module where the boot loader put it? Not if it is empty, nor if it ends
+ * above the direct map, where nobody can read it: then its frames are free RAM from the start, and
+ * something else can be in them by now. */
+int pmm_keeps_module(const struct multiboot_module *m);
+
+/* How many frames pmm_init() reserved for the modules that it keeps. */
+uint32_t pmm_kept_module_frames(void);
+
+/* How many frames pmm_release_module(index) would free. 0 if the module is not kept, or was
+ * released already, or if the boot loader did not put every module that is kept in RAM and in
+ * frames of its own. */
 uint32_t pmm_module_frames(uint32_t index);
 
 /* Makes the frames of boot module number index free RAM, once nobody needs the module any more,
