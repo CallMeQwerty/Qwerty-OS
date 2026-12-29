@@ -96,9 +96,10 @@ system can be tested without a display:
     say that they apply to the desktop only, and `widgets` that the desktop is not running.
     `halt` must power off without it, too.
 12. Boot a ninth time with `build/initrd.tar`, and run `fstest`, `fstest files` and `free`. The
-    files in `/` must be those of the folder `initrd/`, with the same `cksum`, and nothing about
-    them may be printed at boot. As much memory must be reserved as without the archive. The
-    files must be plain ASCII with lines under 80 characters.
+    files in `/` must be those of `build/initrd`, with the same `cksum`, and `/bin/hello` the
+    program that was built. Nothing about them may be printed at boot. As much memory must be
+    reserved as without the archive. The files in the folder `initrd/` must be plain ASCII with
+    lines under 80 characters.
 13. Boot a tenth time with an archive made to do harm: a name that starts with `/`, one with
     `..`, a file inside a file, a link, a pax header, an entry of an unusual type, a path of 255
     bytes, and a header with a wrong checksum. The good files before that header must be in `/`
@@ -183,7 +184,7 @@ system can be tested without a display:
 The test disks are in the script's temporary folder; `disk.img` is never used.
 
 `make iso-test` boots the CD image instead, with the same script (`--iso`). GRUB must start the
-kernel and load the archive: `fstest files` must show the files of `initrd/` there too. `mem`
+kernel and load the archive: `fstest files` must show the files of `build/initrd` there too. `mem`
 must show that GRUB put its own data below 1 MiB and the archive below 16 MiB, where the [kernel
 can read them](memory.md#paging).
 

@@ -7,7 +7,7 @@ Qwerty OS cannot run programs yet: that comes with
 [processes](https://github.com/CallMeQwerty/Qwerty-OS/issues/21). What there is already is all that
 it takes to build one: the interface between the kernel and the programs, a C library, a linker
 script and build rules. `make sdk` puts them together in `build/sdk`, and `make programs` builds the
-template with it, `build/programs/hello`.
+template with it, `build/programs/hello`. In Qwerty OS that is `/bin/hello`.
 
 > **Never start such a program on Linux.** It is an ELF file that Linux would run, but the numbers
 > of the system calls mean something else there: 15 is `mkdir` in Qwerty OS and `chmod` in Linux.

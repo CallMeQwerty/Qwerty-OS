@@ -262,9 +262,10 @@ its size.
 ## Initial files
 
 The files that ship with Qwerty OS are in the folder `initrd/` of the repository: what is in
-that folder is in `/` after boot. `make` packs it into `build/initrd.tar`, and the boot loader
-loads that next to the kernel as a Multiboot module, with QEMU's `-initrd` option or GRUB's
-`module` command ([Building and running](../building.md#initial-files)).
+that folder is in `/` after boot. The programs are in `/bin`. `make` packs both into
+`build/initrd.tar`, and the boot loader loads that next to the kernel as a Multiboot module, with
+QEMU's `-initrd` option or GRUB's `module` command
+([Building and running](../building.md#initial-files)).
 
 `initrd_unpack` in `fs/initrd.c` runs once, right before the desktop starts. It takes the first
 module that starts with a ustar header, unpacks it with `ustar_unpack` and gives the module's
@@ -355,7 +356,7 @@ mode, nothing is kept, and the files may have it all.
   a small `-m`: the smoke test runs it with `-m 16M`.
 - **`fstest files`** (`fs/fs_files.c`) lists what is in `/`: the path of each directory, and for
   each file the line that `cksum <path>` prints on Linux, with a CRC of the contents and the
-  size. The smoke test compares that with the folder `initrd/`, and boots with damaged archives
+  size. The smoke test compares that with `build/initrd`, and boots with damaged archives
   and with too little memory ([Test harness](tests.md#smoke-test)).
 - **`fstest shell`** (`shell/files_test.c`) runs the shell's commands and checks what they leave
   behind. It works in a RAM file system at `/fstest` and in one at `/fstest/m` that behaves like

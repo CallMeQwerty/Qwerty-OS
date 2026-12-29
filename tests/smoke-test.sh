@@ -16,6 +16,7 @@ ISO=
 [ "${1:-}" != --iso ] || ISO=${2:-build/qwerty-os.iso}
 KERNEL=${1:-build/kernel.elf}
 INITRD=${2:-build/initrd.tar}
+BUILT=$(dirname "$INITRD")      # also has what is in the archive, in initrd/, and the programs
 QEMU=${QEMU:-qemu-system-i386}
 QEMUFLAGS=${QEMUFLAGS:--m 3G}
 TIMEOUT=${SMOKE_TIMEOUT:-60}
@@ -493,7 +494,7 @@ if [ -n "$ISO" ]; then
     grep "^Boot [dm]" "$LOG" || true
     check "^Boot data:    at 0x000"
     check "^Boot module:  0x00[0-9a-f]* - 0x00"
-    check_files "$ROOT/initrd"
+    check_files "$BUILT/initrd"
     no_complaint
     [ "$boot_failed" -eq 0 ] || dump_log "boot from the CD image"
     [ "$failed" -eq 0 ] || exit 1
@@ -1270,9 +1271,10 @@ else
 fi
 [ "$boot_failed" -eq 0 ] || dump_log "eighth boot"
 
-# Ninth boot: with the archive that make builds from the folder initrd/. Its files must be in /,
-# without a word at boot and still after 'fstest', and its memory must be free again: no more
-# reserved than without it. The files must be plain ASCII with lines that fit the Terminal, too.
+# Ninth boot: with the archive that make builds from the folder initrd/ and the programs. Its files
+# must be in /, without a word at boot and still after 'fstest', and its memory must be free again:
+# no more reserved than without it. The files of the folder must be plain ASCII with lines that fit
+# the Terminal, too.
 boot initrd -initrd "$INITRD"
 wait_for_shell &&
     run 'fstest' &&
@@ -1280,8 +1282,9 @@ wait_for_shell &&
     run 'free'
 stop_qemu
 
-check_files "$ROOT/initrd"
+check_files "$BUILT/initrd"
 no_complaint
+check "^$(cksum < "$BUILT/programs/hello") /bin/hello"
 check "^fstest: passed"
 check "Graphics: 1024x768, 32-bit"
 reserved=$(free_row "$(free_output 1)" reserved)
@@ -1438,7 +1441,7 @@ wait_for_shell &&
     run 'free'
 stop_qemu
 
-check_files "$ROOT/initrd"
+check_files "$BUILT/initrd"
 no_complaint
 if [ "$(grep -c "^Boot module:  0x00[0-9a-f]* - 0x00" "$LOG")" -eq 2 ]; then
     echo "ok    'mem' shows both modules"
@@ -1818,7 +1821,7 @@ wait_for_shell &&
     run 'fstest files'
 stop_qemu
 
-check_files "$ROOT/initrd"
+check_files "$BUILT/initrd"
 no_complaint
 [ "$boot_failed" -eq 0 ] || dump_log "thirty-first boot"
 

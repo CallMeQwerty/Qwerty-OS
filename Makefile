@@ -62,10 +62,11 @@ OBJ    := $(OBJ_AS) $(OBJ_C)
 DEP    := $(OBJ_C:.o=.d)
 KERNEL := $(BUILD)/kernel.elf
 
-# The archive that the kernel unpacks into / at boot, made from the folder initrd/. The sed
-# escapes spaces in file names; the folders are in the list to notice a deleted file.
+# The archive that the kernel unpacks into / at boot: the folder initrd/, and the programs in /bin.
+# The sed escapes spaces in file names; the folders are in the list to notice a deleted file.
 INITRD     := $(BUILD)/initrd.tar
 INITRD_SRC := $(shell find initrd | sed 's/ /\\ /g')
+PROGRAMS   := $(BUILD)/programs/hello
 
 # The GUI tests' kernel has a fixed version, because the version is on the desktop and a
 # release, which changes version.txt, must not change the screenshots.
@@ -97,11 +98,20 @@ $(BUILD)/%.asm.o: src/%.asm
 
 # The same files give the same bytes on every computer: sorted, and with a fixed owner, time and
 # mode. In a Windows checkout every file looks executable, so the mode cannot come from there.
-$(INITRD): $(INITRD_SRC) Makefile
-	@mkdir -p $(@D)
+# build/initrd has all that goes into the archive, for the smoke test to compare.
+$(INITRD): $(INITRD_SRC) $(PROGRAMS) Makefile
+	rm -rf $(BUILD)/initrd
+	mkdir -p $(BUILD)/initrd
+	cp -r initrd/. $(BUILD)/initrd
+	mkdir -p $(BUILD)/initrd/bin
+	cp $(PROGRAMS) $(BUILD)/initrd/bin
 	tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
-	    --mode=a=r,u+w,a+X -cf $@.new -C initrd .
+	    --mode=a=r,u+w,a+X -cf $@.new -C $(BUILD)/initrd .
 	mv $@.new $@
+
+# The rules of the SDK know when a program is out of date. If they leave it as it is, so is the
+# archive.
+$(PROGRAMS): programs ;
 
 # The disk image, made only if there is none. It is not a target of its own: make deletes a
 # target when it is interrupted, and make -t would make an empty one.
@@ -146,7 +156,8 @@ unexport CFLAGS
 sdk:
 	@$(MAKE) --no-print-directory -C sdk SDK=../build/sdk OBJ=../build/sdk-obj
 
-# The programs, in build/programs: so far the template, and nothing in Qwerty OS can start it yet.
+# The programs, in build/programs: so far the template. It is /bin/hello in Qwerty OS, but nothing
+# can start it there yet.
 programs: sdk
 	@$(MAKE) --no-print-directory -C build/sdk/template SDK=.. BUILD=../../programs
 

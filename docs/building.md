@@ -182,13 +182,14 @@ focus.
 ## Initial files
 
 What is in the folder `initrd/` is in `/` when Qwerty OS starts. To add a file, put it there and
-build again. `make` packs the folder into `build/initrd.tar`, and `make run`, `make run-term`,
-`run-windows.ps1` and the ISO all load that archive with the kernel. How the kernel unpacks it is
-in [File systems](architecture/filesystem.md#initial-files).
+build again. The [programs](architecture/programs.md) that `PROGRAMS` in the `Makefile` names are in
+`/bin`. `make` puts both together in `build/initrd` and packs that into `build/initrd.tar`, and
+`make run`, `make run-term`, `run-windows.ps1` and the ISO all load the archive with the kernel. How
+the kernel unpacks it is in [File systems](architecture/filesystem.md#initial-files).
 
 - **Same input, same bytes.** The archive is sorted by name and has a fixed owner, mode and time.
   So it does not matter who builds it, when, or whether the checkout is on a Windows drive, where
-  every file looks executable.
+  every file looks executable. Only another compiler gives other programs.
 - **What fits.** Files and directories; links are left out. A path has at most 255 bytes, and at
   most 100 of them in the last name; with a longer one `tar` and so `make` fails. The files take
   memory while Qwerty OS runs, at least 4 KiB each.
@@ -196,8 +197,8 @@ in [File systems](architecture/filesystem.md#initial-files).
   with `-initrd my.tar`. QEMU cuts that path at a space or a comma. Without `-initrd` the kernel
   starts with an empty `/`.
 
-The smoke test checks that the files are plain ASCII with lines under 80 characters, which is
-what the Terminal can show.
+The smoke test checks that the files in `initrd/` are plain ASCII with lines under 80 characters,
+which is what the Terminal can show.
 
 ## The hard disk
 

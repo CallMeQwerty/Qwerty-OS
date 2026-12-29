@@ -220,7 +220,7 @@ troubleshooting.
 | `src/lib/` | Freestanding helpers: string functions, the `printf` engine and lists of change listeners |
 | `include/qwerty/` | The interface between the kernel and programs: system calls, errors and structs |
 | `sdk/` | What it takes to build a program: the C library, the linker script, the build rules and a template. Qwerty OS cannot run programs yet |
-| `initrd/` | The files that are in `/` when Qwerty OS starts |
+| `initrd/` | The files that are in `/` when Qwerty OS starts. The programs in `/bin` come from the build |
 | `tests/` | The smoke test behind `make test`, the GUI tests and their reference screenshots behind `make guitest`, and the host tests behind `make hosttest` |
 | `tools/` | The release tool, which opens the release pull requests and tags the releases, and its tests; and the script that makes the disk image |
 | `docs/` | Documentation and images |

@@ -7,6 +7,9 @@ Where these files come from
   kernel unpacks it into memory at every start. To add a file of your own,
   put it into that folder and build again.
 
+  The files in /bin are programs, which the build adds. Qwerty OS cannot
+  start them yet.
+
 What stays, and what does not
 
   /disk is the hard disk. What you save there is still there after the next
