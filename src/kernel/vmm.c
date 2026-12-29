@@ -35,6 +35,7 @@ static uint32_t device_pages;
 _Static_assert(VMM_HEAP_START == KERNEL_OFFSET + DIRECT_MAP_SIZE &&
                VMM_HEAP_END == VMM_DEVICES_START && VMM_DEVICES_END == VMM_STACKS_START &&
                VMM_STACKS_END == VMM_TEMP_START, "one part follows the other");
+extern const char kernel_start[], kernel_data[];  /* linker.ld */
 /* The functions that read or change the tables hold it. */
 static struct mutex lock = MUTEX("page tables", MUTEX_PAGING);
 
@@ -118,6 +119,11 @@ void vmm_init(void)
     direct_pdes = min(ram_pdes, DIRECT_MAP_SIZE / LARGE_PAGE_SIZE);
     for (uint32_t i = direct_pdes; i < DIRECT_MAP_SIZE / LARGE_PAGE_SIZE; i++)
         page_directory[pde_index(KERNEL_OFFSET) + i] = 0;
+
+    /* The kernel's code and constants are read-only, also for the kernel (CR0.WP). */
+    const uint32_t data = pte_index((uintptr_t)kernel_data);
+    for (uint32_t i = pte_index((uintptr_t)kernel_start); i < data; i++)
+        low_table[i] &= ~PG_WRITE;
 
     /* All page tables that the kernel will ever have, so that its part of the page directory
      * never changes again. The heap needs no more addresses than there is RAM. */

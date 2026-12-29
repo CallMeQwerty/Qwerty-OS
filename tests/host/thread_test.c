@@ -584,8 +584,9 @@ static void test_exit(void)
 #define BOOT_DATA   0x90000u
 
 /* A kernel image of no bytes, in the direct map like the real one, and the boot stack's guard. */
-__asm__(".globl kernel_start, kernel_end, boot_stack_guard\n"
+__asm__(".globl kernel_start, kernel_data, kernel_end, boot_stack_guard\n"
         ".set kernel_start, 0xC0080000\n"
+        ".set kernel_data, 0xC0080000\n"
         ".set kernel_end, 0xC0080000\n"
         ".set boot_stack_guard, 0xC0081000\n");
 

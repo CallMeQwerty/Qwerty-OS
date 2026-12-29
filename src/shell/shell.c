@@ -478,8 +478,15 @@ static void cmd_crash(const char *args)
         kprintf("Read address 0x100000 without a page fault: low addresses are mapped.\n");
         return;
     }
+    if (strcmp(args, "code") == 0) {
+        /* Writes the first byte of this function back as it is. */
+        volatile uint8_t *code = (volatile uint8_t *)(uintptr_t)cmd_crash;
+        *code = *code;
+        kprintf("Wrote to the kernel's code without a page fault: it is not read-only.\n");
+        return;
+    }
     if (*args) {
-        kprintf("usage: crash [null|low|heap|stack|full|lost|lock]\n");
+        kprintf("usage: crash [null|low|code|heap|stack|full|lost|lock]\n");
         return;
     }
     /* A real div instruction: in C, gcc rewrites 1/x without dividing. Raises #DE. */
@@ -583,7 +590,7 @@ static const struct command commands[] = {
     { "disktest",  "disktest <disk> [write|check <n>] - test a disk",       disktest,      ANY  },
     { "threads",   "list the kernel's threads",                             cmd_threads,   ANY  },
     { "threadtest", "threadtest [n] - stress-test threads and locks",       cmd_threadtest, ANY  },
-    { "crash", "crash [null|low|heap|stack|full|lost|lock] - show a panic screen", cmd_crash, ANY },
+    { "crash", "crash [null|low|code|heap|stack|full|lost|lock] - show a panic", cmd_crash, ANY },
     { "reboot",    "reboot [now] - restart the machine, now: lose unsaved text", cmd_reboot, MAIN },
     { "halt",      "halt [now] - power off or stop, now: lose unsaved text", cmd_halt,     MAIN },
 };
