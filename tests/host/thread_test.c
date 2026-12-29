@@ -1,8 +1,8 @@
 /* Runs the scheduler and the mutexes, src/kernel/thread.c and mutex.c, on the host, and with them
- * code that several threads use: the page frames, the page tables, the disks and the clock, and what
- * the boot loader left in memory. The threads are contexts of the C library. Interrupts come at
- * random, at any branch in the kernel's code while it has them on. That is far more often than in
- * QEMU, in places that a tick hardly ever finds there, and in another order with every seed.
+ * code that several threads use: the page frames, the page tables, the disks and the clock, and
+ * what the boot loader left in memory. The threads are contexts of the C library. Interrupts come
+ * at random, at any branch in the kernel's code while it has them on. That is far more often than
+ * in QEMU, in places that a tick hardly ever finds there, and in another order with every seed.
  *
  * Each test runs in a process of its own, because the scheduler has no way to start over. */
 #include "arch/x86/boot.h"
@@ -63,7 +63,7 @@ static unsigned rnd(unsigned n)
 
 /* ---------- the machine ---------- */
 
-const char boot_stack_guard[1], boot_stack[KSTACK_SIZE], boot_stack_end[1];
+const char boot_stack[KSTACK_SIZE], boot_stack_end[1];
 
 static int interrupts_on;
 static int quiet;                               /* no interrupts but those that a test asks for */
@@ -583,10 +583,11 @@ static void test_exit(void)
 /* What the boot loader left is below that, where no RAM is free. */
 #define BOOT_DATA   0x90000u
 
-/* A kernel image of no bytes, in the direct map like the real one. */
-__asm__(".globl kernel_start, kernel_end\n"
+/* A kernel image of no bytes, in the direct map like the real one, and the boot stack's guard. */
+__asm__(".globl kernel_start, kernel_end, boot_stack_guard\n"
         ".set kernel_start, 0xC0080000\n"
-        ".set kernel_end, 0xC0080000\n");
+        ".set kernel_end, 0xC0080000\n"
+        ".set boot_stack_guard, 0xC0081000\n");
 
 static const char *to_print;                    /* what the kernel has to print, once */
 
@@ -702,6 +703,26 @@ static void test_much_ram(void)
           vmm_map_device(ram_end, 4096) != 0, "RAM ends somewhere else for devices");
 }
 
+/* Every process will have a copy of the kernel's entries in the page directory, so nothing may
+ * change them after vmm_init. The CPU sets two bits by itself: accessed and dirty. */
+#define KERNEL_ENTRIES (1024 - (KERNEL_OFFSET >> 22))
+static uint32_t entries[KERNEL_ENTRIES];
+
+static void start_paging(void)
+{
+    vmm_init();
+    memcpy(entries, &page_directory[KERNEL_OFFSET >> 22], sizeof(entries));
+}
+
+static void check_kernel_entries(void)
+{
+    for (uint32_t i = 0; i < KERNEL_ENTRIES; i++) {
+        uint32_t now = page_directory[(KERNEL_OFFSET >> 22) + i];
+        CHECK(!((now ^ entries[i]) & ~0x60u), "page directory entry %u was %x and is %x",
+              (KERNEL_OFFSET >> 22) + i, entries[i], now);
+    }
+}
+
 /* All threads want the same pages, and only one may get each. */
 #define PAGES 50
 static int page_taken[PAGES];
@@ -724,7 +745,7 @@ static void map_pages(void *arg)
 static void test_page_tables(void)
 {
     make_ram(RAM_FRAMES);
-    vmm_init();
+    start_paging();
     const uint32_t used = pmm_used_frames();
     run(map_pages, WORKERS);
     for (uint32_t i = 0; i < PAGES; i++)
@@ -738,7 +759,20 @@ static void test_page_tables(void)
           "a page below the kernel's addresses is mapped");
     for (uint32_t i = 0; i < KERNEL_OFFSET >> 22; i++)
         CHECK(!page_directory[i], "page directory entry %u is in use", i);
+
+    /* So do the pages that are left out of the direct map, and the guards below the stacks. */
+    CHECK(vmm_map(KERNEL_OFFSET, RAM_START, VMM_WRITE) == -1 &&
+          vmm_map((uintptr_t)boot_stack_guard, RAM_START, VMM_WRITE) == -1 &&
+          vmm_map(VMM_HEAP_START - VMM_PAGE_SIZE, RAM_START, VMM_WRITE) == -1,
+          "a page is mapped into the direct map");
+    for (uintptr_t slot = VMM_STACKS_START; slot < VMM_STACKS_END; slot += 2 * KSTACK_SIZE)
+        CHECK(vmm_map(slot, RAM_START, VMM_WRITE) == -1 &&
+              vmm_map(slot + KSTACK_SIZE - VMM_PAGE_SIZE, RAM_START, VMM_WRITE) == -1 &&
+              vmm_map(slot + KSTACK_SIZE, RAM_START, VMM_WRITE) == 0 &&
+              vmm_map(slot + 2 * KSTACK_SIZE - VMM_PAGE_SIZE, RAM_START, VMM_WRITE) == 0,
+              "the stack at %lx has no guard, or is one", (unsigned long)slot);
     CHECK(pmm_used_frames() == used, "the page tables changed");
+    check_kernel_entries();
 }
 
 static void check_leads_to(uintptr_t virt, uint32_t phys)
@@ -774,7 +808,7 @@ static void test_devices(void)
     const uint32_t room = VMM_DEVICES_END - VMM_DEVICES_START;
     const uint32_t ram_end = RAM_START + RAM_FRAMES * PMM_FRAME_SIZE;
     make_ram(RAM_FRAMES);
-    vmm_init();
+    start_paging();
     const uint32_t used = pmm_used_frames();
     run(map_own_device, WORKERS);
 
@@ -809,6 +843,7 @@ static void test_devices(void)
     CHECK(vmm_map_device(0xFFFFF000u, 4096) == 0, "there is room for one more device");
     CHECK(map_device(0xE0000000u, MIB) == first, "a device is gone");
     CHECK(pmm_used_frames() == used, "devices took page frames");
+    check_kernel_entries();
 }
 
 /* A disk whose driver would not notice a second caller. */
@@ -1133,6 +1168,44 @@ static void test_boot_data_out_of_reach(void)
     bootinfo_init(BOOT_DATA);
 }
 
+/* The first of these ends with the direct map, and the second one byte later. */
+static void test_memory_map_out_of_reach(void)
+{
+    make_ram(RAM_FRAMES);
+    struct multiboot_info *info = phys_to_virt(BOOT_DATA);
+    info->flags = MB_INFO_MEM_MAP;
+    info->mmap_addr = DIRECT_MAP_SIZE - 64;
+    info->mmap_length = 64;
+    bootinfo_init(BOOT_DATA);
+    info->mmap_length = 65;
+    expected = "The boot loader put the memory map at 0xfffffc0,\n"
+               "where the kernel cannot read it.";
+    bootinfo_init(BOOT_DATA);
+}
+
+static void test_module_list_out_of_reach(void)
+{
+    make_ram(RAM_FRAMES);
+    struct multiboot_info *info = phys_to_virt(BOOT_DATA);
+    info->flags = MB_INFO_MODS;
+    info->mods_count = 1;
+    info->mods_addr = DIRECT_MAP_SIZE;
+    expected = "The boot loader put the list of modules at 0x10000000,\n"
+               "where the kernel cannot read it.";
+    bootinfo_init(BOOT_DATA);
+}
+
+static void test_loader_name_out_of_reach(void)
+{
+    make_ram(RAM_FRAMES);
+    struct multiboot_info *info = phys_to_virt(BOOT_DATA);
+    info->flags = MB_INFO_LOADER_NAME;
+    info->boot_loader_name = DIRECT_MAP_SIZE;
+    expected = "The boot loader put its name at 0x10000000,\n"
+               "where the kernel cannot read it.";
+    bootinfo_init(BOOT_DATA);
+}
+
 static void test_module_out_of_reach(void)
 {
     make_ram(RAM_FRAMES);
@@ -1159,7 +1232,8 @@ static void test_no_modules(void)
     info->mods_addr = 0xFFFFFFF0u;
     bootinfo_init(BOOT_DATA);
     pmm_init(info);
-    pmm_self_test();
+    const char *error = pmm_self_test();
+    CHECK(!error, "%s", error);
     CHECK(pmm_free_frames() == RAM_FRAMES, "%u page frames", pmm_free_frames());
 }
 
@@ -1360,6 +1434,9 @@ static const struct {
     { "the boot loader's name", test_loader_name, 1, 0 },
     { "panic: the boot information out of reach", test_boot_info_out_of_reach, 1, 1 },
     { "panic: boot data out of the kernel's reach", test_boot_data_out_of_reach, 1, 1 },
+    { "panic: the memory map out of reach", test_memory_map_out_of_reach, 1, 1 },
+    { "panic: the list of modules out of reach", test_module_list_out_of_reach, 1, 1 },
+    { "panic: the boot loader's name out of reach", test_loader_name_out_of_reach, 1, 1 },
     { "panic: a module's command line out of reach", test_module_out_of_reach, 1, 1 },
     { "panic: a pointer for RAM above the direct map", test_phys_to_virt_out_of_range, 1, 1 },
     { "panic: a physical address for the heap", test_virt_to_phys_out_of_range, 1, 1 },

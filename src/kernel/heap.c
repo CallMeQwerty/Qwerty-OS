@@ -303,8 +303,8 @@ static void unmap_range(uintptr_t virt, uint32_t bytes)
     }
 }
 
-/* Maps bytes of new pages at virt, each backed by a free frame. If a frame or a page
- * table runs out, gives back what it mapped and returns -1. */
+/* Maps bytes of new pages at virt, each backed by a free frame. If the frames run out, gives
+ * back what it mapped and returns -1. */
 static int map_pages(uintptr_t virt, uint32_t bytes)
 {
     for (uint32_t off = 0; off < bytes; off += PAGE) {

@@ -477,13 +477,14 @@ the clock must always say the same time. The part with the devices also checks w
 grow, and that a full area refuses the next one and keeps the others. Another part starts paging
 on a machine with 3 GiB: the heap must have all its addresses, up to the devices, and page frames
 must come from above the direct map first, but those for page tables from inside it, and none
-when that is used up. The addresses for programs must stay empty. Among the mistakes that must
-panic are a page of the kernel's that has no page table, a pointer for a physical address behind
-the direct map or the other way round, and a boot loader that puts its data out of the kernel's
-reach. A boot loader without modules may give any address for their list. A module that ends
-above the direct map must take no memory, and nobody may read it (`fs/initrd.c`); one beside it
-must be unpacked all the same, and one that leaves too little for the page tables must be named
-in the panic.
+when that is used up. The addresses for programs must stay empty, and so must the guard pages.
+The kernel's entries in the page directory must stay as `vmm_init` made them, because every
+process will have a copy. Among the mistakes that must panic are a page of the kernel's that has
+no page table, a pointer for a physical address behind the direct map or the other way round, and
+a boot loader that puts its data out of the kernel's reach. A boot loader without modules may
+give any address for their list. A module that ends above the direct map must take no memory, and
+nobody may read it (`fs/initrd.c`); one beside it must be unpacked all the same, and one that
+leaves too little for the page tables must be named in the panic.
 
 The other host tests have a single thread, but the kernel's own mutexes
 (`tests/host/one_thread.c`): a lock taken twice or in the wrong order, or still held at the end,

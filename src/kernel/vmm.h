@@ -44,9 +44,9 @@
 void vmm_init(void);
 
 /* Maps the 4 KiB page at virt to the frame at phys. Returns 0, or -1 if an address is not 4 KiB
- * aligned, or if virt is below KERNEL_OFFSET, where programs will be, is mapped already or lies in
- * a 4 MiB page of the direct map. An address above that but outside the parts named here has no
- * page table and never gets one: that is a panic. */
+ * aligned, or if virt is mapped already, is below VMM_HEAP_START, where programs and the direct map
+ * are, or is in the guard below a thread's stack. An address above that but outside the parts named
+ * here has no page table and never gets one: that is a panic. */
 int vmm_map(uintptr_t virt, uint32_t phys, uint32_t flags);
 
 /* Unmaps the 4 KiB page at virt (4 KiB aligned). The frame behind it is the

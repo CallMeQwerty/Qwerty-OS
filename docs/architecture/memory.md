@@ -195,12 +195,13 @@ shell. The desktop needs about 5.1 MiB of RAM; `-m 5M` is just too little.
   which `_start` sets with `CR0.PG`, makes read-only pages read-only for ring 0 too; no page is
   read-only yet.
 - **Mapping pages.** `vmm_map(virt, phys, flags)` maps one 4 KiB page, read-only unless `flags`
-  has `VMM_WRITE`. It refuses unaligned addresses, a page that is mapped already, an address
-  inside a 4 MiB page of the direct map, and everything below `0xC0000000`: those addresses are
-  for programs, which will have page directories of their own, and stay empty in the kernel's.
-  `vmm_unmap(virt)` removes a 4 KiB page; freeing the frame behind it is the caller's job. Both
-  flush their page from the TLB with `invlpg`; `vmm_flush_tlb()` flushes it all.
-  `vmm_translate(virt, &phys)` looks an address up.
+  has `VMM_WRITE`. It refuses unaligned addresses, a page that is mapped already, and
+  everything below the heap. Up to `0xC0000000` those addresses are for programs, which will
+  have page directories of their own, and stay empty in the kernel's. Then comes the direct
+  map, where the pages that are not mapped are left out on purpose. It also refuses the guard
+  below each thread's stack. `vmm_unmap(virt)` removes a 4 KiB page; freeing the frame behind
+  it is the caller's job. Both flush their page from the TLB with `invlpg`; `vmm_flush_tlb()`
+  flushes it all. `vmm_translate(virt, &phys)` looks an address up.
 - **The heap's addresses.** `vmm_heap_window(&start, &end)` returns the kernel heap's part of
   the address space: `0xD0000000` to `0xFE7FFFFF`, or as many addresses from there as there is
   RAM. Nothing else may map pages there, or the heap would stop growing at them without a
@@ -244,7 +245,7 @@ shell. The desktop needs about 5.1 MiB of RAM; `-m 5M` is just too little.
     ff808000-ffffffff  not mapped
   ```
 
-  The page at `0xC0146000` is the boot stack's guard page. The runs at `0xD0000000` are the
+  The page at `0xC0147000` is the boot stack's guard page. The runs at `0xD0000000` are the
   heap, most of it the desktop's back buffer, and the one at `0xFF804000` is the idle thread's
   stack. Their frames come from above 256 MiB, `0x10000000`.
 
@@ -392,17 +393,17 @@ aligned. It is a first-fit allocator with one free list, in its own part of the 
   It prints its counts and `heaptest: passed`, or what failed. 20,000 calls write and check
   about 60 MiB and take about a second under QEMU without KVM.
 - **Out of memory.** `heaptest oom` runs the heap out of memory. A `kmalloc` larger than the
-  free RAM must return `NULL` and give back every frame it mapped, apart from the page tables it
-  took (at most one per 4 MiB); a second try, with the page tables in place, must give back
-  every frame. A `krealloc` that large must return `NULL` and leave its block as it was. Then
-  64 KiB blocks fill the heap until `kmalloc` returns `NULL`, and freeing them must leave the
-  thread's share as it was, the heap's size too (trimmed before and after, as in the stress
-  test), and the free frames down by at most the page tables. It is meant for a small `-m`,
-  where frames run out before the window: the smoke test runs it with `-m 16M`.
+  free RAM must return `NULL` and give back every frame it mapped. A `krealloc` that large must
+  return `NULL` and leave its block as it was. Then 64 KiB blocks fill the heap until `kmalloc`
+  returns `NULL`, and freeing them must leave the thread's share as it was, the heap's size too
+  (trimmed before and after, as in the stress test), and as many frames free as before. It is
+  meant for a small `-m`, where frames run out before the window: the smoke test runs it with
+  `-m 16M`.
 
 - **Failing on purpose.** After `heap_fail_after(n)` the heap hands out `n` more blocks and then
   none, until `heap_fail_after(-1)`. Only the thread that called it is affected. The [file
   system tests](filesystem.md#tests) use it to run out of memory at every step of a call.
 
 Any thread may use the heap: every function holds a [mutex](threads.md#locks) from start to end.
-Interrupt handlers must not. The heap's page tables, like all of `vmm_map`'s, are never given back.
+Interrupt handlers must not. Its page tables are there from the start, so it takes frames only
+for its pages.

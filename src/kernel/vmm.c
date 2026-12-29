@@ -2,6 +2,7 @@
 #include "arch/x86/boot.h"
 #include "arch/x86/cpu.h"
 #include "kernel/console.h"
+#include "kernel/kstack.h"
 #include "kernel/mutex.h"
 #include "kernel/panic.h"
 #include "kernel/phys.h"
@@ -130,14 +131,14 @@ void vmm_init(void)
 int vmm_map(uintptr_t virt, uint32_t phys, uint32_t flags)
 {
     MUTEX_HOLD(&lock);
-    /* The addresses below the kernel's are for programs, which will have page directories of their
-     * own. In this one they stay empty, also so that a null pointer faults. */
-    if (virt < KERNEL_OFFSET || virt % VMM_PAGE_SIZE || phys % VMM_PAGE_SIZE)
+    /* The first addresses are for programs, which will have page directories of their own. In this
+     * one they stay empty, also so that a null pointer faults. Then comes the direct map: what is
+     * not mapped there is left out for good. A guard page that got mapped would guard nothing. */
+    if (virt < VMM_HEAP_START || kstack_is_guard(virt) || virt % VMM_PAGE_SIZE ||
+        phys % VMM_PAGE_SIZE)
         return -1;
 
     uint32_t pde = page_directory[pde_index(virt)];
-    if (is_large(pde))
-        return -1;
     /* Every page directory will have a copy of the kernel's entries, so there are no new ones. */
     if (!(pde & PG_PRESENT))
         panic("vmm_map: %p is in no part of the kernel's address space", (void *)virt);
@@ -250,6 +251,10 @@ static const char *map_test(uint32_t frame)
     if (vmm_map(0, frame, VMM_WRITE) == 0 ||
         vmm_map(KERNEL_OFFSET - VMM_PAGE_SIZE, frame, VMM_WRITE) == 0)
         return "a page below the kernel's addresses was mapped";
+    if (vmm_map(KERNEL_OFFSET, frame, VMM_WRITE) == 0 ||
+        vmm_map((uintptr_t)boot_stack_guard, frame, VMM_WRITE) == 0 ||
+        vmm_map(VMM_STACKS_START, frame, VMM_WRITE) == 0)
+        return "a page that has to fault was mapped";
     /* While virt is free, so that only the alignment checks can refuse these. */
     if (vmm_map(virt + 1, frame, VMM_WRITE) == 0 || vmm_map(virt, frame + 1, VMM_WRITE) == 0)
         return "an unaligned address was mapped";

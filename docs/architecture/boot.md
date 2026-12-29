@@ -67,7 +67,7 @@ flowchart TD
    | magic check | Without the Multiboot magic, prints an error in white on red and halts. With it, `bootinfo_init(info)` checks that the kernel can reach [what the boot loader left](memory.md#paging), and keeps the boot loader's name for the System window |
    | `gdt_init()` | Loads the flat GDT with the task state segments and reloads every segment register and the task register |
    | `pic_init()` | Moves IRQ 0-15 to vectors 32-47 and masks them all |
-   | `idt_init()` | Points vectors 0-47 at the assembly stubs, except the double fault's, and loads the IDT |
+   | `idt_init()` | Points vectors 0-47 at the assembly stubs, except the double fault's, and loads the IDT. A fault before that resets the PC without a message, again and again. Paging is on from the start, so a stray pointer is enough: be careful with changes to what runs above |
    | `pmm_init(mbi)` | Builds the page frame bitmaps from the memory map and reserves low memory, the kernel and the Multiboot data; see [Physical memory](memory.md#physical-memory) |
    | `pmm_self_test()` | Allocates and frees every free frame. It needs every frame free, so it runs before anything else can allocate. If it fails, `panic` prints why and halts |
    | `vmm_init()` | Takes the first page, the boot stack's guard page and what is above the end of RAM out of the direct map, and makes all of the kernel's page tables; see [Paging](memory.md#paging) |
