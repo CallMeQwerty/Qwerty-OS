@@ -708,8 +708,8 @@ static struct fs_ops disk;
 static int64_t disk_left = -1;                  /* bytes until it is full; -1: never */
 static uint32_t disk_piece = UINT32_MAX;        /* bytes that one write takes, at most */
 static int rename_error;                        /* what every rename returns, unless 0 */
-static int lookup_error;                        /* the same for every lookup */
-static int lookups;
+static int lookup_error, read_error;            /* the same for every lookup, and for every read */
+static int reads;
 
 static int32_t disk_write(struct vnode *node, uint32_t offset, const void *buf, uint32_t len)
 {
@@ -733,8 +733,13 @@ static int disk_rename(struct vnode *node, struct vnode *from_dir, struct vnode 
 
 static int disk_lookup(struct vnode *dir, const struct vfs_name *name, struct vnode **out)
 {
-    lookups++;
     return lookup_error ? lookup_error : ram->lookup(dir, name, out);
+}
+
+static int32_t disk_read(struct vnode *node, uint32_t offset, void *buf, uint32_t len)
+{
+    reads++;
+    return read_error ? read_error : ram->read(node, offset, buf, len);
 }
 
 static void write_file(const char *path, const char *bytes, uint32_t len)
@@ -1063,13 +1068,9 @@ static void test_differs(void)
     text_free(&t);
 }
 
-/* Does text_file_gone say so, now and when it is asked again? */
-static int gone_is(int gone, const char *path, struct text_print *print)
+static int state_is(int state, struct text_print *print)
 {
-    if (text_file_gone(path, print) != gone || print->gone != gone)
-        return 0;
-    lookups = 0;                                /* nothing has changed, so it need not look */
-    return text_file_gone(path, print) == gone && lookups == 0;
+    return text_file_gone("/dir/sub/in", print) == state && print->gone == state;
 }
 
 /* Somebody else removes the file, moves it or makes it again. */
@@ -1081,46 +1082,72 @@ static void test_gone(void)
     text_init(&t);
     CHECK(vfs_mkdir("/dir/sub") == 0);
     write_file("/dir/sub/in", "mine", 4);
-    CHECK(text_load(&t, "/dir/sub/in", &print) == 0 && gone_is(0, "/dir/sub/in", &print));
+    CHECK(text_load(&t, "/dir/sub/in", &print) == 0 && state_is(TEXT_FILE_THERE, &print));
     write_file("/dir/other", "x", 1);
-    CHECK(gone_is(0, "/dir/sub/in", &print));
-    write_file("/dir/sub/in", "theirs", 6);     /* changed, and not gone */
-    CHECK(gone_is(0, "/dir/sub/in", &print));
+    CHECK(state_is(TEXT_FILE_THERE, &print));
+    write_file("/dir/sub/in", "MINE", 4);       /* changed and not gone, without reading it */
+    reads = 0;
+    CHECK(state_is(TEXT_FILE_THERE, &print) && reads == 0);
 
     CHECK(vfs_rename("/dir/sub/in", "/dir/sub/new name") == 0);
-    CHECK(gone_is(1, "/dir/sub/in", &print));
+    CHECK(state_is(TEXT_FILE_GONE, &print));
     CHECK(vfs_rename("/dir/sub/new name", "/dir/sub/in") == 0);
-    CHECK(gone_is(0, "/dir/sub/in", &print));
-    CHECK(vfs_rename("/dir/sub/in", "/dir/in") == 0 && gone_is(1, "/dir/sub/in", &print));
-    CHECK(vfs_unlink("/dir/in") == 0 && gone_is(1, "/dir/sub/in", &print));
-    write_file("/dir/sub/in", "again", 5);      /* there, whatever is in it: then it has changed */
-    CHECK(gone_is(0, "/dir/sub/in", &print));
+    CHECK(state_is(TEXT_FILE_OTHER, &print));   /* the text is in no file */
+    write_file("/dir/sub/in", "mine", 4);
+    CHECK(state_is(TEXT_FILE_THERE, &print));
+    CHECK(vfs_rename("/dir/sub/in", "/dir/in") == 0 && state_is(TEXT_FILE_GONE, &print));
+    CHECK(vfs_unlink("/dir/in") == 0 && state_is(TEXT_FILE_GONE, &print));
+
+    write_file("/dir/sub/in", "again", 5);      /* another file, and its size says so */
+    reads = 0;
+    CHECK(state_is(TEXT_FILE_OTHER, &print) && state_is(TEXT_FILE_OTHER, &print) && reads == 0);
+    CHECK(text_file_differs("/dir/sub/in", &print) == 1);   /* so Save asks */
+    write_file("/dir/sub/in", "mind", 4);       /* or what is in it */
+    CHECK(state_is(TEXT_FILE_OTHER, &print) && state_is(TEXT_FILE_OTHER, &print) && reads > 0);
     CHECK(text_file_differs("/dir/sub/in", &print) == 1);
+    CHECK(vfs_unlink("/dir/sub/in") == 0 && state_is(TEXT_FILE_GONE, &print));
+    write_file("/dir/sub/in", "mine", 4);       /* the same in a new file */
+    CHECK(state_is(TEXT_FILE_THERE, &print) && text_file_differs("/dir/sub/in", &print) == 0);
 
     CHECK(vfs_unlink("/dir/sub/in") == 0 && vfs_mkdir("/dir/sub/in") == 0);
-    CHECK(gone_is(1, "/dir/sub/in", &print));   /* a folder has the name now */
+    CHECK(state_is(TEXT_FILE_GONE, &print));    /* a folder has the name now */
     CHECK(vfs_rmdir("/dir/sub/in") == 0);
-    CHECK(text_save(&t, "/dir/sub/in", &print) == 0 && gone_is(0, "/dir/sub/in", &print));
+    write_file("/dir/sub/in", "theirs", 6);
+    CHECK(state_is(TEXT_FILE_OTHER, &print));
+    CHECK(text_save(&t, "/dir/sub/in", &print) == 0 && state_is(TEXT_FILE_THERE, &print));
 
     CHECK(vfs_rename("/dir/sub", "/dir/moved") == 0);   /* the folder above it */
-    CHECK(gone_is(1, "/dir/sub/in", &print));
+    CHECK(state_is(TEXT_FILE_GONE, &print));
     write_file("/dir/sub", "a file", 6);
-    CHECK(gone_is(1, "/dir/sub/in", &print));
+    CHECK(state_is(TEXT_FILE_GONE, &print));
     CHECK(vfs_unlink("/dir/sub") == 0 && vfs_rename("/dir/moved", "/dir/sub") == 0);
-    CHECK(gone_is(0, "/dir/sub/in", &print));
+    CHECK(state_is(TEXT_FILE_THERE, &print));
 
-    /* An error does not say that the file is gone, nor that it is there. Once the disk works again
-     * it is found out, without another change. */
-    for (int i = 0; i < 6; i++) {
-        int gone = i % 2;                       /* before the change that the error hides */
-        if (gone)
+    /* An error says nothing about the file, so what was known stays. Once the disk works again, the
+     * next look finds out. */
+    for (int i = 0; i < 9; i++) {
+        int before = i % 3;                     /* what the change was that the error hides */
+        if (before != TEXT_FILE_THERE)
+            CHECK(vfs_unlink("/dir/sub/in") == 0 && state_is(TEXT_FILE_GONE, &print));
+        if (before == TEXT_FILE_OTHER) {
             write_file("/dir/sub/in", "back", 4);
-        else
+            CHECK(state_is(TEXT_FILE_OTHER, &print));
+        }
+        if (before == TEXT_FILE_THERE)
             CHECK(vfs_unlink("/dir/sub/in") == 0);
-        lookup_error = errors[i / 2];
-        CHECK(text_file_gone("/dir/sub/in", &print) == errors[i / 2] && print.gone == gone);
+        else
+            write_file("/dir/sub/in", "mine", 4);
+        lookup_error = errors[i / 3];
+        CHECK(text_file_gone("/dir/sub/in", &print) == errors[i / 3] && print.gone == before);
         lookup_error = 0;
-        CHECK(gone_is(!gone, "/dir/sub/in", &print));
+        if (before != TEXT_FILE_THERE) {        /* it is there, but it cannot be read */
+            read_error = errors[i / 3];
+            CHECK(text_file_gone("/dir/sub/in", &print) == errors[i / 3] && print.gone == before);
+            read_error = 0;
+        }
+        CHECK(state_is(before == TEXT_FILE_THERE ? TEXT_FILE_GONE : TEXT_FILE_THERE, &print));
+        write_file("/dir/sub/in", "mine", 4);
+        CHECK(state_is(TEXT_FILE_THERE, &print));
     }
     text_free(&t);
 }
@@ -1146,18 +1173,24 @@ static void check_noticed(const struct text *t, struct text_print *print)
     CHECK(text_file_differs("/dir/in", print) == !file_is("/dir/in", t->bytes, t->len));
 }
 
-/* Another thread removes the file while it is loaded, saved or looked for, at every place. */
+/* Another thread removes the file while it is loaded, saved, looked for, or read because it is
+ * there again, at every place. */
 static void test_gone_meanwhile(void)
 {
     struct text t;
     struct text_print print;
     struct vfs_stat st;
-    int gone[3] = { 0, 0, 0 };
+    int gone[4] = { 0 };
     text_init(&t);
-    for (int call = 0; call < 3; call++) {
+    for (int call = 0; call < 4; call++) {
         for (write_at = 1; write_at == 1 || unlocks >= write_at - 1; write_at++) {
             write_file("/dir/in", "one", 3);
             CHECK(text_load(&t, "/dir/in", &print) == 0);
+            if (call == 3) {
+                CHECK(vfs_unlink("/dir/in") == 0);
+                CHECK(text_file_gone("/dir/in", &print) == TEXT_FILE_GONE);
+                write_file("/dir/in", "one", 3);
+            }
             write_file("/dir/other", "x", 1);
             unlocks = 0;
             removes = 1;
@@ -1167,13 +1200,15 @@ static void test_gone_meanwhile(void)
                                 : text_file_gone("/dir/in", &print);
             mutex_yield_always(0);
             removes = 0;
-            CHECK(r == 0 || (call == 0 && r == VFS_ERR_NOT_FOUND) || (call == 2 && r == 1));
+            CHECK(r == 0 || (call == 0 && r == VFS_ERR_NOT_FOUND) ||
+                  (call >= 2 && r == TEXT_FILE_GONE));
             int now = vfs_stat("/dir/in", &st) == VFS_ERR_NOT_FOUND;
-            CHECK(text_file_gone("/dir/in", &print) == now);
+            CHECK(text_file_gone("/dir/in", &print) == (now ? TEXT_FILE_GONE : TEXT_FILE_THERE));
             gone[call] += now && r == 0;
         }
     }
-    CHECK(gone[0] > 0 && gone[1] > 0 && gone[2] > 0);   /* it did come too late to be seen */
+    for (int call = 0; call < 4; call++)
+        CHECK(gone[call] > 0);                  /* it did come too late to be seen */
     text_free(&t);
 }
 
@@ -1230,6 +1265,7 @@ static void on_new_files(const char *name, void (*test)(void))
     disk.write = disk_write;
     disk.rename = disk_rename;
     disk.lookup = disk_lookup;
+    disk.read = disk_read;
     fs->ops = &disk;
     CHECK(vfs_mount("/", fs) == 0 && vfs_mkdir("/dir") == 0);
     test();

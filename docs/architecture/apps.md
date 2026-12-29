@@ -233,21 +233,24 @@ window is only one of three parts, so that a [host test](tests.md#host-tests) ca
   asked; after another change it asks again. If the file is gone, Save writes it again without a
   question.
 - **The only copy.** A text whose file is gone counts as not saved, also without a change.
-  `text_file_gone` looks for the file, and only if `vfs_changes` has moved since the last look. The
-  editor calls it once a second, and before it closes the window, opens another file, gives up
-  changes, or answers `halt`. A key looks for nothing: it only reads what the last look has found.
-  In a FAT32 folder with 200 long names a look took less than 1 ms, in the same QEMU.
+  `text_file_gone` looks for the file. The editor calls it once a second if `vfs_changes` has moved
+  since, and always before it closes the window, opens another file, gives up changes, or answers
+  `halt`. A key looks for nothing: it only reads what the last look has found. In a FAT32 folder
+  with 200 long names a look took less than 1 ms, in the same QEMU.
 
   | What happened to the file | Does it count as gone? |
   | --- | --- |
   | It was deleted, renamed or moved, or a folder above it was | Yes. The editor does not follow it to its new name |
   | A folder has its name now | Yes. Saving fails with the reason, and "Save as" remains |
-  | It was made again | No, whatever is in it. If that is something else than the text had, Save asks before it overwrites it |
-  | The look fails, for example because the disk gives an error | Nobody knows, so the last answer stays. The next look is after the next change in the tree, or when the window closes or `halt` asks, because each try on a disk that has failed can take seconds |
+  | It was gone, and there is a file with its name again | Only if something else is in it than was in the file of the text. The question says that it is another file, and Save asks before it overwrites it. It is read only if it has the same size |
+  | Somebody has changed it, and it was never gone when the editor looked | No. Save asks before it overwrites it |
+  | The look once a second fails, for example because the disk gives an error | Nobody knows, so the last answer stays. The next look is after the next change in the tree, because each try on a disk that has failed can take seconds |
+  | The look before the window closes, before another file opens or for `halt` fails | Yes, for that one question, which says that the file cannot be read |
 - **Changes that are not saved.** Closing the window and opening another file ask first, with Save,
   Don't save and Cancel. What waits for the answer (`then`) goes on only once the text is saved or
   given up; if saving fails, it does not. If the file is gone, the question says so, because Don't
-  save then gives up the whole text. If it went only after the question, Don't save asks once more.
+  save then gives up the whole text. If that happened only after the question, Don't save asks once
+  more.
   A new text that is empty again is not asked about, nor is an empty text without changes whose
   file is gone. The shell's `halt` and `reboot` name the text instead of going on
   (`editor_unsaved`, [Leaving](shell.md#leaving)).

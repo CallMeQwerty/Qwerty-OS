@@ -69,17 +69,12 @@ static struct path next;                        /* the file to open */
  * an error, what was known still counts. */
 static uint32_t looked;                         /* vfs_changes() at the last look of a second */
 static int shown_unsaved;                       /* does the path say "(not saved)"? */
-static int asked_gone;                          /* does the question say that the file is gone? */
+static int asked_found;                         /* what the look before the question has found */
 
-static void look_for_file(void)
+/* Returns a text_file_state, or the error of a look that failed. */
+static int look_for_file(void)
 {
-    if (file.len > 0)
-        text_file_gone(path_text(&file), &print);
-}
-
-static int file_gone(void)
-{
-    return file.len > 0 && print.gone;
+    return file.len > 0 ? text_file_gone(path_text(&file), &print) : TEXT_FILE_THERE;
 }
 
 /* Would the text be lost if it were gone now? Without its file, it is the only copy. */
@@ -87,7 +82,14 @@ static int unsaved(void)
 {
     if (text_changed(&text))
         return file.len > 0 || text.len > 0;
-    return file_gone() && text.len > 0;
+    return file.len > 0 && print.gone != TEXT_FILE_THERE && text.len > 0;
+}
+
+/* The same, right before the editor lets go of the text. found is from the look for that. If it has
+ * failed, nobody knows whether the text is the only copy, so it counts as one. */
+static int could_be_lost(int found)
+{
+    return unsaved() || (found < 0 && text.len > 0);
 }
 
 /* ---------- lines of text ---------- */
@@ -303,8 +305,12 @@ static void show_prompt(void)
         return;
     case UNSAVED:
         name = file.len ? name_of(&file) : "";
-        if (asked_gone) {
+        if (asked_found == TEXT_FILE_GONE) {
             after = "\" is no longer there. Save it again?";
+        } else if (asked_found == TEXT_FILE_OTHER) {
+            after = "\" is another file now. Save this text?";
+        } else if (asked_found < 0) {
+            after = "\" cannot be read. Save this text?";
         } else {
             before = file.len ? "Save the changes to \"" : "Save the new file?";
             after = file.len ? "\"?" : "";
@@ -386,9 +392,15 @@ static void set_mode(int new_mode)
 static void ask(int question)
 {
     message = NULL;
-    asked_gone = file_gone();
     set_mode(question);
     widget_panel_ask(&panel, &no);
+}
+
+/* Asks about the text before the editor lets go of it, and says what is wrong with the file. */
+static void ask_unsaved(int found)
+{
+    asked_found = found;
+    ask(UNSAVED);
 }
 
 /* Back to the text. */
@@ -598,8 +610,8 @@ static void yes_clicked(struct widget *wd, void *user)
         overwrite_target();
 }
 
-/* Don't save, or Save as for a file that has changed. If the file went away since the question, it
- * is about the whole text now and not only about the changes, so it is asked again. */
+/* Don't save, or Save as for a file that has changed. If something happened to the file since the
+ * question, it is about the whole text now and not only about the changes, so it is asked again. */
 static void other_clicked(struct widget *wd, void *user)
 {
     (void)wd;
@@ -608,9 +620,9 @@ static void other_clicked(struct widget *wd, void *user)
         ask_name(0);
         return;
     }
-    look_for_file();
-    if (file_gone() && !asked_gone)
-        ask(UNSAVED);
+    int found = look_for_file();
+    if (found != TEXT_FILE_THERE && asked_found == TEXT_FILE_THERE)
+        ask_unsaved(found);
     else
         go_on();
 }
@@ -661,10 +673,10 @@ static void editor_every_second(struct window *w)
 
 static void editor_close(struct window *w)
 {
-    look_for_file();
-    if (unsaved()) {
+    int found = look_for_file();
+    if (could_be_lost(found)) {
         then = CLOSE;
-        ask(UNSAVED);
+        ask_unsaved(found);
     } else {
         wm_destroy(w);
     }
@@ -673,8 +685,7 @@ static void editor_close(struct window *w)
 static const char *editor_unsaved(struct window *w)
 {
     (void)w;
-    look_for_file();
-    return unsaved() ? name_of(&file) : NULL;
+    return could_be_lost(look_for_file()) ? name_of(&file) : NULL;
 }
 
 static void editor_destroy(struct window *w)
@@ -753,8 +764,11 @@ static struct window *editor_open_file(const char *path)
 {
     if (!editor_open())
         return NULL;
-    look_for_file();
-    if (file.len > 0 && vfs_same(path, path_text(&file)) == 1) {
+    int found = look_for_file();
+    /* The names are enough if the disk has failed. */
+    int same = file.len > 0 && (strcmp(path, path_text(&file)) == 0 ||
+                                vfs_same(path, path_text(&file)) == 1);
+    if (same) {
         if (mode == UNSAVED)
             cancelled(NULL, NULL);              /* it need not go for another one now */
         if (mode != EDIT || unsaved() || text_file_differs(path, &print) == 0)
@@ -764,9 +778,9 @@ static struct window *editor_open_file(const char *path)
     int r = path_append(&next, path, strlen(path));
     if (r != 0) {
         say(&file, text_error_text(r));
-    } else if (unsaved()) {
+    } else if (same ? unsaved() : could_be_lost(found)) {
         then = OPEN;
-        ask(UNSAVED);
+        ask_unsaved(found);
     } else {
         open_next();
     }
