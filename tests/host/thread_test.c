@@ -75,6 +75,11 @@ uint32_t timer_ticks(void)
     return ticks;
 }
 
+void timer_sleep_ms(uint32_t ms)
+{
+    thread_sleep(timer_ticks_for(ms));
+}
+
 /* What isr_handler does. */
 static void interrupt(int from_device)
 {
@@ -192,7 +197,9 @@ static struct context *free_context(void)
 uintptr_t context_new(uintptr_t stack_end, void (*entry)(void))
 {
     struct context *c = free_context();
-    c->stack = malloc(HOST_STACK);
+    /* Far above 0xC0000000, where the kernel's are too. malloc could put it behind the program. */
+    c->stack = mmap(NULL, HOST_STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(c->stack != MAP_FAILED, "no memory for a stack");
     c->kernel_stack_end = stack_end;
     getcontext(&c->uc);
     c->uc.uc_stack.ss_sp = c->stack;
@@ -217,7 +224,7 @@ void context_switch(uintptr_t *save, uintptr_t load)
 
 /* ---------- memory ---------- */
 
-static int allocations, stacks;
+int allocations, stacks;
 
 void *kzalloc(size_t size)
 {
@@ -260,7 +267,7 @@ void kstack_free(uintptr_t stack)
     stacks--;
     for (unsigned i = 0; i < sizeof(contexts) / sizeof(contexts[0]); i++) {
         if (contexts[i].stack && contexts[i].kernel_stack_end == stack + KSTACK_SIZE) {
-            free(contexts[i].stack);
+            munmap(contexts[i].stack, HOST_STACK);
             contexts[i].stack = NULL;
         }
     }
@@ -1955,6 +1962,9 @@ static const struct {
     { "copies from and to a program", test_copies, 10, 0 },
     { "strings of a program", test_strings, 1, 0 },
     { "mistakes with address spaces that panic", test_space_mistakes, 1, 0 },
+    { "programs that start and end", test_programs, SEEDS, 0 },
+    { "programs that nobody waits for", test_programs_left_alone, SEEDS, 0 },
+    { "a program that does not start", test_program_fails_to_start, SEEDS, 0 },
     { "disks for several threads", test_disks, 10, 0 },
     { "the clock for several threads", test_clock, 10, 0 },
     { "requests to main", test_requests, SEEDS, 0 },
@@ -1971,6 +1981,7 @@ static const struct {
     { "panic: a lock that another holds unlocked", test_unlocked_by_another, 1, 1 },
     { "panic: locks unlocked in the wrong order", test_unlocked_in_wrong_order, 1, 1 },
     { "panic: an object put back too often", test_put_too_often, 1, 1 },
+    { "panic: the console put back too often", test_console_put_too_often, 1, 1 },
     { "panic: a handle set that is not reserved", test_set_without_reserve, 1, 1 },
     { "panic: a table closed with interrupts off", test_close_all_with_interrupts_off, 1, 1 },
     { "panic: a thread ends with a lock", test_exit_with_lock, 1, 1 },
@@ -2025,9 +2036,6 @@ static int passes(unsigned i)
 int main(void)
 {
     int failed = 0;
-    /* Stacks far above 0xC0000000, where the kernel's are too. After a free, malloc would put them
-     * right behind the program. */
-    mallopt(M_MMAP_THRESHOLD, HOST_STACK / 2);
     for (unsigned i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         int ok = 1;
         for (seed = 1; ok && seed <= (unsigned)tests[i].seeds; seed++)

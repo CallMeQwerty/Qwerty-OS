@@ -62,6 +62,9 @@ The Settings app in the start menu changes most of these too.
   heaptest          many random requests for memory, all checked
   threads           what runs in the kernel, and how much stack it used
   threadtest        many threads at once that must not disturb each other
+  usertest          small programs that make mistakes, which must end only them
+  usertest 4        four programs that compute for 20 seconds; the desktop
+                    must stay quick
   fstest            many random changes to files, all checked
   fstest /disk      the same on the hard disk; it leaves your files alone
   fstest files      every file, with its checksum and its size

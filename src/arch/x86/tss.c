@@ -43,8 +43,8 @@ static void __attribute__((noreturn)) double_fault(void)
 
 void tss_init(void)
 {
-    /* User mode will need esp0, the stack for interrupts there. An I/O map past the end of the
-     * segment is none. */
+    /* The scheduler sets esp0. An I/O map past the end of the segment is none, so ring 3 cannot use
+     * any port. */
     cpu_tss.ss0 = GDT_KERNEL_DATA;
     cpu_tss.io_map = sizeof(cpu_tss);
 

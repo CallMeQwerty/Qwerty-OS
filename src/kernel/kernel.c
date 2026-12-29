@@ -2,6 +2,7 @@
 #include "arch/x86/gdt.h"
 #include "arch/x86/idt.h"
 #include "arch/x86/pic.h"
+#include "arch/x86/user.h"
 #include "drivers/ata.h"
 #include "drivers/input.h"
 #include "drivers/keyboard.h"
@@ -21,6 +22,7 @@
 #include "kernel/multiboot.h"
 #include "kernel/panic.h"
 #include "kernel/pmm.h"
+#include "kernel/process.h"
 #include "kernel/request.h"
 #include "kernel/thread.h"
 #include "kernel/vmm.h"
@@ -40,6 +42,7 @@ static __attribute__((noreturn)) void run_text_mode(void)
             shell_input((char)c);
         shell_input_serial();
         request_serve();
+        process_reap();
         settings_file_update(0);                /* at once: there is no desktop to keep smooth */
 
         uint32_t flags = irq_save();
@@ -65,6 +68,7 @@ void kernel_main(uint32_t magic, uint32_t info)
     gdt_init();
     pic_init();                                 /* remap IRQs off the exception vectors */
     idt_init();
+    user_init();
     pmm_init(mbi);                              /* before anything allocates a frame */
     const char *pmm_failure = pmm_self_test();  /* needs every frame free: right away */
     if (pmm_failure)                            /* the allocator's state is unknown now */

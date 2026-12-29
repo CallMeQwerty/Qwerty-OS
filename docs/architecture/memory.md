@@ -274,11 +274,10 @@ a little more than 5 MiB of RAM; `-m 5M` is just too little.
 
   The words come from the error code: bit 0 gives `page not present` or
   `protection violation`, bit 1 `read` or `write`, bit 2 `kernel mode` or `user mode`, and
-  bit 3 adds `reserved bit set`. Bit 4 would say `instruction fetch` instead of `read` or
-  `write`, but with 32-bit paging the CPU sets it only when SMEP, or PAE with NX, is on.
-  Neither is on here, so a jump or call to an unmapped address, such as a null function
-  pointer, reports `read`. Such a fault has `EIP` at the address in `CR2`, or just below it
-  when the instruction starts on the page before.
+  bit 3 adds `reserved bit set`. Bit 4 says `instruction fetch` instead of `read` or `write`, but
+  with 32-bit paging only a CPU with [SMEP](processes.md#ring-3) sets it. On others a jump or call
+  to an unmapped address, such as a null function pointer, reports `read`. Such a fault has `EIP`
+  at the address in `CR2`, or just below it when the instruction starts on the page before.
 
 **Physical addresses and pointers.** `kernel/phys.h` has the only two functions that turn one
 into the other: `phys_to_virt(phys)` and `virt_to_phys(pointer)`, which add and subtract
@@ -292,9 +291,8 @@ and the devices, `vmm_translate` finds the physical address.
 
 ## Address spaces
 
-`kernel/space.c` makes the address spaces for programs. There are no programs yet
-([#21](https://github.com/CallMeQwerty/Qwerty-OS/issues/21)), only the tests use it. Each space
-has a page directory of its own. The addresses from `0x00400000` to `0xBFFFF000`
+`kernel/space.c` makes the address spaces for [programs](processes.md). Each space has a page
+directory of its own. The addresses from `0x00400000` to `0xBFFFF000`
 (`SPACE_START`, `SPACE_END`) belong to the program. The entries from `0xC0000000` on are a copy
 of the kernel's, which never change, so the kernel's code, its data and all stacks are the same
 in every space, and interrupts can come in any of them.
@@ -325,7 +323,8 @@ in every space, and interrupts can come in any of them.
   `linker.ld` puts together, and the page fault handler looks there: it lets the copy go on
   behind the instruction, which returns -1. Every other fault is a panic, also one in a copy on
   the kernel's side. So is a copy with a lock held, in an interrupt handler, in a thread
-  without a space, or with a kernel's pointer below `0xC0000000`.
+  without a space, or with a kernel's pointer below `0xC0000000`. On a CPU with
+  [SMAP](processes.md#ring-3), an access from anywhere else in the kernel faults, too.
 
 ## Kernel heap
 

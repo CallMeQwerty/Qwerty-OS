@@ -7,9 +7,17 @@
  * The page directory that CR3 names counts only for the addresses of programs: see mmu.h. The CPU
  * has 4 MiB pages. */
 
-struct regs;
+/* What the kernel's C code uses of it. */
+struct regs {
+    uint32_t ebx, edx, ecx, eax;
+    uint32_t int_no, err_code;
+    uint32_t eip, cs;
+};
 
 #define EFLAGS_IF (1u << 9)
+#define EFLAGS_AC (1u << 18)
+
+uint32_t read_eflags(void);
 
 int irq_enabled(void);
 void irq_disable(void);
@@ -27,6 +35,7 @@ static inline uint32_t read_cr0(void)
     return 0;
 }
 
+uint32_t read_cr2(void);
 uint32_t read_cr3(void);
 void write_cr3(uint32_t v);
 void invlpg(uintptr_t addr);

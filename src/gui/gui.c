@@ -25,6 +25,7 @@
 #include "kernel/console.h"
 #include "kernel/multiboot.h"
 #include "kernel/panic.h"
+#include "kernel/process.h"
 #include "kernel/request.h"
 #include "shell/input.h"
 #include "shell/shell.h"
@@ -197,6 +198,7 @@ int gui_run(const struct multiboot_info *mbi)
         handle_mouse();
         handle_keys();
         request_serve();
+        process_reap();
         display_update();                       /* between two events, not inside a callback */
         settings_file_update(SETTINGS_FILE_SETTLE);
         terminal_sync();

@@ -1,4 +1,5 @@
 #include "kernel/usercopy.h"
+#include "arch/x86/user.h"
 #include "kernel/mutex.h"
 #include "kernel/panic.h"
 #include "kernel/space.h"
@@ -35,13 +36,14 @@ uintptr_t usercopy_fault(uintptr_t eip, uintptr_t address)
 static int copy(void *to, const void *from, uint32_t size)
 {
     size_t words = size / 4, bytes = size % 4;
+    user_memory_open();
     __asm__ volatile ("1: rep movsl\n2:\n" MAY_FAULT
                       : "+D"(to), "+S"(from), "+c"(words) : : "memory");
-    if (words)
-        return -1;
-    __asm__ volatile ("1: rep movsb\n2:\n" MAY_FAULT
-                      : "+D"(to), "+S"(from), "+c"(bytes) : : "memory");
-    return bytes ? -1 : 0;
+    if (!words)
+        __asm__ volatile ("1: rep movsb\n2:\n" MAY_FAULT
+                          : "+D"(to), "+S"(from), "+c"(bytes) : : "memory");
+    user_memory_close();
+    return words || bytes ? -1 : 0;
 }
 
 void usercopy_check(const char *function)
@@ -118,5 +120,7 @@ void zero_out(uintptr_t to, uint32_t size)
 {
     size_t words = size / 4;
     void *p = (void *)to;
+    user_memory_open();
     __asm__ volatile ("rep stosl" : "+D"(p), "+c"(words) : "a"(0) : "memory");
+    user_memory_close();
 }

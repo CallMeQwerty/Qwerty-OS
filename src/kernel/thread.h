@@ -11,6 +11,7 @@
  * threads share. Most code needs kernel/mutex.h and not the wait queues here. */
 
 struct mutex;
+struct process;
 struct space;
 struct thread;
 
@@ -43,6 +44,7 @@ struct thread {
     uint32_t wake_at;
     struct mutex *held;                         /* the one that it locked last */
     struct space *space;                        /* a program's, or NULL */
+    struct process *process;                    /* the program that it runs: kernel/process.c */
     /* Blocks and bytes that it took from the heap, less those that it gave back, and how often it
      * did either. Whoever joins it takes them over. */
     int32_t heap_blocks, heap_bytes;

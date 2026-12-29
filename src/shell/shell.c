@@ -23,6 +23,7 @@
 #include "kernel/multiboot.h"
 #include "kernel/phys.h"
 #include "kernel/pmm.h"
+#include "kernel/process.h"
 #include "kernel/request.h"
 #include "kernel/thread.h"
 #include "kernel/vmm.h"
@@ -359,6 +360,17 @@ static void cmd_threadtest(const char *args)
         thread_stress_test(rounds);
 }
 
+static void cmd_usertest(const char *args)
+{
+    unsigned programs;
+    if (!*args)
+        process_test();
+    else if (parse_uint(args, &programs) || programs == 0 || programs > PROCESS_MAX)
+        kprintf("usage: usertest [busy programs, 1 to %u]\n", PROCESS_MAX);
+    else
+        process_busy_test(programs);
+}
+
 #define FSTEST_DEFAULT      20000u
 #define FSTEST_DISK_DEFAULT 5000u
 #define FSTEST_MAX          10000000u
@@ -477,6 +489,16 @@ static void cmd_crash(const char *args)
         kprintf("Read address 0x100000 without a page fault: low addresses are mapped.\n");
         return;
     }
+    if (strcmp(args, "call") == 0) {
+        /* The code for the end of a program would take the kernel's thread apart. */
+        __asm__ volatile ("int $0x80" : : "a"(SYS_EXIT) : "memory");
+        kprintf("Made a system call without a panic.\n");
+        return;
+    }
+    if (strcmp(args, "program") == 0) {
+        process_touch_test();
+        return;
+    }
     if (strcmp(args, "code") == 0) {
         /* Writes the first byte of this function back as it is. */
         volatile uint8_t *code = (volatile uint8_t *)(uintptr_t)cmd_crash;
@@ -485,7 +507,7 @@ static void cmd_crash(const char *args)
         return;
     }
     if (*args) {
-        kprintf("usage: crash [null|low|code|heap|stack|full|lost|lock]\n");
+        kprintf("usage: crash [null|low|code|heap|stack|full|lost|lock|call|program]\n");
         return;
     }
     /* A real div instruction: in C, gcc rewrites 1/x without dividing. Raises #DE. */
@@ -590,7 +612,10 @@ static const struct command commands[] = {
     { "disktest",  "disktest <disk> [write|check <n>] - test a disk",       disktest,      ANY  },
     { "threads",   "list the kernel's threads",                             cmd_threads,   ANY  },
     { "threadtest", "threadtest [n] - stress-test threads and locks",       cmd_threadtest, ANY  },
-    { "crash", "crash [null|low|code|heap|stack|full|lost|lock] - show a panic", cmd_crash, ANY },
+    { "usertest",  "usertest [n] - run programs that try things, or n busy ones",
+                                                                            cmd_usertest,  ANY  },
+    { "crash", "crash [null|low|code|heap|stack|full|lost|lock|call|program] - show a panic",
+                                                                            cmd_crash,     ANY  },
     { "reboot",    "reboot [now] - restart the machine, now: lose unsaved text", cmd_reboot, MAIN },
     { "halt",      "halt [now] - power off or stop, now: lose unsaved text", cmd_halt,     MAIN },
 };

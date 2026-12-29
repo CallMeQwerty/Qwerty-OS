@@ -12,7 +12,7 @@ flowchart TD
     main --> console["console_init: COM1, clear the VGA text screen"]
     console --> magic{"Multiboot magic correct?"}
     magic -->|no| stop["Print an error and halt"]
-    magic -->|yes| cpu["gdt_init, pic_init, idt_init"]
+    magic -->|yes| cpu["gdt_init, pic_init, idt_init, user_init"]
     cpu --> pmm["pmm_init: frame bitmaps from the memory map"]
     pmm --> selftest{"pmm_self_test passed?"}
     selftest -->|no| pmmstop["Panic: print why and halt"]
@@ -68,7 +68,8 @@ flowchart TD
    | magic check | Without the Multiboot magic, prints an error in white on red and halts. With it, `bootinfo_init(info)` checks that the kernel can reach [what the boot loader left](memory.md#paging), and keeps the boot loader's name for the System window |
    | `gdt_init()` | Loads the flat GDT with the task state segments and reloads every segment register and the task register |
    | `pic_init()` | Moves IRQ 0-15 to vectors 32-47 and masks them all |
-   | `idt_init()` | Points vectors 0-47 at the assembly stubs, except the double fault's, and loads the IDT. A fault before that resets the PC without a message, again and again. Paging is on from the start, so a stray pointer is enough: be careful with changes to what runs above |
+   | `idt_init()` | Points vectors 0-47 and `0x80` at the assembly stubs, except the double fault's, and loads the IDT. A fault before that resets the PC without a message, again and again. Paging is on from the start, so a stray pointer is enough: be careful with changes to what runs above |
+   | `user_init()` | Prepares the CPU for [programs](processes.md#ring-3): an FPU instruction is an exception, and SMEP and SMAP are on if it has them |
    | `pmm_init(mbi)` | Builds the page frame bitmaps from the memory map and reserves low memory, the kernel and the Multiboot data; see [Physical memory](memory.md#physical-memory) |
    | `pmm_self_test()` | Allocates and frees every free frame. It needs every frame free, so it runs before anything else can allocate. If it fails, `panic` prints why and halts |
    | `vmm_init()` | Takes the first page, the boot stack's guard page and what is above the end of RAM out of the direct map, and makes all of the kernel's page tables; see [Paging](memory.md#paging) |
@@ -105,19 +106,21 @@ flowchart TD
 
 ### GDT
 
-`arch/x86/gdt.c` builds five descriptors and `gdt_flush` in `arch/x86/cpu.asm` loads them:
+`arch/x86/gdt.c` builds seven descriptors and `gdt_flush` in `arch/x86/cpu.asm` loads them:
 
 | Selector | Descriptor | Base | Limit | Access |
 | --- | --- | --- | --- | --- |
 | `0x00` | Null | | | |
 | `0x08` | Kernel code | 0 | 4 GiB (`0xFFFFF` pages of 4 KiB) | `0x9A`: present, ring 0, executable, readable |
 | `0x10` | Kernel data | 0 | 4 GiB | `0x92`: present, ring 0, writable |
-| `0x18` | Task state segment | `cpu_tss` | 104 bytes | `0x89`: present, ring 0, a 32-bit TSS that no task uses |
-| `0x20` | Task state segment of the double fault | `double_fault_tss` | 104 bytes | `0x89` |
+| `0x18` | Code of programs | 0 | 4 GiB | `0xFA`: as the kernel's, but ring 3. Programs have `0x1B` in `CS`: the lowest two bits are the ring |
+| `0x20` | Data of programs | 0 | 4 GiB | `0xF2`: as the kernel's, but ring 3. Programs have `0x23` |
+| `0x28` | Task state segment | `cpu_tss` | 104 bytes | `0x89`: present, ring 0, a 32-bit TSS that no task uses |
+| `0x30` | Task state segment of the double fault | `double_fault_tss` | 104 bytes | `0x89` |
 
 `gdt_flush` runs `lgdt`, loads `0x10` into `DS`, `ES`, `FS`, `GS` and `SS`, and reloads
-`CS` with a far jump to `0x08`. Then `gdt_init` loads the task register with `0x18`. There
-are no user segments yet; they arrive with user mode in v0.5.0.
+`CS` with a far jump to `0x08`. Then `gdt_init` loads the task register with `0x28`. The
+segments of programs also reach over the kernel's addresses: the page tables keep programs out.
 
 ### Double faults and the task state segments
 
@@ -142,8 +145,8 @@ System halted. Thread: deep
 
 `crash stack` shows it, in a thread of its own. A stack pointer that leads to any other address that
 is not mapped ends in `Double fault (exception 8)`, as `crash lost` shows. There is no way back from
-a double fault, and no other task switch in hardware. `cpu_tss` is otherwise unused until user mode,
-which needs its `esp0`: the stack that the CPU loads when an interrupt comes in ring 3.
+a double fault, and no other task switch in hardware. The other use of `cpu_tss` is its `esp0`, the
+stack that the CPU loads when an interrupt comes in [ring 3](processes.md#ring-3).
 
 ### The panic stack
 
@@ -162,12 +165,14 @@ of 48 stub addresses generated in `cpu.asm`:
 
 - Vectors 0-31: CPU exceptions.
 - Vectors 32-47: hardware IRQ 0-15.
-- Vectors 48-255: left empty (not present).
+- Vector 128 (`0x80`): [system calls](processes.md#system-calls).
+- The others: left empty (not present).
 
-Every gate but one uses selector `0x08` and flags `0x8E`: present, ring 0, 32-bit interrupt
-gate. An interrupt gate clears `IF` on entry, so handlers run with interrupts off and never
-nest. Vector 8, the double fault, is a task gate (`0x85`) with selector `0x20`, so its stub is
-not used.
+Most gates use selector `0x08` and flags `0x8E`: present, ring 0, 32-bit interrupt gate. An
+interrupt gate clears `IF` on entry, so handlers run with interrupts off and never nest. Vector
+8, the double fault, is a task gate (`0x85`) with selector `0x30`, so its stub is not used. Vector
+128 has the flags `0xEE`, which let ring 3 use it. A program that tries another one with `int`
+gets a general protection fault.
 
 ### PIC
 
@@ -216,22 +221,27 @@ sequenceDiagram
 
 Step by step:
 
-1. **Stub** (`arch/x86/cpu.asm`). The CPU pushes `EFLAGS`, `CS` and `EIP`, and for
+1. **Stub** (`arch/x86/cpu.asm`). In ring 3 the CPU first loads the stack that `esp0` in the TSS
+   names, and pushes the program's `SS` and `ESP`. It pushes `EFLAGS`, `CS` and `EIP`, and for
    exceptions 8, 10-14, 17, 21, 29 and 30 an error code. Each stub pushes a dummy error code
    of 0 when the CPU did not, so every frame has the same shape, then pushes its vector
    number and jumps to `isr_common`.
 2. **`isr_common`** saves the general registers with `pusha`, pushes `DS`, `ES`, `FS` and
    `GS`, loads the kernel data selector `0x10` into them, clears the direction flag for C
-   code, and calls `isr_handler` with a pointer to the frame it just built.
+   code and with SMAP the flag `AC`, and calls `isr_handler` with a pointer to the frame it just
+   built.
 3. **`struct regs`** (`arch/x86/cpu.h`) describes that frame, lowest address first: `gs`,
    `fs`, `es`, `ds`, the eight `pusha` registers, `int_no`, `err_code`, then `eip`, `cs` and
-   `eflags` from the CPU.
+   `eflags` from the CPU. Behind it are `esp` and `ss` if it came from ring 3, `struct user_regs` in
+   `arch/x86/user.h`.
 4. **`isr_handler`** (`arch/x86/idt.c`) dispatches on `int_no`:
-   - Below 32, a CPU exception: `exception_panic` calls `panic_regs` with the exception name
-     and number; for a page fault also with the address and the cause (see
-     [Paging](memory.md#paging)). Only one exception is recovered from: a page fault in a
-     [copy from or to a program](memory.md#address-spaces), which returns an error then. A
-     double fault comes here from its own task, not through a stub.
+   - `0x80`, a system call: `system_call` does it, with interrupts on
+     ([Processes](processes.md#system-calls)). In the kernel it is a panic.
+   - Below 32, a CPU exception. In ring 3 it [ends the program](processes.md#mistakes). In ring 0
+     `exception_panic` calls `panic_regs` with the exception name and number; for a page fault also
+     with the address and the cause (see [Paging](memory.md#paging)). Only one exception is
+     recovered from: a page fault in a [copy from or to a program](memory.md#address-spaces), which
+     returns an error then. A double fault comes here from its own task, not through a stub.
 
      `panic(fmt, ...)` and `panic_regs(regs, fmt, ...)` in `kernel/panic.c` stop the kernel
      for any reason; the self-tests at boot use `panic` too. They turn interrupts off and

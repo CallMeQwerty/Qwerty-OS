@@ -20,9 +20,10 @@ repository. A Multiboot boot loader (GRUB, or QEMU's `-kernel` option) starts it
 brings up a 1024x768 desktop with a mouse, draggable windows, a start menu, a taskbar and a
 terminal that runs its own shell.
 
-It is small and emulator-first. Everything runs in kernel mode, and there are no processes yet.
-The [roadmap](ROADMAP.md) adds them, one milestone at a time. See [Limits](#limits) before you
-try it outside QEMU.
+It is small and emulator-first. The desktop and its apps run in kernel mode. Programs in user mode
+are on their way: the kernel can protect itself from them, but not load them from a file yet. The
+[roadmap](ROADMAP.md) has what comes next, one milestone at a time. See [Limits](#limits) before
+you try it outside QEMU.
 
 ![The Qwerty OS desktop in QEMU right after boot: the Terminal window with the boot messages, the Welcome window beside it, and the taskbar with the Qwerty OS start button, a button per window and a clock](docs/assets/desktop.png)
 
@@ -117,6 +118,7 @@ try it outside QEMU.
 | `heaptest [n\|oom]` | Stress-test the kernel heap with n random calls, 20,000 by default, or with `oom` run it out of memory |
 | `threads` | List the kernel's threads, with the most stack that each has used |
 | `threadtest [n]` | Stress-test threads and locks with n rounds, 200 by default |
+| `usertest [n]` | Run small programs in ring 3 that make mistakes, each of which must end only the program. With a number, 1 to 64, run so many programs that compute for 20 seconds, to try the desktop meanwhile |
 | `ls [path]...` | List directories, by default the current one, with the size of each file in bytes |
 | `cd [directory]` | Change the current directory, or without an argument go to `/` |
 | `pwd` | Print the current directory |
@@ -137,7 +139,7 @@ try it outside QEMU.
 | `sleep <ms>` | Wait, at most 60 seconds |
 | `disks` | List the disks with their model and size, and the space on the one at `/disk` |
 | `disktest <disk>` | Check that a disk can be read, and how fast; `write <n>` and `check <n>` after it work only on [test disks](docs/architecture/shell.md#disk-commands) |
-| `crash [null\|low\|code\|heap\|stack\|full\|lost\|lock]` | Show the panic screen: divide by zero, with `null` read address 0, with `low` read a low address that is not mapped, with `code` write to the kernel's own code, with `heap` free a block twice, with `stack` use up a thread's stack, with `full` fail when the stack is almost used up, with `lost` use a stack pointer that leads nowhere, or with `lock` fail while a lock is held |
+| `crash [null\|low\|code\|heap\|stack\|full\|lost\|lock\|call\|program]` | Show the panic screen: divide by zero, with `null` read address 0, with `low` read a low address that is not mapped, with `code` write to the kernel's own code, with `heap` free a block twice, with `stack` use up a thread's stack, with `full` fail when the stack is almost used up, with `lost` use a stack pointer that leads nowhere, with `lock` fail while a lock is held, with `call` make a system call in the kernel, or with `program` read a program's memory by mistake, which only a CPU with SMAP notices (`-cpu max` in QEMU) |
 | `reboot [now]` | Restart the machine. While a window holds unsaved text, only say which; with `now`, restart in any case |
 | `halt [now]` | Power off (QEMU and Bochs) or stop the CPU, with the same rule |
 
@@ -265,7 +267,7 @@ Later milestones add networking and an HTTPS web browser, on the way to v1.0.0. 
   Bochs. The kernel also looks for VirtualBox's adapter, but only QEMU is tested. Without
   one, Qwerty OS stays in 80x25 text mode with the shell. Most real PCs have no such adapter;
   booting real hardware is planned for v1.0.0.
-- **Little protection.** Everything runs in ring 0. Paging catches null pointers, stray
+- **Little protection.** The desktop and all apps run in ring 0. Paging catches null pointers, stray
   pointers to where nothing is mapped and writes to the kernel's code and constants, but
   everything else that is mapped is writable, so a bug anywhere can take the whole system
   down. Do not use it for anything that matters.

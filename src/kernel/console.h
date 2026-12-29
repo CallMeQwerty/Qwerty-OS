@@ -26,6 +26,10 @@ void console_clear(void);
 void console_set_color(uint8_t fg, uint8_t bg);
 void console_putchar(char c);
 void console_write(const char *s);
+/* Prints what a program wrote, which can be any bytes. One that is neither text nor '\n', '\r',
+ * '\t' or '\b' becomes a '?': it could start an escape sequence in the terminal at the other end of
+ * the serial port. */
+void console_write_bytes(const char *bytes, uint32_t len);
 
 /* Formatted output to the console; lib/printf.h lists the formats. */
 void kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

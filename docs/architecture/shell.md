@@ -97,9 +97,9 @@ command, as in `Terminal: cp` (`wm_set_note`), so that it does not look stuck.
 | deletes something else in Files | It goes, though the command changes files all the time ([Files](apps.md#files)) |
 
 Commands: `help`, `about`, `clear`, `echo`, `uptime`, `mem`, `free`, `vm`, `threads`,
-`heaptest`, `threadtest`, `fstest`, `color`, `theme`, `accent`, `wallpaper`, `clock`, `mouse`,
-`widgets`, `sleep`, `disks`, `disktest`, `crash`, `reboot`, `halt`, and for files `ls`, `cd`,
-`pwd`, `cat`, `touch`, `mkdir`, `rm`, `cp` and `mv`. The [README](../../README.md#shell)
+`heaptest`, `threadtest`, `usertest`, `fstest`, `color`, `theme`, `accent`, `wallpaper`, `clock`,
+`mouse`, `widgets`, `sleep`, `disks`, `disktest`, `crash`, `reboot`, `halt`, and for files `ls`,
+`cd`, `pwd`, `cat`, `touch`, `mkdir`, `rm`, `cp` and `mv`. The [README](../../README.md#shell)
 describes each one.
 
 ### Leaving

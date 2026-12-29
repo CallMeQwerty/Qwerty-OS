@@ -3,11 +3,12 @@
 Part of the [architecture guide](../architecture.md). File paths are relative to the root of the
 repository here.
 
-Qwerty OS cannot run programs yet: that comes with
-[processes](https://github.com/CallMeQwerty/Qwerty-OS/issues/21). What there is already is all that
-it takes to build one: the interface between the kernel and the programs, a C library, a linker
-script and build rules. `make sdk` puts them together in `build/sdk`, and `make programs` builds the
-template with it, `build/programs/hello`.
+Qwerty OS cannot load a program from a file yet: that comes with
+[#22](https://github.com/CallMeQwerty/Qwerty-OS/issues/22). How the kernel runs one is described in
+[Processes](processes.md). What there is already is all that it takes to build one: the interface
+between the kernel and the programs, a C library, a linker script and build rules. `make sdk` puts
+them together in `build/sdk`, and `make programs` builds the template with it,
+`build/programs/hello`.
 
 > **Never start such a program on Linux.** It is an ELF file that Linux would run, but the numbers
 > of the system calls mean something else there: 15 is `mkdir` in Qwerty OS and `chmod` in Linux.
@@ -29,9 +30,10 @@ A program puts the number of a call into `eax` and its arguments into `ebx`, `ec
 in `eax` afterwards, and all other registers are as before. A negative result is an error.
 `include/qwerty/abi.h` has the list, and `sdk/include/qwerty/sys.h` says what each call does.
 
-- **The kernel has none of the calls yet.** Until it has one, its number and arguments are a plan,
-  except for the number of `SYS_GETCWD`, which [each program needs](#how-a-program-starts-and-ends)
-  to be 20. A call that the kernel does not know returns `SYS_ERR_BAD_CALL`, so a program can try.
+- **The kernel has [only some of the calls](processes.md#system-calls).** Until it has one, its
+  number and arguments are a plan, except for the number of `SYS_GETCWD`, which [each program
+  needs](#how-a-program-starts-and-ends) to be 20. A call that the kernel does not know returns
+  `SYS_ERR_BAD_CALL`, so a program can try.
 - **After that nothing changes.** A program keeps the numbers that it was built with. A new call
   gets the next number, and a struct keeps its layout. So `sys_stat` and `sys_dirent` have 8 bytes
   left for the time of the last change, which the kernel sets to 0 until it tells it.

@@ -147,8 +147,8 @@ flowchart LR
   file twice gives two, each with its own position. `vfs_dup` makes a second descriptor for
   the same one, so they share the position.
 - **Descriptors are handles** (`kernel/handles.c`): numbers in a table with 64 places. The table
-  in `fs/descriptors.c` belongs to the kernel, and all of its threads share it. With user mode
-  (#21) each process gets a table of its own, so its numbers mean nothing to anybody else. The
+  in `fs/descriptors.c` belongs to the kernel, and all of its threads share it. Each
+  [process](processes.md) has a table of its own, so its numbers mean nothing to anybody else. The
   functions in `fs/file.h` are for that: `file_open_in` opens a file in a table, `file_get`
   finds it again, and `file_read` and the others do what the `vfs_` functions do.
 - **What a handle leads to** begins with a `struct object`: its type, and a count of who holds it.

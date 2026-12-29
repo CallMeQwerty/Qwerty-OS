@@ -25,6 +25,13 @@ extern struct tss cpu_tss, double_fault_tss;
 /* Fills both in. gdt_init calls it, and loads the task register. */
 void tss_init(void);
 
+/* Where the CPU puts the frame of the next interrupt in ring 3: at the end of the kernel stack of
+ * the thread that runs. */
+static inline void tss_set_stack(uintptr_t end)
+{
+    cpu_tss.esp0 = (uint32_t)end;
+}
+
 /* Calls fn(arg), which must not return, on the panic stack. Whatever has gone wrong, that stack has
  * room, and the caller's need not have any. If the caller is on it already, fn goes on there. */
 __attribute__((noreturn)) void run_on_panic_stack(void (*fn)(void *arg), void *arg);

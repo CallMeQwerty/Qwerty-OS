@@ -2,6 +2,7 @@
 #include "arch/x86/boot.h"
 #include "arch/x86/context.h"
 #include "arch/x86/cpu.h"
+#include "arch/x86/tss.h"
 #include "drivers/timer.h"
 #include "kernel/heap.h"
 #include "kernel/kstack.h"
@@ -84,9 +85,9 @@ static void run_next(void)
         to = idle;
     to->state = THREAD_RUNNING;
     current = to;
-    /* Both stacks are in the kernel's part, which is the same in every space. A thread of a program
-     * will also need the esp0 of its stack here. */
+    /* Both stacks are in the kernel's part, which is the same in every space. */
     space_load(to->space);
+    tss_set_stack(to->stack_end);
     context_switch(&from->context, to->context);
 }
 
