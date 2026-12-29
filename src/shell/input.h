@@ -11,9 +11,9 @@
 
 /* ---- for `main` ---- */
 
-/* A key for the shell. If too many wait already, it is lost. While a command runs, Ctrl+C throws away
- * those that wait, and asks the shell's thread to stop (kernel/thread.h). That ends a command that
- * looks for it: so far only those that run programs do. */
+/* A key for the shell. If too many wait already, it is lost. While a command runs, Ctrl+C throws
+ * away those that wait, and asks the shell's thread to stop (kernel/thread.h). That ends a command
+ * that looks for it: so far only those that run programs do. */
 void shell_input(char c);
 /* The same for all that the serial port has, but nothing is lost: with too many, the rest stays in
  * the port, and the other end has to wait. */

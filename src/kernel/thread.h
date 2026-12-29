@@ -113,8 +113,8 @@ void thread_ask_stop(struct thread *t);
 int  thread_stopped(void);
 void thread_forget_stop(void);
 /* As thread_wait_ticks, for something that may never come: thread_ask_stop ends the wait, and there
- * is none if the thread was asked before. Then it returns WAIT_STOPPED. There is no other limit with
- * THREAD_NO_LIMIT, and q can be NULL to wait for the time only. */
+ * is none if the thread was asked before. Then it returns WAIT_STOPPED. With THREAD_NO_LIMIT there
+ * is no other limit, and q can be NULL to wait for the time only. */
 #define THREAD_NO_LIMIT 0xFFFFFFFFu
 enum wait_end thread_wait_or_stop(struct wait_queue *q, uint32_t ticks);
 

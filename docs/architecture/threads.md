@@ -99,6 +99,13 @@ wake-up could come in between, find nobody in the queue, and be lost. `thread_wa
 are on. `thread_wait_ticks` gives up after a number of ticks. The loop is needed because another
 thread may have been faster.
 
+Nobody ends a thread from outside, because it could hold a lock. `thread_ask_stop(t)` asks it: it
+sets a flag, and `thread_stopped()` tells `t` about it. A [program](processes.md#stopping-a-program)
+ends then, and code in the kernel has to look between two steps, when it holds nothing. If `t` waits
+in `thread_wait_or_stop`, that returns `WAIT_STOPPED` at once. That is the wait for what may never
+come, such as time or the end of a program. The other waits go on: locks and disks take only a
+moment, and what comes after them relies on them.
+
 The keyboard's and the mouse's interrupt handlers wake one queue, in `drivers/input.c`. The event
 loop of the desktop waits in it with `input_wait` when both have nothing, for one tick at most,
 because the serial port has no interrupt and must be polled.

@@ -360,5 +360,5 @@ sudo apt install grub-pc-bin grub-common xorriso mtools
 ### The Terminal does not answer
 
 A command is still running: the Terminal's title bar has its name, as in `Terminal: cp`. What you
-type shows and runs when the command is over. Ctrl+C throws away what you typed, but a command
-cannot be stopped yet.
+type shows and runs when the command is over. Ctrl+C throws away what you typed, and ends the
+programs of `usertest`, but no other command can be stopped yet.

@@ -84,7 +84,7 @@ command, as in `Terminal: cp` (`wm_set_note`), so that it does not look stuck.
 | The user | What happens |
 | --- | --- |
 | types in the Terminal | It waits in the queue. When the command is over, it shows after the prompt and runs, as if it was typed then |
-| presses Ctrl+C | What waits in the queue is thrown away. The command goes on: nothing can stop one yet, which is why `sleep` is capped at 60 seconds. Over the serial port Ctrl+C does nothing once 256 keys wait, because the port is not read then |
+| presses Ctrl+C | What waits in the queue is thrown away. [Programs](processes.md#stopping-a-program) stop, and the command that ran them ends. Other commands go on ([#155](https://github.com/CallMeQwerty/Qwerty-OS/issues/155)), which is why `sleep` is capped at 60 seconds. Over the serial port Ctrl+C does nothing once 256 keys wait, because the port is not read then |
 | types `halt` or `reboot` | It waits like any other line. So neither ever finds another command running, and the check for unsaved text needs to know only about windows |
 | scrolls back | The view stays on its lines while the command prints below them |
 | closes or minimizes the Terminal | The command goes on, and its output is there when the Terminal is back |

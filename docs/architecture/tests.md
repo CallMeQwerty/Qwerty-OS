@@ -206,7 +206,8 @@ transcript.
 
 `typing_session` types while `sleep` runs, on the desktop and in text mode: first five long lines,
 more than the shell's queue holds, which must all run afterwards in their order, then a line, Ctrl+C
-and another line, of which only the last may run.
+and another line, of which only the last may run. Then Ctrl+C has to end `usertest 3` at once, and
+the line after it has to run.
 
 ### Timeouts and CI
 
@@ -338,7 +339,7 @@ runs a shell command that must end QEMU, and only `restart()` can come after it.
 | `title-buttons` | `close-hover` with the pointer on the close button of a window without the focus, `minimize-hover` on the focused Terminal's minimize button, `maximize-pressed` while System's maximize button is held down, `maximize-released-elsewhere` after letting go away from it, which does nothing |
 | `terminal-close` | `terminal-closed` after the Terminal's close button hides it and its taskbar button goes, `terminal-reopened` after the start menu shows it again |
 | `busy-desktop` | While `sleep` runs: `busy-desktop` after the start menu opened System and Welcome was dragged, with the command's name in the Terminal's title bar and no prompt; `busy-typed` after typing a command, of which nothing shows; `busy-over` after `sleep` ended: the typed command shows and has run |
-| `busy-programs` | While `usertest 4` runs four programs that compute: `busy-programs`, the same as in `busy-desktop`; `busy-programs-over` after they have ended |
+| `busy-programs` | While `usertest 4` runs four programs that compute: `busy-programs`, the same as in `busy-desktop`; `busy-programs-over` after Ctrl+C has ended them |
 | `busy-files` | While `cp -r` writes a folder to a slow disk: `busy-files-kept` after Files deleted a file next to that folder, and then could not delete the folder, because "a command is still using it"; `busy-files-copy` after seven double clicks, which each opened a folder though Files read it again every second, and after it could not delete a file in the unfinished copy, for the same reason; `busy-files-over` after the command's end, when it could delete the folder |
 | `busy-terminal` | While `cat` prints 40,000 lines from a slow disk: `busy-closed` after the Terminal was closed; `busy-reopened` after the start menu opened it again, still with the command's name; `busy-800-dark` after it was minimized and shown again, with the dark theme and 800x600 chosen in Settings meanwhile. Then, after Page Up during the output and the command's end: `busy-scrolled-back`, the oldest lines that are kept, and `busy-printed`, the last ones |
 | `scrollback` | `scrollback-end`, the Terminal after a file of 100 lines, with no scrollbar; `scrollback-page-up` two pages back, after Page Up and Page Down, also with Shift and Ctrl; `scrollback-end` again after Escape, for which the shell prints nothing; `scrollback-text`, the text two pages back, and again after the shell printed 100 other lines and after a click into the text; `scrollback-output`, the scrollbar then, with its thumb shorter and higher; `scrollback-page-down` after Page Down; `scrollback-held-at-end` with the thumb dragged to the end and still held, where the scrollbar stays; `scrollback-dragged` after the same drag went back up; `scrollback-track` after a click on the track above the thumb; `scrollback-let-go` after the thumb was dragged to the end and let go, with no scrollbar; `scrollback-typed` after Page Up and a letter, which goes to the shell and shows the end; `scrollback-first-line` after Page Up ten times: the first line since `clear`; `scrollback-oldest-dark` after 1,100 more lines, which pushed that out: the oldest line that is left, in the dark theme, with the pointer on the thumb; `scrollback-cleared-dark` after `clear`, and again after Page Up, which finds nothing |
@@ -545,10 +546,10 @@ space or a copy must panic, in a process of its own.
 Programs (`kernel/process.c`, `kernel/syscall.c`) are functions of `tests/host/process_test.c`,
 which takes the place of ring 3: a call or a mistake of theirs goes where `isr_handler` would send
 it. Several threads start them, wait for them or not, and give them each other as handles. `main`
-gives back what nobody holds. Each program must see its own memory, interrupts must be on in it, and
-the stack for the next interrupt must be the one of its thread. Then a program starts with no free
-page frame at all, with one, and so on until it runs. In the end all blocks, stacks and page frames
-must be back.
+gives back what nobody holds. Others are asked to stop at any time, also while they load. Each
+program must see its own memory, interrupts must be on in it, and the stack for the next interrupt
+must be the one of its thread. Then a program starts with no free page frame at all, with one, and
+so on until it runs. In the end all blocks, stacks and page frames must be back.
 
 For the desktop beside a command there are two more. Two threads print while `main` scrolls and
 paints like the Terminal, only the rows that the console names (`kernel/console.c`). In the end
@@ -556,7 +557,7 @@ the painted rows must be what the console has, and every line must be there in o
 painted rows must also be right after each single character, and who has scrolled back must stay
 at the same line. And keys go from the serial port through the shell's queue (`shell/input.c`),
 which is often full or empty: none may be lost or change places, and each must wake the shell at
-once. Ctrl+C must empty the queue during a command, and only then.
+once. Ctrl+C must empty the queue during a command and ask the thread to stop, and only then.
 
 The other host tests have a single thread, but the kernel's own mutexes
 (`tests/host/one_thread.c`): a lock taken twice or in the wrong order, or still held at the end,

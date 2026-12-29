@@ -1206,7 +1206,8 @@ static void serve(void)
         if (!request_pending() && asking) {
             input_wait();
             /* A tick only comes here when all threads wait, also those that ask. */
-            CHECK(!quiet || thread_current()->wait_end != WAIT_TIME_OVER, "a request did not wake main");
+            CHECK(!quiet || thread_current()->wait_end != WAIT_TIME_OVER,
+                  "a request did not wake main");
         }
         irq_restore(flags);
     }

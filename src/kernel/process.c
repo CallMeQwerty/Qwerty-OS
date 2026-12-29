@@ -218,7 +218,7 @@ int process_start(const char *name, process_load_fn load, void *arg, struct obje
     }
 
     uint32_t flags = irq_save();
-    int stopped = 0;                            /* then p should stop, too, and say so in p->error */
+    int stopped = 0;                            /* then p has to stop, too: see p->error */
     while (p->state == PROCESS_LOADING) {
         if (stopped)
             thread_wait(&p->waiters);

@@ -177,7 +177,8 @@ session() {
 
 # typing_session: types while a command runs. The lines must wait until it is over, more of them
 # than the shell's queue of 256 keys holds, and none may be lost. Ctrl+C must throw them away, but
-# not stop the command, and not what is typed after it.
+# not stop 'sleep', and not what is typed after it. It must stop programs, though, and only those
+# that run then.
 typing_session() {
     session typing <<'EOF' || return 1
 > sleep 700
@@ -204,6 +205,20 @@ EOF
         echo "ok    Ctrl+C during a command drops what was typed before it"
     else
         error "Ctrl+C during a command: $typed"
+    fi
+
+    type_line 'usertest 3' &&
+        wait_until "the start of 'usertest 3'" seen '^usertest: 3 programs compute' &&
+        printf '\003' >&3 &&
+        type_line 'usertest 65' || return 1
+    prompts=$((prompts + 3))
+    wait_until "the prompt after the programs" prompts_at_least "$prompts" || return 1
+    typed=$(tr -d '\r' < "$LOG" | sed -n '/^usertest: 3 programs/,$p' | sed 1d | tr '\n' '|')
+    usage='usage: usertest [busy programs, 1 to 64]'
+    if [ "$typed" = "usertest: stopped|> ^C|> usertest 65|$usage|> " ]; then
+        echo "ok    Ctrl+C stops programs"
+    else
+        error "Ctrl+C while programs run: $typed"
     fi
 }
 

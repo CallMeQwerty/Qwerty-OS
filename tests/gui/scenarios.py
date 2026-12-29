@@ -662,7 +662,7 @@ SCENARIOS = {
         check("busy-over", TERMINAL),
     ],
     # The same beside four programs that compute for 20 seconds without a call to the kernel. They
-    # leave the desktop a fifth of the CPU.
+    # leave the desktop a fifth of the CPU. Ctrl+C in the Terminal ends them.
     "busy-programs": [
         plain_terminal(),
         keys("usertest 4\n"),
@@ -670,7 +670,9 @@ SCENARIOS = {
         drag(720, 52, 740, 452),
         check("busy-programs", TERMINAL, SYSTEM, WELCOME, WELCOME.moved(20, 400).on_screen(),
               TASKBAR),
-        printed("\nusertest: passed\n> "),
+        click(TERMINAL.title_bar),
+        key("ctrl-c"),
+        printed("\nusertest: stopped\n> ^C\n> "),
         check("busy-programs-over", TERMINAL),
     ],
     # Files while cp -r writes to the disk, which takes it 16 seconds (see DRIVES): something else

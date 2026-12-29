@@ -151,8 +151,8 @@ changes, and an open Settings window follows them. The line editor supports Back
 Ctrl+C to drop the line and Ctrl+L to clear the screen.
 
 You can go on using the desktop while a command runs. The Terminal's title bar names one that takes
-longer. What you type meanwhile runs after it; Ctrl+C throws that away, but does not stop the
-command.
+longer. What you type meanwhile runs after it. Ctrl+C throws that away and ends the programs of
+`usertest`, but does not stop other commands yet.
 
 In the Terminal, Page Up and Page Down scroll back to what has gone past the top, and so does
 the scrollbar that shows then. The next key that you type returns to the end.

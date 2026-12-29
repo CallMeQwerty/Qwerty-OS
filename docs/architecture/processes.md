@@ -67,6 +67,33 @@ it:
 
 `process_wait(p, milliseconds)` waits for the end, with a limit or without one.
 
+## Stopping a program
+
+Ctrl+C in the shell ends the programs that a command runs. `shell_input` in `main` asks the shell's
+thread [to stop](threads.md#waiting). It waits for a program in `process_wait`, which returns
+`SYS_ERR_STOPPED` then, and the command calls `process_stop`.
+
+That asks the thread of the program in the same way. `isr_handler` looks at the flag before each
+return to ring 3, with interrupts off (`process_end_if_stopped`), and ends the process there with
+`SYS_ENDED_STOPPED`. So a program that never makes a call ends at the next tick in its turn. In a
+system call the kernel's code goes on until it returns, and holds no lock then. A call that waits
+for something that may never come uses `thread_wait_or_stop`, and one with much to do looks at
+`thread_stopped()` between two steps. Both return early, with a result that the program never sees.
+
+Programs that a stopped program has started run on.
+
+## Memory for the kernel
+
+A program can ask for all of the memory. The kernel keeps some for itself, so that the desktop goes
+on: an eighth of what is free at the start, but not more than 4 MiB (`process_init`). The pages of a
+program, its page tables and its page directory come from `pmm_alloc_program_frame` and
+`pmm_alloc_program_low_frame`, which return nothing when no more is left than that. The page tables
+that stay behind when `space_map` fails count, too.
+
+The kernel's stack for a process, its buffer and its `struct process` are 9 pages from the kernel's
+part. `process_start` takes the page directory first, so once programs have had their part, no
+process starts any more, and takes nothing.
+
 ## System calls
 
 `isr_handler` turns interrupts on and calls `system_call` with the registers of the program, in the
@@ -120,16 +147,19 @@ window is dragged:
   null pointer to a jump into the kernel. For those the test knows the exception, the instruction
   and the address. Then come a program that computes while the shell has to get its turns, one that
   waits for another, eight at once with different memory at the same addresses, starts that fail
-  because the memory runs out at each step, and as many programs as there can be. In the end the
-  heap, the page frames, the handles and the processes must be as before.
+  because the memory runs out at each step, and as many programs as there can be. Programs that
+  compute, that sleep and that wait must stop at once when they are asked to, and a start and a wait
+  of the shell, too. On a machine with at most 16 MiB one program takes all of the memory that it
+  can get, and the kernel must still have its own. In the end the heap, the page frames, the handles
+  and the processes must be as before.
 - **`usertest <n>`** has `n` programs compute for 20 seconds, to try the desktop meanwhile. The [GUI
-  scenario](tests.md#gui-tests) `busy-programs` does that with four.
+  scenario](tests.md#gui-tests) `busy-programs` does that with four, and ends them with Ctrl+C.
 - **`crash call`** makes a system call in the kernel, and **`crash program`** reads a program's
   memory without `usercopy.c`, which is a panic if the CPU has SMAP. The smoke test runs both, and
   `usertest` on a CPU with SMAP and one without.
 - **The [host test](tests.md#threads)** starts and ends programs in several threads with interrupts
-  at random places. Its programs are C functions, so it is about `process.c` and the calls, not
-  about the CPU.
+  at random places, and asks programs and those who wait for them to stop at any time. Its programs
+  are C functions, so it is about `process.c` and the calls, not about the CPU.
 
 QEMU without KVM does not check everything that a CPU does. It lets code read through an empty
 segment register, for example. That is one reason for `user_check_entry`: without it, no test would
@@ -137,6 +167,5 @@ notice an `isr_common` that does not load the kernel's segments.
 
 ## Later
 
-- Ctrl+C has to end a program, and some page frames have to stay free for the kernel.
 - Loading a program from a file, and `run` in the shell:
   [#22](https://github.com/CallMeQwerty/Qwerty-OS/issues/22).
